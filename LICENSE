@@ -2,9 +2,6 @@ MIT License
 
 Copyright (c) 2024-2026 Muhammed Shareef (shareefmx) and Minomeet Authors.
 
-Portions of this software are based on Meetily:
-Copyright (c) 2024 Zackriya Solutions (https://github.com/Zackriya-Solutions/meetily)
-
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights

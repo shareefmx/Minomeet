@@ -5,13 +5,13 @@
   ### Autonomous On-Device & Cloud Meeting Intelligence • Minutes of Meeting (MOM) Assistant
 
   <p align="center">
-    <a href="https://github.com/shareefmx/minomeet/releases"><img src="https://img.shields.io/badge/Release-v1.3.0-4f46e5?style=for-the-badge" alt="Release" /></a>
-    <a href="https://github.com/shareefmx/minomeet/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge" alt="License" /></a>
+    <a href="https://github.com/shareefmx/Minomeet-Desktop-Application/releases"><img src="https://img.shields.io/badge/Release-v0.1.17-4f46e5?style=for-the-badge" alt="Release" /></a>
+    <a href="https://github.com/shareefmx/Minomeet-Desktop-Application/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge" alt="License" /></a>
     <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2.0-24c8db.svg?style=for-the-badge&logo=tauri" alt="Tauri v2" /></a>
     <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2021-black.svg?style=for-the-badge&logo=rust" alt="Rust" /></a>
     <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-14-black.svg?style=for-the-badge&logo=next.js" alt="Next.js 14" /></a>
     <a href="https://github.com/openai/whisper"><img src="https://img.shields.io/badge/Whisper-Neural_STT-blueviolet.svg?style=for-the-badge" alt="Whisper STT" /></a>
-    <a href="https://github.com/shareefmx/minomeet/stargazers"><img src="https://img.shields.io/github/stars/shareefmx/minomeet?style=for-the-badge&color=eab308" alt="Stars" /></a>
+    <a href="https://github.com/shareefmx/Minomeet-Desktop-Application/stargazers"><img src="https://img.shields.io/github/stars/shareefmx/Minomeet-Desktop-Application?style=for-the-badge&color=eab308" alt="Stars" /></a>
   </p>
 
   <p align="center">
@@ -23,8 +23,7 @@
     <a href="#-architecture">🏗️ Architecture</a> •
     <a href="#-getting-started">🚀 Getting Started</a> •
     <a href="#-ai-orchestration">🤖 AI Models</a> •
-    <a href="#-acknowledgments--upstream-base">📜 Attribution</a> •
-    <a href="https://github.com/shareefmx/minomeet/issues">🐛 Issues</a>
+    <a href="https://github.com/shareefmx/Minomeet-Desktop-Application/issues">🐛 Issues</a>
   </p>
 
   ---
@@ -96,8 +95,8 @@ graph TD
 
 ```bash
 # Clone the repository
-git clone https://github.com/shareefmx/minomeet.git
-cd minomeet/frontend
+git clone https://github.com/shareefmx/Minomeet-Desktop-Application.git
+cd Minomeet-Desktop-Application/frontend
 
 # Install dependencies
 pnpm install
@@ -140,11 +139,9 @@ Minomeet allows you to seamlessly configure on-device and cloud LLM providers:
 
 ---
 
-## 📜 Acknowledgments & Upstream Base
+## 🎯 Philosophy & Vision
 
-Minomeet Desktop's native audio capture pipeline, Whisper transcription engine, and desktop scaffolding are based upon the open-source project **[Meetily](https://github.com/Zackriya-Solutions/meetily)** by Zackriya Solutions, distributed under the **MIT License**.
-
-We express our gratitude to the Meetily community and contributors for advancing privacy-first open-source audio intelligence.
+Minomeet AI is engineered from the ground up to empower professionals, developers, and distributed teams with complete control over their meeting workflows. By combining local hardware acceleration with flexible multi-model intelligence, Minomeet guarantees that sensitive executive discussions, confidential roadmaps, and personal notes remain entirely within your private workstation perimeter.
 
 ---
 

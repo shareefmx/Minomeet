@@ -1,5 +1,5 @@
 //! Seasonal sidebar icon (official builds only).
-//! When MEETILY_DOODLE_URL is set at compile time, the app requests a seasonal icon over HTTPS.
+//! When MINOMEET_DOODLE_URL is set at compile time, the app requests a seasonal icon over HTTPS.
 //! Forks and local builds without the variable make no request.
 
 use chrono::NaiveDate;

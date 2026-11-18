@@ -107,7 +107,7 @@ impl SidecarManager {
     /// Resolve the path to llama-helper binary
     fn resolve_helper_binary() -> Result<PathBuf> {
         // 1. Check environment variable (dev mode or manual override)
-        if let Ok(env_path) = std::env::var("MINOMEET_LLAMA_HELPER").or_else(|_| std::env::var("MEETILY_LLAMA_HELPER")) {
+        if let Ok(env_path) = std::env::var("MINOMEET_LLAMA_HELPER") {
             if !env_path.is_empty() {
                 let path = PathBuf::from(env_path);
                 if path.exists() {

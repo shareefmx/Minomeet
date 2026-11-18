@@ -587,9 +587,6 @@ pub fn run() {
             let verbose = cfg!(debug_assertions)
                 || std::env::var("MINOMEET_DEBUG_LOG")
                     .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-                    .unwrap_or(false)
-                || std::env::var("MEETILY_DEBUG_LOG")
-                    .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
                     .unwrap_or(false);
             let app_data_dir = _app.path().app_data_dir().ok();
             match split_startup_logger(_app.handle(), app_data_dir, verbose) {

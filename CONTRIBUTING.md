@@ -5,7 +5,7 @@ Thank you for contributing to Minomeet! Current application work belongs in `fro
 ## Before You Start
 
 > [!IMPORTANT]
-> Before starting contribution work, and again before proposing publication, search [open and closed issues](https://github.com/Zackriya-Solutions/minomeet/issues?q=is%3Aissue) and [open and closed PRs](https://github.com/Zackriya-Solutions/minomeet/pulls?q=is%3Apr). Search the underlying problem, related components, and alternative wording, not just the proposed title.
+> Before starting contribution work, and again before proposing publication, search [open and closed issues](https://github.com/shareefmx/Minomeet-Desktop-Application/issues?q=is%3Aissue) and [open and closed PRs](https://github.com/shareefmx/Minomeet-Desktop-Application/pulls?q=is%3Apr). Search the underlying problem, related components, and alternative wording, not just the proposed title.
 >
 > Use an existing issue when it covers the problem; an issue without an implementation is still an opportunity to contribute. If a PR already implements the same change, coordinate with its author before starting a competing contribution. Discuss a materially different approach before proceeding separately.
 
@@ -44,7 +44,7 @@ Thank you for contributing to Minomeet! Current application work belongs in `fro
 3. Add the original repository as upstream:
 
    ```bash
-   git remote add upstream https://github.com/Zackriya-Solutions/minomeet.git
+   git remote add upstream https://github.com/shareefmx/Minomeet-Desktop-Application.git
    ```
 
 4. Create a new branch from `devtest`:
@@ -66,7 +66,7 @@ Thank you for contributing to Minomeet! Current application work belongs in `fro
 
 ### Issue Creation
 
-Use the [issue forms](https://github.com/Zackriya-Solutions/minomeet/issues/new/choose) for bug reports, feature requests, and documentation issues. Search existing issues and PRs first. If a report already exists, add useful reproduction details there rather than opening another report.
+Use the [issue forms](https://github.com/shareefmx/Minomeet-Desktop-Application/issues/new) for bug reports, feature requests, and documentation issues. Search existing issues and PRs first. If a report already exists, add useful reproduction details there rather than opening another report.
 
 For bugs, provide the app version, OS and architecture, installation method, reproduction steps, and expected versus actual behavior. Include relevant settings, redacted logs, or screenshots where useful. Build-tool versions are only needed when relevant to a source-build problem.
 

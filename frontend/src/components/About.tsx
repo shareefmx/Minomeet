@@ -10,7 +10,7 @@ import { Loader2, CheckCircle2, Sparkles, Shield, Cpu, Zap } from 'lucide-react'
 import { toast } from 'sonner';
 
 export function About() {
-    const [currentVersion, setCurrentVersion] = useState<string>('1.3.0');
+    const [currentVersion, setCurrentVersion] = useState<string>('0.1.17');
     const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
     const [isChecking, setIsChecking] = useState(false);
     const [showUpdateDialog, setShowUpdateDialog] = useState(false);
@@ -21,7 +21,7 @@ export function About() {
 
     const handleContactClick = async () => {
         try {
-            await invoke('open_external_url', { url: 'https://github.com/shareefmx/minomeet' });
+            await invoke('open_external_url', { url: 'https://github.com/shareefmx/Minomeet-Desktop-Application' });
         } catch (error) {
             console.error('Failed to open link:', error);
         }
@@ -142,7 +142,7 @@ export function About() {
                     Developed by Muhammed Shareef (<a href="https://github.com/shareefmx" className="text-blue-600 hover:underline">@shareefmx</a>)
                 </p>
                 <p className="text-[10px] text-gray-400 dark:text-gray-500">
-                    Engine based on open-source Minomeet by Zackriya Solutions (MIT License)
+                    Minomeet AI Desktop Intelligence • Distributed under the MIT License
                 </p>
             </div>
             <AnalyticsConsentSwitch />

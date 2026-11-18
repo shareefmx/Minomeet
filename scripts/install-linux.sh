@@ -1,9 +1,9 @@
 #!/bin/sh
 # Minomeet Linux installer.
-#   curl -fsSL https://raw.githubusercontent.com/Zackriya-Solutions/minomeet/main/scripts/install-linux.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/shareefmx/Minomeet-Desktop-Application/main/scripts/install-linux.sh | sh
 set -eu
 
-REPO="Zackriya-Solutions/minomeet"
+REPO="shareefmx/Minomeet-Desktop-Application"
 SCRIPT_URL="https://raw.githubusercontent.com/$REPO/main/scripts/install-linux.sh"
 APP_DIR="$HOME/.local/share/minomeet"
 APPIMAGE="$APP_DIR/minomeet.AppImage"
@@ -196,8 +196,8 @@ if [ -z "$VERSION" ]; then
   [ -n "$VERSION" ] || error "Could not determine the latest version; re-run with --version=X.Y.Z"
 fi
 expr "$VERSION" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null || error "Unexpected version format: $VERSION"
-# MEETILY_RELEASE_BASE_URL lets you test unpublished/draft releases or mirrors.
-BASE_URL="${MEETILY_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
+# MINOMEET_RELEASE_BASE_URL lets you test unpublished/draft releases or mirrors.
+BASE_URL="${MINOMEET_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
 
 # The AppImage is executed before install, so stage it under $HOME (a noexec /tmp would break the check); the .deb stays in /tmp for apt.
 if [ "$MODE" = appimage ]; then
@@ -253,7 +253,7 @@ if [ "$MODE" = deb ]; then
     info "Installing the .deb needs administrator rights; you may be asked for your password"
   fi
   download "$FILE"
-  dpkg-deb -I "$WORK_DIR/$FILE" >/dev/null 2>&1 || error "Downloaded file is not a valid .deb (is MEETILY_RELEASE_BASE_URL a direct download URL?)"
+  dpkg-deb -I "$WORK_DIR/$FILE" >/dev/null 2>&1 || error "Downloaded file is not a valid .deb (is MINOMEET_RELEASE_BASE_URL a direct download URL?)"
   $SUDO apt-get install -y "$WORK_DIR/$FILE"
   if [ -e "$APPIMAGE" ]; then
     warn "An AppImage install of Minomeet also exists; remove it with: rm -f \"$APPIMAGE\" \"$DESKTOP_FILE\" \"$ICON\""

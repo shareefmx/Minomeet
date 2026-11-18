@@ -62,7 +62,7 @@ The feature-specific commands require a compatible platform and toolchain. The m
 
 Development builds already log `app_lib` at Debug level, normally to both the terminal and `logs-dev/` below the app data directory. No environment variable is needed for `pnpm run tauri:dev`.
 
-Release builds normally log `app_lib` at Info level under `logs/`. To enable Debug logging, launch the installed executable with `MEETILY_DEBUG_LOG=1` on macOS/Linux. In Windows PowerShell, set `$env:MEETILY_DEBUG_LOG="1"` before launching the installed executable. This does not restore Trace messages compiled out of release builds.
+Release builds normally log `app_lib` at Info level under `logs/`. To enable Debug logging, launch the installed executable with `MINOMEET_DEBUG_LOG=1` on macOS/Linux. In Windows PowerShell, set `$env:MINOMEET_DEBUG_LOG="1"` before launching the installed executable. This does not restore Trace messages compiled out of release builds.
 
 | Platform | App data directory |
 | --- | --- |
