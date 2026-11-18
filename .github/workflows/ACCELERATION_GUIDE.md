@@ -88,11 +88,7 @@ When building Windows, the shared workflow:
 
 For Linux builds, it can enable OpenBLAS. macOS uses Metal by default.
 
-### 2. `build-devtest.yml` (Windows DevTest)
-
-The Windows DevTest path applies the same portable CMake hook, Rust target, cache prefix, Vulkan setup, and pre-bundle verification as a release build. Keep those safeguards in place when changing DevTest behavior.
-
-### 3. `build-windows.yml` (Standalone Windows)
+### 2. `build-windows.yml` (Standalone Windows)
 
 The standalone Windows workflow uses the Vulkan feature and applies the same portability safeguards before packaging. A change is incomplete if it updates only the shared workflow or only this standalone workflow.
 

@@ -22,60 +22,33 @@ Official builds may fetch seasonal assets from minomeet.ai.
 - No vendor lock-in - export your data anytime
 - Complete control over data retention and deletion
 
-## Usage Analytics
+## Usage Analytics & Telemetry
 
-### What We Collect
-Usage analytics is optional and off by default. When you choose to enable it, Minomeet collects minimal, anonymized usage data:
+### Zero Remote Telemetry Guarantee
+Minomeet does not transmit usage data, telemetry events, or device fingerprints to any third-party analytics provider. All telemetry libraries (such as PostHog) have been completely removed from the desktop application runtime.
 
-**Application Usage:**
-- Feature usage patterns (which tools you use most)
-- Session duration and frequency
-- Performance metrics (transcription success rates, error frequencies)
-- UI interaction patterns (button clicks, navigation flows)
+- **No Remote Trackers**: Zero network calls to remote analytics or event logging endpoints.
+- **Local Diagnostics Only**: Diagnostic metrics (such as local transcription duration or error states) exist exclusively within local in-memory session logs on your workstation and are never transmitted externally.
+- **Zero Third-Party SDKs**: No trackers, cookies, or remote surveillance modules exist in the codebase.
 
-**Technical Metrics:**
-- Application version and platform information
-- Error logs and crash reports (anonymized)
-- Performance benchmarks (processing times, resource usage)
-
-### What We DON'T Collect
-We never collect:
+### What We NEVER Collect
+We never collect, monitor, or transmit:
 - ❌ Meeting content, transcripts, or recordings
 - ❌ Personal information or identifiable data
-- ❌ File names, meeting titles, or metadata
-- ❌ Audio data or voice patterns
+- ❌ File names, meeting titles, or database records
+- ❌ Audio data, speech waveforms, or voice patterns
 - ❌ Participant names or contact information
-- ❌ LLM conversations or AI-generated content
-
-### Why We Collect This Data
-When enabled, analytics helps us with:
-- **Product Quality**: Identifying and fixing bugs that impact user experience
-- **Performance Optimization**: Understanding resource usage and system bottlenecks
-- **Security**: Detecting potential security issues and vulnerabilities
-- **Feature Development**: Making data-driven decisions about new features
-- **Open Source Sustainability**: Ensuring the project meets user needs effectively
-
-### Analytics Implementation
-- **Provider**: PostHog (privacy-focused analytics platform)
-- **Default**: Off by default; analytics starts only after you enable it in settings
-- **Anonymization**: All data linked to generated user IDs only - no personal identification
-- **Data retention**: 12 months maximum, then automatically deleted
-- **Encryption**: All data encrypted in transit using industry-standard protocols
-- **Location**: Data processed in accordance with PostHog's privacy policy
-- **Access Control**: Strictly limited to core development team members
+- ❌ LLM prompts, conversations, or AI-generated summaries
 
 ## Third-Party Services
 
-### LLM Providers (Optional)
-If you choose to use external LLM providers:
+### LLM Providers (Optional & User-Configured)
+If you configure external cloud LLM providers in Settings:
 - **Anthropic Claude**: Subject to Anthropic's privacy policy
+- **OpenAI**: Subject to OpenAI's privacy policy
+- **Google Gemini**: Subject to Google's privacy policy
 - **Groq**: Subject to Groq's privacy policy
-- **Local Ollama**: Processed entirely on your device
-
-### Analytics Service (Optional)
-- **PostHog**: Used for usage analytics when enabled
-- **Data**: Only anonymized usage patterns, no meeting content
-- **Control**: Completely optional, off by default, and user-controlled
+- **Local Ollama**: Processed entirely on your device with 100% offline isolation
 
 
 
