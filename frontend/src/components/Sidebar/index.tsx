@@ -66,6 +66,7 @@ const Sidebar: React.FC = () => {
   const { betaFeatures } = useConfig();
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['meetings']));
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [filterPreset, setFilterPreset] = useState<'all' | 'today' | 'recent'>('all');
   const [showModelSettings, setShowModelSettings] = useState(false);
   const [showAskMeetingsAI, setShowAskMeetingsAI] = useState(false);
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
@@ -259,16 +260,44 @@ const Sidebar: React.FC = () => {
     }
   }, [expandedFolders, searchTranscripts]);
 
-  // Combine search results with sidebar items
+  // Combine search results with sidebar items and filter presets
   const filteredSidebarItems = useMemo(() => {
-    if (!searchQuery.trim()) return sidebarItems;
+    let base = sidebarItems;
+
+    // Apply preset filter if active
+    if (filterPreset === 'recent') {
+      base = base.map((folder) => {
+        if (folder.type === 'folder' && folder.children) {
+          return {
+            ...folder,
+            children: folder.children.slice(0, 5),
+          };
+        }
+        return folder;
+      });
+    } else if (filterPreset === 'today') {
+      const todayIso = new Date().toISOString().split('T')[0];
+      base = base.map((folder) => {
+        if (folder.type === 'folder' && folder.children) {
+          return {
+            ...folder,
+            children: folder.children.filter((item) =>
+              item.title.includes(todayIso) || item.title.toLowerCase().includes('today')
+            ),
+          };
+        }
+        return folder;
+      });
+    }
+
+    if (!searchQuery.trim()) return base;
 
     // If we have search results, highlight matching meetings
     if (searchResults.length > 0) {
       // Get the IDs of meetings that matched in transcripts
       const matchedMeetingIds = new Set(searchResults.map(result => result.id));
 
-      return sidebarItems
+      return base
         .map(folder => {
           // Always include folders in the results
           if (folder.type === 'folder') {
@@ -297,7 +326,7 @@ const Sidebar: React.FC = () => {
         .filter((item): item is SidebarItem => item !== undefined); // Type-safe filter
     } else {
       // Fall back to title-only filtering if no transcript results
-      return sidebarItems
+      return base
         .map(folder => {
           // Always include folders in the results
           if (folder.type === 'folder') {
@@ -319,7 +348,7 @@ const Sidebar: React.FC = () => {
         })
         .filter((item): item is SidebarItem => item !== undefined); // Type-safe filter
     }
-  }, [sidebarItems, searchQuery, searchResults, expandedFolders]);
+  }, [sidebarItems, searchQuery, searchResults, expandedFolders, filterPreset]);
 
 
   const handleDelete = async (itemId: string) => {
@@ -735,6 +764,42 @@ const Sidebar: React.FC = () => {
                       </InputGroupAddon>
                     }
                   </InputGroup>
+                </div>
+
+                <div className="flex items-center gap-1.5 px-0.5 mb-2">
+                  <button
+                    type="button"
+                    onClick={() => setFilterPreset('all')}
+                    className={`px-2 py-0.5 text-[10px] rounded-full transition-colors cursor-pointer ${
+                      filterPreset === 'all'
+                        ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                        : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-gray-400 hover:bg-gray-200'
+                    }`}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterPreset('today')}
+                    className={`px-2 py-0.5 text-[10px] rounded-full transition-colors cursor-pointer ${
+                      filterPreset === 'today'
+                        ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                        : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-gray-400 hover:bg-gray-200'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterPreset('recent')}
+                    className={`px-2 py-0.5 text-[10px] rounded-full transition-colors cursor-pointer ${
+                      filterPreset === 'recent'
+                        ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                        : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-gray-400 hover:bg-gray-200'
+                    }`}
+                  >
+                    Recent
+                  </button>
                 </div>
               </div>
             )}

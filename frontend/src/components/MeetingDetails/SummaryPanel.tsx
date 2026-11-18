@@ -6,6 +6,8 @@ import { EmptyStateSummary } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { SummaryGeneratorButtonGroup } from './SummaryGeneratorButtonGroup';
 import { SummaryUpdaterButtonGroup } from './SummaryUpdaterButtonGroup';
+import { MeetingInsightsCard } from './MeetingInsightsCard';
+import { ActionItemSyncModal } from './ActionItemSyncModal';
 import Analytics from '@/lib/analytics';
 import { useEffect, useRef, useState, RefObject } from 'react';
 import { toast } from 'sonner';
@@ -88,6 +90,7 @@ export function SummaryPanel({
   const [summaryLang, setSummaryLang] = useState<string | null>(null);
   const [summaryLangStorage, setSummaryLangStorage] = useState<SummaryLanguageStorage>('metadata');
   const [langPickerOpen, setLangPickerOpen] = useState(false);
+  const [showActionSyncModal, setShowActionSyncModal] = useState(false);
   const languageLoadVersionRef = useRef(0);
   const activeMeetingIdRef = useRef(meeting.id);
   const languageSaveVersionRef = useRef(0);
@@ -273,6 +276,7 @@ export function SummaryPanel({
                 isDirty={isSummaryDirty}
                 onSave={onSaveAll}
                 onCopy={onCopySummary}
+                onOpenSyncActions={() => setShowActionSyncModal(true)}
               />
             </div>
           )}
@@ -296,6 +300,10 @@ export function SummaryPanel({
       ) : (
         <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0">
           <div className="p-6 w-full">
+            <MeetingInsightsCard
+              transcripts={transcripts}
+              meetingTitle={meetingTitle}
+            />
             <BlockNoteSummaryView
               ref={summaryRef}
               summaryData={aiSummary}
@@ -325,6 +333,21 @@ export function SummaryPanel({
           )}
         </div>
       )}
+
+      {/* Action Items & Webhook Sync Modal */}
+      <ActionItemSyncModal
+        open={showActionSyncModal}
+        onOpenChange={setShowActionSyncModal}
+        meetingId={meeting.id}
+        meetingTitle={meetingTitle}
+        summaryText={
+          typeof aiSummary === 'object' && aiSummary !== null
+            ? (Array.isArray((aiSummary as any).action_items)
+                ? (aiSummary as any).action_items.map((a: string) => `- [ ] ${a}`).join('\n')
+                : (aiSummary as any).content || (aiSummary as any).summary || '')
+            : ''
+        }
+      />
     </div>
   );
 }

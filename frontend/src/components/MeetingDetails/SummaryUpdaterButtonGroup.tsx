@@ -2,7 +2,7 @@
 
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { Copy, Save, Loader2 } from 'lucide-react';
+import { Copy, Save, Loader2, CheckSquare } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 
 interface SummaryUpdaterButtonGroupProps {
@@ -10,6 +10,7 @@ interface SummaryUpdaterButtonGroupProps {
   isDirty: boolean;
   onSave: () => Promise<void>;
   onCopy: () => Promise<void>;
+  onOpenSyncActions?: () => void;
 }
 
 export function SummaryUpdaterButtonGroup({
@@ -17,6 +18,7 @@ export function SummaryUpdaterButtonGroup({
   isDirty,
   onSave,
   onCopy,
+  onOpenSyncActions,
 }: SummaryUpdaterButtonGroupProps) {
   return (
     <ButtonGroup>
@@ -59,6 +61,23 @@ export function SummaryUpdaterButtonGroup({
         <Copy />
         <span className="hidden @[40rem]:inline">Copy</span>
       </Button>
+
+      {/* Action Items & Webhook Sync button */}
+      {onOpenSyncActions && (
+        <Button
+          variant="outline"
+          size="sm"
+          title="Action Items & Webhooks"
+          onClick={() => {
+            Analytics.trackButtonClick('sync_actions', 'meeting_details');
+            onOpenSyncActions();
+          }}
+          className="cursor-pointer text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-slate-800"
+        >
+          <CheckSquare className="w-3.5 h-3.5 mr-1" />
+          <span className="hidden @[40rem]:inline">Actions & Sync</span>
+        </Button>
+      )}
 
     </ButtonGroup>
   );
