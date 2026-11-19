@@ -23,7 +23,7 @@ interface DownloadState {
   error?: string;
 }
 
-export function DownloadProgressStep() {
+export function DownloadProgressStep({ onComplete }: { onComplete?: () => void } = {}) {
   const {
     goNext,
     selectedSummaryModel,
@@ -384,11 +384,18 @@ export function DownloadProgressStep() {
       setIsCompleting(true);
       try {
         await completeOnboarding();
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('minomeet_first_time_setup_completed', 'true');
+        }
 
         // Small delay to ensure state is saved before reload
         await new Promise(resolve => setTimeout(resolve, 100));
 
-        window.location.reload();
+        if (onComplete) {
+          onComplete();
+        } else {
+          window.location.reload();
+        }
       } catch (error) {
         console.error('Failed to complete onboarding:', error);
         toast.error('Failed to complete setup', {
@@ -406,58 +413,58 @@ export function DownloadProgressStep() {
     modelSize: string,
     sizeUnit = 'MB'
   ) => (
-    <div className="bg-white rounded-xl border border-gray-200 p-5">
-      <div className="flex items-center justify-between mb-4">
+    <div className="bg-white rounded-xl border border-gray-200/90 shadow-2xs p-5">
+      <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center text-gray-700">
             {icon}
           </div>
           <div>
-            <h3 className="font-medium text-gray-900">{title}</h3>
-            <p className="text-sm text-gray-500">{modelSize}</p>
+            <h3 className="font-semibold text-gray-900 text-sm">{title}</h3>
+            <p className="text-xs text-gray-400 mt-0.5">{modelSize}</p>
           </div>
         </div>
         <div>
           {state.status === 'waiting' && (
-            <span className="text-sm text-gray-500">Waiting...</span>
+            <span className="text-xs text-gray-400">Waiting...</span>
           )}
           {state.status === 'downloading' && (
-            <Loader2 className="w-5 h-5 text-gray-700 animate-spin" />
+            <div className="w-5 h-5 rounded-full border-2 border-gray-600 border-t-transparent animate-spin" />
           )}
           {state.status === 'completed' && (
-            <div className="w-6 h-6 rounded-full bg-green-100 flex items-center justify-center">
-              <Check className="w-4 h-4 text-green-600" />
+            <div className="w-5 h-5 rounded-full bg-emerald-50 border border-emerald-300 flex items-center justify-center text-emerald-600">
+              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
             </div>
           )}
           {state.status === 'error' && (
-            <span className="text-sm text-red-500">Failed</span>
+            <span className="text-xs text-red-500 font-medium">Failed</span>
           )}
           {state.status === 'cancelled' && (
-            <span className="text-sm text-gray-500">Cancelled</span>
+            <span className="text-xs text-gray-400">Cancelled</span>
           )}
         </div>
       </div>
 
       {/* Progress Bar */}
       {(state.status === 'downloading' || state.status === 'completed') && (
-        <div className="space-y-2">
-          <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+        <div className="space-y-2 mt-3">
+          <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-gray-700 to-gray-900 rounded-full transition-all duration-300"
+              className="h-full bg-[#181f2c] rounded-full transition-all duration-300"
               style={{ width: `${state.progress}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-gray-600">
+          <div className="flex items-center justify-between text-xs text-gray-500 font-medium">
+            <span>
               {state.downloadedMb.toFixed(1)} {sizeUnit} / {state.totalMb.toFixed(1)} {sizeUnit}
             </span>
             <div className="flex items-center gap-2">
               {state.speedMbps > 0 && (
-                <span className="text-gray-500">
+                <span className="text-gray-400">
                   {state.speedMbps.toFixed(1)} {sizeUnit}/s
                 </span>
               )}
-              <span className="font-semibold text-gray-900">
+              <span>
                 {Math.round(state.progress)}%
               </span>
             </div>
@@ -495,57 +502,88 @@ export function DownloadProgressStep() {
       step={3}
       totalSteps={isMac ? 4 : 3}
     >
-      <div className="flex flex-col items-center space-y-6">
+      {/* Top-Right Floating Summary Model Toast */}
+      {summaryState.status === 'downloading' && (
+        <div className="fixed top-4 right-5 z-50 bg-white border border-gray-200/90 rounded-xl shadow-lg p-3 w-64 animate-in fade-in select-none">
+          <div className="flex items-center gap-2 mb-1.5">
+            <div className="w-5 h-5 rounded-full bg-gray-100 flex items-center justify-center text-gray-700">
+              <Download className="w-3 h-3 text-gray-700" />
+            </div>
+            <span className="text-xs font-semibold text-gray-800 truncate">
+              Summary Model ({selectedSummaryModel || 'qwen3.5:4b'})
+            </span>
+          </div>
+          <div className="w-full h-1 bg-gray-200 rounded-full overflow-hidden mb-1">
+            <div
+              className="h-full bg-[#181f2c] rounded-full transition-all duration-300"
+              style={{ width: `${summaryState.progress}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-gray-500 font-medium">
+            <span>{summaryState.downloadedMb.toFixed(1)} / {summaryState.totalMb.toFixed(1)} MiB</span>
+            <div className="flex items-center gap-1.5">
+              {summaryState.speedMbps > 0 && (
+                <span className="text-gray-400">{summaryState.speedMbps.toFixed(1)} MiB/s</span>
+              )}
+              <span>{Math.round(summaryState.progress)}%</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col items-center space-y-4 w-full">
         {/* Download Cards */}
-        <div className="w-full max-w-lg space-y-4">
+        <div className="w-full max-w-md space-y-3.5">
           {renderDownloadCard(
             'Transcription Engine',
-            <Mic className="w-5 h-5 text-gray-600" />,
+            <Mic className="w-5 h-5 text-gray-700" />,
             parakeetState,
             '~670 MB'
           )}
 
           {renderDownloadCard(
             'Summary Engine',
-            <Sparkles className="w-5 h-5 text-gray-600" />,
+            <Sparkles className="w-5 h-5 text-gray-700" />,
             summaryState,
             getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel),
             'MiB'
           )}
         </div>
 
-        {/* Info Message - Only show when Parakeet is downloaded */}
+        {/* Info Message - Only show when Parakeet is downloaded and Summary is in background */}
         <AnimatePresence>
           {parakeetDownloaded && !summaryModelDownloaded && (
             <motion.div
-              initial={{ opacity: 0, y: -10 }}
+              initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.3, ease: 'easeOut' }}
-              className="w-full max-w-lg bg-gray-100 rounded-lg p-4 text-sm text-gray-800"
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+              className="w-full max-w-md bg-gray-50/90 border border-gray-200/80 rounded-xl p-4 flex items-start gap-3 mt-2"
             >
-              <div className="flex items-start gap-3">
-                <Download className="w-5 h-5 text-gray-600 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-medium">You can continue while this finishes</p>
-                  <p className="text-gray-700 mt-1">
-                    Download will continue in the background.
-                  </p>
-                </div>
+              <Download className="w-5 h-5 text-gray-700 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-gray-900 text-sm">You can continue while this finishes</p>
+                <p className="text-gray-500 text-xs mt-0.5">
+                  Download will continue in the background.
+                </p>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
 
         {/* Continue Button */}
-        <div className="w-full max-w-xs">
+        <div className="w-full max-w-sm pt-3">
           <Button
             onClick={handleContinue}
             disabled={!parakeetDownloaded || isCompleting}
-            className="w-full h-11 bg-gray-900 hover:bg-gray-800 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+            className={`w-full h-11 text-white font-medium text-sm rounded-lg transition-colors shadow-xs ${
+              parakeetDownloaded && !isCompleting
+                ? 'bg-[#181f2c] hover:bg-[#0f172a] cursor-pointer'
+                : 'bg-[#64748b] cursor-not-allowed opacity-90'
+            }`}
           >
             {(isCompleting || !parakeetDownloaded) ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              <Loader2 className="w-4 h-4 mr-2 animate-spin text-white" />
             ) : (
               'Continue'
             )}

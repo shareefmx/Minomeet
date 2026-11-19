@@ -6,7 +6,7 @@ import { OnboardingContainer } from '../OnboardingContainer';
 import { PermissionRow } from '../shared';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 
-export function PermissionsStep() {
+export function PermissionsStep({ onComplete }: { onComplete?: () => void } = {}) {
   const { setPermissionStatus, setPermissionsSkipped, permissions, completeOnboarding } = useOnboarding();
   const [isPending, setIsPending] = useState(false);
 
@@ -96,9 +96,24 @@ export function PermissionsStep() {
   const handleFinish = async () => {
     try {
       await completeOnboarding();
-      window.location.reload();
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('minomeet_first_time_setup_completed', 'true');
+      }
+      if (onComplete) {
+        onComplete();
+      } else {
+        window.location.reload();
+      }
     } catch (error) {
       console.error('Failed to complete onboarding:', error);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('minomeet_first_time_setup_completed', 'true');
+      }
+      if (onComplete) {
+        onComplete();
+      } else {
+        window.location.reload();
+      }
     }
   };
 
@@ -120,12 +135,12 @@ export function PermissionsStep() {
       showNavigation={allPermissionsGranted}
       canGoNext={allPermissionsGranted}
     >
-      <div className="max-w-lg mx-auto space-y-6">
-        {/* Permission Rows */}
-        <div className="space-y-4">
+      <div className="w-full flex flex-col items-center space-y-6">
+        {/* Permission Rows Card */}
+        <div className="w-full max-w-md bg-white rounded-xl border border-gray-200/90 divide-y divide-gray-100 shadow-2xs">
           {/* Microphone */}
           <PermissionRow
-            icon={<Mic className="w-5 h-5" />}
+            icon={<Mic className="w-5 h-5 text-gray-700" />}
             title="Microphone"
             description="Required to capture your voice during meetings"
             status={permissions.microphone}
@@ -135,7 +150,7 @@ export function PermissionsStep() {
 
           {/* System Audio */}
           <PermissionRow
-            icon={<Volume2 className="w-5 h-5" />}
+            icon={<Volume2 className="w-5 h-5 text-gray-700" />}
             title="System Audio"
             description="Click Enable to grant Audio Capture permission"
             status={permissions.systemAudio}
@@ -145,20 +160,28 @@ export function PermissionsStep() {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex flex-col gap-3 pt-4">
-          <Button onClick={handleFinish} disabled={!allPermissionsGranted} className="w-full h-11">
+        <div className="w-full max-w-sm flex flex-col items-center pt-2">
+          <Button
+            onClick={handleFinish}
+            disabled={!allPermissionsGranted}
+            className={`w-full h-11 text-white font-medium text-sm rounded-lg transition-colors shadow-xs ${
+              allPermissionsGranted
+                ? "bg-[#181f2c] hover:bg-[#0f172a] cursor-pointer"
+                : "bg-[#64748b] opacity-80 cursor-not-allowed"
+            }`}
+          >
             Finish Setup
           </Button>
 
           <button
             onClick={handleSkip}
-            className="text-sm text-neutral-500 hover:text-neutral-700 transition-colors"
+            className="text-xs text-gray-500 hover:text-gray-800 transition cursor-pointer text-center mt-3"
           >
             I'll do this later
           </button>
 
           {!allPermissionsGranted && (
-            <p className="text-xs text-center text-muted-foreground">
+            <p className="text-xs text-center text-gray-400 mt-4 leading-relaxed max-w-xs">
               Recording won't work without permissions. You can grant them later in settings.
             </p>
           )}

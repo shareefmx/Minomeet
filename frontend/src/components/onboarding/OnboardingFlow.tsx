@@ -13,19 +13,18 @@ interface OnboardingFlowProps {
 
 export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const { currentStep } = useOnboarding();
-  const [isMac, setIsMac] = React.useState(false);
+  const [isMac, setIsMac] = React.useState(
+    typeof navigator !== 'undefined' && (navigator.userAgent.includes('Mac') || navigator.platform.includes('Mac'))
+  );
 
   useEffect(() => {
     // Check if running on macOS
     const checkPlatform = async () => {
       try {
-        // Dynamic import to avoid SSR issues if any
         const { platform } = await import('@tauri-apps/plugin-os');
         setIsMac(platform() === 'macos');
       } catch (e) {
-        console.error('Failed to detect platform:', e);
-        // Fallback
-        setIsMac(navigator.userAgent.includes('Mac'));
+        setIsMac(typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac'));
       }
     };
     checkPlatform();
@@ -38,11 +37,11 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   // Step 4: Permissions - Request mic + system audio (macOS only)
 
   return (
-    <div className="onboarding-flow">
+    <div className="onboarding-flow fixed inset-0 z-50 bg-white overflow-hidden select-none">
       {currentStep === 1 && <WelcomeStep />}
       {currentStep === 2 && <SetupOverviewStep />}
-      {currentStep === 3 && <DownloadProgressStep />}
-      {currentStep === 4 && isMac && <PermissionsStep />}
+      {currentStep === 3 && <DownloadProgressStep onComplete={onComplete} />}
+      {currentStep === 4 && <PermissionsStep onComplete={onComplete} />}
     </div>
   );
 }

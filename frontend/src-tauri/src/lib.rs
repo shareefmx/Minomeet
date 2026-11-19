@@ -427,6 +427,41 @@ async fn save_transcript(file_path: String, content: String) -> Result<(), Strin
     Ok(())
 }
 
+#[tauri::command]
+async fn save_file_to_downloads(
+    filename: String,
+    content: Option<String>,
+    bytes: Option<Vec<u8>>,
+) -> Result<String, String> {
+    log_info!("Saving file to system Downloads: {}", filename);
+    let download_dir = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .ok_or_else(|| "Could not determine system Downloads folder".to_string())?;
+
+    std::fs::create_dir_all(&download_dir)
+        .map_err(|e| format!("Failed to create Downloads directory: {}", e))?;
+
+    // Sanitize filename to prevent directory traversal
+    let safe_name = std::path::Path::new(&filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&filename);
+    let target_path = download_dir.join(safe_name);
+
+    if let Some(b) = bytes {
+        std::fs::write(&target_path, b)
+            .map_err(|e| format!("Failed to write file to Downloads: {}", e))?;
+    } else if let Some(c) = content {
+        std::fs::write(&target_path, c.as_bytes())
+            .map_err(|e| format!("Failed to write file to Downloads: {}", e))?;
+    } else {
+        return Err("No content provided to save".to_string());
+    }
+
+    log_info!("File saved to Downloads successfully: {:?}", target_path);
+    Ok(target_path.to_string_lossy().to_string())
+}
+
 // Audio level monitoring commands
 #[tauri::command]
 async fn start_audio_level_monitoring<R: Runtime>(
@@ -740,6 +775,7 @@ pub fn run() {
             get_transcription_status,
             read_audio_file,
             save_transcript,
+            save_file_to_downloads,
             doodle::doodle_sync,
             analytics::commands::init_analytics,
             analytics::commands::disable_analytics,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ProgressIndicator } from './shared/ProgressIndicator';
 import { useOnboarding } from '@/contexts/OnboardingContext';
@@ -10,7 +10,7 @@ export function OnboardingContainer({
   description,
   children,
   step,
-  totalSteps = 5,
+  totalSteps = 4,
   stepOffset = 0,
   hideProgress = false,
   className,
@@ -43,12 +43,26 @@ export function OnboardingContainer({
   };
 
   return (
-    <div className="fixed inset-0 bg-gray-50 flex items-center justify-center z-50 overflow-hidden">
-      <div className={cn('w-full max-w-2xl h-full max-h-screen flex flex-col px-6 py-6', className)}>
-        {/* Progress Indicator with Navigation - Fixed */}
+    <div className="fixed inset-0 bg-white flex flex-col items-center justify-between z-50 overflow-hidden select-none">
+      {/* Top macOS App Chrome & Drag Header */}
+      <div className="w-full pt-3.5 px-4.5 flex items-center justify-between flex-shrink-0 drag-region">
+        <div className="flex items-center gap-2 no-drag">
+          {/* macOS window traffic lights */}
+          <div className="flex items-center gap-2">
+            <span className="w-3 h-3 rounded-full bg-[#ff5f56] inline-block border border-[#e0443e]" />
+            <span className="w-3 h-3 rounded-full bg-[#ffbd2e] inline-block border border-[#dea123]" />
+            <span className="w-3 h-3 rounded-full bg-[#27c93f] inline-block border border-[#1aab29]" />
+          </div>
+          {/* App title next to window controls matching reference style */}
+          <span className="text-[13px] font-semibold text-gray-800 tracking-tight ml-1.5">minomeet</span>
+        </div>
+      </div>
+
+      {/* Main Centered Content */}
+      <div className={cn('w-full max-w-2xl flex-1 flex flex-col items-center justify-center px-6 pb-12', className)}>
+        {/* Progress Indicator */}
         {step && !hideProgress && (
-          <div className="mb-2 relative flex-shrink-0">
-            {/* Navigation Buttons */}
+          <div className="mb-6 relative w-full flex-shrink-0">
             {showNavigation && (
               <div className="absolute top-1/2 -translate-y-1/2 left-0 right-0 flex justify-between pointer-events-none">
                 <button
@@ -79,24 +93,23 @@ export function OnboardingContainer({
               </div>
             )}
 
-            {/* Progress Indicator */}
             <ProgressIndicator current={step} total={totalSteps} onStepClick={handleStepClick} />
           </div>
         )}
 
-        {/* Header - Fixed */}
-        <div className="mb-4 text-center space-y-3 flex-shrink-0">
-          <h1 className="text-4xl font-semibold text-gray-900 animate-fade-in-up">{title}</h1>
+        {/* Header Title & Subtitle */}
+        <div className="mb-6 text-center space-y-2 flex-shrink-0">
+          <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 tracking-tight">{title}</h1>
           {description && (
-            <p className="text-base text-gray-600 max-w-md mx-auto animate-fade-in-up delay-75">
+            <p className="text-sm text-gray-500 max-w-md mx-auto leading-relaxed">
               {description}
             </p>
           )}
         </div>
 
-        {/* Content - Scrollable */}
-        <div className="flex-1 overflow-y-auto pr-2">
-          <div className="space-y-6">{children}</div>
+        {/* Scrollable Card Body */}
+        <div className="w-full flex justify-center">
+          <div className="w-full flex flex-col items-center">{children}</div>
         </div>
       </div>
     </div>

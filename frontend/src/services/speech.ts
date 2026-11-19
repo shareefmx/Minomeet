@@ -1,0 +1,376 @@
+import { TranscriptLine } from '../types/meeting';
+import { invoke } from '@tauri-apps/api/core';
+import { listen, UnlistenFn } from '@tauri-apps/api/event';
+
+export type AudioSourceType = 'mic' | 'system' | 'mixed';
+
+export interface CaptureOptions {
+  sourceType?: AudioSourceType;
+  deviceId?: string;
+  noiseSuppression?: boolean;
+  echoCancellation?: boolean;
+  autoGainControl?: boolean;
+  audioFormat?: string;
+  audioBitrate?: string;
+  sampleRate?: number;
+}
+
+export interface TauriTranscriptUpdate {
+  text: string;
+  timestamp: string;
+  source?: string;
+  sequence_id?: number;
+  chunk_start_time?: number;
+  is_partial?: boolean;
+  confidence?: number;
+  audio_start_time?: number;
+  audio_end_time?: number;
+  duration?: number;
+}
+
+function isTauriEnvironment(): boolean {
+  return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+}
+
+function formatAudioTime(seconds?: number): string {
+  if (seconds === undefined || isNaN(seconds)) {
+    const now = new Date();
+    return now.toTimeString().slice(3, 8);
+  }
+  const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+  const s = Math.floor(seconds % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+export class SpeechCaptureService {
+  private mediaRecorder: MediaRecorder | null = null;
+  private audioStream: MediaStream | null = null;
+  private audioContext: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private animFrameId: number | null = null;
+  private unlistenTranscript: UnlistenFn | null = null;
+  private unlistenLevels: UnlistenFn | null = null;
+  private unlistenStopped: UnlistenFn | null = null;
+  private activeSourceType: AudioSourceType = 'mixed';
+  private hasSystemAudioTrack = false;
+  private isPaused = false;
+  private isTauri = false;
+  private audioChunks: Blob[] = [];
+
+  constructor() {
+    this.isTauri = isTauriEnvironment();
+  }
+
+  public getIsSimulationActive(): boolean {
+    return false;
+  }
+
+  public getActiveSourceType(): AudioSourceType {
+    return this.activeSourceType;
+  }
+
+  public getHasSystemAudio(): boolean {
+    return this.hasSystemAudioTrack;
+  }
+
+  public setAudioSource(sourceType: AudioSourceType) {
+    this.activeSourceType = sourceType;
+  }
+
+  /**
+   * Starts live audio capture (Native Tauri engine with Parakeet/Whisper STT or WebAudio fallback)
+   */
+  public async startCapture(
+    onTranscriptLine: (line: TranscriptLine) => void,
+    sourceType: AudioSourceType = 'mixed',
+    onVolumeChange?: (volume: number) => void,
+    onInterimText?: (interim: string) => void,
+    options?: CaptureOptions
+  ): Promise<{ success: boolean; hasSystemAudio: boolean }> {
+    this.activeSourceType = options?.sourceType || sourceType;
+    this.isPaused = false;
+    this.audioChunks = [];
+    this.hasSystemAudioTrack = true;
+
+    // 1. Desktop Tauri Native Recording Pipeline
+    if (this.isTauri) {
+      try {
+        console.log('[SpeechService] Launching native desktop recording pipeline...');
+
+        // Listen for real-time transcript updates from Rust worker
+        if (this.unlistenTranscript) this.unlistenTranscript();
+        this.unlistenTranscript = await listen<TauriTranscriptUpdate>('transcript-update', (event) => {
+          const update = event.payload;
+          if (!update || !update.text || !update.text.trim()) return;
+
+          if (update.is_partial) {
+            onInterimText?.(update.text.trim());
+          } else {
+            const timeStr = formatAudioTime(update.audio_start_time);
+
+            onTranscriptLine({
+              id: 'line-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+              time: timeStr,
+              speaker: '',
+              text: update.text.trim()
+            });
+            onInterimText?.('');
+          }
+        });
+
+        // Listen to native audio levels from Rust audio engine
+        if (this.unlistenLevels) this.unlistenLevels();
+        if (onVolumeChange) {
+          this.unlistenLevels = await listen<{ mic_level?: number; system_level?: number }>('audio-levels', (event) => {
+            if (event.payload) {
+              const mic = event.payload.mic_level || 0;
+              const sys = event.payload.system_level || 0;
+              const level = Math.max(mic, sys);
+              onVolumeChange(Math.min(100, Math.round(level * 100)));
+            }
+          });
+        }
+
+        // Trigger native start recording command
+        if (options?.deviceId && options.deviceId !== 'default') {
+          await invoke('start_recording_with_devices_and_meeting', {
+            micDeviceName: options.deviceId,
+            systemDeviceName: null,
+            meetingName: null
+          });
+        } else {
+          await invoke('start_recording');
+        }
+
+        // Setup local audio level monitoring fallback for visual feedback
+        this.setupAudioLevelMeter(onVolumeChange);
+
+        return { success: true, hasSystemAudio: true };
+      } catch (err) {
+        console.warn('[SpeechService] Tauri native recording call error, trying WebAudio fallback:', err);
+      }
+    }
+
+    // 2. WebAudio Browser Fallback (development or browser runtime)
+    try {
+      const constraints: MediaStreamConstraints = {
+        audio: {
+          deviceId: options?.deviceId && options.deviceId !== 'default' ? { exact: options.deviceId } : undefined,
+          noiseSuppression: options?.noiseSuppression ?? true,
+          echoCancellation: options?.echoCancellation ?? true,
+          autoGainControl: options?.autoGainControl ?? true,
+          sampleRate: options?.sampleRate || 16000
+        },
+        video: false
+      };
+
+      this.audioStream = await navigator.mediaDevices.getUserMedia(constraints);
+      this.setupAudioLevelMeter(onVolumeChange);
+
+      // Setup MediaRecorder
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : 'audio/webm';
+
+      this.mediaRecorder = new MediaRecorder(this.audioStream, { mimeType });
+      this.mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          this.audioChunks.push(e.data);
+        }
+      };
+      this.mediaRecorder.start(1000);
+
+      // Web Speech API fallback if available in browser
+      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (SpeechRecognition) {
+        const recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'en-US';
+
+        recognition.onresult = (event: any) => {
+          let interim = '';
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            const transcript = event.results[i][0].transcript;
+            if (event.results[i].isFinal) {
+              onTranscriptLine({
+                id: 'line-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+                time: new Date().toTimeString().slice(3, 8),
+                speaker: '',
+                text: transcript.trim()
+              });
+            } else {
+              interim += transcript;
+            }
+          }
+          if (onInterimText) {
+            onInterimText(interim);
+          }
+        };
+
+        try {
+          recognition.start();
+          (this as any).recognition = recognition;
+        } catch (e) {
+          console.warn('[SpeechService] WebSpeech recognition start warning:', e);
+        }
+      }
+
+      return { success: true, hasSystemAudio: false };
+    } catch (err: any) {
+      console.error('[SpeechService] Failed to start microphone capture:', err);
+      throw new Error(`Microphone permission or hardware error: ${err.message || 'Could not access audio device'}`);
+    }
+  }
+
+  /**
+   * Sets up local audio analyzer for UI level meter
+   */
+  private setupAudioLevelMeter(onVolumeChange?: (volume: number) => void) {
+    if (!onVolumeChange) return;
+
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      this.audioContext = new AudioCtx();
+      this.analyser = this.audioContext.createAnalyser();
+      this.analyser.fftSize = 256;
+
+      if (this.audioStream) {
+        const source = this.audioContext.createMediaStreamSource(this.audioStream);
+        source.connect(this.analyser);
+      }
+
+      const dataArray = new Uint8Array(this.analyser.frequencyBinCount);
+      const updateVolume = () => {
+        if (!this.analyser) return;
+        this.analyser.getByteFrequencyData(dataArray);
+        let sum = 0;
+        for (let i = 0; i < dataArray.length; i++) {
+          sum += dataArray[i];
+        }
+        const avg = sum / dataArray.length;
+        const normalized = Math.min(100, Math.round((avg / 128) * 100));
+        onVolumeChange(normalized);
+        this.animFrameId = requestAnimationFrame(updateVolume);
+      };
+      this.animFrameId = requestAnimationFrame(updateVolume);
+    } catch (e) {
+      console.warn('[SpeechService] Audio visualizer setup warning:', e);
+    }
+  }
+
+  public async attachSystemAudioTab(): Promise<boolean> {
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true
+        });
+        const audioTracks = stream.getAudioTracks();
+        if (audioTracks.length > 0) {
+          this.hasSystemAudioTrack = true;
+          return true;
+        }
+      }
+    } catch (e) {
+      console.warn('[SpeechService] Tab audio capture canceled or unavailable:', e);
+    }
+    return false;
+  }
+
+  public async pauseCapture(): Promise<void> {
+    this.isPaused = true;
+    if (this.isTauri) {
+      try {
+        await invoke('pause_recording');
+      } catch (e) {
+        console.warn('[SpeechService] pause_recording error:', e);
+      }
+    }
+    if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+      try {
+        this.mediaRecorder.pause();
+      } catch (e) {}
+    }
+  }
+
+  public async resumeCapture(): Promise<void> {
+    this.isPaused = false;
+    if (this.isTauri) {
+      try {
+        await invoke('resume_recording');
+      } catch (e) {
+        console.warn('[SpeechService] resume_recording error:', e);
+      }
+    }
+    if (this.mediaRecorder && this.mediaRecorder.state === 'paused') {
+      try {
+        this.mediaRecorder.resume();
+      } catch (e) {}
+    }
+  }
+
+  public async stopCapture(): Promise<Blob | null> {
+    this.isPaused = false;
+
+    // Cleanup listeners
+    if (this.unlistenTranscript) {
+      this.unlistenTranscript();
+      this.unlistenTranscript = null;
+    }
+    if (this.unlistenLevels) {
+      this.unlistenLevels();
+      this.unlistenLevels = null;
+    }
+    if (this.animFrameId) {
+      cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = null;
+    }
+
+    if ((this as any).recognition) {
+      try {
+        (this as any).recognition.stop();
+      } catch (e) {}
+      (this as any).recognition = null;
+    }
+
+    // Stop native Tauri recording
+    if (this.isTauri) {
+      try {
+        await invoke('stop_recording', {
+          args: { save_path: '' }
+        });
+      } catch (e) {
+        console.warn('[SpeechService] stop_recording error:', e);
+      }
+    }
+
+    // Stop WebAudio tracks
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch (e) {}
+    }
+
+    if (this.audioStream) {
+      this.audioStream.getTracks().forEach(t => t.stop());
+      this.audioStream = null;
+    }
+
+    if (this.audioContext && this.audioContext.state !== 'closed') {
+      try {
+        this.audioContext.close();
+      } catch (e) {}
+      this.audioContext = null;
+    }
+
+    if (this.audioChunks.length > 0) {
+      return new Blob(this.audioChunks, { type: 'audio/webm' });
+    }
+    return null;
+  }
+}
+
+export const speechService = new SpeechCaptureService();

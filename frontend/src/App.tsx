@@ -1,0 +1,81 @@
+import React from 'react';
+import { useMeeting } from './context/MeetingContext';
+import { Sidebar } from './components/layout/Sidebar';
+import { ToastHost } from './components/layout/ToastHost';
+import { HomeScreen } from './components/screens/HomeScreen';
+import { RecordingScreen } from './components/screens/RecordingScreen';
+import { NotesScreen } from './components/screens/NotesScreen';
+import { SettingsScreen } from './components/screens/SettingsScreen';
+import { ImportAudioModal } from './components/modals/ImportAudioModal';
+import { ModelSettingsModal } from './components/modals/ModelSettingsModal';
+import { AskMeetingsModal } from './components/modals/AskMeetingsModal';
+import { FollowUpEmailModal } from './components/modals/FollowUpEmailModal';
+import { AboutModal } from './components/modals/AboutModal';
+import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
+import { RenameMeetingModal } from './components/modals/RenameMeetingModal';
+import { OnboardingTourModal } from './components/modals/OnboardingTourModal';
+import { X, AlertCircle, RotateCw } from 'lucide-react';
+
+export const App: React.FC = () => {
+  const { currentScreen, hasDraftRecovery, recoverDraft, dismissDraft } = useMeeting();
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-white font-sans select-none text-[#111827]">
+      {/* Draft Recovery Banner */}
+      {hasDraftRecovery && (
+        <div className="bg-[#fef3c7] border-b border-[#fde68a] px-6 py-2.5 text-xs flex items-center justify-between z-30 flex-none">
+          <div className="flex items-center gap-2.5 font-medium text-[#92400e]">
+            <AlertCircle className="w-4 h-4 text-[#d97706]" />
+            <span className="font-bold">Unsaved recording draft found</span>
+            <span className="opacity-80">— Your last recording session wasn't saved properly.</span>
+          </div>
+          <div className="flex items-center gap-2 flex-none">
+            <button
+              onClick={recoverDraft}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#d97706] text-white text-xs font-bold hover:bg-[#b45309] transition cursor-pointer"
+            >
+              <RotateCw className="w-3 h-3" />
+              <span>Recover</span>
+            </button>
+            <button
+              onClick={dismissDraft}
+              className="text-[#92400e] hover:text-[#78350f] p-1 rounded-lg hover:bg-[#fde68a] transition cursor-pointer"
+              title="Dismiss draft"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Web Application Body */}
+      <div className="flex-1 flex min-h-0 relative overflow-hidden bg-white">
+        {/* Left Web Sidebar */}
+        <Sidebar />
+
+        {/* Central Screen Viewport */}
+        <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
+          {currentScreen === 'home' && <HomeScreen />}
+          {currentScreen === 'recording' && <RecordingScreen />}
+          {currentScreen === 'notes' && <NotesScreen />}
+          {currentScreen === 'settings' && <SettingsScreen />}
+        </main>
+      </div>
+
+      {/* Modals & Overlays */}
+      <ImportAudioModal />
+      <ModelSettingsModal />
+      <AskMeetingsModal />
+      <FollowUpEmailModal />
+      <AboutModal />
+      <DeleteConfirmModal />
+      <RenameMeetingModal />
+      <OnboardingTourModal />
+
+      {/* Toast Notification Container */}
+      <ToastHost />
+    </div>
+  );
+};
+
+export default App;

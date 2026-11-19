@@ -29,36 +29,36 @@ export function WelcomeStep() {
       step={1}
       hideProgress={true}
     >
-      <div className="flex flex-col items-center space-y-10">
-        {/* Divider */}
-        <div className="w-16 h-px bg-gray-300" />
+      <div className="flex flex-col items-center space-y-8">
+        {/* Decorative Divider */}
+        <div className="w-16 h-px bg-gray-200" />
 
         {/* Features Card */}
-        <div className="w-full max-w-md bg-white rounded-lg border border-gray-200 shadow-sm p-6 space-y-4">
+        <div className="w-full max-w-md bg-white rounded-xl border border-gray-200/90 shadow-2xs p-6 space-y-4">
           {features.map((feature, index) => {
             const Icon = feature.icon;
             return (
-              <div key={index} className="flex items-start gap-3">
-                <div className="flex-shrink-0 mt-0.5">
-                  <div className="w-5 h-5 rounded-full bg-gray-100 flex items-center justify-center">
-                    <Icon className="w-3 h-3 text-gray-700" />
+              <div key={index} className="flex items-center gap-3.5">
+                <div className="flex-shrink-0">
+                  <div className="w-6 h-6 flex items-center justify-center text-gray-600">
+                    <Icon className="w-4 h-4 text-gray-600 stroke-[1.75]" />
                   </div>
                 </div>
-                <p className="text-sm text-gray-700 leading-relaxed">{feature.title}</p>
+                <p className="text-sm font-medium text-gray-700">{feature.title}</p>
               </div>
             );
           })}
         </div>
 
         {/* CTA Section */}
-        <div className="w-full max-w-xs space-y-3">
+        <div className="w-full max-w-xs space-y-3 pt-2">
           <Button
             onClick={goNext}
-            className="w-full h-11 bg-gray-900 hover:bg-gray-800 text-white"
+            className="w-full h-11 bg-[#181f2c] hover:bg-[#0f172a] text-white font-medium text-sm rounded-lg transition-colors cursor-pointer shadow-xs"
           >
             Get Started
           </Button>
-          <p className="text-xs text-center text-gray-500">Takes less than 3 minutes</p>
+          <p className="text-xs text-center text-gray-400">Takes less than 3 minutes</p>
         </div>
       </div>
     </OnboardingContainer>

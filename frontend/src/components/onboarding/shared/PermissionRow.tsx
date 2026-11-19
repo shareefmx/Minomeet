@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { Check, Loader2, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import type { PermissionRowProps } from '@/types/onboarding';
@@ -11,43 +11,29 @@ export function PermissionRow({ icon, title, description, status, isPending = fa
 
   const getButtonText = () => {
     if (isChecking) return 'Checking...';
-    if (isDenied) return 'Open Settings';
+    if (isDenied) return 'Settings';
     return 'Enable';
   };
 
   return (
-    <div
-      className={cn(
-        'flex items-center justify-between rounded-2xl border px-6 py-5',
-        'transition-all duration-200',
-        isAuthorized ? 'border-gray-900 bg-gray-100' : isDenied ? 'border-red-300 bg-red-50' : 'bg-white border-neutral-200'
-      )}
-    >
+    <div className="flex items-center justify-between p-4 transition-colors">
       {/* Left side: Icon + Info */}
-      <div className="flex items-center gap-3 flex-1 min-w-0">
+      <div className="flex items-center gap-3.5 flex-1 min-w-0">
         {/* Icon */}
-        <div
-          className={cn(
-            'flex size-10 items-center justify-center rounded-full flex-shrink-0',
-            isAuthorized ? 'bg-gray-200' : isDenied ? 'bg-red-100' : 'bg-neutral-50'
-          )}
-        >
-          <div className={cn(isAuthorized ? 'text-gray-900' : isDenied ? 'text-red-500' : 'text-neutral-500')}>{icon}</div>
+        <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center text-gray-700 flex-shrink-0">
+          {icon}
         </div>
 
         {/* Title + Description */}
         <div className="min-w-0 flex-1">
-          <div className="font-medium truncate text-neutral-900">{title}</div>
-          <div className="text-sm text-muted-foreground">
+          <div className="font-semibold text-sm text-gray-900">{title}</div>
+          <div className="text-xs text-gray-400 mt-0.5">
             {isAuthorized ? (
-              <span className="text-green-600 flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Access Granted
-              </span>
+              <span className="text-emerald-600 font-medium">Access Granted</span>
             ) : isDenied ? (
-              <span className="text-red-500 flex items-center gap-1">
-                <XCircle className="w-3.5 h-3.5" />
-                Access Denied - Please grant in System Settings
+              <span className="text-red-500 font-medium flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 inline" />
+                Access Denied - Grant in System Settings
               </span>
             ) : (
               <span>{description}</span>
@@ -56,23 +42,27 @@ export function PermissionRow({ icon, title, description, status, isPending = fa
         </div>
       </div>
 
-      {/* Right side: Action button or checkmark */}
+      {/* Right side: Action button or checkmark matching reference image */}
       <div className="flex items-center gap-2 flex-shrink-0 ml-3">
-        {!isAuthorized && (
+        {!isAuthorized ? (
           <Button
-            variant={isDenied ? "destructive" : "outline"}
+            variant="outline"
             size="sm"
             onClick={onAction}
             disabled={isChecking}
-            className="min-w-[100px]"
+            className={cn(
+              "h-8 px-4 text-xs font-medium rounded-lg shadow-2xs cursor-pointer",
+              isDenied
+                ? "border-red-300 text-red-600 hover:bg-red-50"
+                : "border-gray-300 text-gray-700 bg-white hover:bg-gray-50"
+            )}
           >
-            {isChecking && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {isChecking && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
             {getButtonText()}
           </Button>
-        )}
-        {isAuthorized && (
-          <div className="flex size-8 items-center justify-center rounded-full bg-green-100">
-            <CheckCircle2 className="w-4 h-4 text-green-600" />
+        ) : (
+          <div className="w-6 h-6 rounded-full bg-emerald-50 border border-emerald-300 flex items-center justify-center text-emerald-600">
+            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
           </div>
         )}
       </div>
