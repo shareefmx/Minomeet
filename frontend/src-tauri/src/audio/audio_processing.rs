@@ -402,6 +402,75 @@ impl HighPassFilter {
     }
 }
 
+/// Acoustic Echo Cancellation (AEC) Processor using Normalized Least Mean Squares (NLMS)
+/// with Double Talk Detection (DTD) to prevent near-end speech degradation.
+pub struct EchoCancellationProcessor {
+    filter_length: usize,
+    weights: Vec<f32>,
+    history: Vec<f32>,
+    step_size: f32,
+}
+
+impl EchoCancellationProcessor {
+    pub fn new(filter_length: usize, step_size: f32) -> Self {
+        Self {
+            filter_length,
+            weights: vec![0.0; filter_length],
+            history: vec![0.0; filter_length * 2],
+            step_size,
+        }
+    }
+
+    /// Process microphone audio against far-end reference audio (system audio)
+    pub fn process(&mut self, mic_samples: &[f32], ref_samples: &[f32]) -> Vec<f32> {
+        if mic_samples.is_empty() {
+            return Vec::new();
+        }
+        if ref_samples.is_empty() {
+            return mic_samples.to_vec();
+        }
+
+        let mut output = Vec::with_capacity(mic_samples.len());
+        for (i, &d) in mic_samples.iter().enumerate() {
+            let x = if i < ref_samples.len() { ref_samples[i] } else { 0.0 };
+            self.history.push(x);
+            if self.history.len() > self.filter_length {
+                self.history.remove(0);
+            }
+
+            let mut y_hat = 0.0f32;
+            let hist_len = self.history.len();
+            let mut x_energy = 1e-6f32;
+            for k in 0..self.filter_length.min(hist_len) {
+                let sample = self.history[hist_len - 1 - k];
+                y_hat += self.weights[k] * sample;
+                x_energy += sample * sample;
+            }
+
+            let e = d - y_hat;
+            output.push(e);
+
+            // Double talk detection: only adapt weights when reference audio is prominent
+            let d_energy = d * d;
+            if d_energy < 4.0 * (y_hat * y_hat + 0.01) {
+                let norm_step = (self.step_size / x_energy).min(0.2);
+                for k in 0..self.filter_length.min(hist_len) {
+                    let sample = self.history[hist_len - 1 - k];
+                    self.weights[k] += norm_step * e * sample;
+                    self.weights[k] = self.weights[k].clamp(-2.0, 2.0);
+                }
+            }
+        }
+
+        output
+    }
+
+    pub fn reset(&mut self) {
+        self.weights.fill(0.0);
+        self.history.clear();
+    }
+}
+
 pub fn spectral_subtraction(audio: &[f32], d: f32) -> Result<Vec<f32>> {
     let mut real_planner = RealFftPlanner::<f32>::new();
     let window_size = 1600; // 16k sample rate - 100ms
@@ -736,4 +805,64 @@ pub fn write_transcript_json_to_file(
     std::fs::write(&file_path, json_string)?;
 
     Ok(file_path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_echo_canceller_empty_inputs() {
+        let mut aec = EchoCancellationProcessor::new(128, 0.05);
+        assert!(aec.process(&[], &[]).is_empty());
+        assert_eq!(aec.process(&[0.1, 0.2], &[]), vec![0.1, 0.2]);
+    }
+
+    #[test]
+    fn test_echo_canceller_no_reference_passes_through() {
+        let mut aec = EchoCancellationProcessor::new(64, 0.05);
+        let mic = vec![0.3, -0.2, 0.1, 0.05];
+        let out = aec.process(&mic, &[]);
+        assert_eq!(out, mic);
+    }
+
+    #[test]
+    fn test_echo_canceller_cancels_echo() {
+        let mut aec = EchoCancellationProcessor::new(64, 0.08);
+
+        // Reference far-end signal: a simple sine wave
+        let n_samples = 800;
+        let mut ref_signal = Vec::with_capacity(n_samples);
+        for i in 0..n_samples {
+            ref_signal.push((2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 16000.0).sin() * 0.5);
+        }
+
+        // Microphone signal contains 50% delayed/attenuated echo of reference + no voice
+        let mut mic_signal = Vec::with_capacity(n_samples);
+        for &r in &ref_signal {
+            mic_signal.push(r * 0.4);
+        }
+
+        let out = aec.process(&mic_signal, &ref_signal);
+        assert_eq!(out.len(), n_samples);
+
+        // Check that after filter convergence (second half of samples), energy is reduced
+        let first_half_energy: f32 = out[..200].iter().map(|&x| x * x).sum();
+        let second_half_energy: f32 = out[600..].iter().map(|&x| x * x).sum();
+        assert!(second_half_energy < first_half_energy, "AEC should reduce echo energy after adapting");
+    }
+
+    #[test]
+    fn test_echo_canceller_reset() {
+        let mut aec = EchoCancellationProcessor::new(64, 0.05);
+        aec.weights[0] = 0.42;
+        aec.weights[5] = -0.15;
+        aec.history.push(0.5);
+        assert!(aec.weights.iter().any(|&w| w != 0.0));
+        assert!(!aec.history.is_empty());
+
+        aec.reset();
+        assert!(aec.weights.iter().all(|&w| w == 0.0));
+        assert!(aec.history.is_empty());
+    }
 }

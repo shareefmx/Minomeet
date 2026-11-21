@@ -20,6 +20,7 @@ use super::{
     default_input_device,   // Get default microphone
     default_output_device,  // Get default system audio
     RecordingManager,
+    recording_preferences::AudioCaptureMode,
 };
 use super::device_monitor::{DeviceEvent, DeviceMonitorType};
 #[cfg(target_os = "linux")]
@@ -423,17 +424,19 @@ async fn prepare_audio_for_recording(
 
 /// Start recording with default devices
 pub async fn start_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    start_recording_with_meeting_name(app, None).await
+    start_recording_with_meeting_name(app, None, None).await
 }
 
 /// Start recording with default devices and optional meeting name
 pub async fn start_recording_with_meeting_name<R: Runtime>(
     app: AppHandle<R>,
     meeting_name: Option<String>,
+    capture_mode: Option<String>,
 ) -> Result<(), String> {
     info!(
-        "Starting recording with default devices; meeting_name_configured={}",
-        meeting_name.is_some()
+        "Starting recording with default devices; meeting_name_configured={}, capture_mode={:?}",
+        meeting_name.is_some(),
+        capture_mode
     );
 
     #[cfg(target_os = "linux")]
@@ -480,36 +483,71 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     })).map_err(|e| e.to_string())?;
 
     // Load recording preferences to get auto_save AND device preferences
-    let (auto_save, preferred_mic_name, preferred_system_name) =
-        match super::recording_preferences::load_recording_preferences(&app).await {
-            Ok(prefs) => {
-                info!("📋 Loaded recording preferences: auto_save={}, preferred_mic={:?}, preferred_system={:?}",
-                      prefs.auto_save, prefs.preferred_mic_device, prefs.preferred_system_device);
-                let (mic, system) = prefs.start_device_selection(
-                    prefs.preferred_mic_device.clone(),
-                    prefs.preferred_system_device.clone(),
-                    cfg!(target_os = "linux"),
-                )?;
-                (prefs.auto_save, mic, system)
-            }
-            Err(e) => {
-                return Err(format!("Failed to load recording preferences: {}", e));
-            }
-        };
+    let prefs = super::recording_preferences::load_recording_preferences(&app).await
+        .map_err(|e| format!("Failed to load recording preferences: {}", e))?;
+    info!("📋 Loaded recording preferences: auto_save={}, preferred_mic={:?}, preferred_system={:?}, default_mode={:?}",
+          prefs.auto_save, prefs.preferred_mic_device, prefs.preferred_system_device, prefs.default_audio_source);
+    let (preferred_mic_name, preferred_system_name) = prefs.start_device_selection(
+        prefs.preferred_mic_device.clone(),
+        prefs.preferred_system_device.clone(),
+        cfg!(target_os = "linux"),
+    )?;
+    let auto_save = prefs.auto_save;
+    let pref_capture_mode = prefs.default_audio_source;
 
-    #[cfg(target_os = "linux")]
-    let (microphone_device, system_device) = resolve_linux_devices_for_start(&app, preferred_mic_name.as_deref(), preferred_system_name.as_deref()).await?;
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let microphone_device = resolve_mic_or_default(&app, preferred_mic_name.as_deref());
+    let effective_mode: AudioCaptureMode = match capture_mode.as_deref() {
+        Some(s) if !s.trim().is_empty() => s.parse::<AudioCaptureMode>()
+            .map_err(|e| format!("Invalid capture mode '{}': {}", s, e))?,
+        _ => pref_capture_mode.unwrap_or(AudioCaptureMode::Mixed),
+    };
 
-    #[cfg(not(target_os = "linux"))]
-    let system_device = resolve_system_for_start(&app, preferred_system_name.as_deref());
+    info!("🎙️ Effective audio capture mode for new recording: {:?}", effective_mode);
 
-    #[cfg(target_os = "macos")]
-    prepare_audio_for_recording(system_device.as_deref()).await?;
+    let (microphone_device, system_device) = match effective_mode {
+        AudioCaptureMode::Mic => {
+            #[cfg(target_os = "linux")]
+            let (mic, _) = resolve_linux_devices_for_start(&app, preferred_mic_name.as_deref(), None).await?;
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let mic = resolve_mic_or_default(&app, preferred_mic_name.as_deref());
+            #[cfg(target_os = "macos")]
+            let mic = resolve_mic_or_default(&app, preferred_mic_name.as_deref());
 
-    #[cfg(target_os = "macos")]
-    let microphone_device = resolve_mic_or_default(&app, preferred_mic_name.as_deref());
+            let mic = mic.ok_or_else(|| "No microphone device available or permission denied".to_string())?;
+            info!("🎤 MICROPHONE_ONLY active: Mic '{}' attached, system audio detached", mic.name);
+            (Some(mic), None)
+        }
+        AudioCaptureMode::System => {
+            #[cfg(target_os = "linux")]
+            let (_, sys) = resolve_linux_devices_for_start(&app, None, preferred_system_name.as_deref()).await?;
+            #[cfg(not(target_os = "linux"))]
+            let sys = resolve_system_for_start(&app, preferred_system_name.as_deref());
+
+            #[cfg(target_os = "macos")]
+            prepare_audio_for_recording(sys.as_deref()).await?;
+
+            let sys = sys.ok_or_else(|| "No system audio device available".to_string())?;
+            info!("🔊 SYSTEM_ONLY active: System audio '{}' attached, microphone detached", sys.name);
+            (None, Some(sys))
+        }
+        AudioCaptureMode::Mixed => {
+            #[cfg(target_os = "linux")]
+            let (mic, sys) = resolve_linux_devices_for_start(&app, preferred_mic_name.as_deref(), preferred_system_name.as_deref()).await?;
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let mic = resolve_mic_or_default(&app, preferred_mic_name.as_deref());
+            #[cfg(not(target_os = "linux"))]
+            let sys = resolve_system_for_start(&app, preferred_system_name.as_deref());
+
+            #[cfg(target_os = "macos")]
+            prepare_audio_for_recording(sys.as_deref()).await?;
+
+            #[cfg(target_os = "macos")]
+            let mic = resolve_mic_or_default(&app, preferred_mic_name.as_deref());
+
+            info!("🎛️ MIXED active: Both mic ({:?}) and system ({:?}) attached",
+                mic.as_ref().map(|d| &d.name), sys.as_ref().map(|d| &d.name));
+            (mic, sys)
+        }
+    };
 
     // Async-first approach - no more blocking operations!
     info!("🚀 Starting async recording initialization");
@@ -542,9 +580,32 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
     });
 
+    // Configure filter states and backend on session state
+    let state = manager.get_state();
+    let ns = prefs.noise_suppression.unwrap_or(true);
+    let ec = prefs.echo_cancellation.unwrap_or(true);
+    let agc = prefs.auto_gain_control.unwrap_or(true);
+    let backend_str = prefs.system_audio_backend.as_deref().unwrap_or("coreaudio").to_string();
+
+    state.set_noise_suppression(ns);
+    state.set_echo_cancellation(ec);
+    state.set_auto_gain_control(agc);
+    state.set_active_backend(backend_str.clone());
+
+    info!(
+        "🎙️ [RECORDING START] mode='{:?}', backend='{}', filters=(ns={}, aec={}, agc={}), mic_device='{:?}', sys_device='{:?}'",
+        effective_mode,
+        backend_str,
+        ns,
+        ec,
+        agc,
+        preferred_mic_name,
+        preferred_system_name
+    );
+
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
     let transcription_receiver = manager
-        .start_recording(microphone_device, system_device, auto_save)
+        .start_recording(microphone_device, system_device, auto_save, effective_mode)
         .await
         .map_err(|error| map_recording_start_error(&app, error))?;
 
@@ -647,7 +708,7 @@ pub async fn start_recording_with_devices<R: Runtime>(
     mic_device_name: Option<String>,
     system_device_name: Option<String>,
 ) -> Result<(), String> {
-    start_recording_with_devices_and_meeting(app, mic_device_name, system_device_name, None).await
+    start_recording_with_devices_and_meeting(app, mic_device_name, system_device_name, None, None).await
 }
 
 /// Start recording with specific devices and optional meeting name
@@ -656,12 +717,14 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     mic_device_name: Option<String>,
     system_device_name: Option<String>,
     meeting_name: Option<String>,
+    capture_mode: Option<String>,
 ) -> Result<(), String> {
     info!(
-        "Starting recording with specific devices; microphone_configured={}, system_audio_configured={}, meeting_name_configured={}",
+        "Starting recording with specific devices; microphone_configured={}, system_audio_configured={}, meeting_name_configured={}, capture_mode={:?}",
         mic_device_name.is_some(),
         system_device_name.is_some(),
-        meeting_name.is_some()
+        meeting_name.is_some(),
+        capture_mode
     );
 
     #[cfg(target_os = "linux")]
@@ -709,22 +772,62 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     let prefs = super::recording_preferences::load_recording_preferences(&app).await
         .map_err(|e| format!("Failed to load recording preferences: {}", e))?;
-    let (mic_device_name, system_device_name) = super::recording_preferences::resolve_start_devices(&prefs, mic_device_name, system_device_name).await?;
+    let (resolved_mic_name, resolved_system_name) = super::recording_preferences::resolve_start_devices(&prefs, mic_device_name.clone(), system_device_name.clone()).await?;
     let auto_save = prefs.auto_save;
 
-    #[cfg(target_os = "linux")]
-    let (mic_device, system_device) = resolve_linux_devices_for_start(&app, mic_device_name.as_deref(), system_device_name.as_deref()).await?;
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let mic_device = resolve_mic_or_default(&app, mic_device_name.as_deref());
+    let effective_mode: AudioCaptureMode = match capture_mode.as_deref() {
+        Some(s) if !s.trim().is_empty() => s.parse::<AudioCaptureMode>()
+            .map_err(|e| format!("Invalid capture mode '{}': {}", s, e))?,
+        _ => prefs.default_audio_source.unwrap_or(AudioCaptureMode::Mixed),
+    };
 
-    #[cfg(not(target_os = "linux"))]
-    let system_device = resolve_system_for_start(&app, system_device_name.as_deref());
+    info!("🎙️ Effective audio capture mode for new recording with devices: {:?}", effective_mode);
 
-    #[cfg(target_os = "macos")]
-    prepare_audio_for_recording(system_device.as_deref()).await?;
+    let (mic_device, system_device) = match effective_mode {
+        AudioCaptureMode::Mic => {
+            #[cfg(target_os = "linux")]
+            let (mic, _) = resolve_linux_devices_for_start(&app, resolved_mic_name.as_deref(), None).await?;
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let mic = resolve_mic_or_default(&app, resolved_mic_name.as_deref());
+            #[cfg(target_os = "macos")]
+            let mic = resolve_mic_or_default(&app, resolved_mic_name.as_deref());
 
-    #[cfg(target_os = "macos")]
-    let mic_device = resolve_mic_or_default(&app, mic_device_name.as_deref());
+            let mic = mic.ok_or_else(|| "No microphone device available or permission denied".to_string())?;
+            info!("🎤 MICROPHONE_ONLY active: Mic '{}' attached, system audio detached", mic.name);
+            (Some(mic), None)
+        }
+        AudioCaptureMode::System => {
+            #[cfg(target_os = "linux")]
+            let (_, sys) = resolve_linux_devices_for_start(&app, None, resolved_system_name.as_deref()).await?;
+            #[cfg(not(target_os = "linux"))]
+            let sys = resolve_system_for_start(&app, resolved_system_name.as_deref());
+
+            #[cfg(target_os = "macos")]
+            prepare_audio_for_recording(sys.as_deref()).await?;
+
+            let sys = sys.ok_or_else(|| "No system audio device available".to_string())?;
+            info!("🔊 SYSTEM_ONLY active: System audio '{}' attached, microphone detached", sys.name);
+            (None, Some(sys))
+        }
+        AudioCaptureMode::Mixed => {
+            #[cfg(target_os = "linux")]
+            let (mic, sys) = resolve_linux_devices_for_start(&app, resolved_mic_name.as_deref(), resolved_system_name.as_deref()).await?;
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let mic = resolve_mic_or_default(&app, resolved_mic_name.as_deref());
+            #[cfg(not(target_os = "linux"))]
+            let sys = resolve_system_for_start(&app, resolved_system_name.as_deref());
+
+            #[cfg(target_os = "macos")]
+            prepare_audio_for_recording(sys.as_deref()).await?;
+
+            #[cfg(target_os = "macos")]
+            let mic = resolve_mic_or_default(&app, resolved_mic_name.as_deref());
+
+            info!("🎛️ MIXED active: Both mic ({:?}) and system ({:?}) attached",
+                mic.as_ref().map(|d| &d.name), sys.as_ref().map(|d| &d.name));
+            (mic, sys)
+        }
+    };
 
     // Async-first approach for custom devices - no more blocking operations!
     info!("🚀 Starting async recording initialization with custom devices");
@@ -756,9 +859,32 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
     });
 
+    // Configure filter states and backend on session state
+    let state = manager.get_state();
+    let ns = prefs.noise_suppression.unwrap_or(true);
+    let ec = prefs.echo_cancellation.unwrap_or(true);
+    let agc = prefs.auto_gain_control.unwrap_or(true);
+    let backend_str = prefs.system_audio_backend.as_deref().unwrap_or("coreaudio").to_string();
+
+    state.set_noise_suppression(ns);
+    state.set_echo_cancellation(ec);
+    state.set_auto_gain_control(agc);
+    state.set_active_backend(backend_str.clone());
+
+    info!(
+        "🎙️ [RECORDING START] mode='{:?}', backend='{}', filters=(ns={}, aec={}, agc={}), mic_device='{:?}', sys_device='{:?}'",
+        effective_mode,
+        backend_str,
+        ns,
+        ec,
+        agc,
+        resolved_mic_name,
+        resolved_system_name
+    );
+
     // Start recording with specified devices and auto_save setting
     let transcription_receiver = manager
-        .start_recording(mic_device, system_device, auto_save)
+        .start_recording(mic_device, system_device, auto_save, effective_mode)
         .await
         .map_err(|error| map_recording_start_error(&app, error))?;
 
@@ -1429,6 +1555,328 @@ pub async fn get_meeting_folder_path() -> Result<Option<String>, String> {
     } else {
         Ok(None)
     }
+}
+
+/// Switch audio capture source on the fly during active recording, or update saved default if idle.
+#[tauri::command]
+pub async fn switch_audio_source<R: Runtime>(
+    app: AppHandle<R>,
+    mode: String,
+) -> Result<String, String> {
+    let target_mode = mode.parse::<AudioCaptureMode>()
+        .map_err(|e| format!("Invalid audio capture mode '{}': {}", mode, e))?;
+
+    info!("🔀 switch_audio_source called with mode: {:?}", target_mode);
+
+    // Check if recording is currently active
+    let session_opt = {
+        let guard = RECORDING_MANAGER.lock().unwrap();
+        guard.as_ref().filter(|m| m.is_recording()).map(|m| m.get_state().clone())
+    };
+
+    let session = match session_opt {
+        Some(s) => s,
+        None => {
+            // Idle state: persist to recording preferences
+            let mut prefs = super::recording_preferences::load_recording_preferences(&app).await
+                .map_err(|e| format!("Failed to load preferences: {}", e))?;
+            prefs.default_audio_source = Some(target_mode);
+            super::recording_preferences::save_recording_preferences(&app, &prefs).await
+                .map_err(|e| format!("Failed to save preferences: {}", e))?;
+            info!("Recorded default audio capture source updated to {:?} while idle", target_mode);
+            let _ = app.emit("audio-source-changed", serde_json::json!({
+                "mode": target_mode.as_str(),
+                "has_mic": target_mode != AudioCaptureMode::System,
+                "has_system": target_mode != AudioCaptureMode::Mic,
+            }));
+            return Ok(target_mode.as_str().to_string());
+        }
+    };
+
+    let current_mode = session.get_capture_mode();
+    if current_mode == target_mode {
+        info!("Audio capture mode is already {:?}, no change needed", target_mode);
+        return Ok(target_mode.as_str().to_string());
+    }
+
+    info!("🔀 Switching active recording audio mode from {:?} to {:?}", current_mode, target_mode);
+
+    let needs_mic = target_mode == AudioCaptureMode::Mixed || target_mode == AudioCaptureMode::Mic;
+    let needs_sys = target_mode == AudioCaptureMode::Mixed || target_mode == AudioCaptureMode::System;
+
+    let had_mic = current_mode == AudioCaptureMode::Mixed || current_mode == AudioCaptureMode::Mic;
+    let had_sys = current_mode == AudioCaptureMode::Mixed || current_mode == AudioCaptureMode::System;
+
+    // 1. If mic is no longer needed, take and stop the mic stream
+    if had_mic && !needs_mic {
+        info!("🎤 Detaching microphone stream for {:?}", target_mode);
+        let old_mic = {
+            let mut guard = RECORDING_MANAGER.lock().unwrap();
+            if let Some(manager) = guard.as_mut() {
+                if Arc::ptr_eq(manager.get_state(), &session) {
+                    manager.take_mic_stream_for_swap()
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        session.clear_microphone_device();
+        if let Some(old) = old_mic {
+            if let Err(e) = old.stop().await {
+                warn!("Error stopping detached mic stream: {}", e);
+            }
+        }
+    }
+
+    // 2. If system audio is no longer needed, take and stop system stream
+    if had_sys && !needs_sys {
+        info!("🔊 Detaching system audio stream for {:?}", target_mode);
+        let old_sys = {
+            let mut guard = RECORDING_MANAGER.lock().unwrap();
+            if let Some(manager) = guard.as_mut() {
+                if Arc::ptr_eq(manager.get_state(), &session) {
+                    manager.take_system_stream_for_swap()
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        session.clear_system_device();
+        if let Some(old) = old_sys {
+            if let Err(e) = old.stop().await {
+                warn!("Error stopping detached system audio stream: {}", e);
+            }
+        }
+    }
+
+    // 3. If mic is needed but was not running:
+    if !had_mic && needs_mic {
+        info!("🎤 Attaching microphone stream for {:?}", target_mode);
+        let prefs = super::recording_preferences::load_recording_preferences(&app).await.ok();
+        let preferred_mic = prefs.as_ref().and_then(|p| p.preferred_mic_device.clone());
+
+        #[cfg(target_os = "linux")]
+        let (mic_device, _) = resolve_linux_devices_for_start(&app, preferred_mic.as_deref(), None).await
+            .map_err(|e| format!("Failed to resolve microphone: {}", e))?;
+        #[cfg(not(target_os = "linux"))]
+        let mic_device = resolve_mic_or_default(&app, preferred_mic.as_deref());
+
+        let mic_device = mic_device.ok_or_else(|| "No microphone device available or permission denied".to_string())?;
+
+        let new_stream = super::stream::AudioStream::create(
+            mic_device.clone(),
+            session.clone(),
+            super::recording_state::DeviceType::Microphone,
+            None,
+        ).await.map_err(|e| format!("Failed to start microphone stream: {}", e))?;
+
+        #[cfg(not(target_os = "linux"))]
+        let system_name = default_output_device().ok().map(|d| d.name);
+        #[cfg(target_os = "linux")]
+        let system_name = None;
+
+        let mut stream_opt = Some(new_stream);
+        {
+            let mut guard = RECORDING_MANAGER.lock().unwrap();
+            if let Some(manager) = guard.as_mut() {
+                if Arc::ptr_eq(manager.get_state(), &session) {
+                    manager.set_mic_stream_after_swap(stream_opt.take().unwrap(), mic_device, system_name);
+                }
+            }
+        }
+        if let Some(stale) = stream_opt {
+            let _ = stale.stop().await;
+            return Err("Recording session changed or stopped during microphone attachment".to_string());
+        }
+    }
+
+    // 4. If system audio is needed but was not running:
+    if !had_sys && needs_sys {
+        info!("🔊 Attaching system audio stream for {:?}", target_mode);
+        let prefs = super::recording_preferences::load_recording_preferences(&app).await.ok();
+        let preferred_sys = prefs.as_ref().and_then(|p| p.preferred_system_device.clone());
+
+        #[cfg(target_os = "linux")]
+        let (_, sys_device) = resolve_linux_devices_for_start(&app, None, preferred_sys.as_deref()).await
+            .map_err(|e| format!("Failed to resolve system audio: {}", e))?;
+        #[cfg(not(target_os = "linux"))]
+        let sys_device = resolve_system_for_start(&app, preferred_sys.as_deref());
+
+        #[cfg(target_os = "macos")]
+        prepare_audio_for_recording(sys_device.as_deref()).await?;
+
+        let sys_device = sys_device.ok_or_else(|| "No system audio device available".to_string())?;
+
+        let new_stream = super::stream::AudioStream::create(
+            sys_device.clone(),
+            session.clone(),
+            super::recording_state::DeviceType::System,
+            None,
+        ).await.map_err(|e| format!("Failed to start system audio stream: {}", e))?;
+
+        let mut stream_opt = Some(new_stream);
+        {
+            let mut guard = RECORDING_MANAGER.lock().unwrap();
+            if let Some(manager) = guard.as_mut() {
+                if Arc::ptr_eq(manager.get_state(), &session) {
+                    manager.set_system_stream_after_swap(stream_opt.take().unwrap(), sys_device);
+                }
+            }
+        }
+        if let Some(stale) = stream_opt {
+            let _ = stale.stop().await;
+            return Err("Recording session changed or stopped during system audio attachment".to_string());
+        }
+    }
+
+    // 5. Update atomic capture mode
+    session.set_capture_mode(target_mode);
+
+    // Emit event to frontend
+    let _ = app.emit("audio-source-changed", serde_json::json!({
+        "mode": target_mode.as_str(),
+        "has_mic": needs_mic,
+        "has_system": needs_sys
+    }));
+
+    info!("✅ Audio capture mode switched successfully to {:?}. Active streams: mic={}, sys={}",
+          target_mode, needs_mic, needs_sys);
+
+    info!(
+        "🔄 [SOURCE SWITCH] new_mode='{:?}', backend='{}', filters=(ns={}, aec={}, agc={}), active_streams=(mic={}, sys={})",
+        target_mode,
+        session.get_active_backend(),
+        session.get_noise_suppression(),
+        session.get_echo_cancellation(),
+        session.get_auto_gain_control(),
+        needs_mic,
+        needs_sys
+    );
+
+    Ok(target_mode.as_str().to_string())
+}
+
+/// Detailed active audio engine status
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct RecordingEngineStatus {
+    pub is_recording: bool,
+    pub capture_mode: String,
+    pub backend: String,
+    pub noise_suppression: bool,
+    pub echo_cancellation: bool,
+    pub auto_gain_control: bool,
+    pub filters_applicable: bool,
+    pub mic_device: Option<String>,
+    pub system_device: Option<String>,
+    pub mic_sample_rate: u32,
+    pub system_sample_rate: u32,
+}
+
+#[tauri::command]
+pub async fn set_recording_filters<R: Runtime>(
+    app: AppHandle<R>,
+    noise_suppression: Option<bool>,
+    echo_cancellation: Option<bool>,
+    auto_gain_control: Option<bool>,
+) -> Result<(), String> {
+    // 1. Update preferences
+    let mut prefs = super::recording_preferences::load_recording_preferences(&app).await
+        .map_err(|e| format!("Failed to load preferences: {}", e))?;
+    if let Some(ns) = noise_suppression {
+        prefs.noise_suppression = Some(ns);
+    }
+    if let Some(ec) = echo_cancellation {
+        prefs.echo_cancellation = Some(ec);
+    }
+    if let Some(agc) = auto_gain_control {
+        prefs.auto_gain_control = Some(agc);
+    }
+    super::recording_preferences::save_recording_preferences(&app, &prefs).await
+        .map_err(|e| format!("Failed to save preferences: {}", e))?;
+
+    // 2. If recording is active, update live atomic flags in RecordingState
+    let guard = RECORDING_MANAGER.lock().unwrap();
+    if let Some(manager) = guard.as_ref() {
+        let state = manager.get_state();
+        if let Some(ns) = noise_suppression {
+            state.set_noise_suppression(ns);
+        }
+        if let Some(ec) = echo_cancellation {
+            state.set_echo_cancellation(ec);
+        }
+        if let Some(agc) = auto_gain_control {
+            state.set_auto_gain_control(agc);
+        }
+        info!("🔄 Active recording filter flags updated live: ns={:?}, aec={:?}, agc={:?}",
+            noise_suppression, echo_cancellation, auto_gain_control);
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_recording_engine_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<RecordingEngineStatus, String> {
+    let prefs = super::recording_preferences::load_recording_preferences(&app).await
+        .map_err(|e| format!("Failed to load preferences: {}", e))?;
+
+    let guard = RECORDING_MANAGER.lock().unwrap();
+    if let Some(manager) = guard.as_ref() {
+        if manager.is_recording() {
+            let state = manager.get_state();
+            let mode = state.get_capture_mode();
+            let filters_app = mode != AudioCaptureMode::System;
+            return Ok(RecordingEngineStatus {
+                is_recording: true,
+                capture_mode: mode.as_str().to_string(),
+                backend: state.get_active_backend(),
+                noise_suppression: state.get_noise_suppression(),
+                echo_cancellation: state.get_echo_cancellation(),
+                auto_gain_control: state.get_auto_gain_control(),
+                filters_applicable: filters_app,
+                mic_device: state.get_microphone_device().map(|d| d.name.clone()),
+                system_device: state.get_system_device().map(|d| d.name.clone()),
+                mic_sample_rate: 48000,
+                system_sample_rate: 48000,
+            });
+        }
+    }
+
+    let mode = prefs.default_audio_source.unwrap_or(AudioCaptureMode::Mixed);
+    let backend_str = prefs.system_audio_backend.as_deref().unwrap_or("coreaudio").to_string();
+    let filters_app = mode != AudioCaptureMode::System;
+    Ok(RecordingEngineStatus {
+        is_recording: false,
+        capture_mode: mode.as_str().to_string(),
+        backend: backend_str,
+        noise_suppression: prefs.noise_suppression.unwrap_or(true),
+        echo_cancellation: prefs.echo_cancellation.unwrap_or(true),
+        auto_gain_control: prefs.auto_gain_control.unwrap_or(true),
+        filters_applicable: filters_app,
+        mic_device: prefs.preferred_mic_device,
+        system_device: prefs.preferred_system_device,
+        mic_sample_rate: 48000,
+        system_sample_rate: 48000,
+    })
+}
+
+/// Get the active audio capture source
+#[tauri::command]
+pub async fn get_active_audio_source<R: Runtime>(
+    _app: AppHandle<R>,
+) -> Result<String, String> {
+    let guard = RECORDING_MANAGER.lock().unwrap();
+    if let Some(manager) = guard.as_ref() {
+        if manager.is_recording() {
+            return Ok(manager.get_state().get_capture_mode().as_str().to_string());
+        }
+    }
+    Ok("mixed".to_string())
 }
 
 /// Get accumulated transcript segments from current recording session

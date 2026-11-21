@@ -84,11 +84,15 @@ pub use stream::{AudioStreamManager};
 pub use recording_manager::{RecordingManager};
 pub use recording_commands::{
     start_recording, start_recording_with_devices, stop_recording,
-    is_recording, get_transcription_status, RecordingArgs, TranscriptionStatus, TranscriptUpdate
+    is_recording, get_transcription_status, switch_audio_source, get_active_audio_source,
+    set_recording_filters, get_recording_engine_status, RecordingEngineStatus,
+    RecordingArgs, TranscriptionStatus, TranscriptUpdate
 };
 pub use recording_preferences::{
-    RecordingPreferences, get_default_recordings_folder
+    RecordingPreferences, get_default_recordings_folder, AudioCaptureMode,
+    get_audio_backend_status, AudioBackendStatus,
 };
+pub use capture::AudioCaptureBackend;
 pub use recording_saver::RecordingSaver;
 pub use level_monitor::{AudioLevelMonitor, AudioLevelData, AudioLevelUpdate};
 pub use buffer_pool::{AudioBufferPool, PooledBuffer};

@@ -91,26 +91,8 @@ impl AudioStream {
         // For microphone devices, prefer CPAL, except on Linux where we first
         // try the native PulseAudio/PipeWire source path (see below).
         #[cfg(target_os = "macos")]
-        let use_core_audio = device_type == DeviceType::System
-            && backend_type == AudioCaptureBackend::CoreAudio;
-
-        #[cfg(not(target_os = "macos"))]
-        let use_core_audio = false;
-
-        #[cfg(target_os = "macos")]
-        info!("🎵 Stream: use_core_audio = {}, device_type == System: {}, backend == CoreAudio: {}",
-              use_core_audio,
-              device_type == DeviceType::System,
-              backend_type == AudioCaptureBackend::CoreAudio);
-
-        #[cfg(not(target_os = "macos"))]
-        info!("🎵 Stream: use_core_audio = {}, device_type == System: {}",
-              use_core_audio,
-              device_type == DeviceType::System);
-
-        #[cfg(target_os = "macos")]
-        if use_core_audio {
-            info!("🎵 Stream: Using Core Audio backend (cidre) for system audio");
+        if device_type == DeviceType::System {
+            info!("🎵 Stream: Using macOS system audio capture (backend: {:?}) for device: {}", backend_type, device.name);
             return Self::create_core_audio_stream(device, state, device_type, recording_sender).await;
         }
 
@@ -847,9 +829,7 @@ impl AudioStreamManager {
         self.microphone_stream = Some(stream);
     }
 
-    #[cfg(target_os = "linux")]
     pub fn take_system_stream(&mut self) -> Option<AudioStream> { self.system_stream.take() }
-    #[cfg(target_os = "linux")]
     pub fn set_system_stream(&mut self, stream: AudioStream) { self.system_stream = Some(stream); }
 
     #[cfg(target_os = "linux")]

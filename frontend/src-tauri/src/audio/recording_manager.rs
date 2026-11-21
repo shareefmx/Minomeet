@@ -230,12 +230,16 @@ impl RecordingManager {
         microphone_device: Option<Arc<AudioDevice>>,
         system_device: Option<Arc<AudioDevice>>,
         auto_save: bool,
+        capture_mode: super::recording_preferences::AudioCaptureMode,
     ) -> std::result::Result<mpsc::UnboundedReceiver<AudioChunk>, RecordingStartError> {
-        info!("Starting recording manager (auto_save: {})", auto_save);
+        info!("Starting recording manager (auto_save: {}, mode: {:?})", auto_save, capture_mode);
 
         // Set up transcription channel
         let (transcription_sender, transcription_receiver) = mpsc::unbounded_channel::<AudioChunk>();
         let (recording_sender, recording_receiver) = mpsc::unbounded_channel::<AudioChunk>();
+
+        // Set the active capture mode
+        self.state.set_capture_mode(capture_mode);
 
         // Start recording state first
         self.state.start_recording()?;
@@ -629,11 +633,9 @@ impl RecordingManager {
         self.state.set_microphone_device(device);
     }
 
-    #[cfg(target_os = "linux")]
     pub fn take_system_stream_for_swap(&mut self) -> Option<super::stream::AudioStream> {
         self.stream_manager.take_system_stream()
     }
-    #[cfg(target_os = "linux")]
     pub fn set_system_stream_after_swap(&mut self, stream: super::stream::AudioStream, device: Arc<AudioDevice>) {
         self.stream_manager.set_system_stream(stream);
         self.state.set_system_device(device.clone());

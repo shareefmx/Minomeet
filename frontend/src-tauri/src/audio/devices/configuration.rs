@@ -189,7 +189,7 @@ pub async fn get_device_and_config(
             DeviceType::Output => {
                 #[cfg(target_os = "macos")]
                 {
-                    // Use default host for all macOS output devices
+                    // Use default host for all macOS output devices fallback
                     // Core Audio backend uses direct cidre API for system capture, not cpal
                     for device in host.output_devices()? {
                         if let Ok(name) = device.name() {
@@ -200,6 +200,12 @@ pub async fn get_device_and_config(
                                 return Ok((device, default_config));
                             }
                         }
+                    }
+                    if let Some(device) = host.default_output_device() {
+                        let default_config = device
+                            .default_output_config()
+                            .map_err(|e| anyhow!("Failed to get default output config: {}", e))?;
+                        return Ok((device, default_config));
                     }
                 }
 

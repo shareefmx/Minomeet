@@ -5,11 +5,57 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_store::StoreExt;
 
 use anyhow::Result;
-#[cfg(target_os = "macos")]
-use log::error;
 
 #[cfg(target_os = "macos")]
 use crate::audio::capture::AudioCaptureBackend;
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioCaptureMode {
+    #[serde(alias = "mixed", alias = "MIXED", alias = "Mixed")]
+    Mixed,
+    #[serde(alias = "mic", alias = "microphone_only", alias = "MICROPHONE_ONLY", alias = "microphone", alias = "MicrophoneOnly", alias = "Mic")]
+    Mic,
+    #[serde(alias = "system", alias = "system_only", alias = "SYSTEM_ONLY", alias = "SystemOnly", alias = "System")]
+    System,
+}
+
+impl Default for AudioCaptureMode {
+    fn default() -> Self {
+        Self::Mixed
+    }
+}
+
+impl AudioCaptureMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Mixed => "mixed",
+            Self::Mic => "mic",
+            Self::System => "system",
+        }
+    }
+}
+
+impl std::fmt::Display for AudioCaptureMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+impl std::str::FromStr for AudioCaptureMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "mixed" => Ok(Self::Mixed),
+            "mic" | "microphone" | "microphone_only" => Ok(Self::Mic),
+            "system" | "system_only" => Ok(Self::System),
+            other => Err(format!(
+                "Invalid audio capture mode '{}'. Expected 'mixed', 'mic', or 'system'",
+                other
+            )),
+        }
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct RecordingPreferences {
@@ -27,6 +73,14 @@ pub struct RecordingPreferences {
     pub preferred_mic_device: Option<String>,
     #[serde(default)]
     pub preferred_system_device: Option<String>,
+    #[serde(default)]
+    pub default_audio_source: Option<AudioCaptureMode>,
+    #[serde(default)]
+    pub noise_suppression: Option<bool>,
+    #[serde(default)]
+    pub echo_cancellation: Option<bool>,
+    #[serde(default)]
+    pub auto_gain_control: Option<bool>,
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub system_audio_backend: Option<String>,
@@ -43,6 +97,10 @@ impl Default for RecordingPreferences {
             migrated_from: [None, None],
             preferred_mic_device: None,
             preferred_system_device: None,
+            default_audio_source: Some(AudioCaptureMode::Mixed),
+            noise_suppression: Some(true),
+            echo_cancellation: Some(true),
+            auto_gain_control: Some(true),
             #[cfg(target_os = "macos")]
             system_audio_backend: Some("coreaudio".to_string()),
         }
@@ -302,11 +360,18 @@ pub async fn load_recording_preferences<R: Runtime>(
         match serde_json::from_value::<RecordingPreferences>(value.clone()) {
             Ok(mut p) => {
                 info!("Loaded recording preferences from store");
-                // Update macOS backend to current value if needed
+                // Restore audio backend from stored preference into BACKEND_CONFIG
                 #[cfg(target_os = "macos")]
                 {
-                    let backend = crate::audio::capture::get_current_backend();
-                    p.system_audio_backend = Some(backend.to_string());
+                    if let Some(backend_str) = &p.system_audio_backend {
+                        if let Some(backend) = crate::audio::capture::AudioCaptureBackend::from_string(backend_str) {
+                            info!("Restoring saved audio capture backend: {:?}", backend);
+                            crate::audio::capture::set_current_backend(backend);
+                        }
+                    } else {
+                        let backend = crate::audio::capture::get_current_backend();
+                        p.system_audio_backend = Some(backend.to_string());
+                    }
                 }
                 p
             }
@@ -520,46 +585,37 @@ pub async fn get_current_audio_backend() -> Result<String, String> {
 
 /// Set audio capture backend
 #[tauri::command]
-pub async fn set_audio_backend(backend: String) -> Result<(), String> {
+pub async fn set_audio_backend<R: Runtime>(app: AppHandle<R>, backend: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         use crate::audio::capture::AudioCaptureBackend;
         use crate::audio::permissions::{
-            check_screen_recording_permission, request_screen_recording_permission,
+            check_screen_recording_permission, request_screen_recording_permission, get_macos_version,
         };
 
         let backend_enum = AudioCaptureBackend::from_string(&backend)
             .ok_or_else(|| format!("Invalid backend: {}", backend))?;
 
-        // If switching to Core Audio, log information about Audio Capture permission
-        if backend_enum == AudioCaptureBackend::CoreAudio {
-            info!("🔐 Core Audio backend requires Audio Capture permission (macOS 14.4+)");
-            info!("📍 Permission dialog will appear automatically when recording starts");
-
-            // Check if permission is already granted (this is informational only)
-            if !check_screen_recording_permission() {
-                warn!("⚠️  Audio Capture permission may not be granted");
-
-                // Attempt to open System Settings (opens System Settings)
-                if let Err(e) = request_screen_recording_permission() {
-                    error!("Failed to open System Settings: {}", e);
-                }
-
-                return Err(
-                    "Core Audio requires Audio Capture permission. \
-                    The permission dialog will appear when you start recording. \
-                    If already denied, enable it in System Settings → Privacy & Security → Audio Capture, \
-                    then restart the app.".to_string()
-                );
+        if backend_enum == AudioCaptureBackend::ScreenCaptureKit {
+            let (major, minor) = get_macos_version();
+            if major < 12 || (major == 12 && minor < 3) {
+                return Err("ScreenCaptureKit requires macOS 12.3 or higher".to_string());
             }
-
-            info!(
-                "✅ Core Audio backend selected - permission check will occur at recording start"
-            );
+            if !check_screen_recording_permission() {
+                let _ = request_screen_recording_permission();
+                return Err("Screen Recording permission is required for ScreenCaptureKit. Please grant permission in System Settings → Privacy & Security → Screen & System Audio Recording.".to_string());
+            }
         }
 
         info!("Setting audio backend to: {:?}", backend_enum);
         crate::audio::capture::set_current_backend(backend_enum);
+
+        // Persist to store
+        if let Ok(mut prefs) = load_recording_preferences(&app).await {
+            prefs.system_audio_backend = Some(backend_enum.to_string());
+            let _ = save_recording_preferences(&app, &prefs).await;
+        }
+
         Ok(())
     }
 
@@ -572,6 +628,74 @@ pub async fn set_audio_backend(backend: String) -> Result<(), String> {
             ));
         }
         Ok(())
+    }
+}
+
+/// Detailed runtime backend status
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AudioBackendStatus {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub available: bool,
+    pub permission_granted: bool,
+    pub status_message: String,
+    pub is_active: bool,
+}
+
+#[tauri::command]
+pub async fn get_audio_backend_status() -> Result<Vec<AudioBackendStatus>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::audio::capture::AudioCaptureBackend;
+        use crate::audio::permissions::{check_screen_recording_permission, get_macos_version};
+
+        let current = crate::audio::capture::get_current_backend();
+        let (major, minor) = get_macos_version();
+        let sck_available = major > 12 || (major == 12 && minor >= 3);
+        let sck_perm = check_screen_recording_permission();
+        let sck_status = if !sck_available {
+            "Requires macOS 12.3+".to_string()
+        } else if !sck_perm {
+            "Permission not granted (Screen Recording)".to_string()
+        } else {
+            "Available".to_string()
+        };
+
+        let backends = vec![
+            AudioBackendStatus {
+                id: AudioCaptureBackend::ScreenCaptureKit.to_string(),
+                name: AudioCaptureBackend::ScreenCaptureKit.name().to_string(),
+                description: AudioCaptureBackend::ScreenCaptureKit.description().to_string(),
+                available: sck_available,
+                permission_granted: sck_perm,
+                status_message: sck_status,
+                is_active: current == AudioCaptureBackend::ScreenCaptureKit,
+            },
+            AudioBackendStatus {
+                id: AudioCaptureBackend::CoreAudio.to_string(),
+                name: AudioCaptureBackend::CoreAudio.name().to_string(),
+                description: AudioCaptureBackend::CoreAudio.description().to_string(),
+                available: true,
+                permission_granted: true,
+                status_message: "Available".to_string(),
+                is_active: current == AudioCaptureBackend::CoreAudio,
+            },
+        ];
+        Ok(backends)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(vec![AudioBackendStatus {
+            id: "screencapturekit".to_string(),
+            name: "ScreenCaptureKit".to_string(),
+            description: "Default system audio capture".to_string(),
+            available: true,
+            permission_granted: true,
+            status_message: "Available".to_string(),
+            is_active: true,
+        }])
     }
 }
 
@@ -940,5 +1064,80 @@ mod device_preference_tests {
         normalize_device_preferences(&mut prefs, &[AudioDevice::new("BlackHole".into(), DeviceType::Output)]);
         assert_eq!(prefs.preferred_system_device.as_deref(), Some("BlackHole"));
         assert_eq!(prefs.device_selection_version[1], 1);
+    }
+
+    #[test]
+    fn test_audio_capture_mode_parsing_and_serde() {
+        use std::str::FromStr;
+
+        // FromStr validation
+        assert_eq!(AudioCaptureMode::from_str("mixed").unwrap(), AudioCaptureMode::Mixed);
+        assert_eq!(AudioCaptureMode::from_str("MIXED").unwrap(), AudioCaptureMode::Mixed);
+        assert_eq!(AudioCaptureMode::from_str("mic").unwrap(), AudioCaptureMode::Mic);
+        assert_eq!(AudioCaptureMode::from_str("microphone").unwrap(), AudioCaptureMode::Mic);
+        assert_eq!(AudioCaptureMode::from_str("microphone_only").unwrap(), AudioCaptureMode::Mic);
+        assert_eq!(AudioCaptureMode::from_str("system").unwrap(), AudioCaptureMode::System);
+        assert_eq!(AudioCaptureMode::from_str("system_only").unwrap(), AudioCaptureMode::System);
+        assert_eq!(AudioCaptureMode::from_str("SYSTEM").unwrap(), AudioCaptureMode::System);
+
+        // Rejection of invalid values
+        assert!(AudioCaptureMode::from_str("invalid_mode").is_err());
+        assert!(AudioCaptureMode::from_str("").is_err());
+        assert!(AudioCaptureMode::from_str("radio").is_err());
+
+        // Serde JSON round-trip
+        let serialized = serde_json::to_string(&AudioCaptureMode::Mic).unwrap();
+        assert_eq!(serialized, "\"mic\"");
+        let deserialized: AudioCaptureMode = serde_json::from_str("\"mic\"").unwrap();
+        assert_eq!(deserialized, AudioCaptureMode::Mic);
+
+        let deserialized_alias: AudioCaptureMode = serde_json::from_str("\"microphone_only\"").unwrap();
+        assert_eq!(deserialized_alias, AudioCaptureMode::Mic);
+
+        let deserialized_sys: AudioCaptureMode = serde_json::from_str("\"system_only\"").unwrap();
+        assert_eq!(deserialized_sys, AudioCaptureMode::System);
+
+        // RecordingPreferences struct field serialization
+        let mut prefs = RecordingPreferences::default();
+        assert_eq!(prefs.default_audio_source, Some(AudioCaptureMode::Mixed));
+        assert_eq!(prefs.noise_suppression, Some(true));
+        assert_eq!(prefs.echo_cancellation, Some(true));
+        assert_eq!(prefs.auto_gain_control, Some(true));
+        assert_eq!(prefs.system_audio_backend, Some("coreaudio".to_string()));
+
+        prefs.default_audio_source = Some(AudioCaptureMode::Mic);
+        prefs.noise_suppression = Some(false);
+        prefs.system_audio_backend = Some("screencapturekit".to_string());
+        let prefs_json = serde_json::to_string(&prefs).unwrap();
+        assert!(prefs_json.contains("\"default_audio_source\":\"mic\""));
+        assert!(prefs_json.contains("\"noise_suppression\":false"));
+        assert!(prefs_json.contains("\"system_audio_backend\":\"screencapturekit\""));
+
+        let restored_prefs: RecordingPreferences = serde_json::from_str(&prefs_json).unwrap();
+        assert_eq!(restored_prefs.default_audio_source, Some(AudioCaptureMode::Mic));
+        assert_eq!(restored_prefs.noise_suppression, Some(false));
+        assert_eq!(restored_prefs.system_audio_backend, Some("screencapturekit".to_string()));
+    }
+
+    #[test]
+    fn test_audio_backend_status_serialization() {
+        let status = AudioBackendStatus {
+            id: "screencapturekit".to_string(),
+            name: "ScreenCaptureKit".to_string(),
+            description: "High-level capture API".to_string(),
+            available: true,
+            permission_granted: true,
+            status_message: "Available".to_string(),
+            is_active: false,
+        };
+
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(json.contains("\"id\":\"screencapturekit\""));
+        assert!(json.contains("\"available\":true"));
+
+        let parsed: AudioBackendStatus = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.id, "screencapturekit");
+        assert_eq!(parsed.available, true);
+        assert_eq!(parsed.permission_granted, true);
     }
 }

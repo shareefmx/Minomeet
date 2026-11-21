@@ -8,7 +8,7 @@ use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolat
 
 use super::devices::AudioDevice;
 use super::recording_state::{AudioChunk, AudioError, RecordingState, DeviceType};
-use super::audio_processing::{audio_to_mono, LoudnessNormalizer, NoiseSuppressionProcessor, HighPassFilter};
+use super::audio_processing::{audio_to_mono, LoudnessNormalizer, NoiseSuppressionProcessor, HighPassFilter, EchoCancellationProcessor};
 use super::vad::{ContinuousVadProcessor};
 
 /// How long a silence must last before the VAD closes a speech segment, and
@@ -274,10 +274,9 @@ impl AudioMixerRingBuffer {
         if available == 0 || (!flush && available < self.window_size_samples as u64) { return None; }
         let count = available.min(self.window_size_samples as u64) as usize;
         let end = cursor + count as u64;
-        // Pad a lagging role only once the other is a full second past this window. Capture
-        // sources differ in delivery latency (150-330 ms measured on PipeWire), and padding sooner
-        // zero-filled the window and then discarded the real samples when they arrived.
-        if !flush && ends[0].min(ends[1]) < end && ends[0].max(ends[1]) < end + LINUX_MAX_STREAM_LEAD_SAMPLES {
+        let has_mic = !self.mic_buffer.is_empty();
+        let has_sys = !self.system_buffer.is_empty();
+        if !flush && has_mic && has_sys && ends[0].min(ends[1]) < end && ends[0].max(ends[1]) < end + LINUX_MAX_STREAM_LEAD_SAMPLES {
             return None;
         }
         let take = |buffer: &mut VecDeque<PositionedAudio>| {
@@ -437,6 +436,7 @@ pub struct AudioCapture {
     high_pass_filter: Arc<std::sync::Mutex<Option<HighPassFilter>>>,
     // EBU R128 normalizer for microphone audio (per-device, stateful)
     normalizer: Arc<std::sync::Mutex<Option<LoudnessNormalizer>>>,
+    echo_canceller: Arc<std::sync::Mutex<Option<EchoCancellationProcessor>>>,
     #[cfg(target_os = "linux")]
     fallback_clock: Arc<std::sync::Mutex<(Option<f64>, u64)>>,
 }
@@ -495,23 +495,20 @@ impl AudioCapture {
 
         // Initialize audio enhancement processors for MICROPHONE ONLY
         // System audio doesn't need enhancement (already clean)
-        let (noise_suppressor, high_pass_filter, normalizer) = if matches!(device_type, DeviceType::Microphone) {
-            // Initialize noise suppression (RNNoise) at 48kHz - CONDITIONAL based on flag
-            let ns = if super::ffmpeg_mixer::RNNOISE_APPLY_ENABLED {
-                match NoiseSuppressionProcessor::new(TARGET_SAMPLE_RATE) {
-                    Ok(processor) => {
-                        info!("✅ RNNoise noise suppression ENABLED for microphone '{}' (10-15 dB reduction)", device.name);
-                        Some(processor)
-                    }
-                    Err(e) => {
-                        warn!("⚠️ Failed to create noise suppressor: {}, continuing without noise suppression", e);
-                        None
-                    }
+        let (noise_suppressor, high_pass_filter, normalizer, echo_canceller) = if matches!(device_type, DeviceType::Microphone) {
+            let aec = Some(EchoCancellationProcessor::new(256, 0.05));
+            info!("✅ Acoustic Echo Cancellation (AEC) initialized for microphone '{}'", device.name);
+
+            // Initialize noise suppression (RNNoise) at 48kHz
+            let ns = match NoiseSuppressionProcessor::new(TARGET_SAMPLE_RATE) {
+                Ok(processor) => {
+                    info!("✅ RNNoise noise suppression initialized for microphone '{}' (10-15 dB reduction)", device.name);
+                    Some(processor)
                 }
-            } else {
-                info!("ℹ️ RNNoise noise suppression DISABLED for microphone '{}' (flag: RNNOISE_APPLY_ENABLED=false)", device.name);
-                info!("   Whisper handles noise well internally - RNNoise is optional");
-                None
+                Err(e) => {
+                    warn!("⚠️ Failed to create noise suppressor: {}, continuing without noise suppression", e);
+                    None
+                }
             };
 
             // Initialize high-pass filter (removes rumble below 80 Hz)
@@ -533,11 +530,11 @@ impl AudioCapture {
                 }
             };
 
-            (ns, hpf, norm)
+            (ns, hpf, norm, aec)
         } else {
             // System audio: no enhancement needed
             info!("ℹ️ System audio '{}' captured raw (no enhancement)", device.name);
-            (None, None, None)
+            (None, None, None, None)
         };
 
         // CRITICAL FIX: Initialize persistent resampler to preserve energy across chunks
@@ -608,6 +605,7 @@ impl AudioCapture {
             noise_suppressor: Arc::new(std::sync::Mutex::new(noise_suppressor)),
             high_pass_filter: Arc::new(std::sync::Mutex::new(high_pass_filter)),
             normalizer: Arc::new(std::sync::Mutex::new(normalizer)),
+            echo_canceller: Arc::new(std::sync::Mutex::new(echo_canceller)),
             // Using global recording time for sync
         }
     }
@@ -747,10 +745,25 @@ impl AudioCapture {
             }
         }
 
+        // Feed system audio to AEC reference buffer
+        if matches!(self.device_type, DeviceType::System) {
+            self.state.feed_aec_reference(&mono_data);
+        }
+
         // AUDIO ENHANCEMENT PIPELINE (Microphone Only)
-        // Processing order is critical: high-pass → noise suppression → normalization
-        // This ensures noise is removed before being amplified by the normalizer
+        // Processing order is critical: AEC → high-pass → noise suppression → normalization
+        // This ensures echo and noise are removed before being amplified by the normalizer
         if matches!(self.device_type, DeviceType::Microphone) {
+            // STEP 0: Apply Acoustic Echo Cancellation (AEC) against far-end system audio reference
+            if self.state.get_echo_cancellation() && self.state.get_capture_mode() == super::recording_preferences::AudioCaptureMode::Mixed {
+                if let Ok(mut aec_lock) = self.echo_canceller.lock() {
+                    if let Some(ref mut aec) = *aec_lock {
+                        let ref_samples = self.state.drain_aec_reference(mono_data.len());
+                        mono_data = aec.process(&mono_data, &ref_samples);
+                    }
+                }
+            }
+
             // STEP 1: Apply high-pass filter to remove low-frequency rumble (< 80 Hz)
             if let Ok(mut hpf_lock) = self.high_pass_filter.lock() {
                 if let Some(ref mut filter) = *hpf_lock {
@@ -758,8 +771,8 @@ impl AudioCapture {
                 }
             }
 
-            // STEP 2: Apply RNNoise noise suppression (10-15 dB reduction) - CONDITIONAL
-            if super::ffmpeg_mixer::RNNOISE_APPLY_ENABLED {
+            // STEP 2: Apply RNNoise noise suppression (10-15 dB reduction) if enabled by user
+            if self.state.get_noise_suppression() {
                 if let Ok(mut ns_lock) = self.noise_suppressor.lock() {
                     if let Some(ref mut suppressor) = *ns_lock {
                         let before_len = mono_data.len();
@@ -794,17 +807,19 @@ impl AudioCapture {
                 }
             }
 
-            // STEP 3: Apply EBU R128 normalization (professional loudness standard)
-            if let Ok(mut normalizer_lock) = self.normalizer.lock() {
-                if let Some(ref mut normalizer) = *normalizer_lock {
-                    mono_data = normalizer.normalize_loudness(&mono_data);
+            // STEP 3: Apply EBU R128 normalization (professional loudness standard) if enabled by user
+            if self.state.get_auto_gain_control() {
+                if let Ok(mut normalizer_lock) = self.normalizer.lock() {
+                    if let Some(ref mut normalizer) = *normalizer_lock {
+                        mono_data = normalizer.normalize_loudness(&mono_data);
 
-                    // Log normalization occasionally for debugging
-                    let chunk_id = self.chunk_counter.load(std::sync::atomic::Ordering::SeqCst);
-                    if chunk_id % 200 == 0 && !mono_data.is_empty() {
-                        let rms = (mono_data.iter().map(|&x| x * x).sum::<f32>() / mono_data.len() as f32).sqrt();
-                        let peak = mono_data.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
-                        debug!("🎤 After normalization chunk {}: RMS={:.4}, Peak={:.4}", chunk_id, rms, peak);
+                        // Log normalization occasionally for debugging
+                        let chunk_id = self.chunk_counter.load(std::sync::atomic::Ordering::SeqCst);
+                        if chunk_id % 200 == 0 && !mono_data.is_empty() {
+                            let rms = (mono_data.iter().map(|&x| x * x).sum::<f32>() / mono_data.len() as f32).sqrt();
+                            let peak = mono_data.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
+                            debug!("🎤 After normalization chunk {}: RMS={:.4}, Peak={:.4}", chunk_id, rms, peak);
+                        }
                     }
                 }
             }
@@ -1130,8 +1145,13 @@ impl AudioPipeline {
     }
 
     fn emit_mixed_window(&mut self, mic_window: &[f32], sys_window: &[f32], timestamp: f64) {
-        // Simple mixing without aggressive ducking
-        let mixed_clean = self.mixer.mix_window(&mic_window, &sys_window);
+        use super::recording_preferences::AudioCaptureMode;
+        let mode = self.state.get_capture_mode();
+        let mixed_clean = match mode {
+            AudioCaptureMode::Mic => mic_window.to_vec(),
+            AudioCaptureMode::System => sys_window.to_vec(),
+            AudioCaptureMode::Mixed => self.mixer.mix_window(&mic_window, &sys_window),
+        };
 
         // NO POST-GAIN NEEDED: Microphone already normalized by EBU R128 to -23 LUFS
         // This is broadcast-standard loudness (Netflix/YouTube/Spotify level)

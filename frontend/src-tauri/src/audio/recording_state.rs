@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -6,6 +6,7 @@ use anyhow::Result;
 
 use super::devices::AudioDevice;
 use super::buffer_pool::AudioBufferPool;
+use super::recording_preferences::AudioCaptureMode;
 
 /// Device type for audio chunks
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +109,14 @@ pub struct RecordingState {
     // Audio devices
     microphone_device: Mutex<Option<Arc<AudioDevice>>>,
     system_device: Mutex<Option<Arc<AudioDevice>>>,
+    capture_mode: AtomicU8, // 0 = Mixed, 1 = Mic, 2 = System
+
+    // Acoustic filter toggles (Microphone processing)
+    noise_suppression: AtomicBool,
+    echo_cancellation: AtomicBool,
+    auto_gain_control: AtomicBool,
+    active_backend: std::sync::RwLock<String>,
+    aec_reference_samples: Mutex<Vec<f32>>,
 
     // Audio pipeline
     audio_sender: Mutex<Option<mpsc::UnboundedSender<AudioChunk>>>,
@@ -140,6 +149,12 @@ impl RecordingState {
             is_paused: AtomicBool::new(false),
             microphone_device: Mutex::new(None),
             system_device: Mutex::new(None),
+            capture_mode: AtomicU8::new(0),
+            noise_suppression: AtomicBool::new(true),
+            echo_cancellation: AtomicBool::new(true),
+            auto_gain_control: AtomicBool::new(true),
+            active_backend: std::sync::RwLock::new("coreaudio".to_string()),
+            aec_reference_samples: Mutex::new(Vec::with_capacity(48000)),
             audio_sender: Mutex::new(None),
             buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
             error_count: AtomicU32::new(0),
@@ -238,6 +253,87 @@ impl RecordingState {
 
     pub fn get_system_device(&self) -> Option<Arc<AudioDevice>> {
         self.system_device.lock().unwrap().clone()
+    }
+
+    pub fn clear_microphone_device(&self) {
+        *self.microphone_device.lock().unwrap() = None;
+    }
+
+    pub fn clear_system_device(&self) {
+        *self.system_device.lock().unwrap() = None;
+    }
+
+    pub fn get_capture_mode(&self) -> AudioCaptureMode {
+        match self.capture_mode.load(Ordering::Acquire) {
+            1 => AudioCaptureMode::Mic,
+            2 => AudioCaptureMode::System,
+            _ => AudioCaptureMode::Mixed,
+        }
+    }
+
+    pub fn set_capture_mode(&self, mode: AudioCaptureMode) {
+        let val = match mode {
+            AudioCaptureMode::Mixed => 0,
+            AudioCaptureMode::Mic => 1,
+            AudioCaptureMode::System => 2,
+        };
+        self.capture_mode.store(val, Ordering::Release);
+    }
+
+    pub fn get_noise_suppression(&self) -> bool {
+        self.noise_suppression.load(Ordering::Acquire)
+    }
+
+    pub fn set_noise_suppression(&self, enabled: bool) {
+        self.noise_suppression.store(enabled, Ordering::Release);
+    }
+
+    pub fn get_echo_cancellation(&self) -> bool {
+        self.echo_cancellation.load(Ordering::Acquire)
+    }
+
+    pub fn set_echo_cancellation(&self, enabled: bool) {
+        self.echo_cancellation.store(enabled, Ordering::Release);
+    }
+
+    pub fn get_auto_gain_control(&self) -> bool {
+        self.auto_gain_control.load(Ordering::Acquire)
+    }
+
+    pub fn set_auto_gain_control(&self, enabled: bool) {
+        self.auto_gain_control.store(enabled, Ordering::Release);
+    }
+
+    pub fn get_active_backend(&self) -> String {
+        self.active_backend.read().unwrap().clone()
+    }
+
+    pub fn set_active_backend(&self, backend: String) {
+        *self.active_backend.write().unwrap() = backend;
+    }
+
+    pub fn feed_aec_reference(&self, samples: &[f32]) {
+        if let Ok(mut buf) = self.aec_reference_samples.lock() {
+            buf.extend_from_slice(samples);
+            if buf.len() > 48000 {
+                let excess = buf.len() - 48000;
+                buf.drain(0..excess);
+            }
+        }
+    }
+
+    pub fn drain_aec_reference(&self, count: usize) -> Vec<f32> {
+        if let Ok(mut buf) = self.aec_reference_samples.lock() {
+            if buf.len() >= count {
+                buf.drain(0..count).collect()
+            } else {
+                let mut res = buf.drain(..).collect::<Vec<f32>>();
+                res.resize(count, 0.0);
+                res
+            }
+        } else {
+            vec![0.0; count]
+        }
     }
 
     // Audio pipeline management
@@ -416,6 +512,12 @@ impl Default for RecordingState {
             is_paused: AtomicBool::new(false),
             microphone_device: Mutex::new(None),
             system_device: Mutex::new(None),
+            capture_mode: AtomicU8::new(0),
+            noise_suppression: AtomicBool::new(true),
+            echo_cancellation: AtomicBool::new(true),
+            auto_gain_control: AtomicBool::new(true),
+            active_backend: std::sync::RwLock::new("coreaudio".to_string()),
+            aec_reference_samples: Mutex::new(Vec::with_capacity(48000)),
             audio_sender: Mutex::new(None),
             buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
             error_count: AtomicU32::new(0),
@@ -529,5 +631,46 @@ mod linux_capture_error_tests {
             receiver.try_recv(),
             Err(mpsc::error::TryRecvError::Disconnected)
         ));
+    }
+
+    #[test]
+    fn test_filter_states_and_aec_reference_buffer() {
+        let state = RecordingState::new();
+
+        // Check filter defaults
+        assert!(state.get_noise_suppression());
+        assert!(state.get_echo_cancellation());
+        assert!(state.get_auto_gain_control());
+
+        // Test mutating filter states
+        state.set_noise_suppression(false);
+        assert!(!state.get_noise_suppression());
+
+        state.set_echo_cancellation(false);
+        assert!(!state.get_echo_cancellation());
+
+        state.set_auto_gain_control(false);
+        assert!(!state.get_auto_gain_control());
+
+        state.set_noise_suppression(true);
+        assert!(state.get_noise_suppression());
+
+        // Test active backend
+        assert_eq!(state.get_active_backend(), "coreaudio");
+        state.set_active_backend("screencapturekit".to_string());
+        assert_eq!(state.get_active_backend(), "screencapturekit");
+
+        // Test AEC reference feeding and draining
+        let ref_samples = vec![0.1f32, 0.2, 0.3, 0.4, 0.5];
+        state.feed_aec_reference(&ref_samples);
+
+        let drained = state.drain_aec_reference(3);
+        assert_eq!(drained, vec![0.1f32, 0.2, 0.3]);
+
+        let remaining = state.drain_aec_reference(5);
+        assert_eq!(remaining, vec![0.4f32, 0.5]);
+
+        let empty = state.drain_aec_reference(5);
+        assert!(empty.is_empty());
     }
 }

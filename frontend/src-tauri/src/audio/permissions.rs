@@ -5,23 +5,41 @@ use log::{info, warn, error};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-/// Check if the app has Audio Capture permission (required for Core Audio taps on macOS 14.4+)
-///
-/// Note: Core Audio taps require NSAudioCaptureUsageDescription in Info.plist.
-/// When the app first attempts to create a Core Audio tap, macOS will automatically
-/// show a permission dialog to the user. If permission is denied, the tap will return
-/// silence (all zeros).
-///
-/// This function returns true because the actual permission prompt happens automatically
-/// when AudioHardwareCreateProcessTap is called by the cidre library.
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+#[cfg(target_os = "macos")]
+pub fn get_macos_version() -> (u32, u32) {
+    if let Ok(output) = std::process::Command::new("sw_vers").arg("-productVersion").output() {
+        if let Ok(version_str) = String::from_utf8(output.stdout) {
+            let parts: Vec<&str> = version_str.trim().split('.').collect();
+            if parts.len() >= 2 {
+                let major = parts[0].parse::<u32>().unwrap_or(14);
+                let minor = parts[1].parse::<u32>().unwrap_or(0);
+                return (major, minor);
+            } else if parts.len() == 1 {
+                let major = parts[0].parse::<u32>().unwrap_or(14);
+                return (major, 0);
+            }
+        }
+    }
+    (14, 0)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn get_macos_version() -> (u32, u32) {
+    (0, 0)
+}
+
+/// Check if the app has Screen Recording permission (required for ScreenCaptureKit)
 #[cfg(target_os = "macos")]
 pub fn check_screen_recording_permission() -> bool {
-    info!("ℹ️  Core Audio tap requires Audio Capture permission (macOS 14.4+)");
-    info!("📍 Permission dialog will appear automatically when recording starts");
-    info!("   If already granted: System Settings → Privacy & Security → Audio Capture");
-
-    // Always return true - the actual permission dialog is triggered by Core Audio API
-    true
+    let has_access = unsafe { CGPreflightScreenCaptureAccess() };
+    info!("🔐 Screen Recording permission check (CGPreflightScreenCaptureAccess): {}", has_access);
+    has_access
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -29,29 +47,18 @@ pub fn check_screen_recording_permission() -> bool {
     true // Not required on other platforms
 }
 
-/// Request Audio Capture permission from the user
-/// This will open System Settings to the Privacy & Security page
+/// Request Screen Recording permission from the user
 #[cfg(target_os = "macos")]
 pub fn request_screen_recording_permission() -> Result<()> {
-    info!("🔐 Opening System Settings for Audio Capture permission...");
-
-    // Open System Settings to Privacy & Security page
-    // Note: There's no direct URL for Audio Capture, so we open the main Privacy page
-    let result = Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security")
-        .spawn();
-
-    match result {
-        Ok(_) => {
-            info!("✅ Opened System Settings - navigate to Privacy & Security → Audio Capture");
-            info!("👉 Please enable Audio Capture permission and restart the app");
-            Ok(())
-        }
-        Err(e) => {
-            error!("❌ Failed to open System Settings: {}", e);
-            Err(anyhow::anyhow!("Failed to open System Settings: {}", e))
-        }
+    info!("🔐 Requesting Screen Recording permission...");
+    let granted = unsafe { CGRequestScreenCaptureAccess() };
+    if !granted {
+        info!("👉 Opening System Settings to Privacy & Security → Screen & System Audio Recording");
+        let _ = Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            .spawn();
     }
+    Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
