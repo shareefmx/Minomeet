@@ -749,6 +749,13 @@ impl WhisperEngine {
     pub async fn delete_model(&self, model_name: &str) -> Result<String> {
         log::info!("Attempting to delete model: {}", model_name);
 
+        // Clean up partial file if present
+        let part_path = self.models_dir.join(format!("ggml-{}.bin.part", model_name));
+        if part_path.exists() {
+            let _ = fs::remove_file(&part_path).await;
+            log::info!("Deleted partial file: {}", part_path.display());
+        }
+
         // Get model info to find the file path
         let model_info = {
             let models = self.available_models.read().await;
@@ -757,7 +764,7 @@ impl WhisperEngine {
 
         let model_info = model_info.ok_or_else(|| anyhow!("Model '{}' not found", model_name))?;
 
-        // Check if model is corrupted before allowing deletion
+        // Check if model is corrupted or available before allowing deletion
         log::info!("Model '{}' has status: {:?}", model_name, model_info.status);
         match &model_info.status {
             ModelStatus::Corrupted { file_size, expected_min_size } => {
@@ -783,14 +790,13 @@ impl WhisperEngine {
 
                 Ok(format!("Successfully deleted corrupted model '{}'", model_name))
             }
-            ModelStatus::Available => {
-                // Allow deletion of available models for testing/cleanup
-                log::info!("Deleting available model '{}' (for cleanup)", model_name);
+            ModelStatus::Available | ModelStatus::Missing => {
+                log::info!("Deleting model '{}'", model_name);
 
                 if model_info.path.exists() {
                     fs::remove_file(&model_info.path).await
                         .map_err(|e| anyhow!("Failed to delete file '{}': {}", model_info.path.display(), e))?;
-                    log::info!("Successfully deleted available model file: {}", model_info.path.display());
+                    log::info!("Successfully deleted model file: {}", model_info.path.display());
                 } else {
                     log::warn!("File '{}' does not exist, nothing to delete", model_info.path.display());
                 }
@@ -806,7 +812,7 @@ impl WhisperEngine {
                 Ok(format!("Successfully deleted model '{}'", model_name))
             }
             _ => {
-                Err(anyhow!("Can only delete corrupted or available models. Model '{}' has status: {:?}", model_name, model_info.status))
+                Err(anyhow!("Cannot delete in-flight downloading model. Model '{}' has status: {:?}", model_name, model_info.status))
             }
         }
     }
@@ -877,11 +883,17 @@ impl WhisperEngine {
             }
         }
 
-        if result.is_err() && !active_download.cancellation.is_cancelled() && file_path.exists() {
-            if let Err(e) = fs::remove_file(file_path).await {
-                log::warn!("Failed to clean up failed download file: {}", e);
-            } else {
-                log::info!("Cleaned up failed download file: {}", file_path.display());
+        if result.is_err() && !active_download.cancellation.is_cancelled() {
+            let part_path = self.models_dir.join(format!("ggml-{}.bin.part", model_name));
+            if part_path.exists() {
+                let _ = fs::remove_file(&part_path).await;
+            }
+            if file_path.exists() {
+                if let Err(e) = fs::remove_file(file_path).await {
+                    log::warn!("Failed to clean up failed download file: {}", e);
+                } else {
+                    log::info!("Cleaned up failed download file: {}", file_path.display());
+                }
             }
         }
 
@@ -1022,34 +1034,77 @@ impl WhisperEngine {
             }
         }
 
+        let part_path = self.models_dir.join(format!("ggml-{}.bin.part", model_name));
+        let local_bytes = match fs::metadata(&part_path).await {
+            Ok(metadata) => metadata.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(e) => return Err(anyhow!("Failed to read part file: {}", e)),
+        };
+
         let client = Client::builder()
             .user_agent(concat!("Minomeet/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| anyhow!("Failed to create download client: {}", e))?;
+
+        let request = if local_bytes > 0 {
+            client.get(model_url).header(reqwest::header::RANGE, format!("bytes={}-", local_bytes))
+        } else {
+            client.get(model_url)
+        };
+
         let response = tokio::select! {
             biased;
             _ = active_download.cancellation.cancelled() => return Err(DownloadCancelled.into()),
-            response = client.get(model_url).send() => response
+            response = request.send() => response
                 .map_err(|e| anyhow!("Failed to start download: {}", e))?,
         };
 
-        if !response.status().is_success() {
-            return Err(anyhow!("Download failed with status: {}", response.status()));
-        }
-
-        let total_size = response.content_length().unwrap_or(0);
-        let mut file = fs::File::create(file_path)
-            .await
-            .map_err(|e| anyhow!("Failed to create file: {}", e))?;
-
         use futures_util::StreamExt;
-        let mut stream = response.bytes_stream();
-        let mut downloaded = 0u64;
+        let (mut file, mut downloaded, total_size, mut stream) = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            let remaining = response.content_length().unwrap_or(0);
+            let total = local_bytes + remaining;
+            let file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&part_path)
+                .await
+                .map_err(|e| anyhow!("Failed to open part file for append: {}", e))?;
+            (file, local_bytes, total, response.bytes_stream())
+        } else if response.status().is_success() {
+            let total = response.content_length().unwrap_or(0);
+            let file = fs::File::create(&part_path)
+                .await
+                .map_err(|e| anyhow!("Failed to create part file: {}", e))?;
+            (file, 0u64, total, response.bytes_stream())
+        } else if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            let retry_response = tokio::select! {
+                biased;
+                _ = active_download.cancellation.cancelled() => return Err(DownloadCancelled.into()),
+                resp = client.get(model_url).send() => resp
+                    .map_err(|e| anyhow!("Failed to restart download: {}", e))?,
+            };
+            if !retry_response.status().is_success() {
+                return Err(anyhow!("Download failed with status: {}", retry_response.status()));
+            }
+            let total = retry_response.content_length().unwrap_or(0);
+            let file = fs::File::create(&part_path)
+                .await
+                .map_err(|e| anyhow!("Failed to create part file: {}", e))?;
+            (file, 0u64, total, retry_response.bytes_stream())
+        } else {
+            return Err(anyhow!("Download failed with status: {}", response.status()));
+        };
+
         let mut last_progress_report = 0u8;
         let mut last_report_time = std::time::Instant::now();
 
         if let Some(ref callback) = progress_callback {
-            callback(0);
+            let initial_progress = if total_size > 0 {
+                ((downloaded as f64 / total_size as f64) * 100.0) as u8
+            } else {
+                0
+            };
+            callback(initial_progress);
         }
 
         loop {
@@ -1109,11 +1164,15 @@ impl WhisperEngine {
         file.flush()
             .await
             .map_err(|e| anyhow!("Failed to flush file: {}", e))?;
+        drop(file);
 
         if active_download.cancellation.is_cancelled() {
             return Err(DownloadCancelled.into());
         }
 
+        fs::rename(&part_path, file_path)
+            .await
+            .map_err(|e| anyhow!("Failed to finalize model file: {}", e))?;
 
         Ok(())
     }
