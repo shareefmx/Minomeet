@@ -61,7 +61,22 @@ const getTemplateConfig = (tmpl: string): TemplateConfig => {
       nextStepsLabel: 'Strategic Horizon Roadmap'
     };
   }
-  if (t.includes('standup') || t.includes('engineering') || t.includes('developer') || t.includes('agile') || t.includes('daily')) {
+  if (t.includes('product') || t.includes('design') || t.includes('ux') || t.includes('spec')) {
+    return {
+      summaryLabel: 'Product Vision & User Problem',
+      decisionsLabel: 'Scope Trade-offs & Spec Decisions',
+      actionItemsLabel: 'Design System & Component Actions',
+      tableCols: {
+        owner: 'Designer / PM',
+        task: 'UX Flow / Component',
+        due: 'Release Target',
+        notes: 'Revision Needed'
+      },
+      highlightsLabel: 'Design Critiques & UX Feedback',
+      nextStepsLabel: 'Sprint Release Timeline'
+    };
+  }
+    if (t.includes('standup') || t.includes('engineering') || t.includes('developer') || t.includes('agile') || t.includes('daily')) {
     return {
       summaryLabel: 'Sprint Status & Daily Sync Summary',
       decisionsLabel: 'Architectural Decisions (ADR) & Consensus',
@@ -278,12 +293,18 @@ export const NotesScreen: React.FC = () => {
     { id: 'template-executive', name: 'Executive & Board Summary', category: 'Leadership & Strategy' },
     { id: 'template-standup', name: 'Engineering & Daily Standup', category: 'Agile & Development' },
     { id: 'template-sales', name: 'Client & Sales Engagement', category: 'Commercial & Sales' },
+    { id: 'template-product-design', name: 'Product & Design Review', category: 'Product & Design' },
     { id: 'template-retrospective', name: 'Project Milestone & Retrospective', category: 'Project Management' }
   ];
 
   // Actions
   const handleCopyTranscript = async () => {
-    const text = activeMeeting.transcript.map(t => `[${t.time}] ${t.speaker ? `${t.speaker}: ` : ''}${t.text}`).join('\n');
+    const text = activeMeeting.transcript.map(t => {
+      const showSpeaker = t.speaker && 
+        !t.speaker.toLowerCase().includes('you') && 
+        !t.speaker.toLowerCase().includes('mic');
+      return `[${t.time}] ${showSpeaker ? `${t.speaker}: ` : ''}${t.text}`;
+    }).join('\n');
     await exportService.copyToClipboard(text);
     showToast('Transcript copied to clipboard', '', 'success');
   };
@@ -654,7 +675,7 @@ export const NotesScreen: React.FC = () => {
                         try {
                           const savedPath = await exportService.exportToPDF(activeMeeting);
                           showToast('MOM PDF Report Ready', `Saved to ${savedPath}. Print dialog opened.`, 'success');
-                          sendDesktopNotification('MOM Report Exported', `Saved PDF report to ${savedPath}`);
+                          sendDesktopNotification('MOM Report Downloaded', `Saved PDF report to ${savedPath}`);
                         } catch (err: any) {
                           showToast('Export Error', err?.message || 'Failed to export PDF', 'error');
                         }
