@@ -449,16 +449,54 @@ async fn save_file_to_downloads(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(&filename);
-    let target_path = download_dir.join(safe_name);
 
-    if let Some(b) = bytes {
+    let path_buf = std::path::Path::new(safe_name);
+    let stem = path_buf.file_stem().and_then(|s| s.to_str()).unwrap_or(safe_name);
+    let extension = path_buf.extension().and_then(|e| e.to_str());
+
+    // Never overwrite an existing file: append " (1)", " (2)"
+    let mut target_path = download_dir.join(safe_name);
+    let mut counter = 1;
+    while target_path.exists() {
+        let new_name = match extension {
+            Some(ext) => format!("{} ({}).{}", stem, counter, ext),
+            None => format!("{} ({})", stem, counter),
+        };
+        target_path = download_dir.join(new_name);
+        counter += 1;
+    }
+
+    if let Some(b) = &bytes {
         std::fs::write(&target_path, b)
             .map_err(|e| format!("Failed to write file to Downloads: {}", e))?;
-    } else if let Some(c) = content {
+    } else if let Some(c) = &content {
         std::fs::write(&target_path, c.as_bytes())
             .map_err(|e| format!("Failed to write file to Downloads: {}", e))?;
     } else {
         return Err("No content provided to save".to_string());
+    }
+
+    // Verify written file exists and is valid
+    let meta = std::fs::metadata(&target_path)
+        .map_err(|e| format!("Failed to verify written file metadata: {}", e))?;
+    if meta.len() == 0 {
+        return Err("Written file is empty (0 bytes)".to_string());
+    }
+
+    if safe_name.to_lowercase().ends_with(".pdf") {
+        if meta.len() < 1024 {
+            return Err(format!(
+                "Generated PDF file size is suspiciously small: {} bytes (expected > 1 KB)",
+                meta.len()
+            ));
+        }
+        use std::io::Read;
+        let mut header = [0u8; 5];
+        let mut f = std::fs::File::open(&target_path)
+            .map_err(|e| format!("Failed to open PDF file for validation: {}", e))?;
+        if f.read_exact(&mut header).is_err() || &header != b"%PDF-" {
+            return Err("Generated file does not start with valid %PDF- magic bytes".to_string());
+        }
     }
 
     log_info!("File saved to Downloads successfully: {:?}", target_path);
