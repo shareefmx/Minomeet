@@ -32,6 +32,7 @@ pub struct CustomOpenAIConfig {
 
 pub mod ask_ai;
 pub mod commands;
+pub mod keychain;
 pub(crate) mod language_detection;
 pub mod llm_client;
 pub(crate) mod metadata;

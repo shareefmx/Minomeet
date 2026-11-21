@@ -475,8 +475,12 @@ impl SummaryService {
                 }
             }
         } else {
-            // Cloud providers (OpenAI, Claude, Groq, CustomOpenAI) handle large contexts automatically
-            100000  // Effectively unlimited for single-pass processing
+            // Respect context limits across cloud and custom endpoints
+            match provider {
+                LLMProvider::Groq => 24000,
+                LLMProvider::CustomOpenAI => 28000,
+                _ => 64000,
+            }
         };
 
         // Get app data directory for BuiltInAI provider

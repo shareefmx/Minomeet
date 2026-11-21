@@ -2,7 +2,7 @@ use log::{debug as log_debug, error as log_error, info as log_info, warn as log_
 use crate::utils::url_origin_for_log;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_store::StoreExt;
 
 use crate::{
@@ -549,9 +549,11 @@ pub async fn api_save_model_config<R: Runtime>(
     ollama_endpoint: Option<String>,
     _auth_token: Option<String>,
 ) -> Result<serde_json::Value, String> {
+    let norm_provider = crate::summary::keychain::normalize_provider_name(&provider);
     log_info!(
-        "Model config save requested; provider={}, model={}, whisper_model={}, endpoint_configured={}",
+        "Model config save requested; provider={} (normalized={}), model={}, whisper_model={}, endpoint_configured={}",
         provider,
+        norm_provider,
         model,
         whisper_model,
         ollama_endpoint.is_some()
@@ -560,7 +562,7 @@ pub async fn api_save_model_config<R: Runtime>(
 
     if let Err(e) = SettingsRepository::save_model_config(
         pool,
-        &provider,
+        &norm_provider,
         &model,
         &whisper_model,
         ollama_endpoint.as_deref(),
@@ -571,11 +573,10 @@ pub async fn api_save_model_config<R: Runtime>(
         return Err(e.to_string());
     }
 
-    // Skip API key saving for custom-openai provider (it uses customOpenAIConfig JSON instead)
     if let Some(key) = api_key {
-        if !key.is_empty() && provider != "custom-openai" {
-            log_info!("🔑 API key provided, saving...");
-            if let Err(e) = SettingsRepository::save_api_key(pool, &provider, &key).await {
+        if !key.trim().is_empty() {
+            log_info!("🔑 API key provided, securely persisting...");
+            if let Err(e) = SettingsRepository::save_api_key(pool, &norm_provider, &key).await {
                 log_error!("❌ Failed to save API key: {}", e);
                 return Err(e.to_string());
             }
@@ -583,13 +584,11 @@ pub async fn api_save_model_config<R: Runtime>(
     }
 
     // Trigger graceful shutdown of built-in AI sidecar if it's running
-    // This ensures that if the user switched models/providers, the old one is cleaned up
-    // The shutdown happens in the background, so it won't block the UI
     if let Err(e) = crate::summary::summary_engine::client::shutdown_sidecar_gracefully().await {
         log_warn!("Failed to initiate graceful sidecar shutdown: {}", e);
     }
 
-    log_info!("✅ Successfully saved model configuration to database");
+    log_info!("✅ Successfully saved model configuration to database and keychain");
     Ok(
         serde_json::json!({ "status": "success", "message": "Model configuration saved successfully" }),
     )
@@ -602,16 +601,21 @@ pub async fn api_get_api_key<R: Runtime>(
     provider: String,
     _auth_token: Option<String>,
 ) -> Result<String, String> {
+    let norm_provider = crate::summary::keychain::normalize_provider_name(&provider);
     log_info!(
-        "api_get_api_key called (native) for provider '{}'",
-        &provider
+        "api_get_api_key called for provider '{}' (normalized '{}')",
+        &provider,
+        &norm_provider
     );
-    match SettingsRepository::get_api_key(&state.db_manager.pool(), &provider).await {
+    // Check macOS Keychain first
+    if let Some(key) = crate::summary::keychain::get_key(&norm_provider) {
+        if !key.trim().is_empty() {
+            return Ok(key);
+        }
+    }
+
+    match SettingsRepository::get_api_key(&state.db_manager.pool(), &norm_provider).await {
         Ok(key) => {
-            log_info!(
-                "Successfully retrieved API key for provider '{}'.",
-                &provider
-            );
             Ok(key.unwrap_or_default())
         }
         Err(e) => {
@@ -1403,6 +1407,354 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
             } else {
                 Err(format!("Connection failed: {}", error))
             }
+        }
+    }
+}
+
+/// Unified End-to-End AI Connection Tester for ALL 8 Providers.
+/// Performs a REAL test generation with the specified model, measures exact latency,
+/// and returns human-readable categorized errors.
+#[tauri::command]
+pub async fn api_test_ai_connection<R: Runtime>(
+    app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    provider: String,
+    model: String,
+    api_key: Option<String>,
+    base_url: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let norm_prov = crate::summary::keychain::normalize_provider_name(&provider);
+    let start_time = std::time::Instant::now();
+    let clean_model = model.trim().to_string();
+
+    log_info!(
+        "api_test_ai_connection: provider='{}' (norm='{}'), model='{}'",
+        provider,
+        norm_prov,
+        clean_model
+    );
+
+    // 1. Built-in Neural AI (Local)
+    if norm_prov == "builtin-ai" {
+        use crate::summary::summary_engine::models;
+        let model_def = match models::get_model_by_name(&clean_model) {
+            Some(m) => m,
+            None => {
+                return Ok(serde_json::json!({
+                    "success": false,
+                    "status": "invalid",
+                    "latencyMs": 0,
+                    "message": format!("Model '{}' is not a recognized built-in neural model.", clean_model),
+                    "fetchedModels": ["qwen3.5:4b", "qwen3.5:2b", "gemma3:4b", "gemma3:1b"]
+                }));
+            }
+        };
+
+        let app_data_dir = match app.path().app_data_dir() {
+            Ok(d) => d,
+            Err(e) => {
+                return Ok(serde_json::json!({
+                    "success": false,
+                    "status": "error",
+                    "latencyMs": 0,
+                    "message": format!("Failed to resolve app data directory: {}", e),
+                    "fetchedModels": []
+                }));
+            }
+        };
+
+        let model_path = app_data_dir.join("models").join("summary").join(&model_def.gguf_file);
+        if !model_path.exists() {
+            let required_gb = model_def.size_mb as f64 / 1024.0;
+            return Ok(serde_json::json!({
+                "success": false,
+                "status": "download_required",
+                "latencyMs": 0,
+                "message": format!("Download required: '{}' ({:.1} GB) is not on disk yet.", model_def.display_name, required_gb),
+                "fetchedModels": ["qwen3.5:4b", "qwen3.5:2b", "gemma3:4b", "gemma3:1b"]
+            }));
+        }
+
+        // Test tiny generation with the local sidecar engine
+        let gen_res = crate::summary::summary_engine::generate_with_builtin(
+            &app_data_dir,
+            &clean_model,
+            "You are a test ping agent.",
+            "Reply with 'OK'",
+            None,
+        )
+        .await;
+
+        let elapsed = start_time.elapsed().as_millis();
+        return match gen_res {
+            Ok(_) => {
+                Ok(serde_json::json!({
+                    "success": true,
+                    "status": "connected",
+                    "latencyMs": elapsed,
+                    "message": format!("Connected ({}ms) · On-Device Neural Engine Ready & Active", elapsed),
+                    "fetchedModels": ["qwen3.5:4b", "qwen3.5:2b", "gemma3:4b", "gemma3:1b"]
+                }))
+            }
+            Err(e) => {
+                Ok(serde_json::json!({
+                    "success": false,
+                    "status": "error",
+                    "latencyMs": elapsed,
+                    "message": format!("On-Device Neural Engine test failed: {}", e),
+                    "fetchedModels": ["qwen3.5:4b", "qwen3.5:2b", "gemma3:4b", "gemma3:1b"]
+                }))
+            }
+        };
+    }
+
+    // 2. Ollama (Local)
+    if norm_prov == "ollama" {
+        let endpoint = base_url
+            .unwrap_or_else(|| "http://127.0.0.1:11434".to_string())
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+
+        let client = match reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+        {
+            Ok(c) => c,
+            Err(e) => return Err(e.to_string()),
+        };
+
+        // Check if server reachable and fetch tags
+        let tags_res = client.get(format!("{}/api/tags", endpoint)).send().await;
+        let mut installed_models = Vec::new();
+        match tags_res {
+            Ok(res) if res.status().is_success() => {
+                if let Ok(body) = res.json::<serde_json::Value>().await {
+                    if let Some(arr) = body.get("models").and_then(|m| m.as_array()) {
+                        for item in arr {
+                            if let Some(name) = item.get("name").or_else(|| item.get("model")).and_then(|n| n.as_str()) {
+                                installed_models.push(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(res) => {
+                return Ok(serde_json::json!({
+                    "success": false,
+                    "status": "error",
+                    "latencyMs": 0,
+                    "message": format!("Ollama daemon returned HTTP {}. Please verify endpoint URL.", res.status()),
+                    "fetchedModels": []
+                }));
+            }
+            Err(_) => {
+                return Ok(serde_json::json!({
+                    "success": false,
+                    "status": "error",
+                    "latencyMs": 0,
+                    "message": format!("Could not reach Ollama at {}. Ensure 'ollama serve' is running.", endpoint),
+                    "fetchedModels": []
+                }));
+            }
+        }
+
+        if installed_models.is_empty() {
+            return Ok(serde_json::json!({
+                "success": false,
+                "status": "invalid",
+                "latencyMs": 0,
+                "message": format!("Ollama is running at {}, but no local models are installed yet. Run 'ollama pull {}' first.", endpoint, clean_model),
+                "fetchedModels": []
+            }));
+        }
+
+        // Verify model is installed
+        let has_model = installed_models.iter().any(|m| {
+            m == &clean_model
+                || m.split(':').next().unwrap_or(m) == clean_model.split(':').next().unwrap_or(&clean_model)
+        });
+
+        if !has_model {
+            return Ok(serde_json::json!({
+                "success": false,
+                "status": "invalid",
+                "latencyMs": 0,
+                "message": format!("Selected Ollama model '{}' is not installed locally. Run 'ollama pull {}' or choose an installed model.", clean_model, clean_model),
+                "fetchedModels": installed_models
+            }));
+        }
+
+        // Run minimal generation test
+        let chat_url = format!("{}/api/chat", endpoint);
+        let test_body = serde_json::json!({
+            "model": clean_model,
+            "messages": [{"role": "user", "content": "ping"}],
+            "stream": false,
+            "options": {"num_predict": 1}
+        });
+
+        let chat_res = client.post(&chat_url).json(&test_body).send().await;
+        let elapsed = start_time.elapsed().as_millis();
+        return match chat_res {
+            Ok(res) if res.status().is_success() => {
+                Ok(serde_json::json!({
+                    "success": true,
+                    "status": "connected",
+                    "latencyMs": elapsed,
+                    "message": format!("Connected ({}ms) · Ollama Verified ({} models installed)", elapsed, installed_models.len()),
+                    "fetchedModels": installed_models
+                }))
+            }
+            Ok(res) => {
+                let status_code = res.status();
+                let err_text = res.text().await.unwrap_or_default();
+                Ok(serde_json::json!({
+                    "success": false,
+                    "status": "error",
+                    "latencyMs": elapsed,
+                    "message": format!("Ollama generation error (HTTP {}): {}", status_code, err_text),
+                    "fetchedModels": installed_models
+                }))
+            }
+            Err(e) => {
+                Ok(serde_json::json!({
+                    "success": false,
+                    "status": "error",
+                    "latencyMs": elapsed,
+                    "message": format!("Ollama connection error: {}", e),
+                    "fetchedModels": installed_models
+                }))
+            }
+        };
+    }
+
+    // 3. Cloud Providers & Custom Server (OpenAI, Claude, Gemini, Groq, OpenRouter, Custom)
+    let key_to_use = if let Some(k) = api_key.filter(|k| !k.trim().is_empty()) {
+        k.trim().to_string()
+    } else if let Some(k) = crate::summary::keychain::get_key(&norm_prov) {
+        k
+    } else {
+        SettingsRepository::get_api_key(&state.db_manager.pool(), &norm_prov)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+
+    if norm_prov != "custom-openai" && key_to_use.is_empty() {
+        return Ok(serde_json::json!({
+            "success": false,
+            "status": "invalid",
+            "latencyMs": 0,
+            "message": format!("API Key is required for {}. Please enter a valid key.", provider),
+            "fetchedModels": []
+        }));
+    }
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(18))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return Err(e.to_string()),
+    };
+
+    let llm_provider = match crate::summary::llm_client::LLMProvider::from_str(&norm_prov) {
+        Ok(p) => p,
+        Err(e) => {
+            return Ok(serde_json::json!({
+                "success": false,
+                "status": "error",
+                "latencyMs": 0,
+                "message": e,
+                "fetchedModels": []
+            }));
+        }
+    };
+
+    let custom_ep = base_url.as_deref();
+    let app_dir = app.path().app_data_dir().ok();
+
+    let gen_result = crate::summary::llm_client::generate_summary(
+        &client,
+        &llm_provider,
+        &clean_model,
+        &key_to_use,
+        "You are a connection test ping agent.",
+        "Reply with 'OK'",
+        custom_ep,
+        custom_ep,
+        Some(5),
+        Some(0.0),
+        Some(1.0),
+        app_dir.as_ref(),
+        None,
+    )
+    .await;
+
+    let elapsed = start_time.elapsed().as_millis();
+    match gen_result {
+        Ok(_) => {
+            Ok(serde_json::json!({
+                "success": true,
+                "status": "connected",
+                "latencyMs": elapsed,
+                "message": format!("Connected ({}ms) · Verified", elapsed),
+                "fetchedModels": []
+            }))
+        }
+        Err(err) => {
+            let err_lower = err.to_lowercase();
+            let (status, message) = if err_lower.contains("401")
+                || err_lower.contains("403")
+                || err_lower.contains("invalid api key")
+                || err_lower.contains("authentication")
+                || err_lower.contains("unauthorized")
+            {
+                (
+                    "invalid",
+                    "Invalid API key (HTTP 401/403). Please verify your API key in Settings.".to_string(),
+                )
+            } else if err_lower.contains("404") || err_lower.contains("model_not_found") || err_lower.contains("not found") {
+                (
+                    "error",
+                    format!("Model '{}' not found or access denied (HTTP 404).", clean_model),
+                )
+            } else if err_lower.contains("429") || err_lower.contains("rate_limit") || err_lower.contains("quota") {
+                (
+                    "error",
+                    "Rate limit or quota exceeded (HTTP 429). Check your provider billing/credits.".to_string(),
+                )
+            } else if err_lower.contains("500") || err_lower.contains("502") || err_lower.contains("503") || err_lower.contains("504") {
+                (
+                    "error",
+                    "Provider API server temporarily unavailable (5xx). Please try again shortly.".to_string(),
+                )
+            } else if err_lower.contains("timed out") || err_lower.contains("timeout") {
+                (
+                    "error",
+                    "Connection timed out after 18s. Check your internet connection or proxy settings.".to_string(),
+                )
+            } else if err_lower.contains("connect") || err_lower.contains("refused") {
+                (
+                    "error",
+                    "Could not connect to provider endpoint. Check endpoint URL and network.".to_string(),
+                )
+            } else {
+                (
+                    "error",
+                    format!("Connection test failed: {}", err),
+                )
+            };
+
+            Ok(serde_json::json!({
+                "success": false,
+                "status": status,
+                "latencyMs": elapsed,
+                "message": message,
+                "fetchedModels": []
+            }))
         }
     }
 }

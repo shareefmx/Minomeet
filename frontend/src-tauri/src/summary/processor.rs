@@ -396,10 +396,8 @@ pub(crate) async fn generate_meeting_summary(
             let successful_chunk_count;
             let mut stage_reasoning_stripped = false;
 
-            if (provider == &LLMProvider::Ollama || provider == &LLMProvider::BuiltInAI)
-                && total_tokens >= token_threshold
-            {
-                let chunks = chunk_text(text, token_threshold - 300, 100);
+            if total_tokens >= token_threshold {
+                let chunks = chunk_text(text, token_threshold.saturating_sub(300), 100);
                 let num_chunks = chunks.len();
                 let mut chunk_summaries = Vec::with_capacity(num_chunks);
                 for (index, chunk) in chunks.iter().enumerate() {

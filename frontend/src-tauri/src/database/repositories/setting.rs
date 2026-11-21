@@ -72,24 +72,29 @@ impl SettingsRepository {
         provider: &str,
         api_key: &str,
     ) -> std::result::Result<(), sqlx::Error> {
-        // Custom OpenAI uses JSON config (customOpenAIConfig) instead of a separate API key column
-        if provider == "custom-openai" {
-            return Err(sqlx::Error::Protocol(
-                "custom-openai provider should use save_custom_openai_config() instead of save_api_key()".into(),
-            ));
+        let norm = crate::summary::keychain::normalize_provider_name(provider);
+
+        // Always store in macOS Keychain
+        let _ = crate::summary::keychain::set_key(&norm, api_key);
+
+        if norm == "builtin-ai" {
+            return Ok(());
         }
 
-        let api_key_column = match provider {
+        // Custom OpenAI uses JSON config (customOpenAIConfig) instead of a separate API key column
+        if norm == "custom-openai" {
+            return Ok(());
+        }
+
+        let api_key_column = match norm.as_str() {
             "openai" => "openaiApiKey",
             "claude" => "anthropicApiKey",
             "ollama" => "ollamaApiKey",
             "groq" => "groqApiKey",
             "openrouter" => "openRouterApiKey",
-            "builtin-ai" => return Ok(()), // No API key needed
+            "gemini" => "geminiApiKey",
             _ => {
-                return Err(sqlx::Error::Protocol(
-                    format!("Invalid provider: {}", provider).into(),
-                ))
+                return Ok(());
             }
         };
 
@@ -111,23 +116,31 @@ impl SettingsRepository {
         pool: &SqlitePool,
         provider: &str,
     ) -> std::result::Result<Option<String>, sqlx::Error> {
+        let norm = crate::summary::keychain::normalize_provider_name(provider);
+
+        // Check macOS Keychain first
+        if let Some(key) = crate::summary::keychain::get_key(&norm) {
+            if !key.trim().is_empty() {
+                return Ok(Some(key));
+            }
+        }
+
         // Custom OpenAI uses JSON config - extract API key from there
-        if provider == "custom-openai" {
+        if norm == "custom-openai" {
             let config = Self::get_custom_openai_config(pool).await?;
             return Ok(config.and_then(|c| c.api_key));
         }
 
-        let api_key_column = match provider {
+        let api_key_column = match norm.as_str() {
             "openai" => "openaiApiKey",
             "ollama" => "ollamaApiKey",
             "groq" => "groqApiKey",
             "claude" => "anthropicApiKey",
             "openrouter" => "openRouterApiKey",
+            "gemini" => "geminiApiKey",
             "builtin-ai" => return Ok(None), // No API key needed
             _ => {
-                return Err(sqlx::Error::Protocol(
-                    format!("Invalid provider: {}", provider).into(),
-                ))
+                return Ok(None);
             }
         };
 
