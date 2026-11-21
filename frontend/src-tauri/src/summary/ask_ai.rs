@@ -76,13 +76,22 @@ pub async fn api_ask_meetings_ai<R: Runtime>(
         e
     })?;
 
-    let mut api_key = match SettingsRepository::get_api_key(pool, &config.provider.trim().to_lowercase()).await {
+    let key_provider = match provider {
+        LLMProvider::Gemini => "google",
+        _ => config.provider.trim(),
+    };
+    let mut api_key = match SettingsRepository::get_api_key(pool, &key_provider.to_lowercase()).await {
         Ok(key) => key.unwrap_or_default(),
         Err(e) => {
             log_warn!("Could not get API key for {}: {}", config.provider, e);
             String::new()
         }
     };
+    if api_key.trim().is_empty() && provider == LLMProvider::Gemini {
+        if let Ok(key) = SettingsRepository::get_api_key(pool, "gemini").await {
+            api_key = key.unwrap_or_default();
+        }
+    }
 
     let mut custom_openai_endpoint = None;
     let mut custom_max_tokens = None;
@@ -106,12 +115,13 @@ pub async fn api_ask_meetings_ai<R: Runtime>(
     }
 
     // Verify API key for cloud providers
-    if matches!(provider, LLMProvider::OpenAI | LLMProvider::Claude | LLMProvider::Groq | LLMProvider::OpenRouter) && api_key.trim().is_empty() {
+    if matches!(provider, LLMProvider::OpenAI | LLMProvider::Claude | LLMProvider::Groq | LLMProvider::OpenRouter | LLMProvider::Gemini) && api_key.trim().is_empty() {
         let provider_name = match provider {
             LLMProvider::OpenAI => "OpenAI",
             LLMProvider::Claude => "Claude",
             LLMProvider::Groq => "Groq",
             LLMProvider::OpenRouter => "OpenRouter",
+            LLMProvider::Gemini => "Google Gemini",
             _ => "the selected provider",
         };
         return Err(format!(

@@ -110,11 +110,12 @@ pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, 
 
     if !response.status().is_success() {
         let status = response.status();
-        log::warn!(
-            "Groq API returned status {}. Using fallback models.",
-            status
-        );
-        return Ok(get_fallback_models());
+        let error_body = response.text().await.unwrap_or_default();
+        log::warn!("Groq API error {}: {}", status, error_body);
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(format!("Groq authentication failed ({}): Invalid API key", status));
+        }
+        return Err(format!("Groq API error ({}): {}", status, error_body));
     }
 
     let api_response: GroqApiResponse = match response.json().await {

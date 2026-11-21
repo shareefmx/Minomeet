@@ -142,11 +142,12 @@ pub async fn get_openai_models(api_key: Option<String>) -> Result<Vec<OpenAIMode
 
     if !response.status().is_success() {
         let status = response.status();
-        log::warn!(
-            "OpenAI API returned status {}. Using fallback models.",
-            status
-        );
-        return Ok(get_fallback_models());
+        let error_body = response.text().await.unwrap_or_default();
+        log::warn!("OpenAI API error {}: {}", status, error_body);
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(format!("OpenAI authentication failed ({}): Invalid API key", status));
+        }
+        return Err(format!("OpenAI API error ({}): {}", status, error_body));
     }
 
     let api_response: OpenAIApiResponse = match response.json().await {

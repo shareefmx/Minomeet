@@ -116,11 +116,12 @@ pub async fn get_anthropic_models(api_key: Option<String>) -> Result<Vec<Anthrop
 
     if !response.status().is_success() {
         let status = response.status();
-        log::warn!(
-            "Anthropic API returned status {}. Using fallback models.",
-            status
-        );
-        return Ok(get_fallback_models());
+        let error_body = response.text().await.unwrap_or_default();
+        log::warn!("Anthropic API error {}: {}", status, error_body);
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(format!("Anthropic authentication failed ({}): Invalid API key", status));
+        }
+        return Err(format!("Anthropic API error ({}): {}", status, error_body));
     }
 
     let api_response: AnthropicApiResponse = match response.json().await {

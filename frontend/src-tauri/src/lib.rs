@@ -272,12 +272,14 @@ async fn start_recording<R: Runtime>(
     mic_device_name: Option<String>,
     system_device_name: Option<String>,
     meeting_name: Option<String>,
+    capture_mode: Option<String>,
 ) -> Result<(), String> {
     log_info!(
-        "Recording start requested; microphone_configured={}, system_audio_configured={}, meeting_name_configured={}",
+        "Recording start requested; microphone_configured={}, system_audio_configured={}, meeting_name_configured={}, capture_mode={:?}",
         mic_device_name.is_some(),
         system_device_name.is_some(),
-        meeting_name.is_some()
+        meeting_name.is_some(),
+        capture_mode
     );
 
     if is_recording().await {
@@ -290,6 +292,7 @@ async fn start_recording<R: Runtime>(
         mic_device_name,
         system_device_name,
         meeting_name.clone(),
+        capture_mode,
     )
     .await
     {
@@ -514,8 +517,9 @@ async fn start_recording_with_devices<R: Runtime>(
     app: AppHandle<R>,
     mic_device_name: Option<String>,
     system_device_name: Option<String>,
+    capture_mode: Option<String>,
 ) -> Result<(), String> {
-    start_recording_with_devices_and_meeting(app, mic_device_name, system_device_name, None).await
+    start_recording_with_devices_and_meeting(app, mic_device_name, system_device_name, None, capture_mode).await
 }
 
 #[tauri::command]
@@ -524,16 +528,18 @@ async fn start_recording_with_devices_and_meeting<R: Runtime>(
     mic_device_name: Option<String>,
     system_device_name: Option<String>,
     meeting_name: Option<String>,
+    capture_mode: Option<String>,
 ) -> Result<(), String> {
     log_info!(
-        "Recording start requested; microphone_configured={}, system_audio_configured={}, meeting_name_configured={}",
+        "Recording start requested; microphone_configured={}, system_audio_configured={}, meeting_name_configured={}, capture_mode={:?}",
         mic_device_name.is_some(),
         system_device_name.is_some(),
-        meeting_name.is_some()
+        meeting_name.is_some(),
+        capture_mode
     );
     let meeting_name_for_notification = meeting_name.clone();
     let recording_result = if mic_device_name.is_none() && system_device_name.is_none() {
-        audio::recording_commands::start_recording_with_meeting_name(app.clone(), meeting_name)
+        audio::recording_commands::start_recording_with_meeting_name(app.clone(), meeting_name, capture_mode)
             .await
     } else {
         audio::recording_commands::start_recording_with_devices_and_meeting(
@@ -541,6 +547,7 @@ async fn start_recording_with_devices_and_meeting<R: Runtime>(
             mic_device_name,
             system_device_name,
             meeting_name,
+            capture_mode,
         )
         .await
     };
@@ -854,6 +861,8 @@ pub fn run() {
             audio::recording_commands::is_recording_paused,
             audio::recording_commands::get_recording_state,
             audio::recording_commands::get_meeting_folder_path,
+            audio::recording_commands::switch_audio_source,
+            audio::recording_commands::get_active_audio_source,
             // Reload sync commands (retrieve transcript history and meeting name)
             audio::recording_commands::get_transcript_history,
             audio::recording_commands::get_recording_meeting_name,
@@ -934,6 +943,9 @@ pub fn run() {
             audio::recording_preferences::get_current_audio_backend,
             audio::recording_preferences::set_audio_backend,
             audio::recording_preferences::get_audio_backend_info,
+            audio::recording_preferences::get_audio_backend_status,
+            audio::recording_commands::set_recording_filters,
+            audio::recording_commands::get_recording_engine_status,
             // Language preference commands
             set_language_preference,
             // Notification system commands
