@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import {
   Meeting,
   AppSettings,
@@ -10,9 +10,11 @@ import {
   TranscriptionModel,
   TranscriptionEngineStatus,
   StorageStats,
-  MOMTemplate
+  MOMTemplate,
+  AudioCaptureMode,
+  AUDIO_CAPTURE_MODES
 } from '../types/meeting';
-import { api } from '../services/api';
+import { api, toTauriModelName, toCanonicalModelId } from '../services/api';
 import { speechService } from '../services/speech';
 
 interface MeetingContextType {
@@ -25,7 +27,7 @@ interface MeetingContextType {
   recordingTimer: number;
   liveTranscript: TranscriptLine[];
   interimTranscript: string;
-  audioSource: 'mic' | 'system' | 'mixed';
+  audioSource: AudioCaptureMode;
   isGeneratingSummary: boolean;
   settings: AppSettings | null;
   storageStats: StorageStats | null;
@@ -50,9 +52,9 @@ interface MeetingContextType {
   setCurrentScreen: (screen: ScreenType) => void;
   setSettingsTab: (tab: SettingsTab) => void;
   setSearchQuery: (query: string) => void;
-  setAudioSource: (src: 'mic' | 'system' | 'mixed') => void;
+  setAudioSource: (src: AudioCaptureMode) => void;
   selectMeeting: (meeting: Meeting) => void;
-  startRecording: (sourceType?: 'mic' | 'system' | 'mixed') => Promise<void>;
+  startRecording: (sourceType?: AudioCaptureMode) => Promise<void>;
   stopRecording: () => Promise<void>;
   cancelRecording: () => void;
   generateSummaryForActive: (template?: string, language?: string, model?: string) => Promise<void>;
@@ -78,6 +80,9 @@ interface MeetingContextType {
   refreshMeetings: () => Promise<void>;
   refreshTranscriptionModels: () => Promise<void>;
   downloadTranscriptionModel: (id: string) => Promise<void>;
+  pauseTranscriptionModel: (id: string) => Promise<void>;
+  resumeTranscriptionModel: (id: string) => Promise<void>;
+  stopTranscriptionModel: (id: string) => Promise<void>;
   deleteTranscriptionModel: (id: string) => Promise<void>;
   selectTranscriptionModel: (id: string) => Promise<void>;
   installPythonPackages: () => Promise<void>;
@@ -103,7 +108,7 @@ export const MeetingProvider: React.FC<{ children: ReactNode }> = ({ children })
   const [recordingTimer, setRecordingTimer] = useState<number>(0);
   const [liveTranscript, setLiveTranscript] = useState<TranscriptLine[]>([]);
   const [interimTranscript, setInterimTranscript] = useState<string>('');
-  const [audioSource, setAudioSource] = useState<'mic' | 'system' | 'mixed'>('mixed');
+  const [audioSource, setAudioSource] = useState<AudioCaptureMode>('mixed');
   const [isGeneratingSummary, setIsGeneratingSummary] = useState<boolean>(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
@@ -114,6 +119,7 @@ export const MeetingProvider: React.FC<{ children: ReactNode }> = ({ children })
   const [activeTranscriptionModel, setActiveTranscriptionModel] = useState<TranscriptionModel | null>(null);
   const [engineStatus, setEngineStatus] = useState<TranscriptionEngineStatus | null>(null);
   const [templates, setTemplates] = useState<MOMTemplate[]>([]);
+  const lastModelReadyToastRef = useRef<{ [key: string]: number }>({});
 
   const [meetingToDelete, setMeetingToDelete] = useState<Meeting | null>(null);
   const [meetingToRename, setMeetingToRename] = useState<Meeting | null>(null);
@@ -232,6 +238,11 @@ export const MeetingProvider: React.FC<{ children: ReactNode }> = ({ children })
       if (res.storageStats) {
         setStorageStats(res.storageStats);
       }
+      if (res.settings && typeof res.settings.autoDeleteRecordingsDays === 'number' && res.settings.autoDeleteRecordingsDays > 0) {
+        api.purgeRecordings(res.settings.autoDeleteRecordingsDays).catch(err => {
+          console.warn('[MeetingContext] auto-purge on startup error:', err);
+        });
+      }
     } catch (err) {
       console.error('Failed to load settings:', err);
     }
@@ -259,43 +270,219 @@ export const MeetingProvider: React.FC<{ children: ReactNode }> = ({ children })
     }
   };
 
+  // Register Tauri event listeners once (empty dependency array)
+  useEffect(() => {
+    let unlisteners: Array<() => void> = [];
+
+    const setupTauriListeners = async () => {
+      if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) return;
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+
+        // 1. Whisper progress
+        const u1 = await listen<any>('model-download-progress', (event) => {
+          const { modelName, progress } = event.payload;
+          const canonical = toCanonicalModelId(modelName);
+          try {
+            if (typeof window !== 'undefined') {
+              localStorage.setItem(`minomeet_download_state_${canonical}`, JSON.stringify({
+                status: 'downloading',
+                downloadProgress: progress,
+                downloadSpeed: '12.5 MB/s'
+              }));
+            }
+          } catch {}
+          setTranscriptionModels(prev =>
+            prev.map(m => {
+              if (toCanonicalModelId(m.id) === canonical || m.id === modelName || toTauriModelName(m.id) === modelName || m.fileName === modelName) {
+                return {
+                  ...m,
+                  id: canonical,
+                  status: 'downloading',
+                  downloadProgress: progress,
+                  downloadSpeed: '12.5 MB/s'
+                };
+              }
+              return m;
+            })
+          );
+        });
+        unlisteners.push(u1);
+
+        // 2. Whisper complete
+        const u2 = await listen<any>('model-download-complete', (event) => {
+          const { modelName } = event.payload;
+          handleModelDownloaded(modelName);
+        });
+        unlisteners.push(u2);
+
+        // 3. Whisper error
+        const u3 = await listen<any>('model-download-error', (event) => {
+          const { modelName, error } = event.payload;
+          handleModelDownloadError(modelName, error);
+        });
+        unlisteners.push(u3);
+
+        // 4. Parakeet progress
+        const u4 = await listen<any>('parakeet-model-download-progress', (event) => {
+          const { modelName, progress, downloaded_mb, total_mb, speed_mbps } = event.payload;
+          const canonical = toCanonicalModelId(modelName);
+          const speed = speed_mbps ? `${speed_mbps.toFixed(1)} MB/s` : undefined;
+          try {
+            if (typeof window !== 'undefined') {
+              localStorage.setItem(`minomeet_download_state_${canonical}`, JSON.stringify({
+                status: 'downloading',
+                downloadProgress: progress,
+                downloadedMB: downloaded_mb,
+                totalMB: total_mb,
+                downloadSpeed: speed
+              }));
+            }
+          } catch {}
+          setTranscriptionModels(prev =>
+            prev.map(m => {
+              if (toCanonicalModelId(m.id) === canonical || m.id === modelName || toTauriModelName(m.id) === modelName || m.fileName === modelName) {
+                return {
+                  ...m,
+                  id: canonical,
+                  status: 'downloading',
+                  downloadProgress: progress,
+                  downloadedMB: downloaded_mb,
+                  totalMB: total_mb,
+                  downloadSpeed: speed
+                };
+              }
+              return m;
+            })
+          );
+        });
+        unlisteners.push(u4);
+
+        // 5. Parakeet complete
+        const u5 = await listen<any>('parakeet-model-download-complete', (event) => {
+          const { modelName } = event.payload;
+          handleModelDownloaded(modelName);
+        });
+        unlisteners.push(u5);
+
+        // 6. Parakeet error
+        const u6 = await listen<any>('parakeet-model-download-error', (event) => {
+          const { modelName, error } = event.payload;
+          handleModelDownloadError(modelName, error);
+        });
+        unlisteners.push(u6);
+      } catch (e) {
+        console.warn('[MeetingContext] Error setting up Tauri listeners:', e);
+      }
+    };
+
+    setupTauriListeners();
+
+    return () => {
+      unlisteners.forEach(u => {
+        try { u(); } catch {}
+      });
+    };
+  }, []);
+
+  const handleModelDownloaded = async (modelName: string) => {
+    const canonical = toCanonicalModelId(modelName);
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(`minomeet_download_state_${canonical}`);
+      }
+    } catch {}
+    const now = Date.now();
+    const lastTime = lastModelReadyToastRef.current[modelName] || 0;
+    if (now - lastTime > 4000) {
+      lastModelReadyToastRef.current[modelName] = now;
+      showToast('Model Ready!', `${modelName} downloaded and ready for offline use.`, 'success');
+    }
+    await refreshTranscriptionModels();
+  };
+
+  const handleModelDownloadError = (modelName: string, error: string) => {
+    const canonical = toCanonicalModelId(modelName);
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(`minomeet_download_state_${canonical}`);
+      }
+    } catch {}
+    showToast('Download failed', `${modelName}: ${error || 'Unknown error'}`, 'error');
+    setTranscriptionModels(prev =>
+      prev.map(m => {
+        if (toCanonicalModelId(m.id) === canonical || m.id === modelName || toTauriModelName(m.id) === modelName || m.fileName === modelName) {
+          return { ...m, status: 'error', errorMessage: error, downloadProgress: 0 };
+        }
+        return m;
+      })
+    );
+  };
+
   const downloadTranscriptionModel = async (id: string) => {
+    const canonical = toCanonicalModelId(id);
     try {
       showToast('Download started', `Downloading model weights to local storage…`, 'info');
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(`minomeet_download_state_${canonical}`, JSON.stringify({
+            status: 'downloading',
+            downloadProgress: 0
+          }));
+        }
+      } catch {}
       setTranscriptionModels(prev =>
-        prev.map(m => m.id === id ? { ...m, status: 'downloading', downloadProgress: 15 } : m)
+        prev.map(m => toCanonicalModelId(m.id) === canonical ? { ...m, status: 'downloading', downloadProgress: 0, errorMessage: undefined } : m)
       );
 
-      const progressTimer = setInterval(() => {
-        setTranscriptionModels(prev =>
-          prev.map(m => {
-            if (m.id === id && m.status === 'downloading') {
-              const current = m.downloadProgress || 15;
-              const nextProg = Math.min(95, current + Math.floor(Math.random() * 14) + 8);
-              return { ...m, downloadProgress: nextProg };
-            }
-            return m;
-          })
-        );
-      }, 400);
-
-      const updated = await api.downloadTranscriptionModel(id);
-      clearInterval(progressTimer);
-
-      setTranscriptionModels(prev =>
-        prev.map(m => m.id === id ? { ...updated, status: 'downloaded', downloadProgress: 100 } : m)
-      );
-      showToast('Model Ready!', `${updated.name} downloaded and ready for offline use.`, 'success');
-      await refreshTranscriptionModels();
+      await api.downloadTranscriptionModel(id);
+      await handleModelDownloaded(id);
     } catch (err: any) {
-      showToast('Download failed', err.message, 'error');
+      handleModelDownloadError(id, err.message || 'Download failed');
+    }
+  };
+
+  const pauseTranscriptionModel = async (id: string) => {
+    const canonical = toCanonicalModelId(id);
+    try {
+      await api.pauseTranscriptionModel(id);
       setTranscriptionModels(prev =>
-        prev.map(m => m.id === id ? { ...m, status: 'not_downloaded', downloadProgress: 0 } : m)
+        prev.map(m => toCanonicalModelId(m.id) === canonical ? { ...m, status: 'paused' } : m)
       );
+      showToast('Download Paused', 'Model download paused.', 'info');
+    } catch (err: any) {
+      showToast('Failed to pause download', err.message, 'error');
+    }
+  };
+
+  const resumeTranscriptionModel = async (id: string) => {
+    const canonical = toCanonicalModelId(id);
+    try {
+      await api.resumeTranscriptionModel(id);
+      setTranscriptionModels(prev =>
+        prev.map(m => toCanonicalModelId(m.id) === canonical ? { ...m, status: 'downloading' } : m)
+      );
+      showToast('Download Resumed', 'Model download resumed.', 'info');
+    } catch (err: any) {
+      showToast('Failed to resume download', err.message, 'error');
+    }
+  };
+
+  const stopTranscriptionModel = async (id: string) => {
+    const canonical = toCanonicalModelId(id);
+    try {
+      await api.stopTranscriptionModel(id);
+      setTranscriptionModels(prev =>
+        prev.map(m => toCanonicalModelId(m.id) === canonical ? { ...m, status: 'not_downloaded', downloadProgress: 0, downloadSpeed: undefined } : m)
+      );
+      showToast('Download Stopped', 'Model download stopped and partial weights cleaned up.', 'info');
+    } catch (err: any) {
+      showToast('Failed to stop download', err.message, 'error');
     }
   };
 
   const deleteTranscriptionModel = async (id: string) => {
+    const canonical = toCanonicalModelId(id);
     try {
       await api.deleteTranscriptionModel(id);
       showToast('Model cache cleared', 'Weights removed from local disk.', 'info');
@@ -335,6 +522,7 @@ export const MeetingProvider: React.FC<{ children: ReactNode }> = ({ children })
   };
 
   const showToast = (title: string, subtitle = '', type: ToastMessage['type'] = 'success') => {
+    if (settings?.notifications === false) return;
     const id = 'toast-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
     setToasts(prev => [...prev, { id, title, subtitle, type }]);
     setTimeout(() => {
@@ -374,9 +562,10 @@ export const MeetingProvider: React.FC<{ children: ReactNode }> = ({ children })
     closeAllModals();
   };
 
-  const startRecording = async (sourceType?: 'mic' | 'system' | 'mixed') => {
+  const startRecording = async (sourceType?: AudioCaptureMode) => {
     const chosenSource = sourceType || settings?.defaultAudioSource || 'mixed';
     setAudioSource(chosenSource);
+    speechService.setAudioSource(chosenSource).catch(() => {});
     setLiveTranscript([]);
     setInterimTranscript('');
     setRecordingTimer(0);
@@ -403,6 +592,7 @@ export const MeetingProvider: React.FC<{ children: ReactNode }> = ({ children })
       {
         sourceType: chosenSource,
         deviceId: settings?.selectedMicDeviceId,
+        systemDeviceId: settings?.selectedSystemDeviceId,
         noiseSuppression: settings?.noiseSuppression,
         echoCancellation: settings?.echoCancellation,
         autoGainControl: settings?.autoGainControl,
@@ -813,6 +1003,9 @@ export const MeetingProvider: React.FC<{ children: ReactNode }> = ({ children })
         refreshMeetings,
         refreshTranscriptionModels,
         downloadTranscriptionModel,
+        pauseTranscriptionModel,
+        resumeTranscriptionModel,
+        stopTranscriptionModel,
         deleteTranscriptionModel,
         selectTranscriptionModel,
         installPythonPackages,

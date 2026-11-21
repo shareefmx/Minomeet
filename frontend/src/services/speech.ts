@@ -1,12 +1,13 @@
-import { TranscriptLine } from '../types/meeting';
+import { TranscriptLine, AudioSourceType, AUDIO_CAPTURE_MODES } from '../types/meeting';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 
-export type AudioSourceType = 'mic' | 'system' | 'mixed';
+export type { AudioSourceType };
 
 export interface CaptureOptions {
   sourceType?: AudioSourceType;
   deviceId?: string;
+  systemDeviceId?: string;
   noiseSuppression?: boolean;
   echoCancellation?: boolean;
   autoGainControl?: boolean;
@@ -73,8 +74,22 @@ export class SpeechCaptureService {
     return this.hasSystemAudioTrack;
   }
 
-  public setAudioSource(sourceType: AudioSourceType) {
+  public async setAudioSource(sourceType: AudioSourceType): Promise<void> {
     this.activeSourceType = sourceType;
+    if (this.isTauri) {
+      try {
+        await invoke('switch_audio_source', { mode: sourceType });
+      } catch (err) {
+        console.warn('[SpeechService] switch_audio_source warning:', err);
+      }
+    }
+    // WebAudio fallback track routing
+    if (this.audioStream) {
+      const isMic = sourceType !== 'system';
+      this.audioStream.getAudioTracks().forEach(track => {
+        track.enabled = isMic;
+      });
+    }
   }
 
   /**
@@ -132,14 +147,23 @@ export class SpeechCaptureService {
         }
 
         // Trigger native start recording command
-        if (options?.deviceId && options.deviceId !== 'default') {
+        const micDev = (options?.deviceId && options.deviceId !== 'default') ? options.deviceId : null;
+        const sysDev = (options?.systemDeviceId && options.systemDeviceId !== 'default') ? options.systemDeviceId : null;
+
+        if (micDev || sysDev) {
           await invoke('start_recording_with_devices_and_meeting', {
-            micDeviceName: options.deviceId,
-            systemDeviceName: null,
-            meetingName: null
+            micDeviceName: micDev,
+            systemDeviceName: sysDev,
+            meetingName: null,
+            captureMode: this.activeSourceType
           });
         } else {
-          await invoke('start_recording');
+          await invoke('start_recording', {
+            micDeviceName: null,
+            systemDeviceName: null,
+            meetingName: null,
+            captureMode: this.activeSourceType
+          });
         }
 
         // Setup local audio level monitoring fallback for visual feedback

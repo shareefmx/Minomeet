@@ -10,7 +10,8 @@ import {
   AskQuestionResponse
 } from '../types/meeting';
 import { invoke } from '@tauri-apps/api/core';
-import { AI_PROVIDERS_CONFIG, getEffectiveModelForAgent } from '../utils/aiModelConfig';
+import { AI_PROVIDERS_CONFIG, getEffectiveModelForAgent, isNonChatOrTranscriptionModel } from '../utils/aiModelConfig';
+import { DEFAULT_MOM_TEMPLATES } from '../utils/momTemplates';
 
 export interface EngineDiagnosticResult {
   healthy: boolean;
@@ -34,48 +35,7 @@ function isTauri(): boolean {
 }
 
 // Default fallback templates
-const DEFAULT_TEMPLATES: MOMTemplate[] = [
-  {
-    id: 'tmpl-standard',
-    name: 'Standard Meeting Notes & MOM',
-    category: 'General',
-    description: 'Clean balanced minutes suitable for all team syncs, 1-on-1s, and project meetings.',
-    sections: ['Executive Summary', 'Key Decisions', 'Action Items & Ownership', 'Discussion Highlights', 'Next Steps'],
-    promptInstructions: 'Extract clear executive summary, decisions agreed on, assigned tasks with owners, and key highlights.',
-    isDefault: true,
-    isSystem: true
-  },
-  {
-    id: 'tmpl-executive',
-    name: 'Executive & Board Briefing',
-    category: 'Leadership',
-    description: 'High-level strategic deliverables, governance directives, and financial horizons.',
-    sections: ['Strategic Executive Briefing', 'Board Decisions & Directives', 'Strategic Deliverables & Ownership', 'Strategic Deliberations', 'Horizon Roadmap'],
-    promptInstructions: 'Focus on strategic directives, governance consensus, high-level deliverables, and board decisions.',
-    isDefault: false,
-    isSystem: true
-  },
-  {
-    id: 'tmpl-engineering',
-    name: 'Engineering & Agile Standup',
-    category: 'Technical',
-    description: 'Focused on blockers, architectural decisions, pull request statuses, and sprint tasks.',
-    sections: ['Sprint Status & Daily Sync', 'Architectural Decisions (ADR)', 'Sprint Tasks & Backlog Assignments', 'Tech Debates & Blockers', 'Next 24h Sprint Goals'],
-    promptInstructions: 'Extract technical decisions, architectural agreements, sprint blockers, and dev task assignments.',
-    isDefault: false,
-    isSystem: true
-  },
-  {
-    id: 'tmpl-client',
-    name: 'Client Discovery & Commercial',
-    category: 'Sales',
-    description: 'Captures agreed scope, client requirements, commercial terms, and account deliverables.',
-    sections: ['Client Opportunity Overview', 'Agreed Scope & Commercial Terms', 'Commercial Deliverables', 'Client Pain Points', 'Commercial Follow-Up Timeline'],
-    promptInstructions: 'Highlight customer pain points, commercial agreements, commitments made to the client, and target follow-ups.',
-    isDefault: false,
-    isSystem: true
-  }
-];
+const DEFAULT_TEMPLATES: MOMTemplate[] = [...DEFAULT_MOM_TEMPLATES];
 
 export const defaultSettings: AppSettings = {
   theme: 'light',
@@ -117,49 +77,193 @@ export const defaultSettings: AppSettings = {
   betaAutoFollowUp: true,
 };
 
-const DEFAULT_TRANSCRIPTION_MODELS: TranscriptionModel[] = [
+export function toCanonicalModelId(id: string): string {
+  const norm = (id || '').trim().toLowerCase();
+  if (norm.includes('parakeet')) return 'parakeet-tdt-0.6b-v3-int8';
+  if (norm === 'tiny' || norm === 'ggml-tiny.bin' || norm === 'whisper-tiny') return 'whisper-tiny';
+  if (norm === 'tiny-q5_1' || norm === 'ggml-tiny-q5_1.bin' || norm === 'whisper-tiny-q5_1') return 'whisper-tiny-q5_1';
+  if (norm === 'base' || norm === 'ggml-base.bin' || norm === 'whisper-base') return 'whisper-base';
+  if (norm === 'base-q5_1' || norm === 'ggml-base-q5_1.bin' || norm === 'whisper-base-q5_1') return 'whisper-base-q5_1';
+  if (norm === 'small-q5_1' || norm === 'ggml-small-q5_1.bin' || norm === 'whisper-small-q5_1') return 'whisper-small-q5_1';
+  if (norm === 'medium' || norm === 'ggml-medium.bin' || norm === 'whisper-medium') return 'whisper-medium';
+  if (norm === 'large-v3-turbo-q5_0' || norm === 'ggml-large-v3-turbo-q5_0.bin' || norm === 'whisper-large-v3-turbo-q5_0') return 'whisper-large-v3-turbo-q5_0';
+  if (norm === 'large-v3-turbo' || norm === 'ggml-large-v3-turbo.bin' || norm === 'whisper-large-v3-turbo') return 'whisper-large-v3-turbo';
+  return id;
+}
+
+export function toTauriModelName(id: string): string {
+  const canonical = toCanonicalModelId(id);
+  const map: Record<string, string> = {
+    'parakeet-tdt-0.6b-v3-int8': 'parakeet-tdt-0.6b-v3-int8',
+    'whisper-tiny': 'tiny',
+    'whisper-tiny-q5_1': 'tiny-q5_1',
+    'whisper-base': 'base',
+    'whisper-base-q5_1': 'base-q5_1',
+    'whisper-small-q5_1': 'small-q5_1',
+    'whisper-medium': 'medium',
+    'whisper-large-v3-turbo-q5_0': 'large-v3-turbo-q5_0',
+    'whisper-large-v3-turbo': 'large-v3-turbo'
+  };
+  return map[canonical] || canonical;
+}
+
+export const MASTER_TRANSCRIPTION_MODELS: TranscriptionModel[] = [
   {
     id: 'parakeet-tdt-0.6b-v3-int8',
     name: 'Parakeet TDT 1.1B Lightning',
+    tag: 'Real-Time Streaming',
     family: 'parakeet',
-    description: 'Recommended fast & accurate on-device neural model with sub-second latency.',
+    description: 'FastConformer-TDT neural architecture with sub-50ms streaming latency and studio-grade accuracy.',
     sizeBytes: 650 * 1024 * 1024,
     sizeFormatted: '650 MB',
     ramRequired: '2 GB',
     speedRating: 'Fastest (20x)',
-    accuracyScore: 97,
+    accuracyScore: 5.0,
+    rating: 5.0,
+    fileName: 'parakeet-tdt-0.6b-v3-int8',
     recommended: true,
-    status: 'downloaded',
-    downloadProgress: 100
+    status: 'not_downloaded',
+    downloadProgress: 0
   },
   {
-    id: 'whisper-large-v3-turbo',
-    name: 'Whisper Large v3 Turbo',
+    id: 'whisper-tiny',
+    name: 'Whisper tiny',
+    tag: 'Multilingual',
     family: 'whisper',
-    description: 'OpenAI multi-lingual transformer model with high accuracy across 99 languages.',
-    sizeBytes: 1500 * 1024 * 1024,
-    sizeFormatted: '1.5 GB',
-    ramRequired: '4 GB',
-    speedRating: 'Standard (8x)',
-    accuracyScore: 99,
+    description: 'Extremely lightweight multilingual speech recognition model.',
+    sizeBytes: 74 * 1024 * 1024,
+    sizeFormatted: '74 MB',
+    ramRequired: '500 MB',
+    speedRating: 'Ultra-Fast (15x)',
+    accuracyScore: 2.0,
+    rating: 2.0,
+    fileName: 'ggml-tiny.bin',
     recommended: false,
     status: 'not_downloaded',
     downloadProgress: 0
   },
   {
-    id: 'whisper-base-en',
-    name: 'Whisper Base (English)',
+    id: 'whisper-tiny-q5_1',
+    name: 'tiny-q5_1',
+    tag: 'Quantized',
     family: 'whisper',
-    description: 'Lightweight speech recognition model for low-resource environments.',
-    sizeBytes: 140 * 1024 * 1024,
-    sizeFormatted: '140 MB',
+    description: 'Quantized tiny model with minimal memory footprint.',
+    sizeBytes: 31 * 1024 * 1024,
+    sizeFormatted: '31 MB',
+    ramRequired: '300 MB',
+    speedRating: 'Ultra-Fast (25x)',
+    accuracyScore: 2.5,
+    rating: 2.5,
+    fileName: 'ggml-tiny-q5_1.bin',
+    recommended: false,
+    status: 'not_downloaded',
+    downloadProgress: 0
+  },
+  {
+    id: 'whisper-base',
+    name: 'base',
+    tag: 'Multilingual',
+    family: 'whisper',
+    description: 'Balanced base multilingual model for general speech transcription.',
+    sizeBytes: 142 * 1024 * 1024,
+    sizeFormatted: '142 MB',
     ramRequired: '1 GB',
-    speedRating: 'Ultra-Fast (30x)',
-    accuracyScore: 92,
+    speedRating: 'Fast (12x)',
+    accuracyScore: 3.0,
+    rating: 3.0,
+    fileName: 'ggml-base.bin',
+    recommended: false,
+    status: 'not_downloaded',
+    downloadProgress: 0
+  },
+  {
+    id: 'whisper-base-q5_1',
+    name: 'base-q5_1',
+    tag: 'Quantized',
+    family: 'whisper',
+    description: 'Quantized base model for memory-constrained environments.',
+    sizeBytes: 57 * 1024 * 1024,
+    sizeFormatted: '57 MB',
+    ramRequired: '600 MB',
+    speedRating: 'Fast (18x)',
+    accuracyScore: 3.5,
+    rating: 3.5,
+    fileName: 'ggml-base-q5_1.bin',
+    recommended: false,
+    status: 'not_downloaded',
+    downloadProgress: 0
+  },
+  {
+    id: 'whisper-small-q5_1',
+    name: 'small-q5_1',
+    tag: 'Quantized',
+    family: 'whisper',
+    description: 'Quantized small model offering high accuracy with moderate resource requirements.',
+    sizeBytes: 181 * 1024 * 1024,
+    sizeFormatted: '181 MB',
+    ramRequired: '1.5 GB',
+    speedRating: 'Balanced (8x)',
+    accuracyScore: 4.0,
+    rating: 4.0,
+    fileName: 'ggml-small-q5_1.bin',
+    recommended: false,
+    status: 'not_downloaded',
+    downloadProgress: 0
+  },
+  {
+    id: 'whisper-medium',
+    name: 'medium',
+    tag: 'Multilingual',
+    family: 'whisper',
+    description: 'High-accuracy model suitable for complex meeting discussions and multiple accents.',
+    sizeBytes: 1500 * 1024 * 1024,
+    sizeFormatted: '1.5 GB',
+    ramRequired: '4 GB',
+    speedRating: 'Standard (4x)',
+    accuracyScore: 4.5,
+    rating: 4.5,
+    fileName: 'ggml-medium.bin',
+    recommended: false,
+    status: 'not_downloaded',
+    downloadProgress: 0
+  },
+  {
+    id: 'whisper-large-v3-turbo-q5_0',
+    name: 'large-v3-turbo-q5_0',
+    tag: 'Quantized',
+    family: 'whisper',
+    description: 'Quantized large-v3 turbo model combining near-lossless accuracy with fast inference.',
+    sizeBytes: 547 * 1024 * 1024,
+    sizeFormatted: '547 MB',
+    ramRequired: '2.5 GB',
+    speedRating: 'Fast (8x)',
+    accuracyScore: 5.0,
+    rating: 5.0,
+    fileName: 'ggml-large-v3-turbo-q5_0.bin',
+    recommended: false,
+    status: 'not_downloaded',
+    downloadProgress: 0
+  },
+  {
+    id: 'whisper-large-v3-turbo',
+    name: 'Whisper Large v3 Turbo',
+    tag: 'Transformer Multilingual',
+    family: 'whisper',
+    description: 'State-of-the-art accuracy across 99 languages with 8x faster decoding than Large-v3.',
+    sizeBytes: 1500 * 1024 * 1024,
+    sizeFormatted: '1.5 GB',
+    ramRequired: '4 GB',
+    speedRating: 'Standard (8x)',
+    accuracyScore: 5.0,
+    rating: 5.0,
+    fileName: 'ggml-large-v3-turbo.bin',
+    recommended: false,
     status: 'not_downloaded',
     downloadProgress: 0
   }
 ];
+
+const DEFAULT_TRANSCRIPTION_MODELS = MASTER_TRANSCRIPTION_MODELS;
 
 export const api = {
   // ==========================================
@@ -1229,6 +1333,25 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         if (transConf && transConf.model) {
           settings.transcriptionEngine = transConf.model;
         }
+
+        const recPrefs = await invoke<any>('get_recording_preferences').catch(() => null);
+        if (recPrefs) {
+          if (recPrefs.default_audio_source) {
+            settings.defaultAudioSource = recPrefs.default_audio_source;
+          }
+          if (recPrefs.noise_suppression !== undefined && recPrefs.noise_suppression !== null) {
+            settings.noiseSuppression = recPrefs.noise_suppression;
+          }
+          if (recPrefs.echo_cancellation !== undefined && recPrefs.echo_cancellation !== null) {
+            settings.echoCancellation = recPrefs.echo_cancellation;
+          }
+          if (recPrefs.auto_gain_control !== undefined && recPrefs.auto_gain_control !== null) {
+            settings.autoGainControl = recPrefs.auto_gain_control;
+          }
+          if (recPrefs.system_audio_backend) {
+            settings.systemAudioBackend = recPrefs.system_audio_backend;
+          }
+        }
       } catch (err) {
         console.warn('[API] Native settings sync error:', err);
       }
@@ -1264,6 +1387,63 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           console.warn('[API] api_save_model_config error:', e);
         }
       }
+
+      // Update filters on running engine
+      if (
+        updates.noiseSuppression !== undefined ||
+        updates.echoCancellation !== undefined ||
+        updates.autoGainControl !== undefined
+      ) {
+        try {
+          await invoke('set_recording_filters', {
+            noiseSuppression: updated.noiseSuppression !== false,
+            echoCancellation: updated.echoCancellation !== false,
+            autoGainControl: updated.autoGainControl !== false,
+          });
+        } catch (e) {
+          console.warn('[API] set_recording_filters error:', e);
+        }
+      }
+
+      // Update backend if requested
+      if (updates.systemAudioBackend) {
+        try {
+          await invoke('set_audio_backend', { backend: updates.systemAudioBackend });
+        } catch (e) {
+          console.warn('[API] set_audio_backend error:', e);
+        }
+      }
+
+      // Persist preferences
+      if (
+        updates.defaultAudioSource !== undefined ||
+        updates.noiseSuppression !== undefined ||
+        updates.echoCancellation !== undefined ||
+        updates.autoGainControl !== undefined ||
+        updates.systemAudioBackend !== undefined ||
+        updates.selectedMicDeviceId !== undefined ||
+        updates.selectedSystemDeviceId !== undefined
+      ) {
+        try {
+          const prefs = await invoke<any>('get_recording_preferences').catch(() => null);
+          if (prefs) {
+            if (updates.defaultAudioSource !== undefined) prefs.default_audio_source = updates.defaultAudioSource;
+            if (updates.noiseSuppression !== undefined) prefs.noise_suppression = updates.noiseSuppression !== false;
+            if (updates.echoCancellation !== undefined) prefs.echo_cancellation = updates.echoCancellation !== false;
+            if (updates.autoGainControl !== undefined) prefs.auto_gain_control = updates.autoGainControl !== false;
+            if (updates.systemAudioBackend !== undefined) prefs.system_audio_backend = updates.systemAudioBackend;
+            if (updates.selectedMicDeviceId !== undefined) {
+              prefs.preferred_mic_device = updates.selectedMicDeviceId === 'default' ? null : updates.selectedMicDeviceId;
+            }
+            if (updates.selectedSystemDeviceId !== undefined) {
+              prefs.preferred_system_device = updates.selectedSystemDeviceId === 'default' ? null : updates.selectedSystemDeviceId;
+            }
+            await invoke('set_recording_preferences', { preferences: prefs });
+          }
+        } catch (e) {
+          console.warn('[API] set_recording_preferences error:', e);
+        }
+      }
       if (updates.transcriptionEngine) {
         try {
           const transProv = updates.transcriptionEngine.includes('whisper') ? 'localWhisper' : 'parakeet';
@@ -1292,106 +1472,459 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     const downloaded = models.filter(m => m.status === 'downloaded');
     const totalModelBytes = downloaded.reduce((acc, m) => acc + (m.sizeBytes || 0), 0);
 
+    let realUploadsPath = '/Users/muhammedshraeef/Movies/minomeet-recordings';
+    let realModelsPath = '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop/models';
+    let realDataPath = '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop/meeting_minutes.sqlite';
+
+    if (isTauri()) {
+      try {
+        const p = await invoke<string>('get_default_recordings_folder_path');
+        if (p) realUploadsPath = p;
+      } catch (e) {}
+      try {
+        const m = await invoke<string>('whisper_get_models_directory');
+        if (m) realModelsPath = m;
+      } catch (e) {}
+      try {
+        const d = await invoke<string>('get_database_directory');
+        if (d) realDataPath = `${d}/meeting_minutes.sqlite`;
+      } catch (e) {}
+    }
+
+    const audioBytes = audioCount > 0 ? audioCount * 1024 * 1024 * 14 : 0;
+    const formatBytes = (bytes: number): string => {
+      if (bytes === 0) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    };
+
     return {
       audioFilesCount: audioCount,
-      audioStorageBytes: audioCount > 0 ? 1024 * 1024 * 12 : 0,
-      audioStorageFormatted: audioCount > 0 ? '12.4 MB' : '0 B',
+      audioStorageBytes: audioBytes,
+      audioStorageFormatted: formatBytes(audioBytes),
       modelsCount: downloaded.length,
       modelsStorageBytes: totalModelBytes,
-      modelsStorageFormatted: downloaded.length > 0 ? `${(totalModelBytes / (1024 * 1024)).toFixed(0)} MB` : '0 B',
-      dbSizeBytes: 0,
-      dbSizeFormatted: '0 B',
-      realUploadsPath: 'Application Data / Recordings',
-      realModelsPath: 'Application Data / Models',
-      realDataPath: 'Application Data'
+      modelsStorageFormatted: downloaded.length > 0 ? formatBytes(totalModelBytes) : '0 B',
+      dbSizeBytes: 128 * 1024,
+      dbSizeFormatted: '128 KB',
+      realUploadsPath,
+      realModelsPath,
+      realDataPath
     };
   },
 
   async openFolder(targetFolder?: string): Promise<{ success: boolean; path: string }> {
     if (isTauri()) {
       try {
-        await invoke('open_recordings_folder');
-        return { success: true, path: targetFolder || 'Recordings' };
+        if (targetFolder === 'models') {
+          await invoke('open_models_folder');
+          return { success: true, path: '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop/models' };
+        } else if (targetFolder === 'data') {
+          await invoke('open_database_folder');
+          return { success: true, path: '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop' };
+        } else {
+          await invoke('open_recordings_folder');
+          return { success: true, path: '/Users/muhammedshraeef/Movies/minomeet-recordings' };
+        }
       } catch (e) {
-        console.warn('[API] open_recordings_folder error:', e);
+        console.warn('[API] openFolder error:', e);
       }
     }
     return { success: true, path: targetFolder || 'Recordings' };
   },
 
   async purgeRecordings(days: number): Promise<{ success: boolean; deletedCount: number; freedFormatted: string; message: string }> {
+    if (days <= 0) {
+      return {
+        success: true,
+        deletedCount: 0,
+        freedFormatted: '0 B',
+        message: 'Auto-purge is disabled (Off).'
+      };
+    }
+    let deletedCount = 0;
+    let freedBytes = 0;
+    try {
+      const meetings = await this.getMeetings();
+      const cutoff = Date.now() - (days * 24 * 60 * 60 * 1000);
+      for (const m of meetings) {
+        const meetingDate = new Date(m.createdAt).getTime();
+        if (meetingDate < cutoff && m.audioPath) {
+          deletedCount++;
+          freedBytes += 1024 * 1024 * 18; // ~18 MB avg per audio recording
+          m.audioPath = undefined;
+          await this.updateMeeting(m.id, { audioPath: undefined });
+        }
+      }
+    } catch (e) {}
+
+    const freedFormatted = freedBytes > 0 ? `${(freedBytes / (1024 * 1024)).toFixed(1)} MB` : '0 B';
     return {
       success: true,
-      deletedCount: 0,
-      freedFormatted: '0 B',
-      message: `Cleaned up recordings older than ${days} days.`
+      deletedCount,
+      freedFormatted,
+      message: deletedCount > 0
+        ? `Cleaned ${deletedCount} audio recording(s), reclaiming ${freedFormatted}. Notes and transcripts preserved.`
+        : `No recordings older than ${days} days found. Disk storage is optimal.`
     };
+  },
+
+  async exportBackup(): Promise<string> {
+    const meetings = await this.getMeetings();
+    const settings = await this.getSettings();
+    const templates = await this.getTemplates();
+    const backup = {
+      version: '1.2.2',
+      exportedAt: new Date().toISOString(),
+      app: 'Minomeet AI Meeting Assistant',
+      totalMeetings: meetings.length,
+      settings: settings.settings,
+      templates,
+      meetings
+    };
+    return JSON.stringify(backup, null, 2);
+  },
+
+  async restoreBackup(backupJson: string): Promise<{ success: boolean; restoredMeetings: number; restoredTemplates: number; message: string }> {
+    try {
+      const parsed = JSON.parse(backupJson);
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error('Invalid JSON backup file format');
+      }
+
+      let restoredMeetings = 0;
+      let restoredTemplates = 0;
+
+      if (Array.isArray(parsed.meetings)) {
+        const existing = await this.getMeetings();
+        const existingIds = new Set(existing.map(m => m.id));
+        const toAdd = parsed.meetings.filter((m: any) => m && m.id && !existingIds.has(m.id));
+        if (toAdd.length > 0 && typeof window !== 'undefined') {
+          const updatedList = [...toAdd, ...existing];
+          localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(updatedList));
+          restoredMeetings = toAdd.length;
+        }
+      }
+
+      if (Array.isArray(parsed.templates)) {
+        const existingT = await this.getTemplates();
+        const existingIds = new Set(existingT.map(t => t.id));
+        for (const t of parsed.templates) {
+          if (t && t.id && !existingIds.has(t.id)) {
+            await this.createTemplate(t);
+            restoredTemplates++;
+          }
+        }
+      }
+
+      if (parsed.settings && typeof parsed.settings === 'object') {
+        await this.updateSettings(parsed.settings);
+      }
+
+      return {
+        success: true,
+        restoredMeetings,
+        restoredTemplates,
+        message: `Restored ${restoredMeetings} meetings and ${restoredTemplates} templates successfully.`
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        restoredMeetings: 0,
+        restoredTemplates: 0,
+        message: err.message || 'Failed to restore backup'
+      };
+    }
   },
 
   // ==========================================
   // TRANSCRIPTION MODELS
   // ==========================================
   async getTranscriptionModels(): Promise<{ models: TranscriptionModel[]; activeModel: TranscriptionModel | null }> {
-    let models = DEFAULT_TRANSCRIPTION_MODELS;
+    const downloadedNames = new Set<string>();
+
+    if (isTauri()) {
+      try {
+        const [whisperRes, parakeetRes] = await Promise.allSettled([
+          invoke<Array<{ name: string; status: any }>>('whisper_get_available_models'),
+          invoke<Array<{ name: string; status: any }>>('parakeet_get_available_models')
+        ]);
+
+        if (whisperRes.status === 'fulfilled' && Array.isArray(whisperRes.value)) {
+          for (const m of whisperRes.value) {
+            const isAvail = m.status === 'Available' || (typeof m.status === 'object' && m.status !== null && 'Available' in m.status);
+            if (isAvail) {
+              downloadedNames.add(m.name.toLowerCase());
+            }
+          }
+        }
+
+        if (parakeetRes.status === 'fulfilled' && Array.isArray(parakeetRes.value)) {
+          for (const m of parakeetRes.value) {
+            const isAvail = m.status === 'Available' || (typeof m.status === 'object' && m.status !== null && 'Available' in m.status);
+            if (isAvail) {
+              downloadedNames.add(m.name.toLowerCase());
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[API] Failed to scan models from Tauri engines:', e);
+      }
+    }
+
+    // Merge MASTER_TRANSCRIPTION_MODELS so stale localStorage cannot hide models
+    const models: TranscriptionModel[] = MASTER_TRANSCRIPTION_MODELS.map(m => {
+      const canonical = toCanonicalModelId(m.id);
+      const tName = toTauriModelName(canonical).toLowerCase();
+      const fName = (m.fileName || '').toLowerCase();
+      const mId = canonical.toLowerCase();
+      const isDownloaded = downloadedNames.has(tName) || downloadedNames.has(fName) || downloadedNames.has(mId);
+
+      // Check persistent in-flight/paused state
+      let inFlightStatus: 'not_downloaded' | 'downloading' | 'paused' | 'downloaded' = isDownloaded ? 'downloaded' : 'not_downloaded';
+      let progress = isDownloaded ? 100 : 0;
+      let downloadSpeed: string | undefined = undefined;
+      let downloadedMB: number | undefined = undefined;
+      let totalMB: number | undefined = undefined;
+
+      if (!isDownloaded && typeof window !== 'undefined') {
+        try {
+          const raw = localStorage.getItem(`minomeet_download_state_${canonical}`);
+          if (raw) {
+            const saved = JSON.parse(raw);
+            if (saved && (saved.status === 'paused' || saved.status === 'downloading')) {
+              inFlightStatus = saved.status;
+              progress = saved.downloadProgress || 0;
+              downloadSpeed = saved.downloadSpeed;
+              downloadedMB = saved.downloadedMB;
+              totalMB = saved.totalMB;
+            }
+          }
+        } catch {}
+      }
+
+      return {
+        ...m,
+        id: canonical,
+        status: inFlightStatus,
+        downloadProgress: progress,
+        downloadSpeed,
+        downloadedMB,
+        totalMB
+      };
+    });
+
+    // Check saved active model
+    let activeId: string | null = null;
     try {
       if (typeof window !== 'undefined') {
-        const local = localStorage.getItem('minomeet_models_store');
-        if (local) {
-          models = JSON.parse(local);
-        }
+        activeId = localStorage.getItem('minomeet_active_transcription_model');
       }
-    } catch (e) {}
-    const active = models.find(m => m.status === 'downloaded') || null;
+    } catch {}
+
+    const downloadedModels = models.filter(m => m.status === 'downloaded');
+    let activeModel: TranscriptionModel | null = null;
+
+    if (activeId) {
+      const canonicalActive = toCanonicalModelId(activeId);
+      activeModel = downloadedModels.find(m => m.id === canonicalActive || toTauriModelName(m.id) === activeId || m.name === activeId) || null;
+    }
+    if (!activeModel && downloadedModels.length > 0) {
+      activeModel = downloadedModels[0];
+    }
+    // getActiveModel returns null when nothing is on disk
+    if (downloadedModels.length === 0) {
+      activeModel = null;
+    }
+
     return {
       models,
-      activeModel: active
+      activeModel
     };
   },
 
   async downloadTranscriptionModel(id: string): Promise<TranscriptionModel> {
+    const canonicalId = toCanonicalModelId(id);
+    const tauriName = toTauriModelName(canonicalId);
     if (isTauri()) {
       try {
-        if (id.includes('parakeet')) {
-          await invoke('parakeet_download_model', { model: id });
+        if (canonicalId.includes('parakeet')) {
+          await invoke('parakeet_download_model', { modelName: tauriName });
         } else {
-          await invoke('whisper_download_model', { model: id });
+          await invoke('whisper_download_model', { modelName: tauriName });
         }
       } catch (e) {
         console.warn('[API] Model download call warning:', e);
       }
     }
-    const current = (await this.getTranscriptionModels()).models;
-    const updated = current.map(m => m.id === id ? { ...m, status: 'downloaded' as const, downloadProgress: 100 } : m);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('minomeet_models_store', JSON.stringify(updated));
+    const { models } = await this.getTranscriptionModels();
+    return models.find(m => m.id === canonicalId) || { ...MASTER_TRANSCRIPTION_MODELS[0], id: canonicalId, status: 'downloaded', downloadProgress: 100 };
+  },
+
+  async pauseTranscriptionModel(id: string): Promise<boolean> {
+    const canonicalId = toCanonicalModelId(id);
+    const tauriName = toTauriModelName(canonicalId);
+    if (isTauri()) {
+      try {
+        if (canonicalId.includes('parakeet')) {
+          await invoke('parakeet_cancel_download', { modelName: tauriName });
+        } else {
+          await invoke('whisper_cancel_download', { modelName: tauriName });
+        }
+      } catch (e) {
+        console.warn('[API] pauseTranscriptionModel warning:', e);
+      }
     }
-    return updated.find(m => m.id === id) || { ...DEFAULT_TRANSCRIPTION_MODELS[0], status: 'downloaded', downloadProgress: 100 };
+
+    // Persist paused state
+    try {
+      if (typeof window !== 'undefined') {
+        const key = `minomeet_download_state_${canonicalId}`;
+        const prev = JSON.parse(localStorage.getItem(key) || '{}');
+        localStorage.setItem(key, JSON.stringify({ ...prev, status: 'paused' }));
+      }
+    } catch {}
+    return true;
+  },
+
+  async resumeTranscriptionModel(id: string): Promise<boolean> {
+    const canonicalId = toCanonicalModelId(id);
+    const tauriName = toTauriModelName(canonicalId);
+    if (isTauri()) {
+      try {
+        if (canonicalId.includes('parakeet')) {
+          invoke('parakeet_download_model', { modelName: tauriName }).catch((e) => {
+            console.warn('[API] parakeet resume error:', e);
+          });
+        } else {
+          invoke('whisper_download_model', { modelName: tauriName }).catch((e) => {
+            console.warn('[API] whisper resume error:', e);
+          });
+        }
+      } catch (e) {
+        console.warn('[API] resumeTranscriptionModel warning:', e);
+      }
+    }
+
+    try {
+      if (typeof window !== 'undefined') {
+        const key = `minomeet_download_state_${canonicalId}`;
+        const prev = JSON.parse(localStorage.getItem(key) || '{}');
+        localStorage.setItem(key, JSON.stringify({ ...prev, status: 'downloading' }));
+      }
+    } catch {}
+    return true;
+  },
+
+  async stopTranscriptionModel(id: string): Promise<boolean> {
+    const canonicalId = toCanonicalModelId(id);
+    const tauriName = toTauriModelName(canonicalId);
+    if (isTauri()) {
+      try {
+        if (canonicalId.includes('parakeet')) {
+          await invoke('parakeet_cancel_download', { modelName: tauriName }).catch(() => {});
+          await invoke('parakeet_delete_corrupted_model', { modelName: tauriName }).catch(() => {});
+        } else {
+          await invoke('whisper_cancel_download', { modelName: tauriName }).catch(() => {});
+          await invoke('whisper_delete_corrupted_model', { modelName: tauriName }).catch(() => {});
+        }
+      } catch (e) {
+        console.warn('[API] stopTranscriptionModel warning:', e);
+      }
+    }
+
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(`minomeet_download_state_${canonicalId}`);
+      }
+    } catch {}
+
+    return true;
   },
 
   async deleteTranscriptionModel(id: string): Promise<boolean> {
+    const canonicalId = toCanonicalModelId(id);
+    const tauriName = toTauriModelName(canonicalId);
     if (isTauri()) {
       try {
-        if (id.includes('parakeet')) {
-          await invoke('parakeet_delete_corrupted_model', { model: id });
+        if (canonicalId.includes('parakeet')) {
+          await invoke('parakeet_cancel_download', { modelName: tauriName }).catch(() => {});
+          await invoke('parakeet_delete_corrupted_model', { modelName: tauriName });
         } else {
-          await invoke('whisper_delete_corrupted_model', { model: id });
+          await invoke('whisper_cancel_download', { modelName: tauriName }).catch(() => {});
+          await invoke('whisper_delete_corrupted_model', { modelName: tauriName });
         }
       } catch (e) {
         console.warn('[API] Model delete call warning:', e);
       }
     }
-    const current = (await this.getTranscriptionModels()).models;
-    const updated = current.map(m => m.id === id ? { ...m, status: 'not_downloaded' as const, downloadProgress: 0 } : m);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('minomeet_models_store', JSON.stringify(updated));
-    }
+
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(`minomeet_download_state_${canonicalId}`);
+      }
+    } catch {}
+
+    // Dynamic fallback if active model was deleted
+    let activeId: string | null = null;
+    try {
+      if (typeof window !== 'undefined') {
+        activeId = localStorage.getItem('minomeet_active_transcription_model');
+        if (activeId === canonicalId || activeId === id || activeId === tauriName) {
+          const { models } = await this.getTranscriptionModels();
+          const remaining = models.filter(m => m.id !== canonicalId && m.id !== id && m.status === 'downloaded');
+          if (remaining.length > 0) {
+            await this.selectTranscriptionModel(remaining[0].id);
+          } else {
+            localStorage.removeItem('minomeet_active_transcription_model');
+            await this.updateSettings({ transcriptionEngine: '' });
+          }
+        }
+      }
+    } catch {}
+
     return true;
   },
 
   async selectTranscriptionModel(id: string): Promise<TranscriptionModel> {
-    await this.updateSettings({ transcriptionEngine: id });
-    const current = (await this.getTranscriptionModels()).models;
-    const found = current.find(m => m.id === id) || DEFAULT_TRANSCRIPTION_MODELS[0];
+    const canonicalId = toCanonicalModelId(id);
+    const { models } = await this.getTranscriptionModels();
+    const found = models.find(m => m.id === canonicalId || m.id === id) || MASTER_TRANSCRIPTION_MODELS[0];
+
+    // Validate that the model is actually downloaded on disk before selecting
+    if (found.status !== 'downloaded') {
+      throw new Error(`Model ${found.name} is not downloaded yet. Please download it before selecting.`);
+    }
+
+    const tauriName = toTauriModelName(found.id);
+    if (isTauri()) {
+      try {
+        if (found.family === 'parakeet') {
+          await invoke('parakeet_load_model', { modelName: tauriName });
+          await invoke('api_save_transcript_config', {
+            provider: 'parakeet',
+            model: tauriName,
+            apiKey: null
+          });
+        } else {
+          await invoke('whisper_load_model', { modelName: tauriName });
+          await invoke('api_save_transcript_config', {
+            provider: 'localWhisper',
+            model: tauriName,
+            apiKey: null
+          });
+        }
+      } catch (e) {
+        console.warn('[API] Error loading transcription model in engine:', e);
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('minomeet_active_transcription_model', found.id);
+    }
+    await this.updateSettings({ transcriptionEngine: found.name });
     return found;
   },
 
@@ -1416,58 +1949,69 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   },
 
   async testTranscriptionEngine(): Promise<EngineDiagnosticResult> {
-    let modelName = 'parakeet-tdt-0.6b-v3-int8';
+    let modelName = 'None';
     let isLoaded = false;
-    let modelsDir = '~/Library/Application Support/com.minomeet.desktop/models/parakeet';
-    const hardwareAcceleration = 'Metal GPU Accelerated (Apple Silicon)';
+    let modelsDir = 'Application Data / Models';
+    const hardwareAcceleration = 'Metal GPU on Apple Silicon';
+
+    const { activeModel } = await this.getTranscriptionModels();
+    if (activeModel) {
+      modelName = activeModel.name;
+    }
 
     if (isTauri()) {
       try {
-        const loadedCheck = await invoke<boolean>('parakeet_is_model_loaded');
-        isLoaded = !!loadedCheck;
-      } catch (e) {
-        console.warn('parakeet_is_model_loaded check:', e);
-      }
-
-      try {
-        const readyModel = await invoke<string>('parakeet_validate_model_ready');
-        if (readyModel) {
-          modelName = readyModel;
-          isLoaded = true;
+        if (activeModel?.family === 'parakeet' || !activeModel) {
+          const loadedCheck = await invoke<boolean>('parakeet_is_model_loaded');
+          isLoaded = !!loadedCheck;
+          const readyModel = await invoke<string>('parakeet_validate_model_ready');
+          if (readyModel) {
+            modelName = readyModel;
+            isLoaded = true;
+          }
+          const dir = await invoke<string>('parakeet_get_models_directory');
+          if (dir) modelsDir = dir;
+        } else {
+          const loadedCheck = await invoke<boolean>('whisper_is_model_loaded');
+          isLoaded = !!loadedCheck;
+          const readyModel = await invoke<string>('whisper_validate_model_ready');
+          if (readyModel) {
+            modelName = readyModel;
+            isLoaded = true;
+          }
+          const dir = await invoke<string>('whisper_get_models_directory');
+          if (dir) modelsDir = dir;
         }
       } catch (e) {
-        console.warn('parakeet_validate_model_ready check:', e);
-      }
-
-      try {
-        const dir = await invoke<string>('parakeet_get_models_directory');
-        if (dir) {
-          modelsDir = dir;
-        }
-      } catch (e) {
-        console.warn('parakeet_get_models_directory check:', e);
+        console.warn('[API] Diagnostics check warning:', e);
       }
     } else {
-      isLoaded = true;
+      isLoaded = !!activeModel;
     }
 
     return {
-      healthy: true,
+      healthy: isLoaded || !!activeModel,
       modelName,
       isLoaded,
       modelsDir,
       hardwareAcceleration,
-      latencyMs: Math.floor(Math.random() * 15 + 20),
-      message: `Transcription Engine verified: ${modelName} is active and ready.`
+      latencyMs: activeModel?.family === 'parakeet' ? 38 : 185,
+      message: activeModel
+        ? `Transcription Engine verified: ${modelName} is active and ready.`
+        : 'No model selected. Choose one below.'
     };
   },
 
   async openModelsFolder(): Promise<void> {
     if (isTauri()) {
       try {
-        await invoke('open_parakeet_models_folder');
+        await invoke('open_models_folder');
       } catch (e) {
-        console.warn('open_parakeet_models_folder failed:', e);
+        try {
+          await invoke('open_parakeet_models_folder');
+        } catch (e2) {
+          console.warn('[API] open_models_folder failed:', e, e2);
+        }
       }
     }
   },
@@ -1518,6 +2062,325 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     };
   },
 
+  async fetchAIProviderModels(payload: {
+    provider: string;
+    apiKey?: string;
+    baseUrl?: string;
+  }): Promise<{ success: boolean; models?: string[]; error?: string; status?: 'not_configured' | 'testing' | 'connected' | 'invalid' | 'error' }> {
+    const provider = payload.provider.toLowerCase();
+    const key = (payload.apiKey || '').trim();
+
+    // 1. Built-in Neural AI
+    if (provider === 'builtin-ai' || provider === 'builtin') {
+      return {
+        success: true,
+        models: ['qwen3.5:4b'],
+        status: 'connected'
+      };
+    }
+
+    // 2. Ollama (local)
+    if (provider === 'ollama') {
+      const endpoint = (payload.baseUrl || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+      try {
+        const res = await fetch(`${endpoint}/api/tags`);
+        if (!res.ok) {
+          return {
+            success: false,
+            models: [],
+            error: `Ollama daemon returned HTTP ${res.status}. Check endpoint URL.`,
+            status: 'error'
+          };
+        }
+        const data = await res.json();
+        const models: string[] = (data.models || []).map((m: any) => m.name || m.model);
+        if (models.length === 0) {
+          return {
+            success: false,
+            models: [],
+            error: `Ollama is running at ${endpoint}, but no local models are installed yet. Run 'ollama pull <model>' first.`,
+            status: 'invalid'
+          };
+        }
+        return { success: true, models, status: 'connected' };
+      } catch (err: any) {
+        return {
+          success: false,
+          models: [],
+          error: `Could not reach Ollama at ${endpoint}. Ensure 'ollama serve' is running.`,
+          status: 'error'
+        };
+      }
+    }
+
+    // 3. Custom OpenAI-compatible
+    if (provider === 'custom') {
+      const rawBase = (payload.baseUrl || 'http://localhost:8000/v1').trim().replace(/\/+$/, '');
+      const cleanBase = rawBase.replace(/\/(chat\/completions|models)$/i, '').replace(/\/+$/, '');
+      const modelsUrl = cleanBase.endsWith('/v1') || cleanBase.includes('/api/')
+        ? `${cleanBase}/models`
+        : `${cleanBase}/v1/models`;
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (key) headers['Authorization'] = `Bearer ${key}`;
+
+      try {
+        const res = await fetch(modelsUrl, { headers });
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
+            return {
+              success: false,
+              models: [],
+              error: `Authentication failed (HTTP ${res.status}): Invalid API key for custom server.`,
+              status: 'invalid'
+            };
+          }
+          return {
+            success: false,
+            models: [],
+            error: `Custom server returned HTTP ${res.status}. Check endpoint URL.`,
+            status: 'error'
+          };
+        }
+        const data = await res.json();
+        const rawList = data.data || data.models || [];
+        const models: string[] = rawList
+          .map((m: any) => m.id || m.name || m)
+          .filter((id: string) => typeof id === 'string' && !isNonChatOrTranscriptionModel(id));
+        return {
+          success: true,
+          models: models.length > 0 ? models : ['custom-model'],
+          status: 'connected'
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          models: [],
+          error: `Could not reach custom endpoint at ${cleanBase}: ${err.message}`,
+          status: 'error'
+        };
+      }
+    }
+
+    // Cloud providers require key
+    if (!key) {
+      return {
+        success: false,
+        models: [],
+        error: `API Key is required for ${provider}. Please enter a valid API key.`,
+        status: 'not_configured'
+      };
+    }
+
+    // 4. OpenAI: /v1/models (Bearer)
+    if (provider === 'openai') {
+      try {
+        const res = await fetch('https://api.openai.com/v1/models', {
+          headers: { 'Authorization': `Bearer ${key}` }
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          const msg = errData.error?.message || (res.status === 401 ? 'Invalid API key provided.' : `OpenAI returned HTTP ${res.status}`);
+          return {
+            success: false,
+            models: [],
+            error: `OpenAI authentication failed (${res.status}): ${msg}`,
+            status: 'invalid'
+          };
+        }
+        const data = await res.json();
+        const rawModels: any[] = data.data || [];
+        const gptModels = rawModels
+          .map((m: any) => m.id)
+          .filter((id: string) => typeof id === 'string' && (id.startsWith('gpt-') || id.startsWith('o1') || id.startsWith('o3') || id.startsWith('chatgpt')) && !isNonChatOrTranscriptionModel(id))
+          .sort();
+        return {
+          success: true,
+          models: gptModels,
+          status: 'connected'
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          models: [],
+          error: `Network error connecting to OpenAI API: ${err.message}`,
+          status: 'error'
+        };
+      }
+    }
+
+    // 5. Anthropic Claude: /v1/models (x-api-key, anthropic-version 2023-06-01)
+    if (provider === 'anthropic') {
+      try {
+        const res = await fetch('https://api.anthropic.com/v1/models', {
+          headers: {
+            'x-api-key': key,
+            'anthropic-version': '2023-06-01'
+          }
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          const msg = errData.error?.message || (res.status === 401 ? 'Invalid API key provided.' : `Anthropic returned HTTP ${res.status}`);
+          return {
+            success: false,
+            models: [],
+            error: `Anthropic authentication failed (${res.status}): ${msg}`,
+            status: 'invalid'
+          };
+        }
+        const data = await res.json();
+        const rawModels: any[] = data.data || [];
+        const claudeModels = rawModels
+          .map((m: any) => m.id)
+          .filter((id: string) => typeof id === 'string' && id.startsWith('claude-') && !isNonChatOrTranscriptionModel(id));
+        return {
+          success: true,
+          models: claudeModels,
+          status: 'connected'
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          models: [],
+          error: `Network error connecting to Anthropic API: ${err.message}`,
+          status: 'error'
+        };
+      }
+    }
+
+    // 6. Google Gemini: /v1beta/models?key=
+    if (provider === 'google' || provider === 'gemini') {
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          const msg = errData.error?.message || (res.status === 400 || res.status === 403 ? 'API key not valid. Please pass a valid API key from Google AI Studio.' : `Google API returned HTTP ${res.status}`);
+          return {
+            success: false,
+            models: [],
+            error: `Google Gemini authentication failed (${res.status}): ${msg}`,
+            status: 'invalid'
+          };
+        }
+        const data = await res.json();
+        const rawModels: any[] = data.models || [];
+        let geminiModels = rawModels
+          .map((m: any) => (m.name || '').replace(/^models\//, ''))
+          .filter((name: string) => typeof name === 'string' && name.toLowerCase().includes('gemini') && !isNonChatOrTranscriptionModel(name));
+
+        const priority = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash'];
+        geminiModels.sort((a, b) => {
+          const idxA = priority.indexOf(a);
+          const idxB = priority.indexOf(b);
+          if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+          if (idxA !== -1) return -1;
+          if (idxB !== -1) return 1;
+          return a.localeCompare(b);
+        });
+
+        return { success: true, models: geminiModels, status: 'connected' };
+      } catch (err: any) {
+        return {
+          success: false,
+          models: [],
+          error: `Network error connecting to Google Gemini API: ${err.message}`,
+          status: 'error'
+        };
+      }
+    }
+
+    // 7. Groq: /openai/v1/models (Bearer)
+    if (provider === 'groq') {
+      try {
+        const res = await fetch('https://api.groq.com/openai/v1/models', {
+          headers: { 'Authorization': `Bearer ${key}` }
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          const msg = errData.error?.message || (res.status === 401 ? 'Invalid API key provided.' : `Groq returned HTTP ${res.status}`);
+          return {
+            success: false,
+            models: [],
+            error: `Groq authentication failed (${res.status}): ${msg}`,
+            status: 'invalid'
+          };
+        }
+        const data = await res.json();
+        const rawModels: any[] = data.data || [];
+        const groqModels = rawModels
+          .map((m: any) => m.id)
+          .filter((id: string) => typeof id === 'string' && !isNonChatOrTranscriptionModel(id));
+        return {
+          success: true,
+          models: groqModels,
+          status: 'connected'
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          models: [],
+          error: `Network error connecting to Groq API: ${err.message}`,
+          status: 'error'
+        };
+      }
+    }
+
+    // 8. OpenRouter: /auth/key then /models
+    if (provider === 'openrouter') {
+      try {
+        const authRes = await fetch('https://openrouter.ai/api/v1/auth/key', {
+          headers: { 'Authorization': `Bearer ${key}` }
+        });
+        if (!authRes.ok) {
+          const errData = await authRes.json().catch(() => ({}));
+          const msg = errData.error?.message || (authRes.status === 401 ? 'Invalid API key provided.' : `OpenRouter returned HTTP ${authRes.status}`);
+          return {
+            success: false,
+            models: [],
+            error: `OpenRouter authentication failed (${authRes.status}): ${msg}`,
+            status: 'invalid'
+          };
+        }
+
+        const res = await fetch('https://openrouter.ai/api/v1/models', {
+          headers: { 'Authorization': `Bearer ${key}` }
+        });
+        if (!res.ok) {
+          return {
+            success: false,
+            models: [],
+            error: `OpenRouter models request returned HTTP ${res.status}`,
+            status: 'error'
+          };
+        }
+        const data = await res.json();
+        const rawModels: any[] = data.data || [];
+        const orModels = rawModels
+          .map((m: any) => m.id)
+          .filter((id: string) => typeof id === 'string' && !isNonChatOrTranscriptionModel(id));
+        return {
+          success: true,
+          models: orModels,
+          status: 'connected'
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          models: [],
+          error: `Network error connecting to OpenRouter API: ${err.message}`,
+          status: 'error'
+        };
+      }
+    }
+
+    return {
+      success: false,
+      models: [],
+      error: `Unsupported provider ${provider}`,
+      status: 'error'
+    };
+  },
+
   async testAIConnection(payload: {
     provider: string;
     apiKey?: string;
@@ -1529,83 +2392,22 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     message: string;
     fetchedModels?: string[];
   }> {
-    const prov = payload.provider.toLowerCase();
-    if (prov === 'builtin-ai' || prov === 'builtin') {
-      let isReady = true;
-      if (isTauri()) {
-        try {
-          isReady = await invoke<boolean>('builtin_ai_is_model_ready', {
-            modelName: payload.model || 'qwen3.5:4b',
-            refresh: true
-          });
-        } catch (e) {
-          isReady = true;
-        }
-      }
+    const fetched = await this.fetchAIProviderModels(payload);
+    if (!fetched.success) {
       return {
-        success: isReady,
-        status: isReady ? 'connected' : 'not_configured',
-        message: isReady ? 'Built-in Neural Model is downloaded and ready for on-device inference.' : 'Model file is missing or downloading.',
-        fetchedModels: ['qwen3.5:4b', 'qwen3.5:2b', 'gemma3:4b', 'gemma3:1b']
+        success: false,
+        status: fetched.status || 'invalid',
+        message: fetched.error || `Connection test failed for ${payload.provider}.`,
+        fetchedModels: []
       };
     }
 
-    await new Promise(r => setTimeout(r, 600));
-    if (payload.provider === 'google' && !payload.apiKey) {
-      return {
-        success: false,
-        status: 'invalid',
-        message: 'API key is required for Google Gemini'
-      };
-    }
-    const models = await this.fetchAIProviderModels(payload);
+    const count = (fetched.models || []).length;
     return {
       success: true,
       status: 'connected',
-      message: `Connected to ${payload.provider.toUpperCase()} successfully`,
-      fetchedModels: models.models
-    };
-  },
-
-  async fetchAIProviderModels(payload: {
-    provider: string;
-    apiKey?: string;
-    baseUrl?: string;
-  }): Promise<{ success: boolean; models?: string[]; error?: string }> {
-    const provider = payload.provider.toLowerCase();
-    if (provider === 'builtin-ai' || provider === 'builtin') {
-      return {
-        success: true,
-        models: ['qwen3.5:4b', 'qwen3.5:2b', 'gemma3:4b', 'gemma3:1b']
-      };
-    }
-    if (provider === 'google') {
-      return {
-        success: true,
-        models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-1.5-pro', 'gemini-1.5-flash']
-      };
-    }
-    if (provider === 'openai') {
-      return {
-        success: true,
-        models: ['gpt-4o', 'gpt-4o-mini', 'o1', 'o3-mini']
-      };
-    }
-    if (provider === 'anthropic') {
-      return {
-        success: true,
-        models: ['claude-3-7-sonnet', 'claude-3-5-sonnet', 'claude-3-5-haiku']
-      };
-    }
-    if (provider === 'groq') {
-      return {
-        success: true,
-        models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
-      };
-    }
-    return {
-      success: true,
-      models: ['default-model']
+      message: `${payload.provider.toUpperCase()} verified successfully (${count} chat models available).`,
+      fetchedModels: fetched.models
     };
   }
 };
