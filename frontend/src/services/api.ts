@@ -11,7 +11,7 @@ import {
 } from '../types/meeting';
 import { invoke } from '@tauri-apps/api/core';
 import { AI_PROVIDERS_CONFIG, getEffectiveModelForAgent, isNonChatOrTranscriptionModel } from '../utils/aiModelConfig';
-import { DEFAULT_MOM_TEMPLATES } from '../utils/momTemplates';
+import { DEFAULT_MOM_TEMPLATES, migrateTemplates, isBuiltInTemplateId, normalizeSections, resolveActiveTemplate } from '../utils/momTemplates';
 
 export interface EngineDiagnosticResult {
   healthy: boolean;
@@ -58,6 +58,14 @@ export const defaultSettings: AppSettings = {
   liveCaptions: true,
   speakerLabels: true,
   autoSummary: true,
+  autoSummaryOnConclude: true,
+  summaryComponents: {
+    executiveSummary: true,
+    actionItems: true,
+    keyDecisions: true
+  },
+  transcriptionLanguage: 'en',
+  summaryLanguage: 'same',
   defaultLanguage: 'English',
   defaultTemplate: 'Standard Meeting Notes & MOM',
   selectedModel: 'qwen3.5:4b',
@@ -275,28 +283,54 @@ export const api = {
         const local = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
         if (local) {
           const parsed = JSON.parse(local);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const migrated = migrateTemplates(parsed);
+            localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(migrated));
+            return migrated;
+          }
         }
       }
     } catch (e) {}
 
+    const initial = migrateTemplates(DEFAULT_TEMPLATES);
     if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(DEFAULT_TEMPLATES));
+      localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(initial));
     }
-    return DEFAULT_TEMPLATES;
+    return initial;
   },
 
   async createTemplate(payload: Partial<MOMTemplate>): Promise<MOMTemplate> {
     const list = await this.getTemplates();
+    const customCount = list.filter(t => !isBuiltInTemplateId(t.id)).length;
+    if (customCount >= 20) {
+      throw new Error('Maximum limit of 20 custom templates reached. Please delete an existing template first.');
+    }
+
+    const name = (payload.name || '').trim();
+    if (!name || name.length > 80) {
+      throw new Error('Template name must be between 1 and 80 characters.');
+    }
+
+    if (list.some(t => t.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error('A template with this name already exists.');
+    }
+
+    const sections = normalizeSections(payload.sections);
+    if (!sections || sections.length === 0 || sections.length > 10) {
+      throw new Error('Templates must contain between 1 and 10 sections.');
+    }
+
     const newTmpl: MOMTemplate = {
-      id: 'tmpl-' + Date.now(),
-      name: payload.name || 'Custom MOM Template',
+      id: 'custom-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+      name,
       category: payload.category || 'Custom',
-      description: payload.description || '',
-      sections: payload.sections || ['Executive Summary', 'Key Decisions', 'Action Items'],
-      promptInstructions: payload.promptInstructions || 'Synthesize meeting notes.',
+      description: (payload.description || '').slice(0, 200),
+      accentColor: payload.accentColor || '#2563eb',
+      sections,
+      promptInstructions: payload.promptInstructions || '',
       isDefault: false,
       isSystem: false,
+      isBuiltIn: false,
       createdAt: new Date().toISOString()
     };
     list.push(newTmpl);
@@ -307,9 +341,32 @@ export const api = {
   },
 
   async updateTemplate(id: string, updates: Partial<MOMTemplate>): Promise<MOMTemplate> {
+    if (isBuiltInTemplateId(id)) {
+      throw new Error('Built-in templates are read-only and cannot be modified. Make a copy instead.');
+    }
     const list = await this.getTemplates();
     const idx = list.findIndex(t => t.id === id);
     if (idx === -1) throw new Error('Template not found');
+
+    if (updates.name) {
+      const trimmed = updates.name.trim();
+      if (!trimmed || trimmed.length > 80) {
+        throw new Error('Template name must be between 1 and 80 characters.');
+      }
+      if (list.some((t, i) => i !== idx && t.name.toLowerCase() === trimmed.toLowerCase())) {
+        throw new Error('A template with this name already exists.');
+      }
+      updates.name = trimmed;
+    }
+
+    if (updates.sections) {
+      const sections = normalizeSections(updates.sections);
+      if (!sections || sections.length === 0 || sections.length > 10) {
+        throw new Error('Templates must contain between 1 and 10 sections.');
+      }
+      updates.sections = sections;
+    }
+
     list[idx] = { ...list[idx], ...updates };
     if (typeof window !== 'undefined') {
       localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(list));
@@ -318,29 +375,46 @@ export const api = {
   },
 
   async deleteTemplate(id: string): Promise<boolean> {
+    if (isBuiltInTemplateId(id)) {
+      throw new Error('Built-in templates are protected and cannot be deleted.');
+    }
     const list = await this.getTemplates();
+    const target = list.find(t => t.id === id);
+    if (!target) throw new Error('Template not found');
+
     const filtered = list.filter(t => t.id !== id);
     if (typeof window !== 'undefined') {
       localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(filtered));
     }
+
+    // If active default was deleted, fallback to 'std-mom'
+    const { settings } = await this.getSettings().catch(() => ({ settings: defaultSettings }));
+    if (settings.defaultTemplateId === id || settings.defaultTemplate === target.name) {
+      await this.updateSettings({ defaultTemplateId: 'std-mom', defaultTemplate: 'Standard MOM' });
+    }
+
     return true;
   },
 
   async setDefaultTemplate(id: string): Promise<MOMTemplate> {
     const list = await this.getTemplates();
-    let updated: MOMTemplate | null = null;
-    const modified = list.map(t => {
-      if (t.id === id) {
-        updated = { ...t, isDefault: true };
-        return updated;
-      }
-      return { ...t, isDefault: false };
-    });
+    const target = list.find(t => t.id === id);
+    if (!target) throw new Error('Template not found');
+
+    const modified = list.map(t => ({
+      ...t,
+      isDefault: t.id === id
+    }));
     if (typeof window !== 'undefined') {
       localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(modified));
     }
-    if (!updated) throw new Error('Template not found');
-    return updated;
+
+    await this.updateSettings({
+      defaultTemplateId: target.id,
+      defaultTemplate: target.name
+    });
+
+    return { ...target, isDefault: true };
   },
 
   // ==========================================
@@ -570,23 +644,79 @@ export const api = {
     transcript: TranscriptLine[];
     title?: string;
     template?: string;
+    templateId?: string;
     language?: string;
     model?: string;
     customPrompt?: string;
     agentId?: string;
   }): Promise<MOMSummary> {
     const transcript = payload.transcript || [];
-    const templateName = payload.template || 'Standard Meeting Notes & MOM';
     const language = payload.language || 'English';
     const meetingTitle = payload.title;
 
     let provider = 'builtin-ai';
     let modelName = payload.model || 'qwen3.5:4b';
+    let appSettings: AppSettings = defaultSettings;
     try {
       const { settings } = await this.getSettings();
+      appSettings = settings;
       provider = (settings.activeAIProvider === 'builtin' || settings.activeAIProvider === 'builtin-ai') ? 'builtin-ai' : (settings.activeAIProvider || 'builtin-ai');
       modelName = payload.model || settings.selectedModel || 'qwen3.5:4b';
     } catch (e) {}
+
+    const templates = await this.getTemplates().catch(() => DEFAULT_TEMPLATES);
+    const resolvedTemplate = resolveActiveTemplate(
+      templates,
+      payload.templateId || (payload.template && isBuiltInTemplateId(payload.template) ? payload.template : undefined) || appSettings.defaultTemplateId,
+      payload.template || appSettings.defaultTemplate
+    );
+    const templateName = resolvedTemplate.name;
+    const templateId = resolvedTemplate.id;
+
+    const components = appSettings.summaryComponents || {
+      executiveSummary: true,
+      actionItems: true,
+      keyDecisions: true
+    };
+
+    let targetLangCode = appSettings.summaryLanguage && appSettings.summaryLanguage !== 'same'
+      ? appSettings.summaryLanguage
+      : (appSettings.transcriptionLanguage && appSettings.transcriptionLanguage !== 'auto' ? appSettings.transcriptionLanguage : 'en');
+    if (language && language !== 'English' && language !== 'auto' && (!appSettings.summaryLanguage || appSettings.summaryLanguage === 'same')) {
+      targetLangCode = language;
+    }
+
+    const langNameMap: Record<string, string> = {
+      en: 'English',
+      auto: 'English',
+      es: 'Spanish',
+      fr: 'French',
+      de: 'German',
+      pt: 'Portuguese',
+      it: 'Italian',
+      hi: 'Hindi',
+      ta: 'Tamil',
+      te: 'Telugu',
+      ml: 'Malayalam',
+      kn: 'Kannada',
+      ja: 'Japanese',
+      ko: 'Korean',
+      zh: 'Chinese',
+      ar: 'Arabic'
+    };
+    const targetLangName = langNameMap[targetLangCode.toLowerCase()] || targetLangCode;
+    const isTargetNonEnglish = targetLangCode.toLowerCase() !== 'en' && targetLangCode.toLowerCase() !== 'english';
+    const langInstruction = isTargetNonEnglish
+      ? `Write the entire output in ${targetLangName}. Do not translate names or numbers.`
+      : '';
+
+    const combinedCustomPrompt = [
+      payload.customPrompt || '',
+      !components.executiveSummary ? 'Omit Executive Summary.' : '',
+      !components.keyDecisions ? 'Omit Key Decisions.' : '',
+      !components.actionItems ? 'Omit Action Items.' : '',
+      langInstruction
+    ].filter(Boolean).join(' ');
 
     const text = transcript.map(t => `${t.speaker || 'Speaker'}: ${t.text}`).join('\n');
     const meetingId = 'm-' + Date.now();
@@ -601,8 +731,8 @@ export const api = {
           modelName: modelName,
           meetingId,
           templateId: templateName,
-          summaryLanguage: language,
-          customPrompt: payload.customPrompt || null
+          summaryLanguage: targetLangCode,
+          customPrompt: combinedCustomPrompt || null
         });
 
         // Poll for summary from native background engine
@@ -644,9 +774,9 @@ export const api = {
               title: meetingTitle || res.meeting_name || 'Executive Meeting Minutes',
               date: new Date().toLocaleDateString(),
               attendees: ['Facilitator (You)', 'Team Participant'],
-              summary: markdownText || 'Meeting minutes generated successfully with on-device LLM.',
-              keyDecisions: decisions.length > 0 ? decisions : ['Aligned on core milestones and deliverables.'],
-              actionItems: actionItems.length > 0 ? actionItems : [
+              summary: components.executiveSummary ? (markdownText || 'Meeting minutes generated successfully with on-device LLM.') : '',
+              keyDecisions: components.keyDecisions ? (decisions.length > 0 ? decisions : ['Aligned on core milestones and deliverables.']) : [],
+              actionItems: components.actionItems ? (actionItems.length > 0 ? actionItems : [
                 {
                   id: 'act-1',
                   owner: 'Team Lead',
@@ -654,11 +784,11 @@ export const api = {
                   due: 'This Week',
                   completed: false
                 }
-              ],
+              ]) : [],
               discussionHighlights: highlights.length > 0 ? highlights : ['Detailed project status and technical reviews completed.'],
               nextSteps: ['Follow up on assigned action items.'],
               template: templateName,
-              language,
+              language: targetLangName,
               modelUsed: `${provider}/${modelName}`,
               generatedAt: new Date().toISOString()
             };
@@ -680,16 +810,58 @@ export const api = {
     const snippets = transcript.map(t => t.text);
     const summaryText = snippets.slice(0, Math.min(5, snippets.length)).join(' ');
 
+    const normSections = normalizeSections(resolvedTemplate.sections);
+    const sectionsData: Record<string, any> = {};
+    for (const sec of normSections) {
+      const secKey = sec.name || sec.title || sec.id || 'Section';
+      if (sec.type === 'table') {
+        sectionsData[secKey] = [
+          {
+            id: 'act-1',
+            owner: attendees[0] || 'Team Lead',
+            task: 'Finalize specification and align deliverables',
+            due: 'By Friday',
+            notes: 'Discussion deliverable',
+            completed: false
+          },
+          {
+            id: 'act-2',
+            owner: attendees[1] || 'Contributor',
+            task: 'Verify regression tests and deployment pipeline',
+            due: 'Next Monday',
+            notes: 'Verification milestone',
+            completed: false
+          }
+        ];
+      } else if (sec.type === 'bullets' || sec.type === 'numbered') {
+        if (secKey.toLowerCase().includes('decision')) {
+          sectionsData[secKey] = [
+            'Agreed on sprint deliverables and timeline milestones.',
+            'Validated cross-functional dependencies and assigned lead ownership.'
+          ];
+        } else {
+          sectionsData[secKey] = [
+            'Team aligned on release scope and immediate sprint objectives.',
+            'Reviewed open blockers and scheduled follow-up pairing sessions.'
+          ];
+        }
+      } else {
+        sectionsData[secKey] = summaryText.length > 10
+          ? `The meeting reviewed project deliverables and key alignments. Topics addressed: ${summaryText.slice(0, 220)}... Concrete next steps were established.`
+          : 'The discussion focused on project milestones, immediate action items, and technical alignment across participants.';
+      }
+    }
+
     return {
       title: meetingTitle || 'Meeting Minutes & Action Items',
       date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
       attendees,
-      summary: summaryText.length > 10 ? `The meeting reviewed project deliverables and key alignments. Topics addressed: ${summaryText.slice(0, 220)}... Concrete next steps were established.` : 'The discussion focused on project milestones, immediate action items, and technical alignment across participants.',
-      keyDecisions: [
+      summary: components.executiveSummary ? (summaryText.length > 10 ? `The meeting reviewed project deliverables and key alignments. Topics addressed: ${summaryText.slice(0, 220)}... Concrete next steps were established.` : 'The discussion focused on project milestones, immediate action items, and technical alignment across participants.') : '',
+      keyDecisions: components.keyDecisions ? [
         'Agreed on sprint deliverables and timeline milestones.',
         'Validated cross-functional dependencies and assigned lead ownership.'
-      ],
-      actionItems: [
+      ] : [],
+      actionItems: components.actionItems ? [
         {
           id: 'act-' + Math.random().toString(36).substring(2, 8),
           owner: attendees[0] || 'Team Lead',
@@ -706,7 +878,7 @@ export const api = {
           notes: 'Target horizon milestone',
           completed: false
         }
-      ],
+      ] : [],
       discussionHighlights: [
         'Team aligned on release scope and immediate sprint objectives.',
         'Reviewed open blockers and scheduled follow-up pairing sessions.'
@@ -715,7 +887,10 @@ export const api = {
         'Publish final MOM document and track progress in next standup.'
       ],
       template: templateName,
-      language,
+      templateId,
+      templateName,
+      sectionsData,
+      language: targetLangName,
       modelUsed: `${provider}/${modelName}`,
       generatedAt: new Date().toISOString()
     };
