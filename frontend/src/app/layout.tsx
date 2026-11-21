@@ -19,7 +19,7 @@ export default function RootLayout({
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
       </head>
-      <body className="h-screen w-screen overflow-hidden bg-white text-[#111827] select-none font-sans">
+      <body className="h-full w-full overflow-hidden bg-white text-[#111827] select-none font-sans">
         {children}
       </body>
     </html>

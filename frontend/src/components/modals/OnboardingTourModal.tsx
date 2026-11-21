@@ -259,11 +259,11 @@ export const OnboardingTourModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 bg-[#0f172a]/70 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-3xl shadow-2xl border border-[#e2e8f0] w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 bg-[#0f172a]/70 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4 animate-in fade-in duration-200">
+      <div className="bg-white rounded-3xl shadow-2xl border border-[#e2e8f0] w-[calc(100vw-2rem)] max-w-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-2rem)] animate-in zoom-in-95 duration-200">
         
         {/* Header Bar */}
-        <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-[#f1f5f9]">
+        <div className="flex items-center justify-between px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-[#f1f5f9] flex-none">
           <div className="flex items-center gap-2">
             <span className="font-extrabold text-xs text-[#1e3a8a] bg-[#eff6ff] border border-[#bfdbfe] px-2.5 py-1 rounded-full flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-[#2563eb]" />
@@ -284,7 +284,7 @@ export const OnboardingTourModal: React.FC = () => {
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 md:p-8 space-y-6 overflow-y-auto flex-1">
+        <div className="p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-6 overflow-y-auto no-scrollbar flex-1 min-h-0">
           
           {/* Step Icon & Headings */}
           <div className="flex items-start gap-4">
@@ -335,7 +335,7 @@ export const OnboardingTourModal: React.FC = () => {
         </div>
 
         {/* Footer Navigation Controls */}
-        <div className="px-6 py-4 bg-[#f8fafc] border-t border-[#e2e8f0] flex items-center justify-between gap-4 flex-none">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 bg-[#f8fafc] border-t border-[#e2e8f0] flex flex-wrap items-center justify-between gap-3 flex-none">
           
           {/* Step Indicator Dots */}
           <div className="flex items-center gap-1.5">

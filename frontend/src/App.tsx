@@ -20,7 +20,7 @@ export const App: React.FC = () => {
   const { currentScreen, hasDraftRecovery, recoverDraft, dismissDraft } = useMeeting();
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-white font-sans select-none text-[#111827]">
+    <div className="h-dvh w-full overflow-hidden flex flex-col bg-white font-sans select-none text-[#111827]">
       {/* Draft Recovery Banner */}
       {hasDraftRecovery && (
         <div className="bg-[#fef3c7] border-b border-[#fde68a] px-6 py-2.5 text-xs flex items-center justify-between z-30 flex-none">

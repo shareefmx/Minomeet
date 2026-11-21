@@ -59,7 +59,7 @@ export function OnboardingContainer({
       </div>
 
       {/* Main Centered Content */}
-      <div className={cn('w-full max-w-2xl flex-1 flex flex-col items-center justify-center px-6 pb-12', className)}>
+      <div className={cn('w-full max-w-xl flex-1 flex flex-col items-center justify-center px-4 sm:px-6 pb-6 sm:pb-12 overflow-y-auto no-scrollbar min-h-0', className)}>
         {/* Progress Indicator */}
         {step && !hideProgress && (
           <div className="mb-6 relative w-full flex-shrink-0">

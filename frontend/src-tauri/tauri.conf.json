@@ -15,6 +15,8 @@
                 "title": "Minomeet AI",
                 "width": 1100,
                 "height": 700,
+                "minWidth": 800,
+                "minHeight": 560,
                 "preventOverflow": true,
                 "resizable": true,
                 "fullscreen": false,
