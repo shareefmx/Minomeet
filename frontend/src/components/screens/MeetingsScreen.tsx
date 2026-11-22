@@ -210,6 +210,7 @@ export const MeetingsScreen: React.FC = () => {
     }, ms);
 
     const onFocus = () => {
+      api.proactiveRefreshCalendar();
       loadEvents(selectedDate, false);
     };
 
@@ -354,11 +355,36 @@ export const MeetingsScreen: React.FC = () => {
 
   // Warnings
   const reconnectNeededAccounts = calendarAccounts.filter(a => a.status === 'reconnect_needed');
+  const storeErrorAccounts = calendarAccounts.filter(a => a.status === 'store_error');
   const keychainLockedAccounts = calendarAccounts.filter(a => a.status === 'keychain_locked');
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-y-auto no-scrollbar bg-[#f8fafc] text-[#111827] select-none p-4 sm:p-6 lg:p-8">
       <div className="max-w-3xl mx-auto w-full space-y-4">
+        {/* Token Store Read Error Banner */}
+        {storeErrorAccounts.map(acc => (
+          <div
+            key={acc.id}
+            className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs flex items-center justify-between text-rose-800 shadow-2xs"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                <strong>{acc.displayName} ({acc.provider === 'google' ? 'Google' : 'Outlook'}):</strong> {acc.statusReason || 'Could not read saved sign-in'}
+              </span>
+            </div>
+            <button
+              onClick={async () => {
+                await refreshCalendarAccounts();
+                await loadEvents(selectedDate, true);
+              }}
+              className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ))}
+
         {/* Keychain Access Locked / Denied Banner */}
         {keychainLockedAccounts.map(acc => (
           <div
@@ -420,7 +446,7 @@ export const MeetingsScreen: React.FC = () => {
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                <strong>Action required:</strong> {acc.displayName} ({acc.provider === 'google' ? 'Google' : 'Outlook'}) session expired.
+                <strong>Action required:</strong> {acc.statusReason ? acc.statusReason : `${acc.displayName} (${acc.provider === 'google' ? 'Google' : 'Outlook'}) session expired.`}
               </span>
             </div>
             <button

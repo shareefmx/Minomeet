@@ -813,6 +813,13 @@ pub fn run() {
                         log::info!("Main window hidden to tray on close request");
                     }
                 }
+            } else if let tauri::WindowEvent::Focused(true) = event {
+                let app_handle = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(cal_state) = app_handle.try_state::<calendar::CalendarState>() {
+                        calendar::commands::proactive_refresh_accounts(&app_handle, &cal_state).await;
+                    }
+                });
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1058,6 +1065,7 @@ pub fn run() {
             calendar::commands::calendar_sign_out_all,
             calendar::commands::calendar_get_use_keychain,
             calendar::commands::calendar_set_use_keychain,
+            calendar::commands::calendar_proactive_refresh,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

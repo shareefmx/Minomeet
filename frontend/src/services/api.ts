@@ -3098,6 +3098,16 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     return true;
   },
 
+  async proactiveRefreshCalendar(): Promise<void> {
+    if (isTauri()) {
+      try {
+        await invoke('calendar_proactive_refresh');
+      } catch (e) {
+        console.warn('Failed to proactive refresh calendar:', e);
+      }
+    }
+  },
+
   async openExternalUrl(url: string): Promise<void> {
     if (isTauri()) {
       try {

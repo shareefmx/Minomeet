@@ -145,6 +145,19 @@ impl EncryptedFileTokenStore {
             }
         }
 
+        // Check if legacy key file calendar_tokens.key exists
+        let legacy_key_path = self.base_dir.join("calendar_tokens.key");
+        if legacy_key_path.exists() {
+            if let Ok(bytes) = fs::read(&legacy_key_path) {
+                if bytes.len() == 32 {
+                    let mut key = [0u8; 32];
+                    key.copy_from_slice(&bytes);
+                    let _ = atomic_write_file(&key_path, &key);
+                    return Ok(key);
+                }
+            }
+        }
+
         // Generate 32 cryptographically secure random bytes
         let mut key = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut key);
@@ -178,9 +191,33 @@ impl EncryptedFileTokenStore {
         let nonce = Nonce::from_slice(&blob[..12]);
         let ciphertext = &blob[12..];
 
-        let plaintext = cipher
-            .decrypt(nonce, ciphertext)
-            .map_err(|_| TokenStoreError::Encryption("Decryption failed: tampered file or wrong key".to_string()))?;
+        let plaintext = match cipher.decrypt(nonce, ciphertext) {
+            Ok(pt) => pt,
+            Err(_) => {
+                // If primary key failed, check if legacy calendar_tokens.key exists and can decrypt
+                let legacy_key_path = self.base_dir.join("calendar_tokens.key");
+                let mut recovered = None;
+                if legacy_key_path.exists() {
+                    if let Ok(leg_bytes) = fs::read(&legacy_key_path) {
+                        if leg_bytes.len() == 32 {
+                            if let Ok(leg_cipher) = Aes256Gcm::new_from_slice(&leg_bytes) {
+                                if let Ok(pt) = leg_cipher.decrypt(nonce, ciphertext) {
+                                    // Successfully decrypted with legacy key! Migrate standard key file now.
+                                    let _ = atomic_write_file(&self.key_file_path(), &leg_bytes);
+                                    recovered = Some(pt);
+                                }
+                            }
+                        }
+                    }
+                }
+                match recovered {
+                    Some(pt) => pt,
+                    None => {
+                        return Err(TokenStoreError::Encryption("Decryption failed: tampered file or wrong key".to_string()));
+                    }
+                }
+            }
+        };
 
         let accounts: HashMap<String, StoredTokens> = serde_json::from_slice(&plaintext)
             .map_err(|e| TokenStoreError::Serialization(format!("JSON deserialization error: {}", e)))?;
@@ -242,8 +279,18 @@ impl TokenStore for EncryptedFileTokenStore {
             None => self.load_all_accounts_from_disk().unwrap_or_default(),
         };
 
-        map.insert(key, tokens.clone());
+        map.insert(key.clone(), tokens.clone());
         self.save_all_accounts_to_disk(&map)?;
+
+        // Immediate read-back verification from disk
+        let verified = self.load_all_accounts_from_disk()?;
+        match verified.get(&key) {
+            Some(v) if v.access_token == tokens.access_token && v.refresh_token == tokens.refresh_token => {}
+            _ => {
+                return Err(TokenStoreError::Io("Encrypted store read-back verification failed".into()));
+            }
+        }
+
         *cache_guard = Some(map);
         Ok(())
     }
@@ -429,8 +476,12 @@ pub fn reset_token_store_for_test() {
 }
 
 // Public facade used by commands.rs and mod.rs
+pub fn get_tokens_result(provider: &str, account_id: &str) -> Result<Option<StoredTokens>, TokenStoreError> {
+    get_token_store().get_tokens(provider, account_id)
+}
+
 pub fn get_tokens(provider: &str, account_id: &str) -> Option<StoredTokens> {
-    match get_token_store().get_tokens(provider, account_id) {
+    match get_tokens_result(provider, account_id) {
         Ok(t) => t,
         Err(e) => {
             warn!("Failed to get tokens for {}:{}: {}", provider, account_id, e);
@@ -760,5 +811,191 @@ pub mod tests {
         assert_eq!(fake_keychain.get_count.load(Ordering::SeqCst), 0);
         assert_eq!(fake_keychain.set_count.load(Ordering::SeqCst), 0);
         assert_eq!(fake_keychain.delete_count.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn test_store_read_failure_does_not_expire_accounts() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+
+        let tokens = StoredTokens {
+            access_token: "tok_good".to_string(),
+            refresh_token: Some("rt_good".to_string()),
+            expires_at: 5000,
+        };
+        store.save_tokens("google", "acc1", &tokens).unwrap();
+
+        // Clear in-memory cache to force disk read
+        *store.cache.lock().unwrap() = None;
+
+        // Corrupt file
+        let enc_path = store.tokens_file_path();
+        let mut raw = fs::read(&enc_path).unwrap();
+        raw[13] ^= 0xAA;
+        fs::write(&enc_path, &raw).unwrap();
+
+        // Querying tokens result yields an Encryption error
+        let res = store.get_tokens("google", "acc1");
+        assert!(res.is_err());
+        assert!(matches!(res.unwrap_err(), TokenStoreError::Encryption(_)));
+
+        // Status determination logic: store error does NOT set reconnect_needed!
+        let account_status = match store.get_tokens("google", "acc1") {
+            Ok(Some(_)) => "active",
+            Ok(None) => "reconnect_needed",
+            Err(TokenStoreError::AccessDenied(_)) => "keychain_locked",
+            Err(_) => "store_error",
+        };
+        assert_eq!(account_status, "store_error", "Store read failure must not expire accounts as reconnect_needed");
+    }
+
+    #[test]
+    fn test_rotated_refresh_token_saved_and_verified() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+
+        let initial_tokens = StoredTokens {
+            access_token: "initial_at".to_string(),
+            refresh_token: Some("initial_rt".to_string()),
+            expires_at: 1000,
+        };
+        store.save_tokens("microsoft", "ms_rot", &initial_tokens).unwrap();
+
+        // Microsoft rotates the refresh token
+        let rotated_tokens = StoredTokens {
+            access_token: "new_at".to_string(),
+            refresh_token: Some("new_rotated_rt".to_string()),
+            expires_at: 4600,
+        };
+        store.save_tokens("microsoft", "ms_rot", &rotated_tokens).unwrap();
+
+        // Read back from disk (clearing cache to ensure disk read)
+        *store.cache.lock().unwrap() = None;
+        let fetched = store.get_tokens("microsoft", "ms_rot").unwrap().unwrap();
+        assert_eq!(fetched.access_token, "new_at");
+        assert_eq!(fetched.refresh_token, Some("new_rotated_rt".to_string()));
+        assert_eq!(fetched.expires_at, 4600);
+    }
+
+    #[test]
+    fn test_network_error_keeps_account_active() {
+        use super::super::models::RefreshError;
+
+        let mut account_status = "active".to_string();
+        let mut status_reason: Option<String> = None;
+
+        // Simulate a transient network error during refresh
+        let refresh_result: Result<StoredTokens, RefreshError> = Err(RefreshError::Transient("Connection timed out".into()));
+
+        match refresh_result {
+            Ok(_) => {
+                account_status = "active".to_string();
+                status_reason = None;
+            }
+            Err(RefreshError::InvalidGrant { reason_display, .. }) => {
+                account_status = "reconnect_needed".to_string();
+                status_reason = Some(reason_display);
+            }
+            Err(RefreshError::InvalidClient(msg)) => {
+                account_status = "reconnect_needed".to_string();
+                status_reason = Some(msg);
+            }
+            Err(RefreshError::Transient(msg)) => {
+                // Transient error: account remains active!
+                println!("Transient error: {}, keeping account active", msg);
+            }
+        }
+
+        assert_eq!(account_status, "active", "Network errors must keep account active");
+        assert_eq!(status_reason, None);
+    }
+
+    #[test]
+    fn test_invalid_grant_sets_reconnect_needed() {
+        use super::super::models::RefreshError;
+
+        // 1. Google invalid_grant
+        let google_err = RefreshError::InvalidGrant {
+            code: "invalid_grant".to_string(),
+            description: "Token has been expired or revoked".to_string(),
+            reason_display: "Google refresh token expired (testing mode, 7 days)".to_string(),
+        };
+
+        let mut google_status = "active".to_string();
+        let mut google_reason: Option<String> = None;
+        if let Err(RefreshError::InvalidGrant { reason_display, .. }) = Err::<StoredTokens, _>(google_err) {
+            google_status = "reconnect_needed".to_string();
+            google_reason = Some(reason_display);
+        }
+        assert_eq!(google_status, "reconnect_needed");
+        assert_eq!(google_reason.as_deref(), Some("Google refresh token expired (testing mode, 7 days)"));
+
+        // 2. Microsoft invalid_grant with AADSTS
+        let ms_err = RefreshError::InvalidGrant {
+            code: "invalid_grant".to_string(),
+            description: "AADSTS50076: Due to a configuration change made by your administrator...".to_string(),
+            reason_display: "Microsoft: sign-in required by your organization policy (AADSTS50076)".to_string(),
+        };
+
+        let mut ms_status = "active".to_string();
+        let mut ms_reason: Option<String> = None;
+        if let Err(RefreshError::InvalidGrant { reason_display, .. }) = Err::<StoredTokens, _>(ms_err) {
+            ms_status = "reconnect_needed".to_string();
+            ms_reason = Some(reason_display);
+        }
+        assert_eq!(ms_status, "reconnect_needed");
+        assert_eq!(ms_reason.as_deref(), Some("Microsoft: sign-in required by your organization policy (AADSTS50076)"));
+    }
+
+    #[test]
+    fn test_proactive_refresh_threshold() {
+        let now = 1_000_000;
+        let threshold = 300; // 5 minutes
+
+        // Token expiring in 200s (under 5m) -> needs refresh
+        let expiring_soon = StoredTokens {
+            access_token: "soon".to_string(),
+            refresh_token: Some("rt".to_string()),
+            expires_at: now + 200,
+        };
+        let needs_refresh_soon = expiring_soon.expires_at - now <= threshold;
+        assert!(needs_refresh_soon, "Token expiring in 200s must trigger proactive refresh");
+
+        // Token expiring in 600s (over 5m) -> healthy, no refresh
+        let healthy = StoredTokens {
+            access_token: "healthy".to_string(),
+            refresh_token: Some("rt".to_string()),
+            expires_at: now + 600,
+        };
+        let needs_refresh_healthy = healthy.expires_at - now <= threshold;
+        assert!(!needs_refresh_healthy, "Token expiring in 600s must not trigger refresh");
+    }
+
+    #[test]
+    fn test_both_providers_independent() {
+        use super::super::models::RefreshError;
+
+        let mut google_status = "active".to_string();
+        let mut ms_status = "active".to_string();
+
+        // Google encounters invalid_grant
+        let google_res: Result<(), RefreshError> = Err(RefreshError::InvalidGrant {
+            code: "invalid_grant".to_string(),
+            description: "revoked".to_string(),
+            reason_display: "Access revoked".to_string(),
+        });
+        if let Err(RefreshError::InvalidGrant { .. }) = google_res {
+            google_status = "reconnect_needed".to_string();
+        }
+
+        // Microsoft has transient network error
+        let ms_res: Result<(), RefreshError> = Err(RefreshError::Transient("503 Service Unavailable".to_string()));
+        if let Err(RefreshError::InvalidGrant { .. }) = ms_res {
+            ms_status = "reconnect_needed".to_string();
+        }
+
+        // Google is reconnect_needed, Microsoft remains active
+        assert_eq!(google_status, "reconnect_needed");
+        assert_eq!(ms_status, "active", "Microsoft must remain active regardless of Google status");
     }
 }

@@ -125,7 +125,11 @@ export const MeetingsSettingsTab: React.FC = () => {
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-bold text-[#111827] dark:text-neutral-100">Google Calendar</span>
                   {googleAcc ? (
-                    googleAcc.status === 'reconnect_needed' ? (
+                    googleAcc.status === 'store_error' ? (
+                      <StatusBadge tone="danger">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#dc2626]" /> Sign-in read error
+                      </StatusBadge>
+                    ) : googleAcc.status === 'reconnect_needed' ? (
                       <StatusBadge tone="warning">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#d97706]" /> Reconnect needed
                       </StatusBadge>
@@ -151,6 +155,11 @@ export const MeetingsSettingsTab: React.FC = () => {
                           ? new Date(googleAcc.lastSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                           : 'Never'}
                       </span>
+                      {googleAcc.statusReason && (
+                        <span className="text-amber-600 dark:text-amber-400 block text-[10px] mt-0.5 font-medium">
+                          {googleAcc.statusReason}
+                        </span>
+                      )}
                     </>
                   ) : calendarProvidersConfig.googleConfigured ? (
                     'Connect your Google Workspace or personal Gmail calendar'
@@ -164,12 +173,12 @@ export const MeetingsSettingsTab: React.FC = () => {
             <div className="flex items-center gap-2 flex-none">
               {googleAcc ? (
                 <>
-                  {googleAcc.status === 'reconnect_needed' && (
+                  {(googleAcc.status === 'reconnect_needed' || googleAcc.status === 'store_error') && (
                     <button
                       onClick={() => api.reauthenticateCalendar(googleAcc.id).then(refreshCalendarAccounts)}
                       className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition cursor-pointer"
                     >
-                      Reconnect
+                      {googleAcc.status === 'store_error' ? 'Retry' : 'Reconnect'}
                     </button>
                   )}
                   <button
@@ -213,7 +222,11 @@ export const MeetingsSettingsTab: React.FC = () => {
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-bold text-[#111827] dark:text-neutral-100">Microsoft Outlook</span>
                   {msAcc ? (
-                    msAcc.status === 'reconnect_needed' ? (
+                    msAcc.status === 'store_error' ? (
+                      <StatusBadge tone="danger">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#dc2626]" /> Sign-in read error
+                      </StatusBadge>
+                    ) : msAcc.status === 'reconnect_needed' ? (
                       <StatusBadge tone="warning">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#d97706]" /> Reconnect needed
                       </StatusBadge>
@@ -239,6 +252,11 @@ export const MeetingsSettingsTab: React.FC = () => {
                           ? new Date(msAcc.lastSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                           : 'Never'}
                       </span>
+                      {msAcc.statusReason && (
+                        <span className="text-amber-600 dark:text-amber-400 block text-[10px] mt-0.5 font-medium">
+                          {msAcc.statusReason}
+                        </span>
+                      )}
                     </>
                   ) : calendarProvidersConfig.microsoftConfigured ? (
                     'Connect your Microsoft 365 or Outlook.com calendar'
@@ -252,12 +270,12 @@ export const MeetingsSettingsTab: React.FC = () => {
             <div className="flex items-center gap-2 flex-none">
               {msAcc ? (
                 <>
-                  {msAcc.status === 'reconnect_needed' && (
+                  {(msAcc.status === 'reconnect_needed' || msAcc.status === 'store_error') && (
                     <button
                       onClick={() => api.reauthenticateCalendar(msAcc.id).then(refreshCalendarAccounts)}
                       className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition cursor-pointer"
                     >
-                      Reconnect
+                      {msAcc.status === 'store_error' ? 'Retry' : 'Reconnect'}
                     </button>
                   )}
                   <button

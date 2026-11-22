@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use url::Url;
 
-use super::models::{CalendarAccount, CalendarEvent, StoredTokens};
+use super::models::{CalendarAccount, CalendarEvent, RefreshError, StoredTokens};
 use super::normalization::{extract_join_url_from_text, sanitize_join_url};
 use super::oauth::PkcePair;
 
@@ -179,6 +179,7 @@ pub async fn exchange_code_for_tokens(
         connected_at: Utc::now().to_rfc3339(),
         last_sync_at: None,
         status: "active".to_string(),
+        status_reason: None,
     };
 
     Ok((stored_tokens, account))
@@ -187,8 +188,11 @@ pub async fn exchange_code_for_tokens(
 pub async fn refresh_access_token(
     client: &Client,
     refresh_token: &str,
-) -> Result<StoredTokens, String> {
-    let client_id = get_client_id().ok_or_else(|| "Google Client ID not configured.".to_string())?;
+) -> Result<StoredTokens, RefreshError> {
+    let client_id = match get_client_id() {
+        Some(id) => id,
+        None => return Err(RefreshError::InvalidClient("Google Client ID not configured.".to_string())),
+    };
     let client_secret = get_client_secret().unwrap_or_default();
 
     let mut params = HashMap::new();
@@ -199,27 +203,59 @@ pub async fn refresh_access_token(
     params.insert("refresh_token", refresh_token);
     params.insert("grant_type", "refresh_token");
 
+    log::debug!("Attempting Google token refresh: client_id_len={}, refresh_tok_len={}", client_id.len(), refresh_token.len());
+
     let res = client
         .post("https://oauth2.googleapis.com/token")
         .form(&params)
         .send()
         .await
-        .map_err(|e| format!("Network error refreshing Google token: {}", e))?;
+        .map_err(|e| {
+            log::warn!("Network error refreshing Google token: {}", e);
+            RefreshError::Transient(format!("Network error: {}", e))
+        })?;
 
-    if !res.status().is_success() {
+    let status = res.status();
+    log::debug!("Google token refresh HTTP status: {}", status);
+
+    if !status.is_success() {
         let err_text = res.text().await.unwrap_or_default();
+        log::warn!("Google token refresh failed with status {}: {}", status, err_text);
+
         if err_text.contains("invalid_grant") {
-            return Err("invalid_grant: Refresh token revoked or expired".to_string());
+            let reason_display = if err_text.contains("revoked") {
+                "Access revoked".to_string()
+            } else {
+                "Google refresh token expired (testing mode, 7 days)".to_string()
+            };
+            return Err(RefreshError::InvalidGrant {
+                code: "invalid_grant".to_string(),
+                description: err_text,
+                reason_display,
+            });
         }
-        return Err(format!("Google token refresh failed: {}", err_text));
+
+        if err_text.contains("invalid_client") {
+            return Err(RefreshError::InvalidClient(err_text));
+        }
+
+        if status.is_server_error() || status.as_u16() == 429 {
+            return Err(RefreshError::Transient(format!("Server error {}: {}", status, err_text)));
+        }
+
+        return Err(RefreshError::Transient(format!("Google token refresh error {}: {}", status, err_text)));
     }
 
     let token_data: GoogleTokenResponse = res
         .json()
         .await
-        .map_err(|e| format!("Failed to parse Google refresh response: {}", e))?;
+        .map_err(|e| RefreshError::Transient(format!("Failed to parse Google refresh response: {}", e)))?;
 
     let now_ts = Utc::now().timestamp();
+    let rotated = token_data.refresh_token.is_some();
+    log::info!("Google token refresh successful: access_tok_len={}, rotated_rt={}, expires_in={}",
+        token_data.access_token.len(), rotated, token_data.expires_in);
+
     Ok(StoredTokens {
         access_token: token_data.access_token,
         refresh_token: token_data.refresh_token.or_else(|| Some(refresh_token.to_string())),

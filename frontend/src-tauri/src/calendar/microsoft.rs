@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use url::Url;
 
-use super::models::{CalendarAccount, CalendarEvent, StoredTokens};
+use super::models::{CalendarAccount, CalendarEvent, RefreshError, StoredTokens};
 use super::normalization::{extract_join_url_from_text, sanitize_join_url};
 use super::oauth::PkcePair;
 
@@ -207,16 +207,31 @@ pub async fn exchange_code_for_tokens(
         connected_at: Utc::now().to_rfc3339(),
         last_sync_at: None,
         status: "active".to_string(),
+        status_reason: None,
     };
 
     Ok((stored_tokens, account))
 }
 
+pub fn extract_aadsts_code(text: &str) -> Option<String> {
+    if let Some(pos) = text.find("AADSTS") {
+        let remainder = &text[pos..];
+        let code: String = remainder.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        if !code.is_empty() {
+            return Some(code);
+        }
+    }
+    None
+}
+
 pub async fn refresh_access_token(
     client: &Client,
     refresh_token: &str,
-) -> Result<StoredTokens, String> {
-    let client_id = get_client_id().ok_or_else(|| "Microsoft Client ID not configured.".to_string())?;
+) -> Result<StoredTokens, RefreshError> {
+    let client_id = match get_client_id() {
+        Some(id) => id,
+        None => return Err(RefreshError::InvalidClient("Microsoft Client ID not configured.".to_string())),
+    };
 
     let mut params = HashMap::new();
     params.insert("client_id", client_id.as_str());
@@ -227,27 +242,61 @@ pub async fn refresh_access_token(
     let tenant = get_tenant();
     let token_endpoint = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", tenant);
 
+    log::debug!("Attempting Microsoft token refresh: client_id_len={}, refresh_tok_len={}, tenant={}", client_id.len(), refresh_token.len(), tenant);
+
     let res = client
         .post(&token_endpoint)
         .form(&params)
         .send()
         .await
-        .map_err(|e| format!("Network error refreshing Microsoft token: {}", e))?;
+        .map_err(|e| {
+            log::warn!("Network error refreshing Microsoft token: {}", e);
+            RefreshError::Transient(format!("Network error: {}", e))
+        })?;
 
-    if !res.status().is_success() {
+    let status = res.status();
+    log::debug!("Microsoft token refresh HTTP status: {}", status);
+
+    if !status.is_success() {
         let err_text = res.text().await.unwrap_or_default();
+        log::warn!("Microsoft token refresh failed with status {}: {}", status, err_text);
+
         if err_text.contains("invalid_grant") {
-            return Err("invalid_grant: Refresh token revoked or expired".to_string());
+            let reason_display = if let Some(code) = extract_aadsts_code(&err_text) {
+                format!("Microsoft: sign-in required by your organization policy ({})", code)
+            } else if err_text.contains("revoked") {
+                "Access revoked".to_string()
+            } else {
+                "Microsoft: sign-in required by your organization policy".to_string()
+            };
+            return Err(RefreshError::InvalidGrant {
+                code: "invalid_grant".to_string(),
+                description: err_text,
+                reason_display,
+            });
         }
-        return Err(format!("Microsoft token refresh failed: {}", err_text));
+
+        if err_text.contains("invalid_client") {
+            return Err(RefreshError::InvalidClient(err_text));
+        }
+
+        if status.is_server_error() || status.as_u16() == 429 {
+            return Err(RefreshError::Transient(format!("Server error {}: {}", status, err_text)));
+        }
+
+        return Err(RefreshError::Transient(format!("Microsoft token refresh error {}: {}", status, err_text)));
     }
 
     let token_data: MicrosoftTokenResponse = res
         .json()
         .await
-        .map_err(|e| format!("Failed to parse Microsoft refresh response: {}", e))?;
+        .map_err(|e| RefreshError::Transient(format!("Failed to parse Microsoft refresh response: {}", e)))?;
 
     let now_ts = Utc::now().timestamp();
+    let rotated = token_data.refresh_token.is_some();
+    log::info!("Microsoft token refresh successful: access_tok_len={}, rotated_rt={}, expires_in={}",
+        token_data.access_token.len(), rotated, token_data.expires_in);
+
     Ok(StoredTokens {
         access_token: token_data.access_token,
         refresh_token: token_data.refresh_token.or_else(|| Some(refresh_token.to_string())),
@@ -644,5 +693,17 @@ mod tests {
         }"#;
         let token_data: MicrosoftTokenResponse = serde_json::from_str(no_rt_json).unwrap();
         assert!(token_data.refresh_token.is_none());
+    }
+
+    #[test]
+    fn test_extract_aadsts_code() {
+        let err_sample = "AADSTS50076: Due to a configuration change made by your administrator, you must use MFA.";
+        assert_eq!(extract_aadsts_code(err_sample), Some("AADSTS50076".to_string()));
+
+        let err_sample2 = "Error: AADSTS700084 The refresh token was issued to a different tenant.";
+        assert_eq!(extract_aadsts_code(err_sample2), Some("AADSTS700084".to_string()));
+
+        let no_aadsts = "Some generic error without code";
+        assert_eq!(extract_aadsts_code(no_aadsts), None);
     }
 }

@@ -10,7 +10,10 @@ pub struct CalendarAccount {
     pub color: String,
     pub connected_at: String,
     pub last_sync_at: Option<String>,
-    pub status: String, // "active" | "reconnect_needed"
+    pub status: String, // "active" | "reconnect_needed" | "keychain_locked" | "store_error"
+    #[sqlx(default)]
+    #[serde(default)]
+    pub status_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,4 +58,25 @@ pub struct StoredTokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at: i64, // Unix timestamp in seconds
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefreshError {
+    InvalidGrant {
+        code: String,
+        description: String,
+        reason_display: String,
+    },
+    InvalidClient(String),
+    Transient(String),
+}
+
+impl std::fmt::Display for RefreshError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RefreshError::InvalidGrant { reason_display, .. } => write!(f, "{}", reason_display),
+            RefreshError::InvalidClient(s) => write!(f, "Invalid client: {}", s),
+            RefreshError::Transient(s) => write!(f, "Transient error: {}", s),
+        }
+    }
 }
