@@ -131,16 +131,7 @@ pub async fn start_oauth_listener(
 
                         if let Some(err) = error_param {
                             let desc = error_desc_param.unwrap_or_default();
-                            let combined = format!("{} {}", err, desc);
-                            let is_redirect_err = provider_name == "microsoft" && (
-                                combined.contains("redirect_uri")
-                                || combined.contains("redirect URI")
-                                || combined.contains("invalid_request")
-                            );
-
-                            let display_err = if is_redirect_err {
-                                "Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost".to_string()
-                            } else if !desc.is_empty() {
+                            let display_err = if !desc.is_empty() {
                                 format!("{}: {}", err, desc)
                             } else {
                                 format!("Authorization error from provider: {}", err)
@@ -151,6 +142,11 @@ pub async fn start_oauth_listener(
                             } else {
                                 format!("http://127.0.0.1:{}/callback", port)
                             };
+
+                            eprintln!(
+                                "[OAuth Error Callback] provider: {}, error: {}, desc: {}, redirect_uri: {}",
+                                provider_name, err, desc, redirect_uri_for_log
+                            );
                             log::warn!(
                                 "OAuth error callback for {}: error={}, desc={}. redirect_uri sent: {}",
                                 provider_name,
@@ -159,7 +155,7 @@ pub async fn start_oauth_listener(
                                 redirect_uri_for_log
                             );
 
-                            let html = format!(r##"<!DOCTYPE html><html><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f9fafb;"><div style="background:#fff;border:1px solid #fee2e2;border-radius:16px;padding:32px;max-width:400px;text-align:center;"><h1 style="color:#dc2626;font-size:18px;">Sign-in error</h1><p style="color:#6b7280;font-size:14px;">{}</p></div></body></html>"##, display_err);
+                            let html = format!(r##"<!DOCTYPE html><html><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f9fafb;"><div style="background:#fff;border:1px solid #fee2e2;border-radius:16px;padding:32px;max-width:540px;text-align:center;"><h1 style="color:#dc2626;font-size:18px;">Sign-in error</h1><p style="color:#111827;font-size:13px;word-break:break-word;line-height:1.5;">{}</p></div></body></html>"##, display_err);
                             let resp = format!("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", html.len(), html);
                             let _ = stream.write_all(resp.as_bytes()).await;
                             return Err(display_err);
@@ -396,9 +392,7 @@ mod tests {
         let res = handle.await.unwrap();
         assert!(res.is_err());
         let err_msg = res.unwrap_err();
-        assert_eq!(
-            err_msg,
-            "Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost"
-        );
+        assert!(err_msg.contains("invalid_request"));
+        assert!(err_msg.contains("The provided value for the input parameter 'redirect_uri' is not valid"));
     }
 }

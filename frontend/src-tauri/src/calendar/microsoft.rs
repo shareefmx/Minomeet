@@ -17,28 +17,82 @@ pub fn get_client_id() -> Option<String> {
         .or_else(|| super::google::load_from_env_file("MICROSOFT_CLIENT_ID"))
 }
 
+pub fn get_tenant() -> String {
+    std::env::var("MINOMEET_MICROSOFT_TENANT_ID")
+        .or_else(|_| std::env::var("MICROSOFT_TENANT_ID"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| super::google::load_from_env_file("MINOMEET_MICROSOFT_TENANT_ID"))
+        .or_else(|| super::google::load_from_env_file("MICROSOFT_TENANT_ID"))
+        .unwrap_or_else(|| "common".to_string())
+}
+
 pub fn is_configured() -> bool {
     get_client_id().is_some()
 }
 
 pub fn build_redirect_uri(port: u16) -> String {
-    format!("http://localhost:{}", port)
+    let no_port = std::env::var("MINOMEET_MICROSOFT_REDIRECT_NO_PORT")
+        .ok()
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .or_else(|| {
+            super::google::load_from_env_file("MINOMEET_MICROSOFT_REDIRECT_NO_PORT")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        })
+        .unwrap_or(false);
+
+    if no_port {
+        "http://localhost".to_string()
+    } else {
+        format!("http://localhost:{}", port)
+    }
 }
 
 pub fn build_auth_url(redirect_uri: &str, state: &str, pkce: &PkcePair) -> Result<String, String> {
     let client_id = get_client_id().ok_or_else(|| "Microsoft Client ID not configured. Please set MINOMEET_MICROSOFT_CLIENT_ID.".to_string())?;
+    let tenant = get_tenant();
 
-    let mut url = Url::parse("https://login.microsoftonline.com/common/oauth2/v2.0/authorize")
+    let client_id_prefix = if client_id.len() >= 8 {
+        &client_id[..8]
+    } else {
+        &client_id
+    };
+
+    let scope = "openid profile email offline_access User.Read Calendars.Read";
+    let response_type = "code";
+    let code_challenge_method = "S256";
+
+    log::info!(
+        "[Microsoft OAuth] Authorization parameters: client_id={}..., tenant={}, redirect_uri={}, scope='{}', response_type={}, code_challenge_method={}",
+        client_id_prefix,
+        tenant,
+        redirect_uri,
+        scope,
+        response_type,
+        code_challenge_method
+    );
+    eprintln!(
+        "[Microsoft OAuth] Authorization parameters -> client_id: {}..., tenant: {}, redirect_uri: {}, scope: '{}', response_type: {}, code_challenge_method: {}",
+        client_id_prefix,
+        tenant,
+        redirect_uri,
+        scope,
+        response_type,
+        code_challenge_method
+    );
+
+    let auth_endpoint = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/authorize", tenant);
+    let mut url = Url::parse(&auth_endpoint)
         .map_err(|e| format!("Failed to parse Microsoft auth URL: {}", e))?;
 
     url.query_pairs_mut()
         .append_pair("client_id", &client_id)
         .append_pair("redirect_uri", redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("scope", "openid profile email offline_access User.Read Calendars.Read")
+        .append_pair("response_type", response_type)
+        .append_pair("scope", scope)
         .append_pair("state", state)
         .append_pair("code_challenge", &pkce.code_challenge)
-        .append_pair("code_challenge_method", "S256")
+        .append_pair("code_challenge_method", code_challenge_method)
         .append_pair("prompt", "select_account");
 
     Ok(url.to_string())
@@ -78,8 +132,11 @@ pub async fn exchange_code_for_tokens(
     params.insert("redirect_uri", redirect_uri);
     params.insert("scope", "openid profile email offline_access User.Read Calendars.Read");
 
+    let tenant = get_tenant();
+    let token_endpoint = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", tenant);
+
     let res = client
-        .post("https://login.microsoftonline.com/common/oauth2/v2.0/token")
+        .post(&token_endpoint)
         .form(&params)
         .send()
         .await
@@ -87,14 +144,15 @@ pub async fn exchange_code_for_tokens(
 
     if !res.status().is_success() {
         let err_body = res.text().await.unwrap_or_default();
-        if err_body.contains("redirect_uri") || err_body.contains("invalid_request") {
-            log::warn!(
-                "Microsoft rejected redirect_uri '{}'. Error: {}",
-                redirect_uri,
-                err_body
-            );
-            return Err("Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost".to_string());
-        }
+        log::warn!(
+            "Microsoft rejected redirect_uri '{}'. Error: {}",
+            redirect_uri,
+            err_body
+        );
+        eprintln!(
+            "[Microsoft Token Exchange Error] redirect_uri: {}, response: {}",
+            redirect_uri, err_body
+        );
         return Err(format!("Microsoft token exchange error: {}", err_body));
     }
 
@@ -166,8 +224,11 @@ pub async fn refresh_access_token(
     params.insert("refresh_token", refresh_token);
     params.insert("scope", "openid profile email offline_access User.Read Calendars.Read");
 
+    let tenant = get_tenant();
+    let token_endpoint = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", tenant);
+
     let res = client
-        .post("https://login.microsoftonline.com/common/oauth2/v2.0/token")
+        .post(&token_endpoint)
         .form(&params)
         .send()
         .await
@@ -389,10 +450,17 @@ pub async fn fetch_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use once_cell::sync::Lazy;
+    use std::sync::Mutex;
+
+    static TEST_ENV_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
     #[test]
     fn test_microsoft_auth_url_building() {
+        let _lock = TEST_ENV_MUTEX.lock().unwrap();
         std::env::set_var("MINOMEET_MICROSOFT_CLIENT_ID", "mock-ms-client-id");
+        std::env::remove_var("MINOMEET_MICROSOFT_TENANT_ID");
+        std::env::remove_var("MINOMEET_MICROSOFT_REDIRECT_NO_PORT");
         let pkce = super::super::oauth::generate_pkce();
         let redirect_uri = build_redirect_uri(8080);
         let auth_url = build_auth_url(&redirect_uri, "xyzstate", &pkce).unwrap();
@@ -411,6 +479,10 @@ mod tests {
 
     #[test]
     fn test_microsoft_redirect_uri_starts_with_localhost_and_is_identical() {
+        let _lock = TEST_ENV_MUTEX.lock().unwrap();
+        std::env::set_var("MINOMEET_MICROSOFT_CLIENT_ID", "mock-ms-client-id");
+        std::env::remove_var("MINOMEET_MICROSOFT_TENANT_ID");
+        std::env::remove_var("MINOMEET_MICROSOFT_REDIRECT_NO_PORT");
         let port = 8080;
         let redirect_uri = build_redirect_uri(port);
         assert_eq!(redirect_uri, "http://localhost:8080");
@@ -422,7 +494,6 @@ mod tests {
             code_verifier: "test-verifier-val".to_string(),
             code_challenge: "test-challenge-val".to_string(),
         };
-        std::env::set_var("MINOMEET_MICROSOFT_CLIENT_ID", "mock-ms-client-id");
         let auth_url = build_auth_url(&redirect_uri, "mock-state", &pkce).unwrap();
 
         let parsed_auth_url = Url::parse(&auth_url).unwrap();
@@ -438,6 +509,46 @@ mod tests {
         // The exact same redirect_uri string is passed to token exchange
         let token_exchange_redirect_uri = redirect_uri.clone();
         assert_eq!(auth_redirect_param, token_exchange_redirect_uri);
+    }
+
+    #[test]
+    fn test_microsoft_redirect_uri_encoding_is_once_not_twice() {
+        let _lock = TEST_ENV_MUTEX.lock().unwrap();
+        std::env::set_var("MINOMEET_MICROSOFT_CLIENT_ID", "mock-ms-client-id");
+        std::env::remove_var("MINOMEET_MICROSOFT_TENANT_ID");
+        std::env::remove_var("MINOMEET_MICROSOFT_REDIRECT_NO_PORT");
+        let pkce = super::super::oauth::generate_pkce();
+        let redirect_uri = build_redirect_uri(51234);
+        let auth_url = build_auth_url(&redirect_uri, "mock-state", &pkce).unwrap();
+
+        // Exactly one level of URL encoding: http%3A%2F%2Flocalhost%3A51234
+        assert!(auth_url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A51234"));
+        // Never double-encoded (%253A or %252F)
+        assert!(!auth_url.contains("%253A"));
+        assert!(!auth_url.contains("%252F"));
+    }
+
+    #[test]
+    fn test_microsoft_custom_tenant_used() {
+        let _lock = TEST_ENV_MUTEX.lock().unwrap();
+        std::env::set_var("MINOMEET_MICROSOFT_CLIENT_ID", "mock-ms-client-id");
+        std::env::set_var("MINOMEET_MICROSOFT_TENANT_ID", "custom-tenant-uuid-456");
+        std::env::remove_var("MINOMEET_MICROSOFT_REDIRECT_NO_PORT");
+        let pkce = super::super::oauth::generate_pkce();
+        let redirect_uri = build_redirect_uri(8080);
+        let auth_url = build_auth_url(&redirect_uri, "mock-state", &pkce).unwrap();
+
+        assert!(auth_url.starts_with("https://login.microsoftonline.com/custom-tenant-uuid-456/oauth2/v2.0/authorize"));
+        std::env::remove_var("MINOMEET_MICROSOFT_TENANT_ID");
+    }
+
+    #[test]
+    fn test_microsoft_redirect_no_port() {
+        let _lock = TEST_ENV_MUTEX.lock().unwrap();
+        std::env::set_var("MINOMEET_MICROSOFT_REDIRECT_NO_PORT", "true");
+        let redirect_uri = build_redirect_uri(8080);
+        assert_eq!(redirect_uri, "http://localhost");
+        std::env::remove_var("MINOMEET_MICROSOFT_REDIRECT_NO_PORT");
     }
 
     #[test]

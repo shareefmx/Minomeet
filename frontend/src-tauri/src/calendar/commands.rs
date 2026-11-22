@@ -194,21 +194,13 @@ pub async fn calendar_start_sign_in(
     let code = match code_res {
         Ok(c) => c,
         Err(err) => {
-            let display_error = if prov == "microsoft"
-                && (err.contains("redirect_uri")
-                    || err.contains("invalid_request")
-                    || err.contains("Microsoft rejected the redirect address"))
-            {
-                log::warn!("Microsoft sign-in error for redirect_uri '{}': {}", redirect_uri, err);
-                "Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost".to_string()
-            } else {
-                err
-            };
+            log::warn!("OAuth authorization error for {}: {}. redirect_uri used: {}", prov, err, redirect_uri);
+            eprintln!("[OAuth Error] provider: {}, error: {}, redirect_uri: {}", prov, err, redirect_uri);
             let res = CalendarSignInResult {
                 provider: prov.clone(),
                 ok: false,
                 account: None,
-                error: Some(display_error),
+                error: Some(err),
             };
             let _ = app.emit("calendar-sign-in-result", &res);
             return Ok(res);
@@ -224,21 +216,13 @@ pub async fn calendar_start_sign_in(
     let (tokens, account) = match exchange_result {
         Ok(pair) => pair,
         Err(err) => {
-            let display_error = if prov == "microsoft"
-                && (err.contains("redirect_uri")
-                    || err.contains("invalid_request")
-                    || err.contains("Microsoft rejected the redirect address"))
-            {
-                log::warn!("Microsoft token exchange error for redirect_uri '{}': {}", redirect_uri, err);
-                "Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost".to_string()
-            } else {
-                err
-            };
+            log::warn!("Token exchange error for {}: {}. redirect_uri used: {}", prov, err, redirect_uri);
+            eprintln!("[Token Exchange Error] provider: {}, error: {}, redirect_uri: {}", prov, err, redirect_uri);
             let res = CalendarSignInResult {
                 provider: prov.clone(),
                 ok: false,
                 account: None,
-                error: Some(display_error),
+                error: Some(err),
             };
             let _ = app.emit("calendar-sign-in-result", &res);
             return Ok(res);

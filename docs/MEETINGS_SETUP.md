@@ -131,6 +131,8 @@ Minomeet reads client credentials from environment variables or a local `.env` c
 | `MINOMEET_GOOGLE_CLIENT_ID` | Google | Yes (for Google) | The OAuth 2.0 Client ID ending in `.apps.googleusercontent.com` |
 | `MINOMEET_GOOGLE_CLIENT_SECRET` | Google | Yes (for Google) | The client secret issued by Google Cloud Console |
 | `MINOMEET_MICROSOFT_CLIENT_ID` | Microsoft | Yes (for Microsoft) | The Application (client) GUID from Azure Portal |
+| `MINOMEET_MICROSOFT_TENANT_ID` | Microsoft | Optional | Directory (tenant) ID GUID if single tenant; defaults to `common` |
+| `MINOMEET_MICROSOFT_REDIRECT_NO_PORT` | Microsoft | Optional | Set to `true` to omit dynamic port (`http://localhost`); defaults to `false` |
 
 ### Setting Up `.env`
 
@@ -145,6 +147,8 @@ MINOMEET_GOOGLE_CLIENT_SECRET="your-google-client-secret"
 
 # Microsoft Entra ID (Azure) Application Client ID
 MINOMEET_MICROSOFT_CLIENT_ID="your-microsoft-app-guid"
+# Optional: Set tenant ID if your app registration is Single Tenant (from Azure Overview page)
+MINOMEET_MICROSOFT_TENANT_ID="your-azure-directory-tenant-guid"
 ```
 
 > [!CAUTION]
