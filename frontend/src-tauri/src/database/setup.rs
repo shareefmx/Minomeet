@@ -32,6 +32,9 @@ pub async fn initialize_database_on_startup(app: &AppHandle) -> Result<(), Strin
 
         app.manage(AppState { db_manager });
         info!("Database initialized successfully");
+
+        // Restore calendar accounts and warm tokens on startup
+        crate::calendar::init_startup_accounts(app).await;
     }
 
     Ok(())

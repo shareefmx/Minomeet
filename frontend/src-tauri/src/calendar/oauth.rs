@@ -186,6 +186,16 @@ mod tests {
     }
 
     #[test]
+    fn test_pkce_rfc7636_test_vector() {
+        // RFC 7636 Appendix B official test vector
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let mut hasher = Sha256::new();
+        hasher.update(verifier.as_bytes());
+        let challenge = BASE64_URL_SAFE_NO_PAD.encode(hasher.finalize());
+        assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
+
+    #[test]
     fn test_generate_state() {
         let state1 = generate_state();
         let state2 = generate_state();
@@ -242,5 +252,30 @@ mod tests {
         let res = handle.await.unwrap();
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("cancelled"));
+    }
+
+    #[tokio::test]
+    async fn test_oauth_listener_rejects_second_callback() {
+        let state = "test_single_state".to_string();
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx).await.unwrap();
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(format!("http://127.0.0.1:{}/callback?code=first_code&state={}", port, state))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+        let code = handle.await.unwrap().unwrap();
+        assert_eq!(code, "first_code");
+
+        // The listener must now be closed and reject a second connection
+        let second = client
+            .get(format!("http://127.0.0.1:{}/callback?code=second_code&state={}", port, state))
+            .send()
+            .await;
+        assert!(second.is_err());
     }
 }

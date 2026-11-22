@@ -10,8 +10,11 @@ use super::oauth::PkcePair;
 
 pub fn get_client_id() -> Option<String> {
     std::env::var("MINOMEET_MICROSOFT_CLIENT_ID")
+        .or_else(|_| std::env::var("MICROSOFT_CLIENT_ID"))
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or_else(|| super::google::load_from_env_file("MINOMEET_MICROSOFT_CLIENT_ID"))
+        .or_else(|| super::google::load_from_env_file("MICROSOFT_CLIENT_ID"))
 }
 
 pub fn is_configured() -> bool {
@@ -86,10 +89,17 @@ pub async fn exchange_code_for_tokens(
         .await
         .map_err(|e| format!("Failed to parse Microsoft token response: {}", e))?;
 
+    let refresh_token = match token_data.refresh_token {
+        Some(ref rt) if !rt.trim().is_empty() => rt.clone(),
+        _ => {
+            return Err("No refresh token was issued by Microsoft. Please reconnect your account and ensure offline access is granted.".to_string());
+        }
+    };
+
     let now_ts = Utc::now().timestamp();
     let stored_tokens = StoredTokens {
         access_token: token_data.access_token.clone(),
-        refresh_token: token_data.refresh_token,
+        refresh_token: Some(refresh_token),
         expires_at: now_ts + token_data.expires_in,
     };
 
@@ -235,6 +245,13 @@ pub struct MicrosoftEmailAddress {
     pub address: Option<String>,
 }
 
+pub fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get("Retry-After")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+}
+
 pub async fn fetch_events(
     client: &Client,
     access_token: &str,
@@ -261,6 +278,10 @@ pub async fn fetch_events(
         let status = res.status();
         if status.as_u16() == 401 {
             return Err("UNAUTHORIZED_401".to_string());
+        }
+        if status.as_u16() == 429 {
+            let retry_after = parse_retry_after(res.headers()).unwrap_or(5);
+            return Err(format!("RATE_LIMITED_429: Retry after {} seconds", retry_after));
         }
 
         if !status.is_success() {
@@ -366,5 +387,100 @@ mod tests {
         assert!(auth_url.contains("offline_access"));
         assert!(auth_url.contains("Calendars.Read"));
         assert!(auth_url.contains("code_challenge_method=S256"));
+    }
+
+    #[test]
+    fn test_microsoft_event_json_normalization() {
+        let mock_json = r#"{
+            "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/calendarView?$skip=10",
+            "value": [
+                {
+                    "id": "ms_event_all_day_1",
+                    "subject": "Company Offsite",
+                    "start": { "dateTime": "2026-11-25T00:00:00", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-11-26T00:00:00", "timeZone": "UTC" },
+                    "isAllDay": true,
+                    "isCancelled": false,
+                    "responseStatus": { "response": "accepted" }
+                },
+                {
+                    "id": "ms_event_teams_2",
+                    "subject": "Architecture Review",
+                    "start": { "dateTime": "2026-11-22T15:00:00", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-11-22T16:00:00", "timeZone": "UTC" },
+                    "isAllDay": false,
+                    "isCancelled": false,
+                    "onlineMeeting": {
+                        "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting"
+                    },
+                    "responseStatus": { "response": "tentativelyAccepted" },
+                    "attendees": [
+                        { "type": "required", "status": { "response": "accepted" }, "emailAddress": { "address": "colleague@office.com", "name": "Colleague" } }
+                    ]
+                },
+                {
+                    "id": "ms_event_cancelled_3",
+                    "subject": "Cancelled Standup",
+                    "start": { "dateTime": "2026-11-22T09:00:00", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-11-22T09:15:00", "timeZone": "UTC" },
+                    "isAllDay": false,
+                    "isCancelled": true,
+                    "responseStatus": { "response": "declined" }
+                }
+            ]
+        }"#;
+
+        let parsed: MicrosoftEventsListResponse = serde_json::from_str(mock_json).unwrap();
+        assert_eq!(parsed.next_link, Some("https://graph.microsoft.com/v1.0/me/calendarView?$skip=10".to_string()));
+        let items = parsed.value.unwrap();
+        assert_eq!(items.len(), 3);
+
+        let ev1 = &items[0];
+        assert_eq!(ev1.is_all_day, Some(true));
+        assert_eq!(ev1.is_cancelled, Some(false));
+
+        let ev2 = &items[1];
+        assert_eq!(ev2.online_meeting.as_ref().unwrap().join_url, Some("https://teams.microsoft.com/l/meetup-join/19%3ameeting".to_string()));
+        assert_eq!(ev2.attendees.as_ref().unwrap().len(), 1);
+
+        let ev3 = &items[2];
+        assert_eq!(ev3.is_cancelled, Some(true));
+    }
+
+    #[test]
+    fn test_parse_retry_after_header() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        headers.insert("Retry-After", HeaderValue::from_static("60"));
+        assert_eq!(parse_retry_after(&headers), Some(60));
+
+        let empty = HeaderMap::new();
+        assert_eq!(parse_retry_after(&empty), None);
+    }
+
+    #[test]
+    fn test_microsoft_pagination_parsing() {
+        let page1_json = r#"{
+            "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/calendarView?$skip=50",
+            "value": [
+                { "id": "ev_1", "subject": "Review" }
+            ]
+        }"#;
+        let parsed: MicrosoftEventsListResponse = serde_json::from_str(page1_json).unwrap();
+        assert_eq!(parsed.next_link, Some("https://graph.microsoft.com/v1.0/me/calendarView?$skip=50".to_string()));
+        assert_eq!(parsed.value.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_response_without_refresh_token_is_detected() {
+        let no_rt_json = r#"{
+            "token_type": "Bearer",
+            "scope": "openid email Calendars.Read",
+            "expires_in": 3600,
+            "ext_expires_in": 3600,
+            "access_token": "mock_access_token"
+        }"#;
+        let token_data: MicrosoftTokenResponse = serde_json::from_str(no_rt_json).unwrap();
+        assert!(token_data.refresh_token.is_none());
     }
 }

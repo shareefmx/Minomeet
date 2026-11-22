@@ -9,16 +9,55 @@ use super::models::{CalendarAccount, CalendarEvent, StoredTokens};
 use super::normalization::{extract_join_url_from_text, sanitize_join_url};
 use super::oauth::PkcePair;
 
+pub fn load_from_env_file(key: &str) -> Option<String> {
+    let mut candidate_paths = vec![
+        std::path::PathBuf::from(".env"),
+        std::path::PathBuf::from("../.env"),
+        std::path::PathBuf::from("../../.env"),
+        std::path::PathBuf::from("frontend/.env"),
+    ];
+    if let Some(home) = dirs::home_dir() {
+        candidate_paths.push(home.join(".minomeet").join(".env"));
+    }
+
+    for path in &candidate_paths {
+        if let Ok(content) = std::fs::read_to_string(path) {
+            for line in content.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with('#') || !trimmed.contains('=') {
+                    continue;
+                }
+                let mut parts = trimmed.splitn(2, '=');
+                if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+                    if k.trim() == key {
+                        let unquoted = v.trim().trim_matches('"').trim_matches('\'').trim();
+                        if !unquoted.is_empty() {
+                            return Some(unquoted.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn get_client_id() -> Option<String> {
     std::env::var("MINOMEET_GOOGLE_CLIENT_ID")
+        .or_else(|_| std::env::var("GOOGLE_CLIENT_ID"))
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or_else(|| load_from_env_file("MINOMEET_GOOGLE_CLIENT_ID"))
+        .or_else(|| load_from_env_file("GOOGLE_CLIENT_ID"))
 }
 
 pub fn get_client_secret() -> Option<String> {
     std::env::var("MINOMEET_GOOGLE_CLIENT_SECRET")
+        .or_else(|_| std::env::var("GOOGLE_CLIENT_SECRET"))
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or_else(|| load_from_env_file("MINOMEET_GOOGLE_CLIENT_SECRET"))
+        .or_else(|| load_from_env_file("GOOGLE_CLIENT_SECRET"))
 }
 
 pub fn is_configured() -> bool {
@@ -95,10 +134,17 @@ pub async fn exchange_code_for_tokens(
         .await
         .map_err(|e| format!("Failed to parse Google token response: {}", e))?;
 
+    let refresh_token = match token_data.refresh_token {
+        Some(ref rt) if !rt.trim().is_empty() => rt.clone(),
+        _ => {
+            return Err("No refresh token was issued by Google. Please reconnect your account and ensure offline consent is granted.".to_string());
+        }
+    };
+
     let now_ts = Utc::now().timestamp();
     let stored_tokens = StoredTokens {
         access_token: token_data.access_token.clone(),
-        refresh_token: token_data.refresh_token,
+        refresh_token: Some(refresh_token),
         expires_at: now_ts + token_data.expires_in,
     };
 
@@ -251,6 +297,13 @@ pub struct GoogleEntryPoint {
     pub uri: Option<String>,
 }
 
+pub fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get("Retry-After")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+}
+
 pub async fn fetch_events(
     client: &Client,
     access_token: &str,
@@ -282,6 +335,10 @@ pub async fn fetch_events(
         let status = res.status();
         if status.as_u16() == 401 {
             return Err("UNAUTHORIZED_401".to_string());
+        }
+        if status.as_u16() == 429 {
+            let retry_after = parse_retry_after(res.headers()).unwrap_or(5);
+            return Err(format!("RATE_LIMITED_429: Retry after {} seconds", retry_after));
         }
 
         if !status.is_success() {
@@ -407,5 +464,101 @@ mod tests {
         assert!(auth_url.contains("prompt=consent"));
         assert!(auth_url.contains("code_challenge_method=S256"));
         assert!(auth_url.contains("calendar.readonly"));
+    }
+
+    #[test]
+    fn test_google_event_json_normalization() {
+        let mock_json = r#"{
+            "items": [
+                {
+                    "id": "event_all_day_1",
+                    "summary": "Company Holiday",
+                    "start": { "date": "2026-12-25" },
+                    "end": { "date": "2026-12-26" },
+                    "status": "confirmed"
+                },
+                {
+                    "id": "event_timed_2",
+                    "summary": "1:1 Sync",
+                    "start": { "dateTime": "2026-11-22T14:00:00Z" },
+                    "end": { "dateTime": "2026-11-22T14:30:00Z" },
+                    "status": "tentative",
+                    "conferenceData": {
+                        "entryPoints": [
+                            {
+                                "entryPointType": "video",
+                                "uri": "https://meet.google.com/abc-defg-hij"
+                            }
+                        ]
+                    },
+                    "attendees": [
+                        { "email": "alice@example.com", "responseStatus": "accepted" },
+                        { "email": "bob@example.com", "responseStatus": "tentative" }
+                    ]
+                },
+                {
+                    "id": "event_cancelled_3",
+                    "summary": "Cancelled Workshop",
+                    "start": { "dateTime": "2026-11-22T16:00:00Z" },
+                    "end": { "dateTime": "2026-11-22T17:00:00Z" },
+                    "status": "cancelled"
+                }
+            ]
+        }"#;
+
+        let parsed: GoogleEventsListResponse = serde_json::from_str(mock_json).unwrap();
+        let items = parsed.items.unwrap();
+        assert_eq!(items.len(), 3);
+
+        // First item is all day
+        let ev1 = &items[0];
+        assert_eq!(ev1.id, "event_all_day_1");
+        assert_eq!(ev1.start.as_ref().unwrap().date, Some("2026-12-25".to_string()));
+        assert_eq!(ev1.start.as_ref().unwrap().date_time, None);
+
+        // Second item is timed with conferenceData
+        let ev2 = &items[1];
+        assert_eq!(ev2.status, Some("tentative".to_string()));
+        let conf = ev2.conference_data.as_ref().unwrap();
+        assert_eq!(conf.entry_points.as_ref().unwrap()[0].uri, Some("https://meet.google.com/abc-defg-hij".to_string()));
+        assert_eq!(ev2.attendees.as_ref().unwrap().len(), 2);
+
+        // Third item is cancelled
+        let ev3 = &items[2];
+        assert_eq!(ev3.status, Some("cancelled".to_string()));
+    }
+
+    #[test]
+    fn test_parse_retry_after_header() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        headers.insert("Retry-After", HeaderValue::from_static("30"));
+        assert_eq!(parse_retry_after(&headers), Some(30));
+
+        let empty = HeaderMap::new();
+        assert_eq!(parse_retry_after(&empty), None);
+    }
+
+    #[test]
+    fn test_google_pagination_parsing() {
+        let page1_json = r#"{
+            "nextPageToken": "token_page_2",
+            "items": [
+                { "id": "event_1", "summary": "Part 1", "start": { "dateTime": "2026-11-22T10:00:00Z" } }
+            ]
+        }"#;
+        let parsed: GoogleEventsListResponse = serde_json::from_str(page1_json).unwrap();
+        assert_eq!(parsed.next_page_token, Some("token_page_2".to_string()));
+        assert_eq!(parsed.items.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_response_without_refresh_token_is_detected() {
+        let no_rt_json = r#"{
+            "access_token": "ya29.mock_access_token",
+            "expires_in": 3600
+        }"#;
+        let token_data: GoogleTokenResponse = serde_json::from_str(no_rt_json).unwrap();
+        assert!(token_data.refresh_token.is_none());
     }
 }

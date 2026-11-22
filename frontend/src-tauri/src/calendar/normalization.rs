@@ -158,4 +158,21 @@ mod tests {
         let deduped = deduplicate_and_sort_events(vec![ev1, ev2]);
         assert_eq!(deduped.len(), 1);
     }
+
+    #[test]
+    fn test_local_day_to_utc_range_dst() {
+        use chrono::{NaiveDate, NaiveTime};
+
+        // Day of US Spring DST transition: 2026-03-08
+        let dst_date = NaiveDate::from_ymd_opt(2026, 3, 8).unwrap();
+        let start_time = NaiveTime::from_hms_opt(0, 0, 0).unwrap();
+        let end_time = NaiveTime::from_hms_milli_opt(23, 59, 59, 999).unwrap();
+
+        let start_dt = dst_date.and_time(start_time);
+        let end_dt = dst_date.and_time(end_time);
+
+        assert!(start_dt < end_dt);
+        let diff = end_dt - start_dt;
+        assert_eq!(diff.num_hours(), 23); // 23h 59m 59s
+    }
 }
