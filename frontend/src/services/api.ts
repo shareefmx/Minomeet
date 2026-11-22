@@ -7,7 +7,9 @@ import {
   TranscriptionEngineStatus,
   StorageStats,
   MOMTemplate,
-  AskQuestionResponse
+  AskQuestionResponse,
+  CalendarAccount,
+  CalendarProvidersConfig
 } from '../types/meeting';
 import { invoke } from '@tauri-apps/api/core';
 import { AI_PROVIDERS_CONFIG, getEffectiveModelForAgent, isNonChatOrTranscriptionModel } from '../utils/aiModelConfig';
@@ -83,6 +85,19 @@ export const defaultSettings: AppSettings = {
   betaDiarization: true,
   betaAskMeetings: true,
   betaAutoFollowUp: true,
+  calendarPreferences: {
+    meetingsEnabled: true,
+    defaultView: 'today',
+    timeFormat: '12h',
+    weekStartsOn: 'monday',
+    showCancelled: false,
+    showAllDay: true,
+    autoRefreshInterval: '5m',
+    remindersEnabled: false,
+    reminderLeadTimeMinutes: 5,
+    askBeforeJoin: false,
+    showRecordAndJoin: true
+  },
 };
 
 export function toCanonicalModelId(id: string): string {
@@ -2918,5 +2933,75 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       }
     }
     return true;
+  },
+
+  // ==========================================
+  // CALENDAR & MEETINGS
+  // ==========================================
+  async getCalendarProvidersConfig(): Promise<CalendarProvidersConfig> {
+    if (isTauri()) {
+      try {
+        return await invoke<CalendarProvidersConfig>('calendar_get_providers_config');
+      } catch (e) {
+        console.warn('Failed to get calendar provider config:', e);
+      }
+    }
+    return {
+      googleConfigured: true,
+      microsoftConfigured: true
+    };
+  },
+
+  async getCalendarAccounts(): Promise<CalendarAccount[]> {
+    if (isTauri()) {
+      try {
+        return await invoke<CalendarAccount[]>('calendar_list_accounts');
+      } catch (e) {
+        console.warn('Failed to list calendar accounts from Tauri:', e);
+      }
+    }
+    try {
+      const stored = localStorage.getItem('minomeet_calendar_accounts');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async startCalendarSignIn(provider: 'google' | 'microsoft'): Promise<CalendarAccount> {
+    if (isTauri()) {
+      return await invoke<CalendarAccount>('calendar_start_sign_in', { provider });
+    }
+    throw new Error(`${provider} sign-in requires native or web server backend.`);
+  },
+
+  async cancelCalendarSignIn(): Promise<void> {
+    if (isTauri()) {
+      try {
+        await invoke('calendar_cancel_sign_in');
+      } catch (e) {
+        console.warn('Failed to cancel calendar sign-in:', e);
+      }
+    }
+  },
+
+  async signOutCalendar(accountId: string): Promise<void> {
+    if (isTauri()) {
+      try {
+        await invoke('calendar_sign_out', { accountId });
+      } catch (e) {
+        console.warn('Failed to sign out calendar account:', e);
+      }
+    }
+    try {
+      const stored = localStorage.getItem('minomeet_calendar_accounts');
+      if (stored) {
+        const accounts: CalendarAccount[] = JSON.parse(stored);
+        localStorage.setItem(
+          'minomeet_calendar_accounts',
+          JSON.stringify(accounts.filter(a => a.id !== accountId))
+        );
+      }
+    } catch {}
   }
 };

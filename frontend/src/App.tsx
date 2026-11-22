@@ -3,6 +3,7 @@ import { useMeeting } from './context/MeetingContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { ToastHost } from './components/layout/ToastHost';
 import { HomeScreen } from './components/screens/HomeScreen';
+import { MeetingsScreen } from './components/screens/MeetingsScreen';
 import { RecordingScreen } from './components/screens/RecordingScreen';
 import { NotesScreen } from './components/screens/NotesScreen';
 import { SettingsScreen } from './components/screens/SettingsScreen';
@@ -14,6 +15,7 @@ import { AboutModal } from './components/modals/AboutModal';
 import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
 import { RenameMeetingModal } from './components/modals/RenameMeetingModal';
 import { OnboardingTourModal } from './components/modals/OnboardingTourModal';
+import { ConnectCalendarModal } from './components/modals/ConnectCalendarModal';
 import { X, AlertCircle, RotateCw } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -56,6 +58,7 @@ export const App: React.FC = () => {
         {/* Central Screen Viewport */}
         <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
           {currentScreen === 'home' && <HomeScreen />}
+          {currentScreen === 'meetings' && <MeetingsScreen />}
           {currentScreen === 'recording' && <RecordingScreen />}
           {currentScreen === 'notes' && <NotesScreen />}
           {currentScreen === 'settings' && <SettingsScreen />}
@@ -71,6 +74,7 @@ export const App: React.FC = () => {
       <DeleteConfirmModal />
       <RenameMeetingModal />
       <OnboardingTourModal />
+      <ConnectCalendarModal />
 
       {/* Toast Notification Container */}
       <ToastHost />
