@@ -410,7 +410,14 @@ pub async fn calendar_list_accounts(app: AppHandle) -> Result<Vec<CalendarAccoun
     for acc in accounts.iter_mut() {
         match token_store::get_tokens_result(&acc.provider, &acc.id) {
             Ok(Some(_)) => {
-                if acc.status == "store_error" || acc.status == "keychain_locked" {
+                if acc.status == "store_error"
+                    || acc.status == "keychain_locked"
+                    || (acc.status == "reconnect_needed"
+                        && acc
+                            .status_reason
+                            .as_deref()
+                            .map_or(false, |r| r.contains("saved sign-in") || r.contains("Account tokens missing")))
+                {
                     acc.status = "active".to_string();
                     acc.status_reason = None;
                     let _ = update_account_status(pool, &acc.id, "active", None).await;
