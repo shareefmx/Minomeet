@@ -3035,5 +3035,17 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       }
     }
     return [];
+  },
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (isTauri()) {
+      try {
+        await invoke('open_external_url', { url });
+        return;
+      } catch (e) {
+        console.warn('Failed to open external url via Tauri:', e);
+      }
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 };
