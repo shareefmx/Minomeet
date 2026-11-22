@@ -9,6 +9,7 @@ import {
   MOMTemplate,
   AskQuestionResponse,
   CalendarAccount,
+  CalendarEvent,
   CalendarProvidersConfig,
   CalendarSignInResult
 } from '../types/meeting';
@@ -3008,5 +3009,31 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         );
       }
     } catch {}
+  },
+
+  async reauthenticateCalendar(accountId: string): Promise<CalendarAccount> {
+    if (isTauri()) {
+      const res = await invoke<CalendarSignInResult>('calendar_reauthenticate', { accountId });
+      if (!res.ok || !res.account) {
+        throw new Error(res.error || 'Failed to reauthenticate calendar account');
+      }
+      return res.account;
+    }
+    throw new Error('Reauthentication requires native or web server backend.');
+  },
+
+  async fetchCalendarEvents(dateFrom: string, dateTo: string, accountIds?: string[]): Promise<CalendarEvent[]> {
+    if (isTauri()) {
+      try {
+        return await invoke<CalendarEvent[]>('calendar_fetch_events', {
+          dateFrom,
+          dateTo,
+          accountIds: accountIds && accountIds.length > 0 ? accountIds : null
+        });
+      } catch (e) {
+        console.warn('Failed to fetch calendar events from Tauri:', e);
+      }
+    }
+    return [];
   }
 };

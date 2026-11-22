@@ -364,36 +364,208 @@ pub async fn calendar_reauthenticate(
     calendar_start_sign_in(account.provider, app, state).await
 }
 
+pub async fn force_refresh_access_token(
+    account: &CalendarAccount,
+    app: &AppHandle,
+    state: &CalendarState,
+) -> Result<String, String> {
+    let account_lock = {
+        let entry = state
+            .refresh_locks
+            .entry(account.id.clone())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())));
+        entry.clone()
+    };
+    let _guard = account_lock.lock().await;
+
+    let current_tokens = match keychain::get_tokens(&account.provider, &account.id) {
+        Some(t) => t,
+        None => {
+            let app_state = app.state::<AppState>();
+            let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed").await;
+            return Err("Account tokens missing from Keychain.".to_string());
+        }
+    };
+
+    let refresh_token = match current_tokens.refresh_token {
+        Some(rt) if !rt.trim().is_empty() => rt,
+        _ => {
+            let app_state = app.state::<AppState>();
+            let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed").await;
+            return Err("No refresh token available.".to_string());
+        }
+    };
+
+    let refreshed = match account.provider.as_str() {
+        "google" => google::refresh_access_token(&state.client, &refresh_token).await,
+        "microsoft" => microsoft::refresh_access_token(&state.client, &refresh_token).await,
+        other => Err(format!("Unsupported provider: {}", other)),
+    };
+
+    match refreshed {
+        Ok(new_tokens) => {
+            let access_tok = new_tokens.access_token.clone();
+            let _ = keychain::save_tokens(&account.provider, &account.id, &new_tokens);
+            let app_state = app.state::<AppState>();
+            let _ = update_account_status(app_state.db_manager.pool(), &account.id, "active").await;
+            Ok(access_tok)
+        }
+        Err(e) => {
+            let app_state = app.state::<AppState>();
+            let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed").await;
+            Err(e)
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn calendar_fetch_events(
     date_from: String,
     date_to: String,
     account_ids: Option<Vec<String>>,
     app: AppHandle,
-    _state: State<'_, CalendarState>,
+    state: State<'_, CalendarState>,
 ) -> Result<Vec<CalendarEvent>, String> {
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
 
-    let mut query = "SELECT id, account_id, provider, title, start_time as start, end_time as end, is_all_day, location, organizer, attendees_count, join_url, join_provider, status, web_link FROM calendar_events_cache WHERE start_time >= ? AND start_time <= ?".to_string();
+    let mut account_query = "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status FROM calendar_accounts WHERE status != 'deleted'".to_string();
     if let Some(ref ids) = account_ids {
         if !ids.is_empty() {
             let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-            query.push_str(&format!(" AND account_id IN ({})", placeholders));
+            account_query.push_str(&format!(" AND id IN ({})", placeholders));
         }
     }
-    query.push_str(" ORDER BY start_time ASC");
+    account_query.push_str(" ORDER BY connected_at ASC");
 
-    let mut q = sqlx::query_as::<_, CalendarEvent>(&query)
-        .bind(&date_from)
-        .bind(&date_to);
-
+    let mut aq = sqlx::query_as::<_, CalendarAccount>(&account_query);
     if let Some(ref ids) = account_ids {
         for id in ids {
-            q = q.bind(id);
+            aq = aq.bind(id);
         }
     }
 
-    let events = q.fetch_all(pool).await.unwrap_or_default();
-    Ok(events)
+    let accounts = aq.fetch_all(pool).await.unwrap_or_default();
+    if accounts.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut merged_events: Vec<CalendarEvent> = Vec::new();
+    let now_iso = chrono::Utc::now().to_rfc3339();
+
+    for account in accounts {
+        let mut fetched_events: Option<Vec<CalendarEvent>> = None;
+
+        match get_valid_access_token(&account, &app, &state).await {
+            Ok(mut access_token) => {
+                let mut attempts = 0;
+                while attempts < 2 {
+                    attempts += 1;
+                    let result = match account.provider.as_str() {
+                        "google" => google::fetch_events(&state.client, &access_token, &account.id, &date_from, &date_to).await,
+                        "microsoft" => microsoft::fetch_events(&state.client, &access_token, &account.id, &date_from, &date_to).await,
+                        _ => Err("Unknown provider".to_string()),
+                    };
+
+                    match result {
+                        Ok(evs) => {
+                            fetched_events = Some(evs);
+                            break;
+                        }
+                        Err(ref e) if e == "UNAUTHORIZED_401" && attempts == 1 => {
+                            warn!("401 received for {}, attempting force refresh", account.email);
+                            if let Ok(new_tok) = force_refresh_access_token(&account, &app, &state).await {
+                                access_token = new_tok;
+                                continue;
+                            } else {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            warn!("Error fetching calendar events for {}: {}", account.email, e);
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                warn!("Cannot get valid access token for {}: {}", account.email, e);
+            }
+        }
+
+        if let Some(evs) = fetched_events {
+            let _ = sqlx::query("DELETE FROM calendar_events_cache WHERE account_id = ? AND start_time >= ? AND start_time <= ?")
+                .bind(&account.id)
+                .bind(&date_from)
+                .bind(&date_to)
+                .execute(pool)
+                .await;
+
+            for ev in &evs {
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO calendar_events_cache (
+                        id, account_id, provider, event_id, title, start_time, end_time,
+                        is_all_day, location, organizer, attendees_count, join_url,
+                        join_provider, status, web_link, fetched_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        title = excluded.title,
+                        start_time = excluded.start_time,
+                        end_time = excluded.end_time,
+                        is_all_day = excluded.is_all_day,
+                        location = excluded.location,
+                        organizer = excluded.organizer,
+                        attendees_count = excluded.attendees_count,
+                        join_url = excluded.join_url,
+                        join_provider = excluded.join_provider,
+                        status = excluded.status,
+                        web_link = excluded.web_link,
+                        fetched_at = excluded.fetched_at
+                    "#,
+                )
+                .bind(&ev.id)
+                .bind(&ev.account_id)
+                .bind(&ev.provider)
+                .bind(&ev.id)
+                .bind(&ev.title)
+                .bind(&ev.start)
+                .bind(&ev.end)
+                .bind(if ev.is_all_day { 1 } else { 0 })
+                .bind(&ev.location)
+                .bind(&ev.organizer)
+                .bind(ev.attendees_count)
+                .bind(&ev.join_url)
+                .bind(&ev.join_provider)
+                .bind(&ev.status)
+                .bind(&ev.web_link)
+                .bind(&now_iso)
+                .execute(pool)
+                .await;
+            }
+
+            let _ = sqlx::query("UPDATE calendar_accounts SET last_sync_at = ? WHERE id = ?")
+                .bind(&now_iso)
+                .bind(&account.id)
+                .execute(pool)
+                .await;
+
+            merged_events.extend(evs);
+        } else {
+            let cached = sqlx::query_as::<_, CalendarEvent>(
+                "SELECT id, account_id, provider, title, start_time as start, end_time as end, is_all_day, location, organizer, attendees_count, join_url, join_provider, status, web_link FROM calendar_events_cache WHERE account_id = ? AND start_time >= ? AND start_time <= ? ORDER BY start_time ASC",
+            )
+            .bind(&account.id)
+            .bind(&date_from)
+            .bind(&date_to)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+
+            merged_events.extend(cached);
+        }
+    }
+
+    let deduped = super::normalization::deduplicate_and_sort_events(merged_events);
+    Ok(deduped)
 }

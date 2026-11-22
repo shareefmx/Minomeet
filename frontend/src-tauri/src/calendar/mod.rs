@@ -3,6 +3,7 @@ pub mod google;
 pub mod keychain;
 pub mod microsoft;
 pub mod models;
+pub mod normalization;
 pub mod oauth;
 
 use dashmap::DashMap;

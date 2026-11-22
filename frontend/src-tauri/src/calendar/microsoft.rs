@@ -4,7 +4,8 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use url::Url;
 
-use super::models::{CalendarAccount, StoredTokens};
+use super::models::{CalendarAccount, CalendarEvent, StoredTokens};
+use super::normalization::{extract_join_url_from_text, sanitize_join_url};
 use super::oauth::PkcePair;
 
 pub fn get_client_id() -> Option<String> {
@@ -167,6 +168,187 @@ pub async fn refresh_access_token(
         refresh_token: token_data.refresh_token.or_else(|| Some(refresh_token.to_string())),
         expires_at: now_ts + token_data.expires_in,
     })
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftEventsListResponse {
+    pub value: Option<Vec<MicrosoftEventItem>>,
+    #[serde(rename = "@odata.nextLink")]
+    pub next_link: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftEventItem {
+    pub id: String,
+    pub subject: Option<String>,
+    pub start: Option<MicrosoftDateTimeTimeZone>,
+    pub end: Option<MicrosoftDateTimeTimeZone>,
+    #[serde(rename = "isAllDay")]
+    pub is_all_day: Option<bool>,
+    #[serde(rename = "isCancelled")]
+    pub is_cancelled: Option<bool>,
+    pub location: Option<MicrosoftLocation>,
+    #[serde(rename = "onlineMeeting")]
+    pub online_meeting: Option<MicrosoftOnlineMeetingInfo>,
+    #[serde(rename = "onlineMeetingUrl")]
+    pub online_meeting_url: Option<String>,
+    pub organizer: Option<MicrosoftRecipient>,
+    pub attendees: Option<Vec<MicrosoftAttendee>>,
+    #[serde(rename = "webLink")]
+    pub web_link: Option<String>,
+    #[serde(rename = "bodyPreview")]
+    pub body_preview: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftDateTimeTimeZone {
+    #[serde(rename = "dateTime")]
+    pub date_time: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftLocation {
+    #[serde(rename = "displayName")]
+    pub display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftOnlineMeetingInfo {
+    #[serde(rename = "joinUrl")]
+    pub join_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftRecipient {
+    #[serde(rename = "emailAddress")]
+    pub email_address: Option<MicrosoftEmailAddress>,
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftAttendee {
+    pub r#type: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftEmailAddress {
+    pub name: Option<String>,
+    pub address: Option<String>,
+}
+
+pub async fn fetch_events(
+    client: &Client,
+    access_token: &str,
+    account_id: &str,
+    time_min: &str,
+    time_max: &str,
+) -> Result<Vec<CalendarEvent>, String> {
+    let mut events = Vec::new();
+    let mut next_link = Some(format!(
+        "https://graph.microsoft.com/v1.0/me/calendarView?startDateTime={}&endDateTime={}&$select=id,subject,start,end,isAllDay,isCancelled,location,onlineMeeting,onlineMeetingUrl,organizer,attendees,webLink,bodyPreview",
+        url::form_urlencoded::byte_serialize(time_min.as_bytes()).collect::<String>(),
+        url::form_urlencoded::byte_serialize(time_max.as_bytes()).collect::<String>()
+    ));
+
+    while let Some(url_str) = next_link {
+        let res = client
+            .get(&url_str)
+            .bearer_auth(access_token)
+            .header("Prefer", "outlook.timezone=\"UTC\"")
+            .send()
+            .await
+            .map_err(|e| format!("Microsoft Graph API request failed: {}", e))?;
+
+        let status = res.status();
+        if status.as_u16() == 401 {
+            return Err("UNAUTHORIZED_401".to_string());
+        }
+
+        if !status.is_success() {
+            let err_body = res.text().await.unwrap_or_default();
+            return Err(format!("Microsoft Graph API error (status {}): {}", status, err_body));
+        }
+
+        let data: MicrosoftEventsListResponse = res.json().await.map_err(|e| format!("Failed to parse Microsoft events: {}", e))?;
+
+        if let Some(items) = data.value {
+            for item in items {
+                let is_all_day = item.is_all_day.unwrap_or(false);
+                let start_iso = item
+                    .start
+                    .as_ref()
+                    .and_then(|s| s.date_time.as_ref())
+                    .cloned()
+                    .unwrap_or_else(|| time_min.to_string());
+
+                let end_iso = item
+                    .end
+                    .as_ref()
+                    .and_then(|e| e.date_time.as_ref())
+                    .cloned()
+                    .unwrap_or_else(|| time_max.to_string());
+
+                let mut detected_join = None;
+                if let Some(ref om) = item.online_meeting {
+                    if let Some(ref jurl) = om.join_url {
+                        if let Some(sanitized) = sanitize_join_url(jurl) {
+                            detected_join = Some(sanitized);
+                        }
+                    }
+                }
+
+                if detected_join.is_none() {
+                    if let Some(ref om_url) = item.online_meeting_url {
+                        if let Some(sanitized) = sanitize_join_url(om_url) {
+                            detected_join = Some(sanitized);
+                        }
+                    }
+                }
+
+                if detected_join.is_none() {
+                    let loc_str = item.location.as_ref().and_then(|l| l.display_name.as_deref()).unwrap_or("");
+                    let body_str = item.body_preview.as_deref().unwrap_or("");
+                    let search_blob = format!("{} {}", loc_str, body_str);
+                    detected_join = extract_join_url_from_text(&search_blob);
+                }
+
+                let (join_url, join_provider) = match detected_join {
+                    Some((url, prov)) => (Some(url), Some(prov)),
+                    None => (None, None),
+                };
+
+                let status = if item.is_cancelled == Some(true) {
+                    "cancelled"
+                } else {
+                    "confirmed"
+                };
+
+                let location = item.location.and_then(|l| l.display_name);
+                let organizer = item.organizer.and_then(|o| o.email_address).map(|e| e.name.or(e.address).unwrap_or_default());
+                let attendees_count = item.attendees.map(|a| a.len() as i64).unwrap_or(0);
+
+                events.push(CalendarEvent {
+                    id: format!("{}_{}", account_id, item.id),
+                    account_id: account_id.to_string(),
+                    provider: "microsoft".to_string(),
+                    title: item.subject.unwrap_or_else(|| "Untitled Meeting".to_string()),
+                    start: start_iso,
+                    end: end_iso,
+                    is_all_day,
+                    location,
+                    organizer,
+                    attendees_count,
+                    join_url,
+                    join_provider,
+                    status: status.to_string(),
+                    web_link: item.web_link,
+                });
+            }
+        }
+
+        next_link = data.next_link;
+    }
+
+    Ok(events)
 }
 
 #[cfg(test)]
