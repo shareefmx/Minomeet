@@ -233,6 +233,23 @@ pub async fn calendar_start_sign_in(
 
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
+
+    // Clean up any other account for the SAME provider (since we enforce max 1 account per provider)
+    let old_accounts = sqlx::query_as::<_, CalendarAccount>(
+        "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status FROM calendar_accounts WHERE provider = ? AND id != ?",
+    )
+    .bind(&account.provider)
+    .bind(&account.id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    for old in old_accounts {
+        let _ = keychain::delete_tokens(&old.provider, &old.id);
+        let _ = sqlx::query("DELETE FROM calendar_events_cache WHERE account_id = ?").bind(&old.id).execute(pool).await;
+        let _ = sqlx::query("DELETE FROM calendar_accounts WHERE id = ?").bind(&old.id).execute(pool).await;
+    }
+
     if let Err(e) = sqlx::query(
         r#"
         INSERT INTO calendar_accounts (id, provider, email, display_name, color, connected_at, status)
@@ -340,6 +357,46 @@ pub async fn calendar_sign_out(
         info!("Signed out calendar account {}", acc.email);
     }
 
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn calendar_clear_cached_events(app: AppHandle) -> Result<u64, String> {
+    let app_state = app.state::<AppState>();
+    let pool = app_state.db_manager.pool();
+    let res = sqlx::query("DELETE FROM calendar_events_cache")
+        .execute(pool)
+        .await
+        .map_err(|e| format!("Failed to clear calendar events cache: {}", e))?;
+    info!("Cleared {} cached calendar events", res.rows_affected());
+    Ok(res.rows_affected())
+}
+
+#[tauri::command]
+pub async fn calendar_sign_out_all(
+    app: AppHandle,
+    state: State<'_, CalendarState>,
+) -> Result<bool, String> {
+    let app_state = app.state::<AppState>();
+    let pool = app_state.db_manager.pool();
+    let accounts = sqlx::query_as::<_, CalendarAccount>(
+        "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status FROM calendar_accounts",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    for acc in accounts {
+        if acc.provider == "google" {
+            if let Some(tokens) = keychain::get_tokens(&acc.provider, &acc.id) {
+                google::revoke_tokens(&state.client, &tokens.access_token).await;
+            }
+        }
+        let _ = keychain::delete_tokens(&acc.provider, &acc.id);
+    }
+    let _ = sqlx::query("DELETE FROM calendar_events_cache").execute(pool).await;
+    let _ = sqlx::query("DELETE FROM calendar_accounts").execute(pool).await;
+    info!("Signed out of all calendar accounts and deleted all calendar data");
     Ok(true)
 }
 

@@ -16,6 +16,7 @@ import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
 import { RenameMeetingModal } from './components/modals/RenameMeetingModal';
 import { OnboardingTourModal } from './components/modals/OnboardingTourModal';
 import { ConnectCalendarModal } from './components/modals/ConnectCalendarModal';
+import { CalendarSignOutModal } from './components/modals/CalendarSignOutModal';
 import { X, AlertCircle, RotateCw } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -75,6 +76,7 @@ export const App: React.FC = () => {
       <RenameMeetingModal />
       <OnboardingTourModal />
       <ConnectCalendarModal />
+      <CalendarSignOutModal />
 
       {/* Toast Notification Container */}
       <ToastHost />

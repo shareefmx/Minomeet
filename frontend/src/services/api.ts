@@ -3037,6 +3037,32 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     return [];
   },
 
+  async clearCalendarCache(): Promise<number> {
+    if (isTauri()) {
+      try {
+        return await invoke<number>('calendar_clear_cached_events');
+      } catch (e) {
+        console.warn('Failed to clear calendar events cache:', e);
+      }
+    }
+    return 0;
+  },
+
+  async signOutAllCalendar(): Promise<boolean> {
+    if (isTauri()) {
+      try {
+        return await invoke<boolean>('calendar_sign_out_all');
+      } catch (e) {
+        console.warn('Failed to sign out all calendar accounts:', e);
+      }
+    }
+    const accounts = await this.getCalendarAccounts();
+    for (const acc of accounts) {
+      await this.signOutCalendar(acc.id);
+    }
+    return true;
+  },
+
   async openExternalUrl(url: string): Promise<void> {
     if (isTauri()) {
       try {
