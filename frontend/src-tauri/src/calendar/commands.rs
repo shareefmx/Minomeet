@@ -3,10 +3,10 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::google;
-use super::keychain;
 use super::microsoft;
 use super::models::{CalendarAccount, CalendarEvent, CalendarProvidersConfig, CalendarSignInResult};
 use super::oauth;
+use super::token_store;
 use super::CalendarState;
 use crate::state::AppState;
 
@@ -30,12 +30,12 @@ pub async fn get_valid_access_token(
     state: &CalendarState,
 ) -> Result<String, String> {
     let now = chrono::Utc::now().timestamp();
-    let tokens = match keychain::get_tokens(&account.provider, &account.id) {
+    let tokens = match token_store::get_tokens(&account.provider, &account.id) {
         Some(t) => t,
         None => {
             let app_state = app.state::<AppState>();
             let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed").await;
-            return Err("Account tokens missing from Keychain. Reconnection required.".to_string());
+            return Err("Account tokens missing from store. Reconnection required.".to_string());
         }
     };
 
@@ -53,12 +53,12 @@ pub async fn get_valid_access_token(
 
     let _guard = account_lock.lock().await;
 
-    let current_tokens = match keychain::get_tokens(&account.provider, &account.id) {
+    let current_tokens = match token_store::get_tokens(&account.provider, &account.id) {
         Some(t) => t,
         None => {
             let app_state = app.state::<AppState>();
             let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed").await;
-            return Err("Account tokens missing from Keychain.".to_string());
+            return Err("Account tokens missing from store.".to_string());
         }
     };
 
@@ -84,8 +84,8 @@ pub async fn get_valid_access_token(
     match refreshed {
         Ok(new_tokens) => {
             let access_tok = new_tokens.access_token.clone();
-            if let Err(e) = keychain::save_tokens(&account.provider, &account.id, &new_tokens) {
-                warn!("Failed to save refreshed tokens in Keychain: {}", e);
+            if let Err(e) = token_store::save_tokens(&account.provider, &account.id, &new_tokens) {
+                warn!("Failed to save refreshed tokens in store: {}", e);
             }
             let app_state = app.state::<AppState>();
             let _ = update_account_status(app_state.db_manager.pool(), &account.id, "active").await;
@@ -220,12 +220,12 @@ pub async fn calendar_start_sign_in(
         }
     };
 
-    if let Err(e) = keychain::save_tokens(&account.provider, &account.id, &tokens) {
+    if let Err(e) = token_store::save_tokens(&account.provider, &account.id, &tokens) {
         let res = CalendarSignInResult {
             provider: prov.clone(),
             ok: false,
             account: None,
-            error: Some(format!("Failed to save credentials in OS Keychain: {}", e)),
+            error: Some(format!("Failed to save credentials: {}", e)),
         };
         let _ = app.emit("calendar-sign-in-result", &res);
         return Ok(res);
@@ -245,7 +245,7 @@ pub async fn calendar_start_sign_in(
     .unwrap_or_default();
 
     for old in old_accounts {
-        let _ = keychain::delete_tokens(&old.provider, &old.id);
+        let _ = token_store::delete_tokens(&old.provider, &old.id);
         let _ = sqlx::query("DELETE FROM calendar_events_cache WHERE account_id = ?").bind(&old.id).execute(pool).await;
         let _ = sqlx::query("DELETE FROM calendar_accounts WHERE id = ?").bind(&old.id).execute(pool).await;
     }
@@ -320,8 +320,8 @@ pub async fn calendar_list_accounts(app: AppHandle) -> Result<Vec<CalendarAccoun
     .map_err(|e| format!("Failed to list calendar accounts: {}", e))?;
 
     for acc in accounts.iter_mut() {
-        if keychain::get_keychain_status(&acc.provider, &acc.id) == keychain::KeychainStatus::LockedOrDenied {
-            acc.status = "keychain_locked".to_string();
+        if token_store::get_tokens(&acc.provider, &acc.id).is_none() && acc.status == "active" {
+            acc.status = "reconnect_needed".to_string();
         }
     }
 
@@ -337,13 +337,9 @@ pub async fn calendar_retry_keychain_access(
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
 
-    let tokens = keychain::retry_keychain_access(&provider, &account_id)
-        .map_err(|e| format!("Keychain retry failed: {}", e))?;
-
+    let tokens = token_store::get_tokens(&provider, &account_id);
     let new_status = if tokens.is_some() {
         "active"
-    } else if keychain::get_keychain_status(&provider, &account_id) == keychain::KeychainStatus::LockedOrDenied {
-        "keychain_locked"
     } else {
         "reconnect_needed"
     };
@@ -359,6 +355,17 @@ pub async fn calendar_retry_keychain_access(
     .map_err(|e| format!("Failed to load updated account: {}", e))?;
 
     Ok(account)
+}
+
+#[tauri::command]
+pub async fn calendar_get_use_keychain() -> Result<bool, String> {
+    Ok(token_store::is_use_system_keychain())
+}
+
+#[tauri::command]
+pub async fn calendar_set_use_keychain(enabled: bool) -> Result<bool, String> {
+    token_store::set_use_system_keychain(enabled);
+    Ok(enabled)
 }
 
 #[tauri::command]
@@ -380,11 +387,11 @@ pub async fn calendar_sign_out(
 
     if let Some(acc) = account {
         if acc.provider == "google" {
-            if let Some(tokens) = keychain::get_tokens(&acc.provider, &acc.id) {
+            if let Some(tokens) = token_store::get_tokens(&acc.provider, &acc.id) {
                 google::revoke_tokens(&state.client, &tokens.access_token).await;
             }
         }
-        let _ = keychain::delete_tokens(&acc.provider, &acc.id);
+        let _ = token_store::delete_tokens(&acc.provider, &acc.id);
         let _ = sqlx::query("DELETE FROM calendar_events_cache WHERE account_id = ?")
             .bind(&acc.id)
             .execute(pool)
@@ -427,11 +434,11 @@ pub async fn calendar_sign_out_all(
 
     for acc in accounts {
         if acc.provider == "google" {
-            if let Some(tokens) = keychain::get_tokens(&acc.provider, &acc.id) {
+            if let Some(tokens) = token_store::get_tokens(&acc.provider, &acc.id) {
                 google::revoke_tokens(&state.client, &tokens.access_token).await;
             }
         }
-        let _ = keychain::delete_tokens(&acc.provider, &acc.id);
+        let _ = token_store::delete_tokens(&acc.provider, &acc.id);
     }
     let _ = sqlx::query("DELETE FROM calendar_events_cache").execute(pool).await;
     let _ = sqlx::query("DELETE FROM calendar_accounts").execute(pool).await;
@@ -474,12 +481,12 @@ pub async fn force_refresh_access_token(
     };
     let _guard = account_lock.lock().await;
 
-    let current_tokens = match keychain::get_tokens(&account.provider, &account.id) {
+    let current_tokens = match token_store::get_tokens(&account.provider, &account.id) {
         Some(t) => t,
         None => {
             let app_state = app.state::<AppState>();
             let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed").await;
-            return Err("Account tokens missing from Keychain.".to_string());
+            return Err("Account tokens missing from store.".to_string());
         }
     };
 
@@ -501,7 +508,7 @@ pub async fn force_refresh_access_token(
     match refreshed {
         Ok(new_tokens) => {
             let access_tok = new_tokens.access_token.clone();
-            let _ = keychain::save_tokens(&account.provider, &account.id, &new_tokens);
+            let _ = token_store::save_tokens(&account.provider, &account.id, &new_tokens);
             let app_state = app.state::<AppState>();
             let _ = update_account_status(app_state.db_manager.pool(), &account.id, "active").await;
             Ok(access_tok)

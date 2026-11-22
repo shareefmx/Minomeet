@@ -1056,6 +1056,8 @@ pub fn run() {
             calendar::commands::calendar_fetch_events,
             calendar::commands::calendar_clear_cached_events,
             calendar::commands::calendar_sign_out_all,
+            calendar::commands::calendar_get_use_keychain,
+            calendar::commands::calendar_set_use_keychain,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

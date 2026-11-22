@@ -2983,6 +2983,28 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     throw new Error('Account not found');
   },
 
+  async getCalendarUseKeychain(): Promise<boolean> {
+    if (isTauri()) {
+      try {
+        return await invoke<boolean>('calendar_get_use_keychain');
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  },
+
+  async setCalendarUseKeychain(enabled: boolean): Promise<boolean> {
+    if (isTauri()) {
+      try {
+        return await invoke<boolean>('calendar_set_use_keychain', { enabled });
+      } catch (err) {
+        console.error('Failed to set token store mode:', err);
+      }
+    }
+    return enabled;
+  },
+
   async startCalendarSignIn(provider: 'google' | 'microsoft'): Promise<CalendarAccount> {
     if (isTauri()) {
       const res = await invoke<CalendarSignInResult>('calendar_start_sign_in', { provider });

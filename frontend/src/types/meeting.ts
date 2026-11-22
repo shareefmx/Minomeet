@@ -174,6 +174,7 @@ export interface CalendarPreferences {
   reminderLeadTimeMinutes: number;
   askBeforeJoin: boolean;
   showRecordAndJoin: boolean;
+  useSystemKeychain?: boolean;
 }
 
 export type SettingsTab = 'recording' | 'transcription' | 'model' | 'summary' | 'templates' | 'meetings' | 'general' | 'beta';

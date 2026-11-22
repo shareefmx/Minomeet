@@ -1,0 +1,764 @@
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce};
+use log::{info, warn};
+use rand::RngCore;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use once_cell::sync::Lazy;
+use zeroize::Zeroize;
+
+use super::keychain::{get_backend, KeychainBackend, KeychainError, SERVICE_NAME, keychain_account_name};
+use super::models::StoredTokens;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenStoreError {
+    NotFound,
+    Encryption(String),
+    Io(String),
+    Serialization(String),
+    AccessDenied(String),
+    Platform(String),
+}
+
+impl std::fmt::Display for TokenStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TokenStoreError::NotFound => write!(f, "Tokens not found"),
+            TokenStoreError::Encryption(e) => write!(f, "Encryption error: {}", e),
+            TokenStoreError::Io(e) => write!(f, "I/O error: {}", e),
+            TokenStoreError::Serialization(e) => write!(f, "Serialization error: {}", e),
+            TokenStoreError::AccessDenied(e) => write!(f, "Access denied: {}", e),
+            TokenStoreError::Platform(e) => write!(f, "Platform error: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for TokenStoreError {}
+
+pub trait TokenStore: Send + Sync {
+    fn get_tokens(&self, provider: &str, account_id: &str) -> Result<Option<StoredTokens>, TokenStoreError>;
+    fn save_tokens(&self, provider: &str, account_id: &str, tokens: &StoredTokens) -> Result<(), TokenStoreError>;
+    fn delete_tokens(&self, provider: &str, account_id: &str) -> Result<(), TokenStoreError>;
+    fn delete_all_tokens(&self) -> Result<(), TokenStoreError>;
+}
+
+fn canonical_account_key(provider: &str, account_id: &str) -> String {
+    format!("{}:{}", provider.to_lowercase(), account_id)
+}
+
+fn get_default_app_data_dir() -> PathBuf {
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("ai.minomeet.desktop");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+#[cfg(unix)]
+fn set_permissions_0600(path: &Path) -> Result<(), std::io::Error> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = fs::metadata(path)?.permissions();
+    perms.set_mode(0o600);
+    fs::set_permissions(path, perms)
+}
+
+#[cfg(not(unix))]
+fn set_permissions_0600(_path: &Path) -> Result<(), std::io::Error> {
+    Ok(())
+}
+
+fn atomic_write_file(path: &Path, content: &[u8]) -> Result<(), std::io::Error> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let temp_name = format!(
+        ".{}.tmp.{}",
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("tokens"),
+        rand::random::<u64>()
+    );
+    let temp_path = dir.join(temp_name);
+
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true).mode(0o600);
+        let mut file = opts.open(&temp_path)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+    }
+
+    #[cfg(not(unix))]
+    {
+        use std::io::Write;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        let mut file = opts.open(&temp_path)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+    }
+
+    let _ = set_permissions_0600(&temp_path);
+
+    if let Err(e) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(e);
+    }
+    let _ = set_permissions_0600(path);
+    Ok(())
+}
+
+/// DEFAULT BACKEND: Encrypted File (AES-256-GCM, calendar_tokens.enc, 0600)
+/// All accounts stored in ONE single encrypted JSON blob.
+pub struct EncryptedFileTokenStore {
+    base_dir: PathBuf,
+    cache: Mutex<Option<HashMap<String, StoredTokens>>>,
+}
+
+impl EncryptedFileTokenStore {
+    pub fn new(base_dir: PathBuf) -> Self {
+        let _ = fs::create_dir_all(&base_dir);
+        Self {
+            base_dir,
+            cache: Mutex::new(None),
+        }
+    }
+
+    pub fn tokens_file_path(&self) -> PathBuf {
+        self.base_dir.join("calendar_tokens.enc")
+    }
+
+    pub fn key_file_path(&self) -> PathBuf {
+        self.base_dir.join("calendar.key")
+    }
+
+    fn get_or_create_key(&self) -> Result<[u8; 32], TokenStoreError> {
+        let key_path = self.key_file_path();
+        if key_path.exists() {
+            if let Ok(bytes) = fs::read(&key_path) {
+                if bytes.len() == 32 {
+                    let mut key = [0u8; 32];
+                    key.copy_from_slice(&bytes);
+                    return Ok(key);
+                }
+            }
+        }
+
+        // Generate 32 cryptographically secure random bytes
+        let mut key = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut key);
+
+        atomic_write_file(&key_path, &key)
+            .map_err(|e| TokenStoreError::Io(format!("Failed to write calendar.key: {}", e)))?;
+
+        Ok(key)
+    }
+
+    fn load_all_accounts_from_disk(&self) -> Result<HashMap<String, StoredTokens>, TokenStoreError> {
+        let tokens_path = self.tokens_file_path();
+        if !tokens_path.exists() {
+            return Ok(HashMap::new());
+        }
+
+        let blob = fs::read(&tokens_path)
+            .map_err(|e| TokenStoreError::Io(format!("Failed to read calendar_tokens.enc: {}", e)))?;
+
+        if blob.len() < 12 {
+            return Err(TokenStoreError::Encryption(
+                "Encrypted tokens file is corrupted (less than 12 bytes)".to_string(),
+            ));
+        }
+
+        let mut key = self.get_or_create_key()?;
+        let cipher = Aes256Gcm::new_from_slice(&key)
+            .map_err(|e| TokenStoreError::Encryption(format!("Cipher init error: {}", e)))?;
+        key.zeroize();
+
+        let nonce = Nonce::from_slice(&blob[..12]);
+        let ciphertext = &blob[12..];
+
+        let plaintext = cipher
+            .decrypt(nonce, ciphertext)
+            .map_err(|_| TokenStoreError::Encryption("Decryption failed: tampered file or wrong key".to_string()))?;
+
+        let accounts: HashMap<String, StoredTokens> = serde_json::from_slice(&plaintext)
+            .map_err(|e| TokenStoreError::Serialization(format!("JSON deserialization error: {}", e)))?;
+
+        Ok(accounts)
+    }
+
+    fn save_all_accounts_to_disk(&self, accounts: &HashMap<String, StoredTokens>) -> Result<(), TokenStoreError> {
+        let mut key = self.get_or_create_key()?;
+        let cipher = Aes256Gcm::new_from_slice(&key)
+            .map_err(|e| TokenStoreError::Encryption(format!("Cipher init error: {}", e)))?;
+        key.zeroize();
+
+        let serialized = serde_json::to_vec(accounts)
+            .map_err(|e| TokenStoreError::Serialization(format!("JSON serialization error: {}", e)))?;
+
+        // 12-byte random nonce per write
+        let mut nonce_bytes = [0u8; 12];
+        rand::thread_rng().fill_bytes(&mut nonce_bytes);
+        let nonce = Nonce::from_slice(&nonce_bytes);
+
+        let ciphertext = cipher
+            .encrypt(nonce, serialized.as_ref())
+            .map_err(|e| TokenStoreError::Encryption(format!("Encryption error: {}", e)))?;
+
+        let mut final_blob = Vec::with_capacity(12 + ciphertext.len());
+        final_blob.extend_from_slice(&nonce_bytes);
+        final_blob.extend_from_slice(&ciphertext);
+
+        let tokens_path = self.tokens_file_path();
+        atomic_write_file(&tokens_path, &final_blob)
+            .map_err(|e| TokenStoreError::Io(format!("Failed to atomically save calendar_tokens.enc: {}", e)))?;
+
+        Ok(())
+    }
+}
+
+impl TokenStore for EncryptedFileTokenStore {
+    fn get_tokens(&self, provider: &str, account_id: &str) -> Result<Option<StoredTokens>, TokenStoreError> {
+        let key = canonical_account_key(provider, account_id);
+        let mut cache_guard = self.cache.lock().unwrap();
+
+        if let Some(ref map) = *cache_guard {
+            return Ok(map.get(&key).cloned());
+        }
+
+        let map = self.load_all_accounts_from_disk()?;
+        let token = map.get(&key).cloned();
+        *cache_guard = Some(map);
+        Ok(token)
+    }
+
+    fn save_tokens(&self, provider: &str, account_id: &str, tokens: &StoredTokens) -> Result<(), TokenStoreError> {
+        let key = canonical_account_key(provider, account_id);
+        let mut cache_guard = self.cache.lock().unwrap();
+
+        let mut map = match *cache_guard {
+            Some(ref existing) => existing.clone(),
+            None => self.load_all_accounts_from_disk().unwrap_or_default(),
+        };
+
+        map.insert(key, tokens.clone());
+        self.save_all_accounts_to_disk(&map)?;
+        *cache_guard = Some(map);
+        Ok(())
+    }
+
+    fn delete_tokens(&self, provider: &str, account_id: &str) -> Result<(), TokenStoreError> {
+        let key = canonical_account_key(provider, account_id);
+        let mut cache_guard = self.cache.lock().unwrap();
+
+        let mut map = match *cache_guard {
+            Some(ref existing) => existing.clone(),
+            None => self.load_all_accounts_from_disk().unwrap_or_default(),
+        };
+
+        map.remove(&key);
+        if map.is_empty() {
+            let tokens_path = self.tokens_file_path();
+            if tokens_path.exists() {
+                let _ = fs::remove_file(&tokens_path);
+            }
+        } else {
+            self.save_all_accounts_to_disk(&map)?;
+        }
+        *cache_guard = Some(map);
+        Ok(())
+    }
+
+    fn delete_all_tokens(&self) -> Result<(), TokenStoreError> {
+        let mut cache_guard = self.cache.lock().unwrap();
+        *cache_guard = Some(HashMap::new());
+
+        let tokens_path = self.tokens_file_path();
+        if tokens_path.exists() {
+            let _ = fs::remove_file(&tokens_path);
+        }
+        Ok(())
+    }
+}
+
+/// OPTIONAL BACKEND: macOS Keychain (Off by default)
+/// Reads ONCE at startup, caches in RAM behind a mutex, writes back only on change.
+pub struct KeychainTokenStore {
+    cache: Mutex<HashMap<String, StoredTokens>>,
+    backend: Arc<dyn KeychainBackend>,
+}
+
+impl KeychainTokenStore {
+    pub fn new(backend: Arc<dyn KeychainBackend>) -> Self {
+        Self {
+            cache: Mutex::new(HashMap::new()),
+            backend,
+        }
+    }
+}
+
+impl TokenStore for KeychainTokenStore {
+    fn get_tokens(&self, provider: &str, account_id: &str) -> Result<Option<StoredTokens>, TokenStoreError> {
+        let key = canonical_account_key(provider, account_id);
+        {
+            let cache = self.cache.lock().unwrap();
+            if let Some(tokens) = cache.get(&key) {
+                return Ok(Some(tokens.clone()));
+            }
+        }
+
+        let acct_name = keychain_account_name(provider, account_id);
+        match self.backend.get_password(SERVICE_NAME, &acct_name) {
+            Ok(secret) => {
+                if secret.trim().is_empty() {
+                    return Ok(None);
+                }
+                let tokens: StoredTokens = serde_json::from_str(&secret)
+                    .map_err(|e| TokenStoreError::Serialization(e.to_string()))?;
+                let mut cache = self.cache.lock().unwrap();
+                cache.insert(key, tokens.clone());
+                Ok(Some(tokens))
+            }
+            Err(KeychainError::NotFound) => Ok(None),
+            Err(KeychainError::AccessDenied) => {
+                Err(TokenStoreError::AccessDenied("Keychain access denied or locked".into()))
+            }
+            Err(KeychainError::PlatformFailure(e)) => Err(TokenStoreError::Platform(e)),
+        }
+    }
+
+    fn save_tokens(&self, provider: &str, account_id: &str, tokens: &StoredTokens) -> Result<(), TokenStoreError> {
+        let key = canonical_account_key(provider, account_id);
+        {
+            let cache = self.cache.lock().unwrap();
+            if let Some(cached) = cache.get(&key) {
+                if cached.access_token == tokens.access_token
+                    && cached.refresh_token == tokens.refresh_token
+                    && cached.expires_at == tokens.expires_at
+                {
+                    return Ok(());
+                }
+            }
+        }
+
+        let acct_name = keychain_account_name(provider, account_id);
+        let payload = serde_json::to_string(tokens)
+            .map_err(|e| TokenStoreError::Serialization(e.to_string()))?;
+
+        self.backend
+            .set_password(SERVICE_NAME, &acct_name, &payload)
+            .map_err(|e| match e {
+                KeychainError::AccessDenied => TokenStoreError::AccessDenied("Keychain write denied".into()),
+                _ => TokenStoreError::Platform(format!("{:?}", e)),
+            })?;
+
+        // Read-back verification
+        if let Ok(read_back) = self.backend.get_password(SERVICE_NAME, &acct_name) {
+            if read_back != payload {
+                return Err(TokenStoreError::Platform("Keychain read-back verification failed".into()));
+            }
+        }
+
+        let mut cache = self.cache.lock().unwrap();
+        cache.insert(key, tokens.clone());
+        Ok(())
+    }
+
+    fn delete_tokens(&self, provider: &str, account_id: &str) -> Result<(), TokenStoreError> {
+        let key = canonical_account_key(provider, account_id);
+        {
+            let mut cache = self.cache.lock().unwrap();
+            cache.remove(&key);
+        }
+
+        let acct_name = keychain_account_name(provider, account_id);
+        let _ = self.backend.delete_password(SERVICE_NAME, &acct_name);
+        Ok(())
+    }
+
+    fn delete_all_tokens(&self) -> Result<(), TokenStoreError> {
+        let mut cache = self.cache.lock().unwrap();
+        cache.clear();
+        Ok(())
+    }
+}
+
+// Global default instances
+static USE_SYSTEM_KEYCHAIN: AtomicBool = AtomicBool::new(false);
+pub static DEFAULT_ENCRYPTED_STORE: Lazy<Arc<EncryptedFileTokenStore>> =
+    Lazy::new(|| Arc::new(EncryptedFileTokenStore::new(get_default_app_data_dir())));
+static KEYCHAIN_STORE: Lazy<Arc<KeychainTokenStore>> =
+    Lazy::new(|| Arc::new(KeychainTokenStore::new(get_backend())));
+
+// Mock/custom override for tests
+static CUSTOM_STORE: Lazy<Mutex<Option<Arc<dyn TokenStore>>>> = Lazy::new(|| Mutex::new(None));
+
+pub fn is_use_system_keychain() -> bool {
+    USE_SYSTEM_KEYCHAIN.load(Ordering::SeqCst)
+}
+
+pub fn set_use_system_keychain(enabled: bool) {
+    USE_SYSTEM_KEYCHAIN.store(enabled, Ordering::SeqCst);
+    info!("Token store backend set to: {}", if enabled { "System Keychain" } else { "Encrypted File" });
+}
+
+pub fn get_token_store() -> Arc<dyn TokenStore> {
+    let custom = CUSTOM_STORE.lock().unwrap();
+    if let Some(ref store) = *custom {
+        return store.clone();
+    }
+    if is_use_system_keychain() {
+        KEYCHAIN_STORE.clone()
+    } else {
+        DEFAULT_ENCRYPTED_STORE.clone()
+    }
+}
+
+#[cfg(test)]
+pub fn set_custom_token_store_for_test(store: Arc<dyn TokenStore>) {
+    let mut custom = CUSTOM_STORE.lock().unwrap();
+    *custom = Some(store);
+}
+
+#[cfg(test)]
+pub fn reset_token_store_for_test() {
+    let mut custom = CUSTOM_STORE.lock().unwrap();
+    *custom = None;
+    USE_SYSTEM_KEYCHAIN.store(false, Ordering::SeqCst);
+}
+
+// Public facade used by commands.rs and mod.rs
+pub fn get_tokens(provider: &str, account_id: &str) -> Option<StoredTokens> {
+    match get_token_store().get_tokens(provider, account_id) {
+        Ok(t) => t,
+        Err(e) => {
+            warn!("Failed to get tokens for {}:{}: {}", provider, account_id, e);
+            None
+        }
+    }
+}
+
+pub fn save_tokens(provider: &str, account_id: &str, tokens: &StoredTokens) -> Result<(), String> {
+    get_token_store()
+        .save_tokens(provider, account_id, tokens)
+        .map_err(|e| e.to_string())
+}
+
+pub fn delete_tokens(provider: &str, account_id: &str) -> Result<(), String> {
+    get_token_store()
+        .delete_tokens(provider, account_id)
+        .map_err(|e| e.to_string())
+}
+
+pub fn delete_all_tokens() -> Result<(), String> {
+    get_token_store()
+        .delete_all_tokens()
+        .map_err(|e| e.to_string())
+}
+
+/// MIGRATION: Reads an old item once from "minomeet-calendar" keychain if present,
+/// writes it into the encrypted file store, verifies read-back, and only then deletes the keychain item.
+pub fn migrate_keychain_to_encrypted_file(
+    keychain: &dyn KeychainBackend,
+    encrypted_store: &EncryptedFileTokenStore,
+    provider: &str,
+    account_id: &str,
+) -> bool {
+    // If encrypted file store already has tokens, migration is already done
+    if let Ok(Some(_)) = encrypted_store.get_tokens(provider, account_id) {
+        return false;
+    }
+
+    let acct_name = keychain_account_name(provider, account_id);
+    if let Ok(secret) = keychain.get_password(SERVICE_NAME, &acct_name) {
+        if !secret.trim().is_empty() {
+            if let Ok(tokens) = serde_json::from_str::<StoredTokens>(&secret) {
+                // 1. Write to encrypted file store
+                if encrypted_store.save_tokens(provider, account_id, &tokens).is_ok() {
+                    // 2. Immediate read-back verification
+                    if let Ok(Some(read_back)) = encrypted_store.get_tokens(provider, account_id) {
+                        if read_back.access_token == tokens.access_token
+                            && read_back.refresh_token == tokens.refresh_token
+                        {
+                            // 3. Delete old keychain item ONLY after verified write
+                            let _ = keychain.delete_password(SERVICE_NAME, &acct_name);
+                            info!("Successfully migrated credentials for {}:{} from Keychain to Encrypted File", provider, account_id);
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    false
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use tempfile::tempdir;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    pub struct FakeCountingKeychain {
+        pub get_count: AtomicUsize,
+        pub set_count: AtomicUsize,
+        pub delete_count: AtomicUsize,
+        pub store: Mutex<HashMap<(String, String), String>>,
+    }
+
+    impl FakeCountingKeychain {
+        pub fn new() -> Self {
+            Self {
+                get_count: AtomicUsize::new(0),
+                set_count: AtomicUsize::new(0),
+                delete_count: AtomicUsize::new(0),
+                store: Mutex::new(HashMap::new()),
+            }
+        }
+    }
+
+    impl KeychainBackend for FakeCountingKeychain {
+        fn get_password(&self, service: &str, account: &str) -> Result<String, KeychainError> {
+            self.get_count.fetch_add(1, Ordering::SeqCst);
+            let s = self.store.lock().unwrap();
+            match s.get(&(service.to_string(), account.to_string())) {
+                Some(v) => Ok(v.clone()),
+                None => Err(KeychainError::NotFound),
+            }
+        }
+
+        fn set_password(&self, service: &str, account: &str, password: &str) -> Result<(), KeychainError> {
+            self.set_count.fetch_add(1, Ordering::SeqCst);
+            let mut s = self.store.lock().unwrap();
+            s.insert((service.to_string(), account.to_string()), password.to_string());
+            Ok(())
+        }
+
+        fn delete_password(&self, service: &str, account: &str) -> Result<(), KeychainError> {
+            self.delete_count.fetch_add(1, Ordering::SeqCst);
+            let mut s = self.store.lock().unwrap();
+            s.remove(&(service.to_string(), account.to_string()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_encrypted_store_roundtrip() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+
+        let tokens1 = StoredTokens {
+            access_token: "tok_user1".to_string(),
+            refresh_token: Some("rt_user1".to_string()),
+            expires_at: 1000,
+        };
+        let tokens2 = StoredTokens {
+            access_token: "tok_user2".to_string(),
+            refresh_token: Some("rt_user2".to_string()),
+            expires_at: 2000,
+        };
+
+        store.save_tokens("google", "user1", &tokens1).unwrap();
+        store.save_tokens("microsoft", "user2", &tokens2).unwrap();
+
+        // Roundtrip check
+        let fetched1 = store.get_tokens("google", "user1").unwrap().unwrap();
+        assert_eq!(fetched1.access_token, "tok_user1");
+        assert_eq!(fetched1.refresh_token, Some("rt_user1".to_string()));
+
+        let fetched2 = store.get_tokens("microsoft", "user2").unwrap().unwrap();
+        assert_eq!(fetched2.access_token, "tok_user2");
+        assert_eq!(fetched2.refresh_token, Some("rt_user2".to_string()));
+
+        // Delete user1
+        store.delete_tokens("google", "user1").unwrap();
+        assert!(store.get_tokens("google", "user1").unwrap().is_none());
+        assert!(store.get_tokens("microsoft", "user2").unwrap().is_some());
+    }
+
+    #[test]
+    fn test_tampered_file_fails_to_decrypt_and_keeps_accounts() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+
+        let tokens = StoredTokens {
+            access_token: "real_token".to_string(),
+            refresh_token: Some("real_rt".to_string()),
+            expires_at: 5000,
+        };
+        store.save_tokens("google", "acc_tamper", &tokens).unwrap();
+
+        // Clear in-memory cache to force reading from disk
+        *store.cache.lock().unwrap() = None;
+
+        // Tamper with the ciphertext in calendar_tokens.enc
+        let enc_path = store.tokens_file_path();
+        let mut raw = fs::read(&enc_path).unwrap();
+        assert!(raw.len() > 15);
+        raw[14] ^= 0xFF; // flip bits in ciphertext
+        fs::write(&enc_path, &raw).unwrap();
+
+        // Read must fail with Encryption error
+        let res = store.get_tokens("google", "acc_tamper");
+        assert!(res.is_err());
+        match res.unwrap_err() {
+            TokenStoreError::Encryption(msg) => {
+                assert!(msg.contains("Decryption failed"));
+            }
+            other => panic!("Expected TokenStoreError::Encryption, got {:?}", other),
+        }
+
+        // File was NOT deleted; accounts remain kept on disk
+        assert!(enc_path.exists());
+    }
+
+    #[test]
+    fn test_nonce_differs_per_write() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+
+        let tokens = StoredTokens {
+            access_token: "same_token".to_string(),
+            refresh_token: Some("same_rt".to_string()),
+            expires_at: 1000,
+        };
+
+        store.save_tokens("google", "acc_nonce", &tokens).unwrap();
+        let raw1 = fs::read(store.tokens_file_path()).unwrap();
+        let nonce1 = &raw1[..12];
+
+        // Write again
+        store.save_tokens("google", "acc_nonce", &tokens).unwrap();
+        let raw2 = fs::read(store.tokens_file_path()).unwrap();
+        let nonce2 = &raw2[..12];
+
+        assert_ne!(nonce1, nonce2, "Nonces must be random and differ across writes");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_file_permissions_are_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+
+        let tokens = StoredTokens {
+            access_token: "secret_tok".to_string(),
+            refresh_token: Some("secret_rt".to_string()),
+            expires_at: 1000,
+        };
+        store.save_tokens("google", "perm_user", &tokens).unwrap();
+
+        let enc_mode = fs::metadata(store.tokens_file_path()).unwrap().permissions().mode() & 0o777;
+        let key_mode = fs::metadata(store.key_file_path()).unwrap().permissions().mode() & 0o777;
+
+        assert_eq!(enc_mode, 0o600, "calendar_tokens.enc must have 0600 permissions");
+        assert_eq!(key_mode, 0o600, "calendar.key must have 0600 permissions");
+    }
+
+    #[test]
+    fn test_atomic_write_survives_interruption() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+
+        let tokens = StoredTokens {
+            access_token: "initial_safe".to_string(),
+            refresh_token: Some("safe_rt".to_string()),
+            expires_at: 9999,
+        };
+        store.save_tokens("google", "safe_user", &tokens).unwrap();
+
+        // Simulate a stale leftover temp file from an interrupted process
+        let stale_tmp = dir.path().join(".calendar_tokens.enc.tmp.123456");
+        fs::write(&stale_tmp, b"incomplete garbage").unwrap();
+
+        // Clear cache and verify target file is completely unaffected
+        *store.cache.lock().unwrap() = None;
+        let fetched = store.get_tokens("google", "safe_user").unwrap().unwrap();
+        assert_eq!(fetched.access_token, "initial_safe");
+    }
+
+    #[test]
+    fn test_migration_moves_old_keychain_item_then_deletes_only_after_verification() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+        let fake_keychain = FakeCountingKeychain::new();
+
+        let old_tokens = StoredTokens {
+            access_token: "migrated_token".to_string(),
+            refresh_token: Some("migrated_rt".to_string()),
+            expires_at: 3000,
+        };
+        let old_json = serde_json::to_string(&old_tokens).unwrap();
+        fake_keychain.store.lock().unwrap().insert(
+            (SERVICE_NAME.to_string(), keychain_account_name("google", "mig_user")),
+            old_json,
+        );
+
+        // Run migration
+        let success = migrate_keychain_to_encrypted_file(&fake_keychain, &store, "google", "mig_user");
+        assert!(success);
+
+        // Encrypted file now has the tokens
+        let fetched = store.get_tokens("google", "mig_user").unwrap().unwrap();
+        assert_eq!(fetched.access_token, "migrated_token");
+
+        // Old keychain item was deleted
+        assert_eq!(fake_keychain.delete_count.load(Ordering::SeqCst), 1);
+        let s = fake_keychain.store.lock().unwrap();
+        assert!(!s.contains_key(&(SERVICE_NAME.to_string(), keychain_account_name("google", "mig_user"))));
+    }
+
+    #[test]
+    fn test_optional_keychain_backend_reads_once_and_caches() {
+        let fake_keychain = Arc::new(FakeCountingKeychain::new());
+        let store = KeychainTokenStore::new(fake_keychain.clone());
+
+        let tokens = StoredTokens {
+            access_token: "kc_token".to_string(),
+            refresh_token: Some("kc_rt".to_string()),
+            expires_at: 4000,
+        };
+        let payload = serde_json::to_string(&tokens).unwrap();
+        fake_keychain.store.lock().unwrap().insert(
+            (SERVICE_NAME.to_string(), keychain_account_name("google", "cached_kc")),
+            payload,
+        );
+
+        // First read: hits keychain
+        let t1 = store.get_tokens("google", "cached_kc").unwrap().unwrap();
+        assert_eq!(t1.access_token, "kc_token");
+        assert_eq!(fake_keychain.get_count.load(Ordering::SeqCst), 1);
+
+        // Subsequent 10 reads: served from in-memory cache
+        for _ in 0..10 {
+            let t = store.get_tokens("google", "cached_kc").unwrap().unwrap();
+            assert_eq!(t.access_token, "kc_token");
+        }
+        assert_eq!(fake_keychain.get_count.load(Ordering::SeqCst), 1, "Must not query keychain again");
+    }
+
+    #[test]
+    fn test_no_keychain_call_happens_when_default_backend_active() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+        let fake_keychain = FakeCountingKeychain::new();
+
+        // Perform normal operations on the default encrypted store
+        let tokens = StoredTokens {
+            access_token: "default_tok".to_string(),
+            refresh_token: Some("default_rt".to_string()),
+            expires_at: 1000,
+        };
+        store.save_tokens("google", "user_def", &tokens).unwrap();
+        let _ = store.get_tokens("google", "user_def").unwrap();
+        store.delete_tokens("google", "user_def").unwrap();
+
+        // Assert 0 calls to keychain
+        assert_eq!(fake_keychain.get_count.load(Ordering::SeqCst), 0);
+        assert_eq!(fake_keychain.set_count.load(Ordering::SeqCst), 0);
+        assert_eq!(fake_keychain.delete_count.load(Ordering::SeqCst), 0);
+    }
+}

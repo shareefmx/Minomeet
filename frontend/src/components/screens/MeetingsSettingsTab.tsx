@@ -521,8 +521,26 @@ export const MeetingsSettingsTab: React.FC = () => {
               <li>Microsoft: Calendars.Read</li>
             </ul>
             <p className="text-[11.5px] text-[#6b7280] dark:text-neutral-400">
-              Minomeet requests read-only access to calendar events only. No emails, contacts, or documents are accessed, and nothing is ever written or modified on your calendar. Tokens stay solely on this device in the OS Keychain.
+              Minomeet requests read-only access to calendar events only. No emails, contacts, or documents are accessed, and nothing is ever written or modified on your calendar. Tokens stay solely on this device in an AES-256-GCM encrypted local store.
             </p>
+          </div>
+
+          {/* Optional System Keychain Toggle */}
+          <div className="p-3.5 rounded-xl border border-[#e5e7eb] dark:border-neutral-800 bg-[#f9fafb] dark:bg-neutral-800/40 flex items-center justify-between gap-3">
+            <div>
+              <h5 className="text-xs font-bold text-[#111827] dark:text-neutral-100">Use system keychain for sign-in tokens</h5>
+              <p className="text-[11px] text-[#6b7280] dark:text-neutral-400 mt-0.5">
+                macOS may ask for permission. Works best in the signed release app.
+              </p>
+            </div>
+            <Toggle
+              checked={Boolean(calPrefs.useSystemKeychain)}
+              onChange={async (val) => {
+                await updateCalPref('useSystemKeychain', val);
+                await api.setCalendarUseKeychain(val);
+              }}
+              ariaLabel="Toggle system keychain storage"
+            />
           </div>
 
           {/* Clear Cache */}
