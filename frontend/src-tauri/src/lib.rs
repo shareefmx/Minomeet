@@ -1050,6 +1050,7 @@ pub fn run() {
             calendar::commands::calendar_start_sign_in,
             calendar::commands::calendar_cancel_sign_in,
             calendar::commands::calendar_list_accounts,
+            calendar::commands::calendar_retry_keychain_access,
             calendar::commands::calendar_sign_out,
             calendar::commands::calendar_reauthenticate,
             calendar::commands::calendar_fetch_events,

@@ -156,3 +156,74 @@ MINOMEET_MICROSOFT_CLIENT_ID="your-microsoft-app-guid"
    - The loopback listener automatically times out after 3 minutes if the user abandons the browser window.
 4. **Account Revocation:**
    - You can sign out inside Minomeet (which deletes tokens from the OS Keychain and removes local cached data) or revoke permissions directly in your Google Security settings or Microsoft Account privacy portal.
+
+---
+
+## Part 5: macOS Keychain Prompt & Stable Code-Signing
+
+### Why the Keychain Prompt Appears in Development
+
+When launching Minomeet during local development, macOS may display a system security dialog:
+> *"minomeet wants to use your confidential information stored in 'minomeet-calendar' in your keychain."* (with an "exec" command-line icon).
+
+This occurs because:
+1. **Ad-hoc Signatures Change on Every Rebuild:** Default debug binaries compiled by `cargo build` are ad-hoc linker signed (`Signature=adhoc`). Every recompilation generates a new binary hash and a dynamic identifier (e.g. `minomeet-addff70010b33b74`).
+2. **macOS Keychain Access Control Lists (ACL):** macOS Keychain ties the permission granted to the binary's cryptographic Designated Requirement (DR). Because each rebuild modifies this signature, macOS treats the newly compiled binary as an unknown, untrusted executable trying to read passwords saved by a previous binary.
+
+### How to Click "Always Allow"
+
+- When prompted, enter your macOS user account password and click **Always Allow**.
+- If the binary is signed with a stable identity, macOS permanently stores this authorization in the keychain item's ACL and will never prompt again.
+
+### Permanent Resolution: Code-Signing with a Stable Identity
+
+To prevent the dialog from reappearing on every rebuild, sign the debug and release binaries with a persistent Apple code-signing identity and a fixed bundle identifier (`ai.minomeet.desktop`).
+
+#### Available Certificate Options:
+
+1. **Option A: Free "Apple Development" Certificate (Recommended for Local Mac)**
+   - **Cost:** Free (requires only a standard Apple ID).
+   - **Setup:**
+     1. Open **Xcode** > **Settings** (or **Preferences**) > **Accounts**.
+     2. Add your personal Apple ID.
+     3. Select your account and click **Manage Certificates...**.
+     4. Click the **+** button in the lower-left corner and select **Apple Development**.
+   - This creates a personal development certificate valid on your Mac.
+
+2. **Option B: Paid "Developer ID Application" Certificate (For Distribution)**
+   - **Cost:** \$99/year (Apple Developer Program enrollment).
+   - **Purpose:** Required to notarize (`xcrun notarytool`) and distribute macOS apps outside the Mac App Store without Gatekeeper blocking.
+
+#### Step-by-Step Signing Instructions:
+
+1. **List Installed Code-Signing Identities:**
+   Run the following terminal command:
+   ```bash
+   security find-identity -v -p codesigning
+   ```
+   Example output:
+   ```
+   1) 5004BB722CE264431DA09A983D9AA02EC1744E3F "Apple Development: shareefmottath@gmail.com (BXZTWTTU3A)"
+      1 valid identities found
+   ```
+
+2. **Set the Environment Variable:**
+   Export the identity name in your shell profile (`~/.zshrc`) or terminal session:
+   ```bash
+   export APPLE_SIGNING_IDENTITY="Apple Development: shareefmottath@gmail.com (BXZTWTTU3A)"
+   ```
+
+3. **Sign Development Builds:**
+   Run the dev signing script (which signs with `--identifier ai.minomeet.desktop`):
+   ```bash
+   bash scripts/sign-dev.sh
+   # Or run with the wrapper:
+   pnpm tauri:dev:metal:signed
+   ```
+
+4. **Release Builds:**
+   In `tauri.conf.json`, `bundle.macOS.signingIdentity` is set to `null` so Tauri automatically reads `APPLE_SIGNING_IDENTITY` from the environment without committing sensitive certificates to version control.
+   ```bash
+   APPLE_SIGNING_IDENTITY="Apple Development: shareefmottath@gmail.com (BXZTWTTU3A)" pnpm tauri build
+   ```
+

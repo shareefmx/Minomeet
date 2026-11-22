@@ -16,6 +16,8 @@
         "tauri:dev:cuda": "tauri dev -- --features cuda",
         "tauri:dev:vulkan": "tauri dev -- --features vulkan",
         "tauri:dev:metal": "tauri dev -- --features metal",
+        "tauri:dev:metal:signed": "bash ../scripts/sign-dev.sh && tauri dev -- --features metal",
+        "sign:dev": "bash ../scripts/sign-dev.sh",
         "tauri:dev:coreml": "tauri dev -- --features coreml",
         "tauri:dev:openblas": "tauri dev -- --features openblas",
         "tauri:dev:hipblas": "tauri dev -- --features hipblas",

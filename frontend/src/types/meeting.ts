@@ -130,7 +130,7 @@ export interface CalendarAccount {
   color: string;
   connectedAt: string;
   lastSyncAt?: string;
-  status: 'active' | 'reconnect_needed';
+  status: 'active' | 'reconnect_needed' | 'keychain_locked';
 }
 
 export interface CalendarProvidersConfig {

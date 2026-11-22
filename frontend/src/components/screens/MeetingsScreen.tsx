@@ -18,7 +18,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   CalendarDays,
-  LogOut
+  LogOut,
+  Lock
 } from 'lucide-react';
 
 export const MeetingsScreen: React.FC = () => {
@@ -351,12 +352,41 @@ export const MeetingsScreen: React.FC = () => {
     }
   };
 
-  // Reconnect warning
+  // Warnings
   const reconnectNeededAccounts = calendarAccounts.filter(a => a.status === 'reconnect_needed');
+  const keychainLockedAccounts = calendarAccounts.filter(a => a.status === 'keychain_locked');
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-y-auto no-scrollbar bg-[#f8fafc] text-[#111827] select-none p-4 sm:p-6 lg:p-8">
       <div className="max-w-3xl mx-auto w-full space-y-4">
+        {/* Keychain Access Locked / Denied Banner */}
+        {keychainLockedAccounts.map(acc => (
+          <div
+            key={acc.id}
+            className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-xs flex items-center justify-between text-blue-900 shadow-2xs"
+          >
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-blue-600 shrink-0" />
+              <span>
+                Minomeet needs keychain access to keep you signed in to {acc.displayName}.
+              </span>
+            </div>
+            <button
+              onClick={async () => {
+                try {
+                  await api.retryKeychainAccess(acc.id, acc.provider);
+                  await refreshCalendarAccounts();
+                  await loadEvents(selectedDate, true);
+                } catch (e) {
+                  console.error('Failed to grant keychain access:', e);
+                }
+              }}
+              className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg transition cursor-pointer"
+            >
+              Grant access
+            </button>
+          </div>
+        ))}
         {/* Paused Feature Banner */}
         {settings?.calendarPreferences?.meetingsEnabled === false && (
           <div className="rounded-2xl border border-gray-200 bg-white p-5 text-center space-y-3 shadow-xs">

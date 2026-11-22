@@ -312,14 +312,53 @@ pub async fn calendar_cancel_sign_in(state: State<'_, CalendarState>) -> Result<
 pub async fn calendar_list_accounts(app: AppHandle) -> Result<Vec<CalendarAccount>, String> {
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
-    let accounts = sqlx::query_as::<_, CalendarAccount>(
+    let mut accounts = sqlx::query_as::<_, CalendarAccount>(
         "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status FROM calendar_accounts ORDER BY connected_at ASC",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| format!("Failed to list calendar accounts: {}", e))?;
 
+    for acc in accounts.iter_mut() {
+        if keychain::get_keychain_status(&acc.provider, &acc.id) == keychain::KeychainStatus::LockedOrDenied {
+            acc.status = "keychain_locked".to_string();
+        }
+    }
+
     Ok(accounts)
+}
+
+#[tauri::command]
+pub async fn calendar_retry_keychain_access(
+    provider: String,
+    account_id: String,
+    app: AppHandle,
+) -> Result<CalendarAccount, String> {
+    let app_state = app.state::<AppState>();
+    let pool = app_state.db_manager.pool();
+
+    let tokens = keychain::retry_keychain_access(&provider, &account_id)
+        .map_err(|e| format!("Keychain retry failed: {}", e))?;
+
+    let new_status = if tokens.is_some() {
+        "active"
+    } else if keychain::get_keychain_status(&provider, &account_id) == keychain::KeychainStatus::LockedOrDenied {
+        "keychain_locked"
+    } else {
+        "reconnect_needed"
+    };
+
+    let _ = update_account_status(pool, &account_id, new_status).await;
+
+    let account = sqlx::query_as::<_, CalendarAccount>(
+        "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status FROM calendar_accounts WHERE id = ?",
+    )
+    .bind(&account_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("Failed to load updated account: {}", e))?;
+
+    Ok(account)
 }
 
 #[tauri::command]

@@ -2970,6 +2970,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     }
   },
 
+  async retryKeychainAccess(accountId: string, provider: 'google' | 'microsoft'): Promise<CalendarAccount> {
+    if (isTauri()) {
+      return await invoke<CalendarAccount>('calendar_retry_keychain_access', {
+        provider,
+        accountId,
+      });
+    }
+    const accounts = await this.getCalendarAccounts();
+    const acc = accounts.find(a => a.id === accountId);
+    if (acc) return acc;
+    throw new Error('Account not found');
+  },
+
   async startCalendarSignIn(provider: 'google' | 'microsoft'): Promise<CalendarAccount> {
     if (isTauri()) {
       const res = await invoke<CalendarSignInResult>('calendar_start_sign_in', { provider });
