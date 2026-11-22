@@ -9,7 +9,8 @@ import {
   MOMTemplate,
   AskQuestionResponse,
   CalendarAccount,
-  CalendarProvidersConfig
+  CalendarProvidersConfig,
+  CalendarSignInResult
 } from '../types/meeting';
 import { invoke } from '@tauri-apps/api/core';
 import { AI_PROVIDERS_CONFIG, getEffectiveModelForAgent, isNonChatOrTranscriptionModel } from '../utils/aiModelConfig';
@@ -2970,7 +2971,11 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
 
   async startCalendarSignIn(provider: 'google' | 'microsoft'): Promise<CalendarAccount> {
     if (isTauri()) {
-      return await invoke<CalendarAccount>('calendar_start_sign_in', { provider });
+      const res = await invoke<CalendarSignInResult>('calendar_start_sign_in', { provider });
+      if (!res.ok || !res.account) {
+        throw new Error(res.error || `Failed to sign in with ${provider}`);
+      }
+      return res.account;
     }
     throw new Error(`${provider} sign-in requires native or web server backend.`);
   },

@@ -43,6 +43,7 @@ pub(crate) use perf_trace;
 pub mod analytics;
 pub mod api;
 pub mod audio;
+pub mod calendar;
 pub mod config;
 pub mod console_utils;
 pub mod database;
@@ -663,6 +664,7 @@ pub fn run() {
         )) as NotificationManagerState<tauri::Wry>)
         .manage(audio::init_system_audio_state())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
+        .manage(calendar::CalendarState::new())
         .setup(|_app| {
             let verbose = cfg!(debug_assertions)
                 || std::env::var("MINOMEET_DEBUG_LOG")
@@ -1043,6 +1045,14 @@ pub fn run() {
             audio::import::start_import_audio_command,
             audio::import::cancel_import_command,
             audio::import::is_import_in_progress_command,
+            // Calendar & Meetings commands
+            calendar::commands::calendar_get_providers_config,
+            calendar::commands::calendar_start_sign_in,
+            calendar::commands::calendar_cancel_sign_in,
+            calendar::commands::calendar_list_accounts,
+            calendar::commands::calendar_sign_out,
+            calendar::commands::calendar_reauthenticate,
+            calendar::commands::calendar_fetch_events,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
