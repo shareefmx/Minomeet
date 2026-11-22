@@ -539,7 +539,7 @@ minomeet/server/models:
 
 ### Command 3: Git History Verification
 ```console
-$ cd Minomeet-Desktop-Application && git rev-list --count HEAD && git log --reverse --format="%ad" --date=short | head -1 && git log -1 --format="%ad" --date=short
+$ cd Minomeet && git rev-list --count HEAD && git log --reverse --format="%ad" --date=short | head -1 && git log -1 --format="%ad" --date=short
 Commits: 180
 First Commit Date: 2026-09-28
 Latest Commit Date: 2026-11-22
@@ -554,7 +554,7 @@ Latest Tag: v1.2.2
 
 ### Command 4: Test Suite Verification
 ```console
-$ cd Minomeet-Desktop-Application/frontend && bun test
+$ cd Minomeet/frontend && bun test
  114 pass, 0 fail (21 test files, 665 assertions)
 
 $ cd minomeet/client && bun test

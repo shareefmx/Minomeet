@@ -5,13 +5,13 @@
   ### Autonomous On-Device & Cloud Meeting Intelligence • Minutes of Meeting (MOM) Assistant
 
   <p align="center">
-    <a href="https://github.com/shareefmx/Minomeet-Desktop-Application/releases"><img src="https://img.shields.io/badge/Release-v0.1.17-4f46e5?style=for-the-badge" alt="Release" /></a>
-    <a href="https://github.com/shareefmx/Minomeet-Desktop-Application/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge" alt="License" /></a>
+    <a href="https://github.com/shareefmx/Minomeet/releases"><img src="https://img.shields.io/badge/Release-v0.1.17-4f46e5?style=for-the-badge" alt="Release" /></a>
+    <a href="https://github.com/shareefmx/Minomeet/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge" alt="License" /></a>
     <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2.0-24c8db.svg?style=for-the-badge&logo=tauri" alt="Tauri v2" /></a>
     <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2021-black.svg?style=for-the-badge&logo=rust" alt="Rust" /></a>
     <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-14-black.svg?style=for-the-badge&logo=next.js" alt="Next.js 14" /></a>
     <a href="https://github.com/openai/whisper"><img src="https://img.shields.io/badge/Whisper-Neural_STT-blueviolet.svg?style=for-the-badge" alt="Whisper STT" /></a>
-    <a href="https://github.com/shareefmx/Minomeet-Desktop-Application/stargazers"><img src="https://img.shields.io/github/stars/shareefmx/Minomeet-Desktop-Application?style=for-the-badge&color=eab308" alt="Stars" /></a>
+    <a href="https://github.com/shareefmx/Minomeet/stargazers"><img src="https://img.shields.io/github/stars/shareefmx/Minomeet?style=for-the-badge&color=eab308" alt="Stars" /></a>
   </p>
 
   <p align="center">
@@ -23,7 +23,7 @@
     <a href="#-architecture">🏗️ Architecture</a> •
     <a href="#-getting-started">🚀 Getting Started</a> •
     <a href="#-ai-orchestration">🤖 AI Models</a> •
-    <a href="https://github.com/shareefmx/Minomeet-Desktop-Application/issues">🐛 Issues</a>
+    <a href="https://github.com/shareefmx/Minomeet/issues">🐛 Issues</a>
   </p>
 
   ---
@@ -95,8 +95,8 @@ graph TD
 
 ```bash
 # Clone the repository
-git clone https://github.com/shareefmx/Minomeet-Desktop-Application.git
-cd Minomeet-Desktop-Application/frontend
+git clone https://github.com/shareefmx/Minomeet.git
+cd Minomeet/frontend
 
 # Install dependencies
 pnpm install

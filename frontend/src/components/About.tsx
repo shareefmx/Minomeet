@@ -21,7 +21,7 @@ export function About() {
 
     const handleContactClick = async () => {
         try {
-            await invoke('open_external_url', { url: 'https://github.com/shareefmx/Minomeet-Desktop-Application' });
+            await invoke('open_external_url', { url: 'https://github.com/shareefmx/Minomeet' });
         } catch (error) {
             console.error('Failed to open link:', error);
         }

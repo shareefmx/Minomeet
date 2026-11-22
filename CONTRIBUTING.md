@@ -22,13 +22,13 @@ Thank you for contributing to Minomeet! Application development is centered in `
 
    ```bash
    git clone https://github.com/YOUR_USERNAME/Minomeet-Desktop-Application.git
-   cd Minomeet-Desktop-Application
+   cd Minomeet
    ```
 
 3. Add the original repository as upstream:
 
    ```bash
-   git remote add upstream https://github.com/shareefmx/Minomeet-Desktop-Application.git
+   git remote add upstream https://github.com/shareefmx/Minomeet.git
    ```
 
 4. Create a new branch:
@@ -47,7 +47,7 @@ Thank you for contributing to Minomeet! Application development is centered in `
 
 ### Issue Creation
 
-Use [GitHub Issues](https://github.com/shareefmx/Minomeet-Desktop-Application/issues/new) for bug reports and feature requests. For bugs, provide the app version, OS and architecture, reproduction steps, and expected versus actual behavior.
+Use [GitHub Issues](https://github.com/shareefmx/Minomeet/issues/new) for bug reports and feature requests. For bugs, provide the app version, OS and architecture, reproduction steps, and expected versus actual behavior.
 
 ### Pull Request Process
 

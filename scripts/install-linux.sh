@@ -1,9 +1,9 @@
 #!/bin/sh
 # Minomeet Linux installer.
-#   curl -fsSL https://raw.githubusercontent.com/shareefmx/Minomeet-Desktop-Application/main/scripts/install-linux.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/shareefmx/Minomeet/main/scripts/install-linux.sh | sh
 set -eu
 
-REPO="shareefmx/Minomeet-Desktop-Application"
+REPO="shareefmx/Minomeet"
 SCRIPT_URL="https://raw.githubusercontent.com/$REPO/main/scripts/install-linux.sh"
 APP_DIR="$HOME/.local/share/minomeet"
 APPIMAGE="$APP_DIR/minomeet.AppImage"

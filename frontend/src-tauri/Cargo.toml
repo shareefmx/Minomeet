@@ -4,7 +4,7 @@ version = "0.1.17"
 description = "Minomeet AI - Autonomous On-Device & Cloud Meeting Intelligence"
 authors = ["Muhammed Shareef <shareefmx>"]
 license = "MIT"
-repository = "https://github.com/shareefmx/Minomeet-Desktop-Application"
+repository = "https://github.com/shareefmx/Minomeet"
 edition = "2021"
 rust-version = "1.77"
 

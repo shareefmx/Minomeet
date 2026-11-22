@@ -87,9 +87,9 @@ We will notify users of any material changes to this privacy policy through:
 ## Contact Us
 
 For privacy-related questions or concerns:
-- **GitHub Issues**: [Create an issue](https://github.com/shareefmx/Minomeet-Desktop-Application/issues)
+- **GitHub Issues**: [Create an issue](https://github.com/shareefmx/Minomeet/issues)
 - **Email**: [support@minomeet.ai](mailto:support@minomeet.ai)
-- **Repository**: [shareefmx/Minomeet-Desktop-Application](https://github.com/shareefmx/Minomeet-Desktop-Application)
+- **Repository**: [shareefmx/Minomeet](https://github.com/shareefmx/Minomeet)
 
 ## Open Source Commitment
 
