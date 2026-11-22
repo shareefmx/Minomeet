@@ -21,6 +21,10 @@ pub fn is_configured() -> bool {
     get_client_id().is_some()
 }
 
+pub fn build_redirect_uri(port: u16) -> String {
+    format!("http://localhost:{}", port)
+}
+
 pub fn build_auth_url(redirect_uri: &str, state: &str, pkce: &PkcePair) -> Result<String, String> {
     let client_id = get_client_id().ok_or_else(|| "Microsoft Client ID not configured. Please set MINOMEET_MICROSOFT_CLIENT_ID.".to_string())?;
 
@@ -31,7 +35,7 @@ pub fn build_auth_url(redirect_uri: &str, state: &str, pkce: &PkcePair) -> Resul
         .append_pair("client_id", &client_id)
         .append_pair("redirect_uri", redirect_uri)
         .append_pair("response_type", "code")
-        .append_pair("scope", "offline_access Calendars.Read User.Read")
+        .append_pair("scope", "openid profile email offline_access User.Read Calendars.Read")
         .append_pair("state", state)
         .append_pair("code_challenge", &pkce.code_challenge)
         .append_pair("code_challenge_method", "S256")
@@ -63,6 +67,7 @@ pub async fn exchange_code_for_tokens(
     code_verifier: &str,
     redirect_uri: &str,
 ) -> Result<(StoredTokens, CalendarAccount), String> {
+    log::info!("Exchanging authorization code with Microsoft using redirect_uri: {}", redirect_uri);
     let client_id = get_client_id().ok_or_else(|| "Microsoft Client ID not configured.".to_string())?;
 
     let mut params = HashMap::new();
@@ -71,6 +76,7 @@ pub async fn exchange_code_for_tokens(
     params.insert("code_verifier", code_verifier);
     params.insert("grant_type", "authorization_code");
     params.insert("redirect_uri", redirect_uri);
+    params.insert("scope", "openid profile email offline_access User.Read Calendars.Read");
 
     let res = client
         .post("https://login.microsoftonline.com/common/oauth2/v2.0/token")
@@ -81,6 +87,14 @@ pub async fn exchange_code_for_tokens(
 
     if !res.status().is_success() {
         let err_body = res.text().await.unwrap_or_default();
+        if err_body.contains("redirect_uri") || err_body.contains("invalid_request") {
+            log::warn!(
+                "Microsoft rejected redirect_uri '{}'. Error: {}",
+                redirect_uri,
+                err_body
+            );
+            return Err("Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost".to_string());
+        }
         return Err(format!("Microsoft token exchange error: {}", err_body));
     }
 
@@ -150,7 +164,7 @@ pub async fn refresh_access_token(
     params.insert("client_id", client_id.as_str());
     params.insert("grant_type", "refresh_token");
     params.insert("refresh_token", refresh_token);
-    params.insert("scope", "offline_access Calendars.Read User.Read");
+    params.insert("scope", "openid profile email offline_access User.Read Calendars.Read");
 
     let res = client
         .post("https://login.microsoftonline.com/common/oauth2/v2.0/token")
@@ -380,13 +394,50 @@ mod tests {
     fn test_microsoft_auth_url_building() {
         std::env::set_var("MINOMEET_MICROSOFT_CLIENT_ID", "mock-ms-client-id");
         let pkce = super::super::oauth::generate_pkce();
-        let auth_url = build_auth_url("http://127.0.0.1:8080/callback", "xyzstate", &pkce).unwrap();
+        let redirect_uri = build_redirect_uri(8080);
+        let auth_url = build_auth_url(&redirect_uri, "xyzstate", &pkce).unwrap();
 
         assert!(auth_url.starts_with("https://login.microsoftonline.com/common/oauth2/v2.0/authorize"));
         assert!(auth_url.contains("client_id=mock-ms-client-id"));
+        assert!(auth_url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A8080"));
+        assert!(auth_url.contains("openid"));
+        assert!(auth_url.contains("profile"));
+        assert!(auth_url.contains("email"));
         assert!(auth_url.contains("offline_access"));
+        assert!(auth_url.contains("User.Read"));
         assert!(auth_url.contains("Calendars.Read"));
         assert!(auth_url.contains("code_challenge_method=S256"));
+    }
+
+    #[test]
+    fn test_microsoft_redirect_uri_starts_with_localhost_and_is_identical() {
+        let port = 8080;
+        let redirect_uri = build_redirect_uri(port);
+        assert_eq!(redirect_uri, "http://localhost:8080");
+        assert!(redirect_uri.starts_with("http://localhost:"));
+        assert!(!redirect_uri.ends_with('/'));
+        assert!(!redirect_uri.contains("127.0.0.1"));
+
+        let pkce = PkcePair {
+            code_verifier: "test-verifier-val".to_string(),
+            code_challenge: "test-challenge-val".to_string(),
+        };
+        std::env::set_var("MINOMEET_MICROSOFT_CLIENT_ID", "mock-ms-client-id");
+        let auth_url = build_auth_url(&redirect_uri, "mock-state", &pkce).unwrap();
+
+        let parsed_auth_url = Url::parse(&auth_url).unwrap();
+        let auth_redirect_param = parsed_auth_url
+            .query_pairs()
+            .find(|(k, _)| k == "redirect_uri")
+            .map(|(_, v)| v.to_string())
+            .expect("redirect_uri parameter must be in auth URL");
+
+        assert_eq!(auth_redirect_param, redirect_uri);
+        assert_eq!(auth_redirect_param, "http://localhost:8080");
+
+        // The exact same redirect_uri string is passed to token exchange
+        let token_exchange_redirect_uri = redirect_uri.clone();
+        assert_eq!(auth_redirect_param, token_exchange_redirect_uri);
     }
 
     #[test]

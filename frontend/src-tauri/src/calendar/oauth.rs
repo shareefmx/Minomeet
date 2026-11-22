@@ -33,17 +33,36 @@ pub fn generate_state() -> String {
     BASE64_URL_SAFE_NO_PAD.encode(random_bytes)
 }
 
+async fn accept_connection(
+    l4: &TcpListener,
+    l6: Option<&TcpListener>,
+) -> std::io::Result<(tokio::net::TcpStream, std::net::SocketAddr)> {
+    if let Some(l6_ref) = l6 {
+        tokio::select! {
+            res4 = l4.accept() => res4,
+            res6 = l6_ref.accept() => res6,
+        }
+    } else {
+        l4.accept().await
+    }
+}
+
 pub async fn start_oauth_listener(
     expected_state: String,
     cancel_rx: oneshot::Receiver<()>,
+    provider: &str,
 ) -> Result<(u16, tokio::task::JoinHandle<Result<String, String>>), String> {
-    let listener = TcpListener::bind("127.0.0.1:0")
+    let ipv4_listener = TcpListener::bind("127.0.0.1:0")
         .await
-        .map_err(|e| format!("Failed to bind loopback TCP listener: {}", e))?;
-    let port = listener
+        .map_err(|e| format!("Failed to bind loopback TCP listener on 127.0.0.1: {}", e))?;
+    let port = ipv4_listener
         .local_addr()
         .map_err(|e| format!("Failed to get listener port: {}", e))?
         .port();
+
+    // Bind on ::1 as well so requests directed to "localhost" succeed whether the OS resolves to IPv4 or IPv6
+    let ipv6_listener = TcpListener::bind(format!("[::1]:{}", port)).await.ok();
+    let provider_name = provider.to_lowercase();
 
     let handle = tokio::spawn(async move {
         tokio::select! {
@@ -53,7 +72,7 @@ pub async fn start_oauth_listener(
             _ = tokio::time::sleep(tokio::time::Duration::from_secs(180)) => {
                 Err("Sign-in timed out after 3 minutes. Please try again.".to_string())
             }
-            res = listener.accept() => {
+            res = accept_connection(&ipv4_listener, ipv6_listener.as_ref()) => {
                 match res {
                     Ok((mut stream, _)) => {
                         let mut buffer = [0u8; 4096];
@@ -71,7 +90,7 @@ pub async fn start_oauth_listener(
                             return Err("Invalid HTTP request".to_string());
                         }
 
-                        let target_url = format!("http://127.0.0.1:{}", parts[1]);
+                        let target_url = format!("http://127.0.0.1:{}{}", port, parts[1]);
                         let parsed_url = match Url::parse(&target_url) {
                             Ok(u) => u,
                             Err(_) => {
@@ -81,15 +100,22 @@ pub async fn start_oauth_listener(
                             }
                         };
 
-                        if parsed_url.path() != "/callback" {
+                        let is_valid_path = if provider_name == "microsoft" {
+                            parsed_url.path() == "/" || parsed_url.path().is_empty()
+                        } else {
+                            parsed_url.path() == "/callback"
+                        };
+
+                        if !is_valid_path {
                             let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                             let _ = stream.write_all(resp.as_bytes()).await;
-                            return Err("Path is not /callback".to_string());
+                            return Err(format!("Unexpected callback path '{}' for provider '{}'", parsed_url.path(), provider_name));
                         }
 
                         let mut code_param = None;
                         let mut state_param = None;
                         let mut error_param = None;
+                        let mut error_desc_param = None;
 
                         for (k, v) in parsed_url.query_pairs() {
                             if k == "code" {
@@ -98,14 +124,45 @@ pub async fn start_oauth_listener(
                                 state_param = Some(v.to_string());
                             } else if k == "error" {
                                 error_param = Some(v.to_string());
+                            } else if k == "error_description" {
+                                error_desc_param = Some(v.to_string());
                             }
                         }
 
                         if let Some(err) = error_param {
-                            let html = format!(r##"<!DOCTYPE html><html><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f9fafb;"><div style="background:#fff;border:1px solid #fee2e2;border-radius:16px;padding:32px;max-width:400px;text-align:center;"><h1 style="color:#dc2626;font-size:18px;">Sign-in error</h1><p style="color:#6b7280;font-size:14px;">{}</p></div></body></html>"##, err);
+                            let desc = error_desc_param.unwrap_or_default();
+                            let combined = format!("{} {}", err, desc);
+                            let is_redirect_err = provider_name == "microsoft" && (
+                                combined.contains("redirect_uri")
+                                || combined.contains("redirect URI")
+                                || combined.contains("invalid_request")
+                            );
+
+                            let display_err = if is_redirect_err {
+                                "Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost".to_string()
+                            } else if !desc.is_empty() {
+                                format!("{}: {}", err, desc)
+                            } else {
+                                format!("Authorization error from provider: {}", err)
+                            };
+
+                            let redirect_uri_for_log = if provider_name == "microsoft" {
+                                format!("http://localhost:{}", port)
+                            } else {
+                                format!("http://127.0.0.1:{}/callback", port)
+                            };
+                            log::warn!(
+                                "OAuth error callback for {}: error={}, desc={}. redirect_uri sent: {}",
+                                provider_name,
+                                err,
+                                desc,
+                                redirect_uri_for_log
+                            );
+
+                            let html = format!(r##"<!DOCTYPE html><html><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f9fafb;"><div style="background:#fff;border:1px solid #fee2e2;border-radius:16px;padding:32px;max-width:400px;text-align:center;"><h1 style="color:#dc2626;font-size:18px;">Sign-in error</h1><p style="color:#6b7280;font-size:14px;">{}</p></div></body></html>"##, display_err);
                             let resp = format!("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", html.len(), html);
                             let _ = stream.write_all(resp.as_bytes()).await;
-                            return Err(format!("Authorization error from provider: {}", err));
+                            return Err(display_err);
                         }
 
                         if state_param.as_deref() != Some(&expected_state) {
@@ -207,7 +264,7 @@ mod tests {
     async fn test_oauth_listener_success() {
         let state = "test_state_12345".to_string();
         let (_cancel_tx, cancel_rx) = oneshot::channel();
-        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx).await.unwrap();
+        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx, "google").await.unwrap();
 
         let client = reqwest::Client::new();
         let resp = client
@@ -228,7 +285,7 @@ mod tests {
     async fn test_oauth_listener_state_mismatch() {
         let state = "expected_state".to_string();
         let (_cancel_tx, cancel_rx) = oneshot::channel();
-        let (port, handle) = start_oauth_listener(state, cancel_rx).await.unwrap();
+        let (port, handle) = start_oauth_listener(state, cancel_rx, "google").await.unwrap();
 
         let client = reqwest::Client::new();
         let resp = client
@@ -246,7 +303,7 @@ mod tests {
     #[tokio::test]
     async fn test_oauth_listener_cancellation() {
         let (cancel_tx, cancel_rx) = oneshot::channel();
-        let (_port, handle) = start_oauth_listener("state".to_string(), cancel_rx).await.unwrap();
+        let (_port, handle) = start_oauth_listener("state".to_string(), cancel_rx, "google").await.unwrap();
 
         let _ = cancel_tx.send(());
         let res = handle.await.unwrap();
@@ -258,7 +315,7 @@ mod tests {
     async fn test_oauth_listener_rejects_second_callback() {
         let state = "test_single_state".to_string();
         let (_cancel_tx, cancel_rx) = oneshot::channel();
-        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx).await.unwrap();
+        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx, "google").await.unwrap();
 
         let client = reqwest::Client::new();
         let resp = client
@@ -277,5 +334,71 @@ mod tests {
             .send()
             .await;
         assert!(second.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_oauth_listener_microsoft_root_path_success() {
+        let state = "ms_test_state_987".to_string();
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx, "microsoft").await.unwrap();
+
+        let client = reqwest::Client::new();
+        // Microsoft redirects to root path "/" without "/callback"
+        let resp = client
+            .get(format!("http://127.0.0.1:{}/?code=mock_ms_code_abc&state={}", port, state))
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let body = resp.text().await.unwrap();
+        assert!(body.contains("Signed in to Minomeet"));
+
+        let code = handle.await.unwrap().unwrap();
+        assert_eq!(code, "mock_ms_code_abc");
+    }
+
+    #[tokio::test]
+    async fn test_oauth_listener_microsoft_rejects_callback_path() {
+        let state = "ms_test_state_callback".to_string();
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx, "microsoft").await.unwrap();
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(format!("http://127.0.0.1:{}/callback?code=mock_code&state={}", port, state))
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
+        let res = handle.await.unwrap();
+        assert!(res.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_oauth_listener_microsoft_redirect_error_handling() {
+        let state = "ms_err_state".to_string();
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx, "microsoft").await.unwrap();
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(format!(
+                "http://127.0.0.1:{}/?error=invalid_request&error_description=The+provided+value+for+the+input+parameter+'redirect_uri'+is+not+valid&state={}",
+                port, state
+            ))
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+        let res = handle.await.unwrap();
+        assert!(res.is_err());
+        let err_msg = res.unwrap_err();
+        assert_eq!(
+            err_msg,
+            "Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost"
+        );
     }
 }

@@ -143,7 +143,7 @@ pub async fn calendar_start_sign_in(
         *active = Some(cancel_tx);
     }
 
-    let (port, join_handle) = match oauth::start_oauth_listener(oauth_state.clone(), cancel_rx).await {
+    let (port, join_handle) = match oauth::start_oauth_listener(oauth_state.clone(), cancel_rx, &prov).await {
         Ok(res) => res,
         Err(e) => {
             let mut active = state.active_signin.lock().await;
@@ -152,7 +152,12 @@ pub async fn calendar_start_sign_in(
         }
     };
 
-    let redirect_uri = format!("http://127.0.0.1:{}/callback", port);
+    let redirect_uri = match prov.as_str() {
+        "microsoft" => microsoft::build_redirect_uri(port),
+        _ => google::build_redirect_uri(port),
+    };
+    log::info!("Starting calendar sign-in for provider '{}' with redirect_uri: {}", prov, redirect_uri);
+
     let auth_url = match prov.as_str() {
         "google" => google::build_auth_url(&redirect_uri, &oauth_state, &pkce),
         "microsoft" => microsoft::build_auth_url(&redirect_uri, &oauth_state, &pkce),
@@ -189,11 +194,21 @@ pub async fn calendar_start_sign_in(
     let code = match code_res {
         Ok(c) => c,
         Err(err) => {
+            let display_error = if prov == "microsoft"
+                && (err.contains("redirect_uri")
+                    || err.contains("invalid_request")
+                    || err.contains("Microsoft rejected the redirect address"))
+            {
+                log::warn!("Microsoft sign-in error for redirect_uri '{}': {}", redirect_uri, err);
+                "Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost".to_string()
+            } else {
+                err
+            };
             let res = CalendarSignInResult {
                 provider: prov.clone(),
                 ok: false,
                 account: None,
-                error: Some(err.clone()),
+                error: Some(display_error),
             };
             let _ = app.emit("calendar-sign-in-result", &res);
             return Ok(res);
@@ -209,11 +224,21 @@ pub async fn calendar_start_sign_in(
     let (tokens, account) = match exchange_result {
         Ok(pair) => pair,
         Err(err) => {
+            let display_error = if prov == "microsoft"
+                && (err.contains("redirect_uri")
+                    || err.contains("invalid_request")
+                    || err.contains("Microsoft rejected the redirect address"))
+            {
+                log::warn!("Microsoft token exchange error for redirect_uri '{}': {}", redirect_uri, err);
+                "Microsoft rejected the redirect address. Check the Azure app registration: Mobile and desktop applications > http://localhost".to_string()
+            } else {
+                err
+            };
             let res = CalendarSignInResult {
                 provider: prov.clone(),
                 ok: false,
                 account: None,
-                error: Some(err.clone()),
+                error: Some(display_error),
             };
             let _ = app.emit("calendar-sign-in-result", &res);
             return Ok(res);

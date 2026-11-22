@@ -86,8 +86,15 @@ This guide provides step-by-step instructions to register your OAuth 2.0 applica
 
 ### 2. Configure Desktop Platform & Redirect URIs
 1. In your app registration's left sidebar, click **Authentication**.
-2. Under **Platform configurations**, ensure **Mobile and desktop applications** is present:
-   - Ensure `http://localhost` is checked.
+2. Under **Platform configurations**:
+   - If not already added, click **+ Add a platform** and select **Mobile and desktop applications** (do NOT choose *Web* or *Single-page application*).
+   - Under **Redirect URIs**, ensure `http://localhost` is checked (or enter `http://localhost` in the custom redirect URI field).
+   - > [!IMPORTANT]
+   - > **Exact Redirect URI Matching (`http://localhost`):**
+   - > - **Host Must Be `localhost` (NOT `127.0.0.1`):** Microsoft Entra ID native public client flow requires the redirect URI host to be `http://localhost`. Minomeet sends `http://localhost:<dynamic-port>` (no path, no trailing slash) during authorization and token exchange.
+   - > - **Do NOT use a path or trailing slash:** Avoid `http://localhost/` or `http://localhost/callback`.
+   - > - **Why:** If `http://localhost` is missing or configured under *Web* instead of *Mobile and desktop applications*, Microsoft rejects the request with:
+   - >   `"invalid_request: The provided value for the input parameter 'redirect_uri' is not valid."`
 3. Under **Advanced settings > Allow public client flows**:
    - Set **Enable the following mobile and desktop flows** to **Yes**.
 4. Click **Save**.
@@ -95,7 +102,7 @@ This guide provides step-by-step instructions to register your OAuth 2.0 applica
 ### 3. Configure API Permissions
 1. In the left sidebar, click **API permissions**.
 2. Click **+ Add a permission > Microsoft Graph > Delegated permissions**.
-3. Select and add the following permissions:
+3. Select and add the exact following 6 delegated permissions:
    - `openid`
    - `profile`
    - `email`
