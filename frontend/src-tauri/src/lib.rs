@@ -1067,6 +1067,7 @@ pub fn run() {
             onboarding::save_onboarding_status_cmd,
             onboarding::reset_onboarding_status_cmd,
             onboarding::complete_onboarding,
+            onboarding::get_available_disk_space,
             // System settings commands
             #[cfg(target_os = "macos")]
             utils::open_system_settings,

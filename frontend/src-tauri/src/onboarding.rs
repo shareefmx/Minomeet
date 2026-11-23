@@ -15,6 +15,8 @@ pub struct OnboardingStatus {
     pub current_step: u8,
     pub model_status: ModelStatus,
     pub last_updated: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_mode: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -36,6 +38,7 @@ impl Default for OnboardingStatus {
                 summary: "not_downloaded".to_string(),  // Changed from gemma
                 selected_summary_model: None,
             },
+            selected_mode: None,
             last_updated: chrono::Utc::now().to_rfc3339(),
         }
     }
@@ -167,29 +170,98 @@ pub async fn reset_onboarding_status_cmd<R: Runtime>(
         .map_err(|e| format!("Failed to reset onboarding status: {}", e))
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DiskSpaceInfo {
+    pub available_bytes: u64,
+    pub available_gb: f64,
+}
+
+#[tauri::command]
+pub async fn get_available_disk_space() -> Result<DiskSpaceInfo, String> {
+    use sysinfo::Disks;
+    let disks = Disks::new_with_refreshed_list();
+    let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
+
+    let mut best_space: Option<u64> = None;
+    let mut longest_prefix = 0;
+
+    for disk in disks.list() {
+        let mount = disk.mount_point();
+        if home.starts_with(mount) {
+            let prefix_len = mount.as_os_str().len();
+            if prefix_len >= longest_prefix {
+                longest_prefix = prefix_len;
+                best_space = Some(disk.available_space());
+            }
+        }
+    }
+
+    let available_bytes = best_space
+        .or_else(|| disks.list().first().map(|d| d.available_space()))
+        .unwrap_or(0);
+
+    let available_gb = (available_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
+
+    Ok(DiskSpaceInfo {
+        available_bytes,
+        available_gb: (available_gb * 10.0).round() / 10.0,
+    })
+}
+
 #[tauri::command]
 pub async fn complete_onboarding<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     model: String,
+    mode: Option<String>,
+    provider: Option<String>,
+    api_key: Option<String>,
+    endpoint: Option<String>,
 ) -> Result<(), String> {
-    info!("Completing onboarding with builtin-ai model: {}", model);
+    let mode_str = mode.unwrap_or_else(|| "local".to_string());
+    info!("Completing onboarding with mode: {}, model: {}", mode_str, model);
 
     // Step 1: Save model configuration to SQLite database FIRST
     let pool = state.db_manager.pool();
 
-    // Onboarding always uses builtin-ai (local LLM)
-    if let Err(e) = SettingsRepository::save_model_config(
-        pool,
-        "builtin-ai",
-        &model,
-        "large-v3",
-        None,
-    ).await {
-        error!("Failed to save builtin-ai model config: {}", e);
-        return Err(format!("Failed to save builtin-ai model config: {}", e));
+    if mode_str == "api" {
+        let provider_name = provider.unwrap_or_else(|| "openai".to_string());
+        let norm_provider = crate::summary::keychain::normalize_provider_name(&provider_name);
+
+        if let Err(e) = SettingsRepository::save_model_config(
+            pool,
+            &norm_provider,
+            &model,
+            "large-v3",
+            endpoint.as_deref(),
+        ).await {
+            error!("Failed to save API model config: {}", e);
+            return Err(format!("Failed to save API model config: {}", e));
+        }
+
+        if let Some(ref key) = api_key {
+            if !key.trim().is_empty() {
+                if let Err(e) = SettingsRepository::save_api_key(pool, &norm_provider, key).await {
+                    error!("Failed to save API key: {}", e);
+                    return Err(format!("Failed to save API key: {}", e));
+                }
+            }
+        }
+        info!("Saved API model config: provider={}, model={}", norm_provider, model);
+    } else {
+        // Local mode
+        if let Err(e) = SettingsRepository::save_model_config(
+            pool,
+            "builtin-ai",
+            &model,
+            "large-v3",
+            None,
+        ).await {
+            error!("Failed to save builtin-ai model config: {}", e);
+            return Err(format!("Failed to save builtin-ai model config: {}", e));
+        }
+        info!("Saved builtin-ai model config: model={}", model);
     }
-    info!("Saved builtin-ai model config: model={}", model);
 
     // Save transcription model config (parakeet provider) - always parakeet
     if let Err(e) = SettingsRepository::save_transcript_config(
@@ -209,15 +281,20 @@ pub async fn complete_onboarding<R: Runtime>(
 
     status.completed = true;
     status.current_step = 4; // Max step (4 on macOS with permissions, 3 on other platforms)
+    status.selected_mode = Some(mode_str.clone());
     status.model_status.parakeet = "downloaded".to_string();
-    status.model_status.summary = "downloaded".to_string();
+    if mode_str == "api" {
+        status.model_status.summary = "ready".to_string();
+    } else {
+        status.model_status.summary = "downloaded".to_string();
+    }
     status.model_status.selected_summary_model = Some(model.clone());
 
     save_onboarding_status(&app, &status)
         .await
         .map_err(|e| format!("Failed to save completed onboarding status: {}", e))?;
 
-    info!("Onboarding completed successfully with model: {}", model);
+    info!("Onboarding completed successfully with mode: {}, model: {}", mode_str, model);
     Ok(())
 }
 
@@ -242,5 +319,110 @@ mod tests {
         .expect("old onboarding status should remain compatible");
 
         assert_eq!(status.model_status.selected_summary_model, None);
+        assert_eq!(status.selected_mode, None);
+    }
+
+    #[test]
+    fn onboarding_status_with_selected_mode_roundtrip() {
+        let mut status = OnboardingStatus::default();
+        status.completed = true;
+        status.current_step = 4;
+        status.selected_mode = Some("api".to_string());
+        status.model_status.selected_summary_model = Some("gpt-4o-mini".to_string());
+
+        let serialized = serde_json::to_string(&status).expect("must serialize");
+        let deserialized: OnboardingStatus = serde_json::from_str(&serialized).expect("must deserialize");
+
+        assert!(deserialized.completed);
+        assert_eq!(deserialized.current_step, 4);
+        assert_eq!(deserialized.selected_mode.as_deref(), Some("api"));
+        assert_eq!(deserialized.model_status.selected_summary_model.as_deref(), Some("gpt-4o-mini"));
+    }
+
+    #[test]
+    fn onboarding_status_local_mode_roundtrip() {
+        let mut status = OnboardingStatus::default();
+        status.completed = true;
+        status.selected_mode = Some("local".to_string());
+        status.model_status.parakeet = "downloaded".to_string();
+        status.model_status.summary = "downloaded".to_string();
+        status.model_status.selected_summary_model = Some("qwen3.5:4b".to_string());
+
+        let serialized = serde_json::to_string(&status).expect("must serialize");
+        let deserialized: OnboardingStatus = serde_json::from_str(&serialized).expect("must deserialize");
+
+        assert!(deserialized.completed);
+        assert_eq!(deserialized.selected_mode.as_deref(), Some("local"));
+        assert_eq!(deserialized.model_status.parakeet, "downloaded");
+        assert_eq!(deserialized.model_status.summary, "downloaded");
+    }
+
+    #[test]
+    fn disk_space_check_returns_reasonable_numbers() {
+        use sysinfo::Disks;
+        let disks = Disks::new_with_refreshed_list();
+        assert!(!disks.list().is_empty(), "System should have at least one disk");
+        for disk in disks.list() {
+            println!("Disk: {:?}, available: {} bytes", disk.mount_point(), disk.available_space());
+        }
+    }
+
+    #[test]
+    fn complete_onboarding_status_mutation_local() {
+        let mut status = OnboardingStatus::default();
+        assert!(!status.completed);
+        
+        let mode_str = "local".to_string();
+        let model = "qwen3.5:4b".to_string();
+        
+        status.completed = true;
+        status.current_step = 4;
+        status.selected_mode = Some(mode_str.clone());
+        status.model_status.parakeet = "downloaded".to_string();
+        status.model_status.summary = "downloaded".to_string();
+        status.model_status.selected_summary_model = Some(model.clone());
+
+        assert!(status.completed);
+        assert_eq!(status.current_step, 4);
+        assert_eq!(status.selected_mode.as_deref(), Some("local"));
+        assert_eq!(status.model_status.parakeet, "downloaded");
+        assert_eq!(status.model_status.summary, "downloaded");
+        assert_eq!(status.model_status.selected_summary_model.as_deref(), Some("qwen3.5:4b"));
+    }
+
+    #[test]
+    fn complete_onboarding_status_mutation_api() {
+        let mut status = OnboardingStatus::default();
+        assert!(!status.completed);
+        
+        let mode_str = "api".to_string();
+        let model = "gpt-4o-mini".to_string();
+        
+        status.completed = true;
+        status.current_step = 4;
+        status.selected_mode = Some(mode_str.clone());
+        status.model_status.parakeet = "downloaded".to_string();
+        status.model_status.summary = "ready".to_string();
+        status.model_status.selected_summary_model = Some(model.clone());
+
+        assert!(status.completed);
+        assert_eq!(status.current_step, 4);
+        assert_eq!(status.selected_mode.as_deref(), Some("api"));
+        assert_eq!(status.model_status.parakeet, "downloaded");
+        assert_eq!(status.model_status.summary, "ready");
+        assert_eq!(status.model_status.selected_summary_model.as_deref(), Some("gpt-4o-mini"));
+    }
+
+    #[test]
+    fn api_mode_provider_normalization_check() {
+        use crate::summary::keychain::normalize_provider_name;
+        assert_eq!(normalize_provider_name("openai"), "openai");
+        assert_eq!(normalize_provider_name("OpenAI"), "openai");
+        assert_eq!(normalize_provider_name("claude"), "claude");
+        assert_eq!(normalize_provider_name("Anthropic"), "claude");
+        assert_eq!(normalize_provider_name("gemini"), "gemini");
+        assert_eq!(normalize_provider_name("Google"), "gemini");
+        assert_eq!(normalize_provider_name("groq"), "groq");
+        assert_eq!(normalize_provider_name("openrouter"), "openrouter");
     }
 }

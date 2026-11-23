@@ -1,6 +1,7 @@
+'use client';
+
 import React from 'react';
-import { Lock, Sparkles, Cpu } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Mic, Sparkles, Calendar, ShieldCheck } from 'lucide-react';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 
@@ -9,57 +10,67 @@ export function WelcomeStep() {
 
   const features = [
     {
-      icon: Lock,
-      title: 'Your data never leaves your device',
+      icon: Mic,
+      title: 'On-device Speech-to-Text',
+      description: 'Fast, offline, private transcription powered by Parakeet TDT.',
+      color: 'bg-blue-50 text-blue-600',
     },
     {
       icon: Sparkles,
-      title: 'Intelligent summaries & insights',
+      title: 'Intelligent Summaries',
+      description: 'Agenda, decisions, and action items extracted in seconds.',
+      color: 'bg-indigo-50 text-indigo-600',
     },
     {
-      icon: Cpu,
-      title: 'Works offline, no cloud required',
+      icon: Calendar,
+      title: 'Safe Calendar Integration',
+      description: 'Read-only sync with Google and Outlook, zero tracking.',
+      color: 'bg-emerald-50 text-emerald-600',
     },
   ];
 
   return (
     <OnboardingContainer
-      title="Welcome to Minomeet"
-      description="Record. Transcribe. Summarize. All on your device."
+      title="Meetings, minuted automatically"
+      description="Transcribe audio in real-time, generate structured minutes, and search every word later. Everything is private by default."
       step={1}
+      totalSteps={4}
       hideProgress={true}
+      onNext={goNext}
+      nextLabel="Get Started"
+      secondaryAction={
+        <div className="flex flex-col items-center gap-1">
+          <p className="text-xs text-gray-500">About 3 minutes • 1-time setup</p>
+          <p className="text-[11px] text-gray-400">
+            Speech-to-text model download required for live transcription.
+          </p>
+        </div>
+      }
     >
-      <div className="flex flex-col items-center space-y-8">
-        {/* Decorative Divider */}
-        <div className="w-16 h-px bg-gray-200" />
-
-        {/* Features Card */}
-        <div className="w-full max-w-md bg-white rounded-xl border border-gray-200/90 shadow-2xs p-6 space-y-4">
-          {features.map((feature, index) => {
-            const Icon = feature.icon;
-            return (
-              <div key={index} className="flex items-center gap-3.5">
-                <div className="flex-shrink-0">
-                  <div className="w-6 h-6 flex items-center justify-center text-gray-600">
-                    <Icon className="w-4 h-4 text-gray-600 stroke-[1.75]" />
-                  </div>
-                </div>
-                <p className="text-sm font-medium text-gray-700">{feature.title}</p>
+      <div className="w-full max-w-lg space-y-3.5 my-auto">
+        {features.map((feature, index) => {
+          const Icon = feature.icon;
+          return (
+            <div
+              key={index}
+              className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs p-4 sm:p-4.5 flex items-start gap-3.5 text-left transition hover:border-gray-300"
+            >
+              <div
+                className={`w-9 h-9 rounded-xl ${feature.color} flex items-center justify-center flex-shrink-0 mt-0.5`}
+              >
+                <Icon className="w-4.5 h-4.5 stroke-[2]" />
               </div>
-            );
-          })}
-        </div>
-
-        {/* CTA Section */}
-        <div className="w-full max-w-xs space-y-3 pt-2">
-          <Button
-            onClick={goNext}
-            className="w-full h-11 bg-[#181f2c] hover:bg-[#0f172a] text-white font-medium text-sm rounded-lg transition-colors cursor-pointer shadow-xs"
-          >
-            Get Started
-          </Button>
-          <p className="text-xs text-center text-gray-400">Takes less than 3 minutes</p>
-        </div>
+              <div className="space-y-0.5 flex-1 min-w-0">
+                <h3 className="text-sm font-semibold text-gray-900 tracking-tight">
+                  {feature.title}
+                </h3>
+                <p className="text-xs text-gray-500 leading-relaxed">
+                  {feature.description}
+                </p>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </OnboardingContainer>
   );

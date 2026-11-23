@@ -47,6 +47,23 @@ interface OnboardingContextType {
   recommendedSummaryModel: string;
   databaseExists: boolean;
   isBackgroundDownloading: boolean;
+  // Setup Mode (Local vs API)
+  setupMode: 'local' | 'api';
+  setSetupMode: (mode: 'local' | 'api') => void;
+  apiProvider: string;
+  setApiProvider: (provider: string) => void;
+  apiKey: string;
+  setApiKey: (key: string) => void;
+  apiEndpoint: string;
+  setApiEndpoint: (endpoint: string) => void;
+  apiModel: string;
+  setApiModel: (model: string) => void;
+  apiTestStatus: 'not_tested' | 'testing' | 'connected' | 'error';
+  setApiTestStatus: (status: 'not_tested' | 'testing' | 'connected' | 'error') => void;
+  apiErrorMessage?: string;
+  setApiErrorMessage: (msg?: string) => void;
+  availableDiskSpaceGb: number | null;
+  checkDiskSpace: () => Promise<number>;
   // Permissions
   permissions: OnboardingPermissions;
   permissionsSkipped: boolean;
@@ -97,6 +114,29 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   const [recommendedSummaryModel, setRecommendedSummaryModel] = useState<string>('');
   const [databaseExists, setDatabaseExists] = useState(false);
   const [isBackgroundDownloading, setIsBackgroundDownloading] = useState(false);
+
+  // Setup Mode state
+  const [setupMode, setSetupMode] = useState<'local' | 'api'>('local');
+  const [apiProvider, setApiProvider] = useState<string>('openai');
+  const [apiKey, setApiKey] = useState<string>('');
+  const [apiEndpoint, setApiEndpoint] = useState<string>('');
+  const [apiModel, setApiModel] = useState<string>('gpt-4o-mini');
+  const [apiTestStatus, setApiTestStatus] = useState<'not_tested' | 'testing' | 'connected' | 'error'>('not_tested');
+  const [apiErrorMessage, setApiErrorMessage] = useState<string | undefined>();
+  const [availableDiskSpaceGb, setAvailableDiskSpaceGb] = useState<number | null>(null);
+
+  const checkDiskSpace = useCallback(async (): Promise<number> => {
+    try {
+      const res = await invoke<{ available_bytes: number; available_gb: number }>('get_available_disk_space');
+      if (res && typeof res.available_gb === 'number') {
+        setAvailableDiskSpaceGb(res.available_gb);
+        return res.available_gb;
+      }
+    } catch (e) {
+      console.warn('[OnboardingContext] Failed to get disk space:', e);
+    }
+    return 999;
+  }, []);
 
   // Permissions state
   const [permissions, setPermissions] = useState<OnboardingPermissions>({
@@ -479,27 +519,42 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         saveTimeoutRef.current = undefined;
       }
 
-      let modelToSave = selectedSummaryModel;
-      if (!modelToSave) {
-        modelToSave = await invoke<string>('builtin_ai_get_recommended_model');
-        setSelectedSummaryModel(modelToSave);
-      }
+      if (setupMode === 'api') {
+        const modelToSave = apiModel || 'gpt-4o-mini';
+        await invoke('complete_onboarding', {
+          model: modelToSave,
+          mode: 'api',
+          provider: apiProvider,
+          apiKey: apiKey.trim() || null,
+          endpoint: apiEndpoint.trim() || null,
+        });
+        setCompleted(true);
+        console.log('[OnboardingContext] Onboarding completed with API provider:', apiProvider, 'model:', modelToSave);
+      } else {
+        let modelToSave = selectedSummaryModel;
+        if (!modelToSave) {
+          modelToSave = await invoke<string>('builtin_ai_get_recommended_model');
+          setSelectedSummaryModel(modelToSave);
+        }
 
-      const selectedModelReady = await invoke<boolean>('builtin_ai_is_model_ready', {
-        modelName: modelToSave,
-        refresh: true,
-      });
-      setSummaryModelDownloaded(selectedModelReady);
-      if (!selectedModelReady) {
-        requestSummaryModelDownload(modelToSave);
-      }
+        const selectedModelReady = await invoke<boolean>('builtin_ai_is_model_ready', {
+          modelName: modelToSave,
+          refresh: true,
+        });
+        setSummaryModelDownloaded(selectedModelReady);
+        if (!selectedModelReady) {
+          requestSummaryModelDownload(modelToSave);
+        }
 
-      // Onboarding always uses builtin-ai with selected model
-      await invoke('complete_onboarding', {
-        model: modelToSave,
-      });
-      setCompleted(true);
-      console.log('[OnboardingContext] Onboarding completed with model:', modelToSave);
+        // Onboarding with builtin-ai local model
+        await invoke('complete_onboarding', {
+          model: modelToSave,
+          mode: 'local',
+          provider: 'builtin-ai',
+        });
+        setCompleted(true);
+        console.log('[OnboardingContext] Onboarding completed with local model:', modelToSave);
+      }
 
       // Reset the flag so subsequent state updates can be saved
       isCompletingRef.current = false;
@@ -622,6 +677,22 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         recommendedSummaryModel,
         databaseExists,
         isBackgroundDownloading,
+        setupMode,
+        setSetupMode,
+        apiProvider,
+        setApiProvider,
+        apiKey,
+        setApiKey,
+        apiEndpoint,
+        setApiEndpoint,
+        apiModel,
+        setApiModel,
+        apiTestStatus,
+        setApiTestStatus,
+        apiErrorMessage,
+        setApiErrorMessage,
+        availableDiskSpaceGb,
+        checkDiskSpace,
         permissions,
         permissionsSkipped,
         goToStep,

@@ -35,6 +35,68 @@ export const HomeScreen: React.FC = () => {
 
   const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
   const [showWelcomeHero, setShowWelcomeHero] = useState<boolean>(true);
+  const [summaryDownload, setSummaryDownload] = useState<{
+    progress: number;
+    downloadedMb: number;
+    totalMb: number;
+    speedMbps: number;
+    status: string;
+    model: string;
+  } | null>(null);
+  const [isSummaryPaused, setIsSummaryPaused] = useState(false);
+
+  // Monitor background summary model download
+  useEffect(() => {
+    let unmounted = false;
+    let unlisten: (() => void) | undefined;
+
+    (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        unlisten = await listen<any>('builtin-ai-download-progress', (event) => {
+          if (unmounted) return;
+          const { model, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
+          if (status === 'completed' || progress >= 100) {
+            setSummaryDownload(null);
+            setIsSummaryPaused(false);
+          } else if (status === 'downloading') {
+            setSummaryDownload({
+              model,
+              progress,
+              downloadedMb: downloaded_mb ?? 0,
+              totalMb: total_mb ?? 2614,
+              speedMbps: speed_mbps ?? 0,
+              status,
+            });
+            setIsSummaryPaused(false);
+          }
+        });
+      } catch (e) {
+        console.warn('Failed to attach builtin-ai progress listener on Home:', e);
+      }
+    })();
+
+    return () => {
+      unmounted = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const handleToggleSummaryDownload = async () => {
+    if (!summaryDownload) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      if (isSummaryPaused) {
+        setIsSummaryPaused(false);
+        await invoke('builtin_ai_download_model', { modelName: summaryDownload.model || 'qwen3.5:4b' });
+      } else {
+        setIsSummaryPaused(true);
+        await invoke('builtin_ai_cancel_download', { modelName: summaryDownload.model || 'qwen3.5:4b' });
+      }
+    } catch (e) {
+      console.error('Failed to toggle summary download on Home:', e);
+    }
+  };
 
   // 5-second auto-dismissing welcome hero box on start
   useEffect(() => {
@@ -174,6 +236,49 @@ export const HomeScreen: React.FC = () => {
 
             {/* Animated 10-Second Timeline Progress Bar matching banner palette */}
             <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-gradient-to-r from-[#818cf8] via-[#a5b4fc] to-[#60a5fa] animate-banner-timeline" />
+          </div>
+        )}
+
+        {/* Background Summary Download Card */}
+        {summaryDownload && (
+          <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-4 animate-in fade-in">
+            <div className="flex items-start gap-3.5 w-full sm:w-auto min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 mt-0.5">
+                <Sparkles className="w-5 h-5 stroke-[2]" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm font-bold text-gray-900 tracking-tight">
+                    {isSummaryPaused ? 'Summary Engine Download Paused' : 'Downloading Summary Engine'}
+                  </h3>
+                  <span className="text-xs font-semibold text-indigo-700 font-mono">
+                    {summaryDownload.progress}%
+                  </span>
+                  <span className="text-xs text-gray-500 font-mono">
+                    • {(summaryDownload.downloadedMb / 1024).toFixed(1)} GB / {(summaryDownload.totalMb / 1024).toFixed(1)} GB
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500">
+                  Downloading in the background. Live recording and transcription are ready to use.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 w-full sm:w-auto flex-shrink-0">
+              <div className="w-full sm:w-36 h-2 bg-indigo-200 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-indigo-600 rounded-full transition-all duration-300"
+                  style={{ width: `${summaryDownload.progress}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleSummaryDownload}
+                className="px-3 py-1.5 text-xs font-semibold rounded-xl border border-indigo-300 text-indigo-800 hover:bg-indigo-100 transition cursor-pointer flex-shrink-0"
+              >
+                {isSummaryPaused ? 'Resume' : 'Pause'}
+              </button>
+            </div>
           </div>
         )}
 

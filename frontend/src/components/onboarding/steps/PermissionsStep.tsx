@@ -1,190 +1,318 @@
+'use client';
+
 import React, { useEffect, useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Mic, Volume2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Mic, Volume2, CheckCircle2, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
 import { OnboardingContainer } from '../OnboardingContainer';
-import { PermissionRow } from '../shared';
 import { useOnboarding } from '@/contexts/OnboardingContext';
+import { Button } from '@/components/ui/button';
+import { toast } from 'sonner';
+import { cn } from '@/lib/utils';
+
+type PermissionState = 'not_requested' | 'granted' | 'denied';
 
 export function PermissionsStep({ onComplete }: { onComplete?: () => void } = {}) {
-  const { setPermissionStatus, setPermissionsSkipped, permissions, completeOnboarding } = useOnboarding();
-  const [isPending, setIsPending] = useState(false);
+  const { completeOnboarding, setPermissionsSkipped, goPrevious } = useOnboarding();
 
-  // Check permissions - only logs current state, doesn't auto-authorize
-  // Actual permission checks are done via explicit user actions (clicking Enable)
-  const checkPermissions = useCallback(async () => {
-    console.log('[PermissionsStep] Current permission states:');
-    console.log(`  - Microphone: ${permissions.microphone}`);
-    console.log(`  - System Audio: ${permissions.systemAudio}`);
-    // Don't auto-set permissions based on device availability
-    // Permissions should only be set after explicit user action via Enable button
-  }, [permissions.microphone, permissions.systemAudio]);
+  const [micState, setMicState] = useState<PermissionState>('not_requested');
+  const [systemAudioState, setSystemAudioState] = useState<PermissionState>('not_requested');
+  const [isRequestingMic, setIsRequestingMic] = useState(false);
+  const [isRequestingAudio, setIsRequestingAudio] = useState(false);
+  const [isFinishing, setIsFinishing] = useState(false);
 
-  // Check permissions on mount
+  // Re-check permissions (especially ScreenCaptureKit/system audio)
+  const refreshPermissions = useCallback(async () => {
+    try {
+      const hasScreenAudio = await invoke<boolean>('check_screen_recording_permission_command');
+      if (hasScreenAudio) {
+        setSystemAudioState('granted');
+      }
+    } catch (e) {
+      console.warn('[PermissionsStep] Permission check failed:', e);
+    }
+  }, []);
+
+  // Check on mount & on window focus (when returning from macOS System Settings)
   useEffect(() => {
-    checkPermissions();
-  }, [checkPermissions]);
+    refreshPermissions();
 
-  // Request microphone permission
-  const handleMicrophoneAction = async () => {
-    if (permissions.microphone === 'denied') {
-      // Try to open system settings
+    const handleFocus = () => {
+      console.log('[PermissionsStep] Window focused, re-checking permissions...');
+      refreshPermissions();
+    };
+
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [refreshPermissions]);
+
+  // Request Microphone permission
+  const handleEnableMicrophone = async () => {
+    if (micState === 'denied') {
       try {
-        await invoke('open_system_settings');
-      } catch {
-        alert('Please enable microphone access in System Preferences > Security & Privacy > Microphone');
+        await invoke('open_system_settings', { preferencePane: 'Privacy_Microphone' });
+      } catch (e) {
+        console.error('Failed to open microphone settings:', e);
       }
       return;
     }
 
-    setIsPending(true);
+    setIsRequestingMic(true);
     try {
-      console.log('[PermissionsStep] Triggering microphone permission...');
       const granted = await invoke<boolean>('trigger_microphone_permission');
-      console.log('[PermissionsStep] Microphone permission result:', granted);
-
       if (granted) {
-        setPermissionStatus('microphone', 'authorized');
+        setMicState('granted');
       } else {
-        // Permission was denied or dialog was dismissed
-        setPermissionStatus('microphone', 'denied');
+        setMicState('denied');
       }
-    } catch (err) {
-      console.error('[PermissionsStep] Failed to request microphone permission:', err);
-      setPermissionStatus('microphone', 'denied');
+    } catch (e) {
+      console.error('Failed to trigger microphone permission:', e);
+      setMicState('denied');
     } finally {
-      setIsPending(false);
+      setIsRequestingMic(false);
     }
   };
 
-  // Request system audio permission
-  const handleSystemAudioAction = async () => {
-    if (permissions.systemAudio === 'denied') {
-      // Try to open system settings
+  // Request System Audio permission
+  const handleEnableSystemAudio = async () => {
+    if (systemAudioState === 'denied') {
       try {
-        await invoke('open_system_settings');
-      } catch {
-        alert('Please enable Audio Capture in System Settings → Privacy & Security → Audio Capture');
+        await invoke('open_system_settings', { preferencePane: 'Privacy_ScreenCapture' });
+      } catch (e) {
+        console.error('Failed to open system audio settings:', e);
       }
       return;
     }
 
-    setIsPending(true);
+    setIsRequestingAudio(true);
     try {
-      console.log('[PermissionsStep] Triggering Audio Capture permission...');
-      // Backend creates Core Audio tap, captures audio, and verifies it's not silence
-      // Returns true if permission granted and audio verified, false if denied (silence)
-      const granted = await invoke<boolean>('trigger_system_audio_permission_command');
-      console.log('[PermissionsStep] System audio permission result:', granted);
-
-      if (granted) {
-        setPermissionStatus('systemAudio', 'authorized');
-        console.log('[PermissionsStep] Audio Capture permission verified - audio is not silence');
+      // First try screen recording permission command
+      await invoke('request_screen_recording_permission_command');
+      const hasAccess = await invoke<boolean>('check_screen_recording_permission_command');
+      if (hasAccess) {
+        setSystemAudioState('granted');
       } else {
-        // Permission was denied (audio is silence)
-        setPermissionStatus('systemAudio', 'denied');
-        console.log('[PermissionsStep] Audio Capture permission denied - audio is silence');
+        // Fallback check through system audio tap
+        const granted = await invoke<boolean>('trigger_system_audio_permission_command');
+        setSystemAudioState(granted ? 'granted' : 'denied');
       }
-    } catch (err) {
-      console.error('[PermissionsStep] Failed to request system audio permission:', err);
-      setPermissionStatus('systemAudio', 'denied');
+    } catch (e) {
+      console.error('Failed to trigger system audio permission:', e);
+      setSystemAudioState('denied');
     } finally {
-      setIsPending(false);
+      setIsRequestingAudio(false);
     }
   };
 
+  // Finish Setup Handler
   const handleFinish = async () => {
+    setIsFinishing(true);
     try {
       await completeOnboarding();
       if (typeof window !== 'undefined') {
         localStorage.setItem('minomeet_first_time_setup_completed', 'true');
       }
+
+      // Small delay to ensure DB write before navigation
+      await new Promise(r => setTimeout(r, 100));
+
       if (onComplete) {
         onComplete();
       } else {
         window.location.reload();
       }
-    } catch (error) {
-      console.error('Failed to complete onboarding:', error);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('minomeet_first_time_setup_completed', 'true');
-      }
-      if (onComplete) {
-        onComplete();
-      } else {
-        window.location.reload();
-      }
+    } catch (e) {
+      console.error('Failed to finish onboarding:', e);
+      toast.error('Failed to complete onboarding. Please try again.');
+      setIsFinishing(false);
     }
   };
 
+  // Skip handler ("I'll do this later")
   const handleSkip = async () => {
     setPermissionsSkipped(true);
+    toast.info('Audio recording is disabled until permissions are granted.', {
+      duration: 6000,
+    });
     await handleFinish();
   };
 
-  const allPermissionsGranted =
-    permissions.microphone === 'authorized' &&
-    permissions.systemAudio === 'authorized';
-
   return (
     <OnboardingContainer
-      title="Grant Permissions"
-      description="Minomeet needs access to your microphone and system audio to record meetings"
+      title="Permissions"
+      description="Minomeet needs permission to capture audio during meetings. You can change these anytime in System Settings."
       step={4}
-      hideProgress={true}
-      showNavigation={allPermissionsGranted}
-      canGoNext={allPermissionsGranted}
+      totalSteps={4}
+      onNext={handleFinish}
+      onPrevious={goPrevious}
+      canGoNext={true}
+      isNextLoading={isFinishing}
+      nextLabel="Finish Setup"
+      secondaryAction={
+        <button
+          type="button"
+          onClick={handleSkip}
+          className="text-xs text-gray-500 hover:text-gray-800 transition cursor-pointer py-1 font-medium"
+        >
+          I'll do this later
+        </button>
+      }
     >
-      <div className="w-full flex flex-col items-center space-y-6">
-        {/* Permission Rows Card */}
-        <div className="w-full max-w-md bg-white rounded-xl border border-gray-200/90 divide-y divide-gray-100 shadow-2xs">
-          {/* Microphone */}
-          <PermissionRow
-            icon={<Mic className="w-5 h-5 text-gray-700" />}
-            title="Microphone"
-            description="Required to capture your voice during meetings"
-            status={permissions.microphone}
-            isPending={isPending}
-            onAction={handleMicrophoneAction}
-          />
+      <div className="w-full max-w-lg space-y-4 my-auto">
+        {/* Single Card with Grouped Rows */}
+        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs divide-y divide-gray-100 overflow-hidden text-left">
+          {/* Row 1: Microphone */}
+          <div className="p-4 sm:p-5 flex items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div
+                className={cn(
+                  'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5',
+                  micState === 'granted'
+                    ? 'bg-emerald-50 text-emerald-600'
+                    : micState === 'denied'
+                    ? 'bg-red-50 text-red-600'
+                    : 'bg-gray-100 text-gray-700'
+                )}
+              >
+                <Mic className="w-5 h-5 stroke-[2]" />
+              </div>
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-gray-900 tracking-tight">
+                    Microphone
+                  </h3>
+                  {micState === 'granted' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Granted
+                    </span>
+                  )}
+                  {micState === 'denied' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      Denied
+                    </span>
+                  )}
+                  {micState === 'not_requested' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-gray-400">
+                      <span className="w-1.5 h-1.5 rounded-full bg-gray-300" />
+                      Not requested
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 leading-relaxed">
+                  Required to record your voice during meetings.
+                </p>
+              </div>
+            </div>
 
-          {/* System Audio */}
-          <PermissionRow
-            icon={<Volume2 className="w-5 h-5 text-gray-700" />}
-            title="System Audio"
-            description="Click Enable to grant Audio Capture permission"
-            status={permissions.systemAudio}
-            isPending={isPending}
-            onAction={handleSystemAudioAction}
-          />
-        </div>
+            <div className="flex-shrink-0">
+              {micState === 'granted' ? (
+                <div className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
+                </div>
+              ) : micState === 'denied' ? (
+                <Button
+                  type="button"
+                  onClick={handleEnableMicrophone}
+                  variant="outline"
+                  className="h-8.5 px-3 text-xs font-medium rounded-lg border-red-200 text-red-700 hover:bg-red-50 cursor-pointer flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open Settings
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  onClick={handleEnableMicrophone}
+                  disabled={isRequestingMic}
+                  className="h-8.5 px-3.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                >
+                  {isRequestingMic ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    'Enable'
+                  )}
+                </Button>
+              )}
+            </div>
+          </div>
 
-        {/* Action Buttons */}
-        <div className="w-full max-w-sm flex flex-col items-center pt-2">
-          <Button
-            onClick={handleFinish}
-            disabled={!allPermissionsGranted}
-            className={`w-full h-11 text-white font-medium text-sm rounded-lg transition-colors shadow-xs ${
-              allPermissionsGranted
-                ? "bg-[#181f2c] hover:bg-[#0f172a] cursor-pointer"
-                : "bg-[#64748b] opacity-80 cursor-not-allowed"
-            }`}
-          >
-            Finish Setup
-          </Button>
+          {/* Row 2: System Audio */}
+          <div className="p-4 sm:p-5 flex items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div
+                className={cn(
+                  'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5',
+                  systemAudioState === 'granted'
+                    ? 'bg-emerald-50 text-emerald-600'
+                    : systemAudioState === 'denied'
+                    ? 'bg-red-50 text-red-600'
+                    : 'bg-gray-100 text-gray-700'
+                )}
+              >
+                <Volume2 className="w-5 h-5 stroke-[2]" />
+              </div>
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-gray-900 tracking-tight">
+                    System Audio
+                  </h3>
+                  {systemAudioState === 'granted' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Granted
+                    </span>
+                  )}
+                  {systemAudioState === 'denied' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      Denied
+                    </span>
+                  )}
+                  {systemAudioState === 'not_requested' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-gray-400">
+                      <span className="w-1.5 h-1.5 rounded-full bg-gray-300" />
+                      Not requested
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 leading-relaxed">
+                  Required to capture what other meeting participants say.
+                </p>
+              </div>
+            </div>
 
-          <button
-            onClick={handleSkip}
-            className="text-xs text-gray-500 hover:text-gray-800 transition cursor-pointer text-center mt-3"
-          >
-            I'll do this later
-          </button>
-
-          {!allPermissionsGranted && (
-            <p className="text-xs text-center text-gray-400 mt-4 leading-relaxed max-w-xs">
-              Recording won't work without permissions. You can grant them later in settings.
-            </p>
-          )}
+            <div className="flex-shrink-0">
+              {systemAudioState === 'granted' ? (
+                <div className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
+                </div>
+              ) : systemAudioState === 'denied' ? (
+                <Button
+                  type="button"
+                  onClick={handleEnableSystemAudio}
+                  variant="outline"
+                  className="h-8.5 px-3 text-xs font-medium rounded-lg border-red-200 text-red-700 hover:bg-red-50 cursor-pointer flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open Settings
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  onClick={handleEnableSystemAudio}
+                  disabled={isRequestingAudio}
+                  className="h-8.5 px-3.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                >
+                  {isRequestingAudio ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    'Enable'
+                  )}
+                </Button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </OnboardingContainer>

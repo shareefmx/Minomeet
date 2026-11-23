@@ -1,117 +1,187 @@
-import React from 'react';
-import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+'use client';
+
+import React, { useEffect, useCallback } from 'react';
+import { ChevronLeft, Loader2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '@/lib/utils';
 import { ProgressIndicator } from './shared/ProgressIndicator';
 import { useOnboarding } from '@/contexts/OnboardingContext';
-import type { OnboardingContainerProps } from '@/types/onboarding';
+import { Button } from '@/components/ui/button';
+
+export interface OnboardingContainerProps {
+  title: string;
+  description?: React.ReactNode;
+  children: React.ReactNode;
+  step?: number;
+  totalSteps?: number;
+  hideProgress?: boolean;
+  className?: string;
+  onNext?: () => void;
+  onPrevious?: () => void;
+  canGoNext?: boolean;
+  canGoPrevious?: boolean;
+  nextLabel?: string;
+  isNextLoading?: boolean;
+  secondaryAction?: React.ReactNode;
+  hideFooter?: boolean;
+}
 
 export function OnboardingContainer({
   title,
   description,
   children,
-  step,
+  step = 1,
   totalSteps = 4,
-  stepOffset = 0,
   hideProgress = false,
   className,
-  showNavigation = false,
   onNext,
   onPrevious,
   canGoNext = true,
   canGoPrevious = true,
+  nextLabel,
+  isNextLoading = false,
+  secondaryAction,
+  hideFooter = false,
 }: OnboardingContainerProps) {
   const { goToStep, goPrevious, goNext } = useOnboarding();
 
-  const handlePrevious = () => {
+  const handlePrevious = useCallback(() => {
     if (onPrevious) {
       onPrevious();
     } else {
       goPrevious();
     }
-  };
+  }, [onPrevious, goPrevious]);
 
-  const handleNext = () => {
+  const handleNext = useCallback(() => {
     if (onNext) {
       onNext();
     } else {
       goNext();
     }
-  };
+  }, [onNext, goNext]);
 
-  const handleStepClick = (s: number) => {
-    goToStep(s + stepOffset);
-  };
+  const handleStepClick = useCallback((s: number) => {
+    goToStep(s);
+  }, [goToStep]);
+
+  // Keyboard navigation: Enter to continue, Esc / Left arrow to go back
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't trigger if user is typing in an input or textarea
+      const target = e.target as HTMLElement | null;
+      const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      
+      if (e.key === 'Enter' && !e.shiftKey) {
+        if (isInput && target?.tagName === 'INPUT' && (target as HTMLInputElement).type !== 'password') {
+          // Allow enter in text inputs if needed, but not if testing
+        }
+        if (canGoNext && !isNextLoading && onNext) {
+          e.preventDefault();
+          handleNext();
+        }
+      } else if (!isInput && (e.key === 'Escape' || e.key === 'ArrowLeft')) {
+        if (step > 1 && canGoPrevious) {
+          e.preventDefault();
+          handlePrevious();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [canGoNext, isNextLoading, onNext, step, canGoPrevious, handleNext, handlePrevious]);
 
   return (
-    <div className="fixed inset-0 bg-white flex flex-col items-center justify-between z-50 overflow-hidden select-none">
-      {/* Top macOS App Chrome & Drag Header */}
-      <div className="w-full pt-3.5 px-4.5 flex items-center justify-between flex-shrink-0 drag-region">
-        <div className="flex items-center gap-2 no-drag">
-          {/* macOS window traffic lights */}
-          <div className="flex items-center gap-2">
-            <span className="w-3 h-3 rounded-full bg-[#ff5f56] inline-block border border-[#e0443e]" />
-            <span className="w-3 h-3 rounded-full bg-[#ffbd2e] inline-block border border-[#dea123]" />
-            <span className="w-3 h-3 rounded-full bg-[#27c93f] inline-block border border-[#1aab29]" />
-          </div>
-          {/* App title next to window controls matching reference style */}
-          <span className="text-[13px] font-semibold text-gray-800 tracking-tight ml-1.5">minomeet</span>
-        </div>
-      </div>
+    <div className="fixed inset-0 bg-[#fafafa] flex flex-col items-center justify-between z-50 overflow-hidden select-none">
+      {/* Slim Stepper at Top - Clean, no fake traffic lights or logo badges */}
+      <header className="w-full max-w-[640px] pt-4 px-6 flex-shrink-0 flex items-center justify-center">
+        {!hideProgress && step && (
+          <ProgressIndicator
+            current={step}
+            total={totalSteps}
+            onStepClick={handleStepClick}
+          />
+        )}
+      </header>
 
-      {/* Main Centered Content */}
-      <div className={cn('w-full max-w-xl flex-1 flex flex-col items-center justify-center px-4 sm:px-6 pb-6 sm:pb-12 overflow-y-auto no-scrollbar min-h-0', className)}>
-        {/* Progress Indicator */}
-        {step && !hideProgress && (
-          <div className="mb-6 relative w-full flex-shrink-0">
-            {showNavigation && (
-              <div className="absolute top-1/2 -translate-y-1/2 left-0 right-0 flex justify-between pointer-events-none">
-                <button
-                  onClick={handlePrevious}
-                  disabled={!canGoPrevious || step === 1}
-                  className={cn(
-                    'pointer-events-auto w-8 h-8 rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center transition-all duration-200',
-                    canGoPrevious && step !== 1
-                      ? 'hover:bg-gray-50 hover:shadow-md hover:scale-110 text-gray-700'
-                      : 'opacity-0 cursor-not-allowed'
-                  )}
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
+      {/* Main Container - max 640px wide, centered, scrollable with no-scrollbar */}
+      <main className="w-full max-w-[640px] flex-1 flex flex-col px-6 py-2 min-h-0 overflow-y-auto no-scrollbar">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={step}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className={cn('w-full flex-1 flex flex-col my-auto', className)}
+          >
+            {/* Header Title & Subtitle */}
+            <div className="mb-5 text-center space-y-1.5 flex-shrink-0">
+              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">
+                {title}
+              </h1>
+              {description && (
+                <div className="text-xs sm:text-sm text-gray-500 max-w-lg mx-auto leading-relaxed">
+                  {description}
+                </div>
+              )}
+            </div>
 
-                <button
-                  onClick={handleNext}
-                  disabled={!canGoNext || step === totalSteps}
-                  className={cn(
-                    'pointer-events-auto w-8 h-8 rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center transition-all duration-200',
-                    canGoNext && step !== totalSteps
-                      ? 'hover:bg-gray-50 hover:shadow-md hover:scale-110 text-gray-700'
-                      : 'opacity-0 cursor-not-allowed'
-                  )}
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
+            {/* Step Body Content */}
+            <div className="w-full flex-1 flex flex-col items-center justify-center">
+              {children}
+            </div>
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+      {/* Sticky Bottom Action Bar inside max-640px container - Always visible in 800x560 */}
+      {!hideFooter && (
+        <footer className="sticky bottom-0 w-full max-w-[640px] px-6 py-3.5 bg-[#fafafa]/95 backdrop-blur-xs border-t border-gray-200/80 flex-shrink-0 flex flex-col items-center gap-2 z-10">
+          <div className="flex items-center justify-between w-full gap-3">
+            {step > 1 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={handlePrevious}
+                disabled={!canGoPrevious}
+                className="h-10 px-4 text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-200/60 rounded-xl transition cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4 mr-1" />
+                Back
+              </Button>
+            ) : (
+              <div className="w-16" />
             )}
 
-            <ProgressIndicator current={step} total={totalSteps} onStepClick={handleStepClick} />
+            {onNext && (
+              <Button
+                type="button"
+                onClick={handleNext}
+                disabled={!canGoNext || isNextLoading}
+                className={cn(
+                  'h-10 px-6 text-xs font-semibold text-white rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5',
+                  canGoNext && !isNextLoading
+                    ? 'bg-gradient-to-r from-indigo-600 to-indigo-800 hover:from-indigo-700 hover:to-indigo-900 cursor-pointer shadow-indigo-500/20'
+                    : 'bg-gray-400 cursor-not-allowed opacity-80'
+                )}
+              >
+                {isNextLoading && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                )}
+                <span>
+                  {nextLabel || (step === totalSteps ? 'Finish Setup' : 'Continue')}
+                </span>
+              </Button>
+            )}
           </div>
-        )}
 
-        {/* Header Title & Subtitle */}
-        <div className="mb-6 text-center space-y-2 flex-shrink-0">
-          <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 tracking-tight">{title}</h1>
-          {description && (
-            <p className="text-sm text-gray-500 max-w-md mx-auto leading-relaxed">
-              {description}
-            </p>
+          {secondaryAction && (
+            <div className="text-center">{secondaryAction}</div>
           )}
-        </div>
-
-        {/* Scrollable Card Body */}
-        <div className="w-full flex justify-center">
-          <div className="w-full flex flex-col items-center">{children}</div>
-        </div>
-      </div>
+        </footer>
+      )}
     </div>
   );
 }
