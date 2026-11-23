@@ -1,3 +1,5 @@
+#![allow(unexpected_cfgs)]
+
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -651,7 +653,7 @@ pub fn run() {
         }));
     }
 
-    builder
+    let app = match builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_log::Builder::new().skip_logger().build())
@@ -680,7 +682,9 @@ pub fn run() {
                 Err(_) => eprintln!("Minomeet logging is unavailable or degraded."),
             }
 
-            log::info!("Starting application...");
+            log::info!("[STARTUP] Application process started");
+            log::info!("[STARTUP] Loading configuration");
+            log::info!("[STARTUP] Initializing Tauri");
 
             #[cfg(target_os = "windows")]
             match _app.path().resolve(
@@ -786,10 +790,12 @@ pub fn run() {
             // }
 
             // Initialize database (handles first launch detection and conditional setup)
-            tauri::async_runtime::block_on(async {
+            log::info!("[STARTUP] Initializing backend services");
+            if let Err(e) = tauri::async_runtime::block_on(async {
                 database::setup::initialize_database_on_startup(&_app.handle()).await
-            })
-            .expect("Failed to initialize database");
+            }) {
+                log::error!("[STARTUP] Failed to initialize database: {}", e);
+            }
 
             // Initialize bundled templates directory for dynamic template discovery
             log::info!("Initializing bundled templates directory...");
@@ -800,6 +806,28 @@ pub fn run() {
             } else {
                 log::warn!("Failed to resolve resource directory for templates");
             }
+
+            // macOS Window Activation & Focus
+            #[cfg(target_os = "macos")]
+            {
+                let _ = _app.set_activation_policy(tauri::ActivationPolicy::Regular);
+            }
+
+            log::info!("[STARTUP] Creating main window");
+            if let Some(main_win) = _app.get_webview_window("main") {
+                log::info!("[STARTUP] Main window created");
+                let _ = main_win.show();
+                let _ = main_win.unminimize();
+                let _ = main_win.set_focus();
+            }
+
+            // Check Metal availability
+            log::info!("[STARTUP] Checking Metal availability");
+            let profile = audio::hardware_detector::HardwareProfile::detect();
+            let is_metal = matches!(profile.gpu_type, audio::hardware_detector::GpuType::Metal);
+            log::info!("[STARTUP] Hardware detection: Metal={}, gpu_type={:?}", is_metal, profile.gpu_type);
+
+            log::info!("[STARTUP] Application ready");
 
             Ok(())
         })
@@ -1068,8 +1096,16 @@ pub fn run() {
             calendar::commands::calendar_proactive_refresh,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|_app_handle, event| {
+    {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("[STARTUP ERROR] Error while building Tauri application: {}", e);
+            log::error!("[STARTUP ERROR] Error while building Tauri application: {}", e);
+            return;
+        }
+    };
+
+        app.run(|_app_handle, event| {
             match event {
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {

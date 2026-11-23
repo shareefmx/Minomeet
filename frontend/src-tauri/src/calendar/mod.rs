@@ -76,6 +76,14 @@ pub async fn init_startup_accounts(app: &AppHandle) {
                         "Calendar startup account: id={}, provider={}, email={}, access_tok_len={}, has_rt={}, rt_len={}, expires_in_secs={}, status={}",
                         acc.id, acc.provider, acc.email, tokens.access_token.len(), has_rt, rt_len, remaining, acc.status
                     );
+
+                    let is_revoked = acc.status_reason.as_deref().map_or(false, |r| r.contains("revoked") || r.contains("expired (testing mode"));
+                    if has_rt && (!is_revoked || acc.status != "reconnect_needed") {
+                        if acc.status != "active" || acc.status_reason.is_some() {
+                            log::info!("Calendar startup: restoring account {} ({}) to active", acc.email, acc.provider);
+                            let _ = commands::update_account_status(pool, &acc.id, "active", None).await;
+                        }
+                    }
                 }
                 Ok(None) => {
                     log::warn!(
@@ -92,9 +100,12 @@ pub async fn init_startup_accounts(app: &AppHandle) {
             }
         }
 
-        // Proactively refresh tokens for any accounts expiring soon
-        if let Some(cal_state) = app.try_state::<CalendarState>() {
-            commands::proactive_refresh_accounts(app, &cal_state).await;
-        }
+        // Proactively refresh tokens for any accounts expiring soon in the background (non-blocking)
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Some(cal_state) = app_handle.try_state::<CalendarState>() {
+                commands::proactive_refresh_accounts(&app_handle, &cal_state).await;
+            }
+        });
     }
 }

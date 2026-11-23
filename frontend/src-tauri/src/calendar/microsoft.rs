@@ -230,7 +230,7 @@ pub async fn refresh_access_token(
 ) -> Result<StoredTokens, RefreshError> {
     let client_id = match get_client_id() {
         Some(id) => id,
-        None => return Err(RefreshError::InvalidClient("Microsoft Client ID not configured.".to_string())),
+        None => return Err(RefreshError::Transient("Microsoft Client ID not configured.".to_string())),
     };
 
     let mut params = HashMap::new();

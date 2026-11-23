@@ -10,14 +10,57 @@ use super::normalization::{extract_join_url_from_text, sanitize_join_url};
 use super::oauth::PkcePair;
 
 pub fn load_from_env_file(key: &str) -> Option<String> {
-    let mut candidate_paths = vec![
-        std::path::PathBuf::from(".env"),
-        std::path::PathBuf::from("../.env"),
-        std::path::PathBuf::from("../../.env"),
-        std::path::PathBuf::from("frontend/.env"),
-    ];
+    if let Ok(val) = std::env::var(key) {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    let mut candidate_paths = Vec::new();
+
+    // 1. From current working directory up 5 parents
+    if let Ok(cwd) = std::env::current_dir() {
+        let mut curr = Some(cwd.as_path());
+        for _ in 0..5 {
+            if let Some(dir) = curr {
+                candidate_paths.push(dir.join(".env"));
+                candidate_paths.push(dir.join(".env.local"));
+                candidate_paths.push(dir.join("frontend").join(".env"));
+                candidate_paths.push(dir.join("frontend").join(".env.local"));
+                curr = dir.parent();
+            } else {
+                break;
+            }
+        }
+    }
+
+    // 2. From executable location up 5 parents
+    if let Ok(exe) = std::env::current_exe() {
+        let mut curr = exe.parent();
+        for _ in 0..5 {
+            if let Some(dir) = curr {
+                candidate_paths.push(dir.join(".env"));
+                candidate_paths.push(dir.join(".env.local"));
+                candidate_paths.push(dir.join("frontend").join(".env"));
+                candidate_paths.push(dir.join("frontend").join(".env.local"));
+                curr = dir.parent();
+            } else {
+                break;
+            }
+        }
+    }
+
+    // 3. From app data dir
+    if let Some(data_dir) = dirs::data_dir() {
+        candidate_paths.push(data_dir.join("ai.minomeet.desktop").join(".env"));
+        candidate_paths.push(data_dir.join("ai.minomeet.desktop").join(".env.local"));
+    }
+
+    // 4. From user home
     if let Some(home) = dirs::home_dir() {
         candidate_paths.push(home.join(".minomeet").join(".env"));
+        candidate_paths.push(home.join(".minomeet").join(".env.local"));
     }
 
     for path in &candidate_paths {
@@ -191,7 +234,7 @@ pub async fn refresh_access_token(
 ) -> Result<StoredTokens, RefreshError> {
     let client_id = match get_client_id() {
         Some(id) => id,
-        None => return Err(RefreshError::InvalidClient("Google Client ID not configured.".to_string())),
+        None => return Err(RefreshError::Transient("Google Client ID not configured.".to_string())),
     };
     let client_secret = get_client_secret().unwrap_or_default();
 

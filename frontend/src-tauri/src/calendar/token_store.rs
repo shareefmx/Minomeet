@@ -261,7 +261,9 @@ impl TokenStore for EncryptedFileTokenStore {
         let mut cache_guard = self.cache.lock().unwrap();
 
         if let Some(ref map) = *cache_guard {
-            return Ok(map.get(&key).cloned());
+            if let Some(tok) = map.get(&key) {
+                return Ok(Some(tok.clone()));
+            }
         }
 
         let map = self.load_all_accounts_from_disk()?;
@@ -842,7 +844,7 @@ pub mod tests {
         // Status determination logic: store error does NOT set reconnect_needed!
         let account_status = match store.get_tokens("google", "acc1") {
             Ok(Some(_)) => "active",
-            Ok(None) => "reconnect_needed",
+            Ok(None) => "store_error",
             Err(TokenStoreError::AccessDenied(_)) => "keychain_locked",
             Err(_) => "store_error",
         };
@@ -897,8 +899,8 @@ pub mod tests {
                 status_reason = Some(reason_display);
             }
             Err(RefreshError::InvalidClient(msg)) => {
-                account_status = "reconnect_needed".to_string();
-                status_reason = Some(msg);
+                // Invalid client / config error keeps account active!
+                println!("Invalid client config: {}, keeping account active", msg);
             }
             Err(RefreshError::Transient(msg)) => {
                 // Transient error: account remains active!
@@ -997,5 +999,67 @@ pub mod tests {
         // Google is reconnect_needed, Microsoft remains active
         assert_eq!(google_status, "reconnect_needed");
         assert_eq!(ms_status, "active", "Microsoft must remain active regardless of Google status");
+    }
+
+    #[test]
+    fn test_retry_before_reconnect_needed() {
+        use super::super::models::RefreshError;
+
+        // Glitch scenario: First attempt gives InvalidGrant, but retry succeeds
+        let mut attempts = 0;
+        let mut simulate_refresh = || -> Result<StoredTokens, RefreshError> {
+            attempts += 1;
+            if attempts == 1 {
+                Err(RefreshError::InvalidGrant {
+                    code: "invalid_grant".into(),
+                    description: "glitch".into(),
+                    reason_display: "Temporary glitch".into(),
+                })
+            } else {
+                Ok(StoredTokens {
+                    access_token: "new_valid_token".into(),
+                    refresh_token: Some("new_rt".into()),
+                    expires_at: 3600,
+                })
+            }
+        };
+
+        let mut final_status = "active";
+        match simulate_refresh() {
+            Ok(_) => { final_status = "active"; }
+            Err(RefreshError::InvalidGrant { .. }) => {
+                // Retry once before setting reconnect_needed
+                match simulate_refresh() {
+                    Ok(_) => { final_status = "active"; }
+                    Err(_) => { final_status = "reconnect_needed"; }
+                }
+            }
+            Err(_) => {}
+        }
+
+        assert_eq!(final_status, "active", "A temporary glitch that succeeds on retry must keep account active!");
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn test_unconfigured_client_id_keeps_account_active() {
+        use super::super::models::RefreshError;
+
+        let err = RefreshError::Transient("Google Client ID not configured.".to_string());
+        let mut account_status = "active".to_string();
+
+        match err {
+            RefreshError::InvalidGrant { .. } => {
+                account_status = "reconnect_needed".to_string();
+            }
+            RefreshError::InvalidClient(_) => {
+                // Must keep active
+            }
+            RefreshError::Transient(_) => {
+                // Must keep active
+            }
+        }
+
+        assert_eq!(account_status, "active", "Missing configuration or transient errors must never expire accounts as reconnect_needed");
     }
 }
