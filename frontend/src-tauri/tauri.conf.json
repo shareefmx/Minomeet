@@ -1,7 +1,7 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
     "productName": "Minomeet",
-    "version": "0.1.17",
+    "version": "0.1.23",
     "identifier": "ai.minomeet.desktop",
     "build": {
         "frontendDist": "../out",
@@ -118,7 +118,11 @@
         ],
         "linux": {
             "deb": {
-                "depends": ["libvulkan1", "libpulse0", "libasound2"]
+                "depends": [
+                    "libvulkan1",
+                    "libpulse0",
+                    "libasound2"
+                ]
             }
         },
         "macOS": {

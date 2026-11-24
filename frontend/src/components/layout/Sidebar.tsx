@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
+import { useAppVersion } from '../../hooks/useAppVersion';
 import {
   Search,
   Home,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
+  const { displayVersion } = useAppVersion();
   const {
     meetings,
     activeMeeting,
@@ -629,15 +631,15 @@ export const Sidebar: React.FC = () => {
         {/* Version Tag */}
         {isDrawer ? (
           <div className="text-center text-[10px] text-[#9aa2af] mt-1 tracking-tight flex-none">
-            v1.2.2 &bull; Minomeet On-Device AI
+            {displayVersion} &bull; Minomeet On-Device AI
           </div>
         ) : (
           <>
             <div className="text-center text-[10px] text-[#9aa2af] mt-1 tracking-tight flex-none hidden lg:block">
-              v1.2.2 &bull; Minomeet On-Device AI
+              {displayVersion} &bull; Minomeet On-Device AI
             </div>
             <div className="text-center text-[9px] text-[#9aa2af] mt-0.5 tracking-tight flex-none lg:hidden font-mono">
-              v1.2
+              {displayVersion}
             </div>
           </>
         )}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
+import { useAppVersion } from '../../hooks/useAppVersion';
 import { api, UpdateCheckResult } from '../../services/api';
 import {
   REPO_URL,
@@ -60,7 +61,7 @@ interface SystemSpecs {
 
 export const AboutModal: React.FC = () => {
   const { modals, closeModal, showToast, settings, updateSettings } = useMeeting();
-  const [appVersion, setAppVersion] = useState<string>('0.1.17');
+  const { version: appVersion, displayVersion } = useAppVersion();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [hasChecked, setHasChecked] = useState(false);
@@ -75,7 +76,7 @@ export const AboutModal: React.FC = () => {
 
   // System specs state
   const [specs, setSpecs] = useState<SystemSpecs>({
-    appVersion: '0.1.17',
+    appVersion: '0.1.23',
     osName: 'macOS',
     osVersion: '',
     arch: 'arm64',
@@ -93,7 +94,7 @@ export const AboutModal: React.FC = () => {
     let mounted = true;
 
     const gatherSpecs = async () => {
-      let resolvedVersion = '0.1.17';
+      let resolvedVersion = appVersion;
       let resolvedTauriVer = '2.6.2';
       let resolvedOsName = 'macOS';
       let resolvedOsVer = '';
@@ -133,7 +134,6 @@ export const AboutModal: React.FC = () => {
       const activeAI = getEffectiveModelForAgent(settings, 'mom_synthesis');
 
       if (mounted) {
-        setAppVersion(resolvedVersion);
         setSpecs({
           appVersion: resolvedVersion,
           osName: resolvedOsName,
@@ -302,7 +302,7 @@ export const AboutModal: React.FC = () => {
           </h2>
           <div className="flex items-center justify-center gap-2 mt-1 flex-wrap">
             <span className="text-xs font-extrabold text-[#2563eb] bg-[#eff6ff] px-2.5 py-0.5 rounded-lg border border-[#bfdbfe]">
-              v{appVersion} Release
+              {displayVersion} Release
             </span>
             <span className="text-xs font-semibold text-[#6b7280]">
               Autonomous On-Device &amp; Cloud AI
@@ -418,17 +418,33 @@ export const AboutModal: React.FC = () => {
             )}
 
             {/* Auto-check toggle */}
-            <div className="mt-3 pt-2.5 border-t border-[#f3f4f6] flex items-center justify-between text-[11px] text-[#6b7280]">
-              <span>Check for updates automatically</span>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings?.autoCheckUpdates)}
-                  onChange={(e) => updateSettings({ autoCheckUpdates: e.target.checked })}
-                  className="sr-only peer"
-                />
-                <div className="w-7 h-4 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-[#2563eb]"></div>
-              </label>
+            <div className="mt-3 pt-2.5 border-t border-[#f3f4f6] flex flex-col gap-1 text-[11px] text-[#6b7280]">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-[#374151]">Notify me about new versions on startup</span>
+                <div className="flex items-center gap-2">
+                  {settings?.notifyOnStartup !== false && (
+                    <button
+                      type="button"
+                      onClick={() => handleCheckUpdate(true)}
+                      className="text-[#2563eb] hover:underline font-bold text-[10.5px] cursor-pointer"
+                    >
+                      Check now
+                    </button>
+                  )}
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings?.notifyOnStartup !== false)}
+                      onChange={(e) => updateSettings({ notifyOnStartup: e.target.checked })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-7 h-4 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-[#2563eb]"></div>
+                  </label>
+                </div>
+              </div>
+              <p className="text-[10px] text-[#9ca3af] leading-tight">
+                When on, Minomeet contacts GitHub once at startup to look for a new version. No personal data is sent.
+              </p>
             </div>
           </div>
         </div>
@@ -517,7 +533,7 @@ export const AboutModal: React.FC = () => {
                   onClick={() => setShowPreviousVersions(!showPreviousVersions)}
                   className="flex items-center justify-between w-full text-xs font-bold text-[#2563eb] hover:underline cursor-pointer"
                 >
-                  <span>Previous versions (v0.1.17 to v{previousChangelog[0]?.version})</span>
+                  <span>Previous versions (v{previousChangelog[previousChangelog.length - 1]?.version || '0.1.0'} to v{previousChangelog[0]?.version})</span>
                   {showPreviousVersions ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                 </button>
 

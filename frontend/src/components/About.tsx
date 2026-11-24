@@ -10,7 +10,7 @@ import { Loader2, CheckCircle2, Sparkles, Shield, Cpu, Zap } from 'lucide-react'
 import { toast } from 'sonner';
 
 export function About() {
-    const [currentVersion, setCurrentVersion] = useState<string>('0.1.17');
+    const [currentVersion, setCurrentVersion] = useState<string>('0.1.23');
     const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
     const [isChecking, setIsChecking] = useState(false);
     const [showUpdateDialog, setShowUpdateDialog] = useState(false);

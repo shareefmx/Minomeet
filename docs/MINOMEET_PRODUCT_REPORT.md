@@ -1,8 +1,8 @@
 # Minomeet Application — In-Depth Technical Architecture & Product Report
 
 **Document Version:** 1.0.0  
-**Application Version:** Desktop v0.1.17
-**Date of Audit:** November 22, 2026  
+**Application Version:** Desktop v0.1.23
+**Date of Audit:** November 24, 2026  
 **Analyst:** Senior Software Architect, Technical Writer & Systems Analyst  
 **Audited Repositories:**
 - **Desktop Application:** `Minomeet-Desktop-Application` (Next.js 14 frontend, Tauri v2 / Rust backend, SQLite)

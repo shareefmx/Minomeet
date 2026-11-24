@@ -5,7 +5,7 @@
   ### Autonomous On-Device & Cloud Meeting Intelligence • Minutes of Meeting (MOM) Assistant
 
   <p align="center">
-    <a href="https://github.com/shareefmx/Minomeet/releases"><img src="https://img.shields.io/badge/Release-v0.1.17-4f46e5?style=for-the-badge" alt="Release" /></a>
+    <a href="https://github.com/shareefmx/Minomeet/releases"><img src="https://img.shields.io/badge/Release-v0.1.23-4f46e5?style=for-the-badge" alt="Release" /></a>
     <a href="https://github.com/shareefmx/Minomeet/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge" alt="License" /></a>
     <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2.0-24c8db.svg?style=for-the-badge&logo=tauri" alt="Tauri v2" /></a>
     <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2021-black.svg?style=for-the-badge&logo=rust" alt="Rust" /></a>

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
+import { useAppVersion } from '../../hooks/useAppVersion';
+import { REPO_URL, GITHUB_REPO, GITHUB_OWNER } from '../../config/app';
 import { api, toCanonicalModelId } from '../../services/api';
 import {
   Sliders,
@@ -231,7 +233,7 @@ export interface SettingsScreenProps {
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) => {
-
+  const { displayVersion } = useAppVersion();
   const {
     settings,
     storageStats,
@@ -4185,39 +4187,60 @@ if (!settings) return null;
             </div>
 
             {/* Version & About Card */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 dark:border-neutral-800 dark:bg-neutral-900">
-              <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <GithubIcon className="w-4 h-4 text-[#111827] dark:text-neutral-100" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Minomeet AI Version &amp; GitHub Updates</h4>
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs flex flex-col gap-4 dark:border-neutral-800 dark:bg-neutral-900">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <GithubIcon className="w-4 h-4 text-[#111827] dark:text-neutral-100" />
+                    <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Minomeet AI Version &amp; GitHub Updates</h4>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap text-xs text-[#6b7280]">
+                    <span className="font-bold text-[#2563eb] bg-[#eff6ff] px-2 py-0.5 rounded-md border border-[#bfdbfe]">
+                      {displayVersion}
+                    </span>
+                    <span>&bull;</span>
+                    <span>Repository:</span>
+                    <a
+                      href={REPO_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-[#2563eb] hover:underline inline-flex items-center gap-0.5"
+                    >
+                      <span>{GITHUB_OWNER}/{GITHUB_REPO}</span>
+                      <ArrowUpRight className="w-3 h-3" />
+                    </a>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap text-xs text-[#6b7280]">
-                  <span className="font-bold text-[#2563eb] bg-[#eff6ff] px-2 py-0.5 rounded-md border border-[#bfdbfe]">
-                    v1.2.2
-                  </span>
-                  <span>&bull;</span>
-                  <span>Repository:</span>
-                  <a
-                    href="https://github.com/shareefmx/minomeet"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-medium text-[#2563eb] hover:underline inline-flex items-center gap-0.5"
+
+                <div className="flex items-center gap-2 flex-none">
+                  <button
+                    type="button"
+                    onClick={() => openModal('about')}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#111827] hover:bg-[#1f2937] text-white text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5"
                   >
-                    <span>shareefmx/minomeet</span>
-                    <ArrowUpRight className="w-3 h-3" />
-                  </a>
+                    <Info className="w-3.5 h-3.5" />
+                    <span>Check Updates &amp; About</span>
+                  </button>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 flex-none">
-                <button
-                  type="button"
-                  onClick={() => openModal('about')}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#111827] hover:bg-[#1f2937] text-white text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5"
-                >
-                  <Info className="w-3.5 h-3.5" />
-                  <span>Check Updates &amp; About</span>
-                </button>
+              {/* Startup notice toggle in Settings */}
+              <div className="pt-3 border-t border-[#f3f4f6] dark:border-neutral-800 flex flex-col gap-1 text-[11px] text-[#6b7280]">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[#374151] dark:text-neutral-200">Notify me about new versions on startup</span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings?.notifyOnStartup !== false)}
+                      onChange={(e) => updateSettings({ notifyOnStartup: e.target.checked })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-7 h-4 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-[#2563eb]"></div>
+                  </label>
+                </div>
+                <p className="text-[10px] text-[#9ca3af] leading-tight">
+                  When on, Minomeet contacts GitHub once at startup to look for a new version. No personal data is sent.
+                </p>
               </div>
             </div>
           </div>

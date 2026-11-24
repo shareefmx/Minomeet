@@ -1,4 +1,11 @@
 const path = require('path');
+const { execSync } = require('child_process');
+
+let gitCommit = '';
+try {
+  gitCommit = execSync('git rev-parse --short HEAD').toString().trim();
+} catch {}
+
 const tiptapPmResolveBase = path.dirname(require.resolve('@tiptap/pm/model'));
 const resolveFromTiptapPm = (pkg) =>
   require.resolve(pkg, { paths: [tiptapPmResolveBase] });
@@ -13,6 +20,9 @@ const nextConfig = {
   // Add basePath configuration
   basePath: '',
   assetPrefix: '/',
+  env: {
+    NEXT_PUBLIC_GIT_COMMIT: gitCommit,
+  },
 
   // Add webpack configuration for Tauri
   webpack: (config, { isServer }) => {

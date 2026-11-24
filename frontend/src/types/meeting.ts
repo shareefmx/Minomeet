@@ -118,6 +118,10 @@ export interface AppSettings {
   betaAskMeetings: boolean;
   betaAutoFollowUp: boolean;
   autoCheckUpdates?: boolean;
+  notifyOnStartup?: boolean;
+  lastCheckedAt?: number;
+  lastSeenLatest?: string;
+  dismissedVersion?: string;
   calendarPreferences?: CalendarPreferences;
 }
 

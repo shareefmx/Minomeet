@@ -219,7 +219,7 @@ export function ActionItemSyncModal({
     try {
       const payload = {
         source: 'Minomeet AI Desktop',
-        version: '0.1.17',
+        version: '0.1.23',
         event: 'meeting.action_items_exported',
         meeting_id: meetingId,
         meeting_title: meetingTitle,

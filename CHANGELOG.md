@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.23] - 2026-11-24
+
+### Added
+- Meetings and calendar integration supporting Google Calendar and Microsoft Outlook / Office 365 with day navigation, week strip, and local SQLite event caching.
+- One-click "Join" and "Record & Join" action buttons with join URL allowlist validation.
+- Multi-account switcher and account sign-out workflows in Settings > Meetings tab.
+- Encrypted file-based default token store with zero-popup migration and auto-recovery on startup.
+- Dynamic loopback redirect listener with PKCE OAuth 2.0 authentication.
+- Redesigned 4-page setup wizard with choice between Built-in Local AI Model (Metal GPU / CPU) and Cloud API Keys (Gemini, Claude, OpenAI, Groq, Ollama).
+- Resumable model downloads with real-time download progress, pause/resume, and speed indicators.
+- Automatic non-blocking "New version available" startup notice banner on Home screen with direct download and release notes links.
+- Rate-limited 6-hour GitHub releases update check cache with offline-silent fallback.
+- User preference for startup notifications toggleable in both About modal and Settings > General & Storage.
+- "Skip this version" and "Remind me later" controls with persistent preference storage.
+- Direct navigation to Settings → AI Models section from any model change button across the application.
+- Real-time download card for Built-in AI model when not installed.
+
+### Changed
+- Standardized on 0.1.23 as single source of truth across tauri.conf.json, frontend/package.json, and Cargo.toml.
+- Replaced hard-coded version strings with dynamic runtime version hook (useAppVersion) and build commit tags.
+- Centralized GitHub repository coordinates to shareefmx/Minomeet-Desktop-Application.
+- Replaced hard-coded sidebar version labels with dynamic runtime version display.
+- Elevated Start Recording and Import Recording actions above search for rapid capture access.
+- Responsive automatic sidebar collapse behavior tailored for compact window viewports.
+
+### Fixed
+- Fixed calendar session expiration loop with resilient refresh, store error handling, and proactive token renewal.
+- Fixed startup hangs, silenced compiler warnings, and hardened calendar session recovery.
+- Fixed repeated macOS keychain authorization prompts with in-memory caching and non-blocking recovery.
+- Fixed AI model readiness detection across Home, Notes MOM generation, Chatbot, and Follow-up email drafts.
+- Fixed background transcription model download pause/resume state synchronization.
+
+### Security
+- Replaced plaintext credential caching with encrypted file-based token storage and macOS Keychain backend.
+- Enforced strict join URL allowlist validation (Google Meet, Zoom, Microsoft Teams, Webex) before opening system browser.
+- Secured external links with strict HTTPS validation restricted to github.com.
+
 ## [0.1.21] - 2026-11-23
 
 ### Added

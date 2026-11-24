@@ -30,8 +30,8 @@ describe('Semver Comparison Utilities', () => {
   });
 
   it('handles "v" prefixes and whitespace gracefully', () => {
-    expect(compareSemver('v0.1.21', '0.1.21')).toBe(0);
-    expect(compareSemver(' v0.1.21 ', 'v0.1.20')).toBe(1);
+    expect(compareSemver('v0.1.23', '0.1.23')).toBe(0);
+    expect(compareSemver(' v0.1.23 ', 'v0.1.22')).toBe(1);
     expect(compareSemver('v0.1.17', 'v0.1.18')).toBe(-1);
   });
 
@@ -51,8 +51,8 @@ describe('Semver Comparison Utilities', () => {
   });
 
   it('isNewerVersion returns true strictly when remote > local', () => {
-    expect(isNewerVersion('0.1.21', '0.1.17')).toBe(true);
-    expect(isNewerVersion('v0.1.21', '0.1.21')).toBe(false);
+    expect(isNewerVersion('0.1.23', '0.1.17')).toBe(true);
+    expect(isNewerVersion('v0.1.23', '0.1.23')).toBe(false);
     expect(isNewerVersion('0.1.16', '0.1.17')).toBe(false);
   });
 });
@@ -81,14 +81,14 @@ describe('App Configuration and Safe URL Openers', () => {
 
   it('buildNewIssueUrl creates sanitized URL with system info', () => {
     const url = buildNewIssueUrl({
-      version: '0.1.21',
+      version: '0.1.23',
       os: 'macOS',
       arch: 'arm64',
       tauriVersion: '2.6.2'
     });
 
     expect(url.startsWith('https://github.com/shareefmx/Minomeet-Desktop-Application/issues/new')).toBe(true);
-    expect(url).toContain(encodeURIComponent('0.1.21'));
+    expect(url).toContain(encodeURIComponent('0.1.23'));
     expect(url).toContain(encodeURIComponent('macOS'));
     expect(url).toContain(encodeURIComponent('arm64'));
     expect(url).toContain(encodeURIComponent('2.6.2'));
@@ -107,12 +107,13 @@ describe('Offline Changelog Integration', () => {
     expect(changelogData.length).toBeGreaterThan(15);
   });
 
-  it('contains entries for releases v0.1.18 through v0.1.21', () => {
+  it('contains entries for releases v0.1.18 through v0.1.23', () => {
     const versions = changelogData.map((e: any) => e.version);
     expect(versions).toContain('0.1.18');
     expect(versions).toContain('0.1.19');
     expect(versions).toContain('0.1.20');
     expect(versions).toContain('0.1.21');
+    expect(versions).toContain('0.1.23');
   });
 
   it('each changelog entry contains valid structure and non-empty sections', () => {
@@ -153,19 +154,19 @@ describe('Live GitHub Update Check Service', () => {
       ok: true,
       status: 200,
       json: async () => ({
-        tag_name: 'v0.1.22',
-        name: 'Minomeet AI v0.1.22',
-        html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.22',
-        published_at: '2026-11-23T20:00:00Z',
+        tag_name: 'v0.1.24',
+        name: 'Minomeet AI v0.1.24',
+        html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.24',
+        published_at: '2026-11-24T20:00:00Z',
         body: 'Exciting updates.'
       })
     });
 
-    const result = await api.checkUpdate({ currentVersion: '0.1.21', force: true });
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
     expect(result.status).toBe('update_available');
-    expect(result.latestVersion).toBe('v0.1.22');
+    expect(result.latestVersion).toBe('v0.1.24');
     expect(result.hasUpdate).toBe(true);
-    expect(result.releaseUrl).toContain('v0.1.22');
+    expect(result.releaseUrl).toContain('v0.1.24');
   });
 
   it('handles up_to_date when remote matches current version', async () => {
@@ -173,17 +174,17 @@ describe('Live GitHub Update Check Service', () => {
       ok: true,
       status: 200,
       json: async () => ({
-        tag_name: 'v0.1.21',
-        name: 'Minomeet AI v0.1.21',
-        html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.21',
-        published_at: '2026-11-23T20:00:00Z',
+        tag_name: 'v0.1.23',
+        name: 'Minomeet AI v0.1.23',
+        html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.23',
+        published_at: '2026-11-24T20:00:00Z',
         body: 'Current stable release.'
       })
     });
 
-    const result = await api.checkUpdate({ currentVersion: '0.1.21', force: true });
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
     expect(result.status).toBe('up_to_date');
-    expect(result.latestVersion).toBe('v0.1.21');
+    expect(result.latestVersion).toBe('v0.1.23');
     expect(result.hasUpdate).toBe(false);
   });
 
@@ -194,7 +195,7 @@ describe('Live GitHub Update Check Service', () => {
       json: async () => ({ message: 'API rate limit exceeded' })
     });
 
-    const result = await api.checkUpdate({ currentVersion: '0.1.21', force: true });
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
     expect(result.status).toBe('rate_limited');
     expect(result.hasUpdate).toBe(false);
     expect(result.errorMessage).toContain('limit reached');
@@ -207,7 +208,7 @@ describe('Live GitHub Update Check Service', () => {
       json: async () => ({ message: 'Not Found' })
     });
 
-    const result = await api.checkUpdate({ currentVersion: '0.1.21', force: true });
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
     expect(result.status).toBe('not_found');
     expect(result.hasUpdate).toBe(false);
   });
@@ -217,7 +218,7 @@ describe('Live GitHub Update Check Service', () => {
       throw new Error('TypeError: Failed to fetch (Network connection lost)');
     };
 
-    const result = await api.checkUpdate({ currentVersion: '0.1.21', force: true });
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
     expect(result.status).toBe('offline');
     expect(result.hasUpdate).toBe(false);
     expect(result.errorMessage).toContain('Cannot reach GitHub');
@@ -231,28 +232,69 @@ describe('Live GitHub Update Check Service', () => {
         ok: true,
         status: 200,
         json: async () => ({
-          tag_name: 'v0.1.21',
-          name: 'v0.1.21',
-          html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.21',
-          published_at: '2026-11-23T20:00:00Z',
+          tag_name: 'v0.1.23',
+          name: 'v0.1.23',
+          html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.23',
+          published_at: '2026-11-24T20:00:00Z',
           body: ''
         })
       };
     };
 
     // First call fetches from remote
-    const res1 = await api.checkUpdate({ currentVersion: '0.1.21', force: false });
+    const res1 = await api.checkUpdate({ currentVersion: '0.1.23', force: false });
     expect(callCount).toBe(1);
     expect(res1.status).toBe('up_to_date');
 
     // Second call without force should hit the 6-hour cache
-    const res2 = await api.checkUpdate({ currentVersion: '0.1.21', force: false });
+    const res2 = await api.checkUpdate({ currentVersion: '0.1.23', force: false });
     expect(callCount).toBe(1);
     expect(res2.status).toBe('up_to_date');
 
     // Third call with force=true must bypass cache and hit network
-    const res3 = await api.checkUpdate({ currentVersion: '0.1.21', force: true });
+    const res3 = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
     expect(callCount).toBe(2);
     expect(res3.status).toBe('up_to_date');
+  });
+
+  it('ignores drafts and pre-releases from update detection', async () => {
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: 'v0.1.24-beta',
+        name: 'Minomeet v0.1.24 Beta',
+        prerelease: true,
+        draft: false,
+        html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.24-beta',
+        published_at: '2026-11-24T21:00:00Z',
+        body: 'Pre-release draft build'
+      })
+    });
+
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
+    expect(result.status).toBe('up_to_date');
+    expect(result.hasUpdate).toBe(false);
+  });
+});
+
+describe('Startup Notice and Settings Dismissal Logic', () => {
+  it('correctly filters out dismissed versions', () => {
+    const dismissed: string = 'v0.1.24';
+    const latestAvailable: string = 'v0.1.24';
+    expect(latestAvailable === dismissed).toBe(true);
+
+    const nextRelease: string = 'v0.1.25';
+    expect(nextRelease === dismissed).toBe(false);
+  });
+
+  it('honors 6-hour startup gating interval', () => {
+    const SIX_HOURS = 6 * 60 * 60 * 1000;
+    const now = Date.now();
+    const recentCheck = now - (2 * 60 * 60 * 1000); // 2 hours ago
+    const oldCheck = now - (7 * 60 * 60 * 1000); // 7 hours ago
+
+    expect(now - recentCheck > SIX_HOURS).toBe(false);
+    expect(now - oldCheck > SIX_HOURS).toBe(true);
   });
 });

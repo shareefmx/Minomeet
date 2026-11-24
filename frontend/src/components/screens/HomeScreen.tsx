@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { getActiveAIModel } from '../../utils/aiModelConfig';
+import { useAutoUpdateNotice } from '../../hooks/useAutoUpdateNotice';
 import {
   Mic,
   Upload,
@@ -128,9 +129,79 @@ export const HomeScreen: React.FC = () => {
   // Active Default AI Model Resolution
   const activeAI = getActiveAIModel(settings);
 
+  // Startup Update Notice Hook
+  const {
+    notice,
+    handleDownload,
+    handleViewReleaseNotes,
+    handleRemindLater,
+    handleSkipVersion
+  } = useAutoUpdateNotice();
+
   return (
     <div className="flex-1 overflow-y-auto no-scrollbar p-4 sm:p-6 lg:p-8 bg-gradient-to-b from-white via-[#fcfdff] to-[#f8fafd]">
       <div className="max-w-5xl mx-auto space-y-6 sm:space-y-8">
+
+        {/* New Version Available Banner */}
+        {notice && (
+          <div className="bg-gradient-to-r from-[#eff6ff] via-[#f0f9ff] to-[#e0f2fe] border-2 border-[#60a5fa] rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 animate-in fade-in slide-in-from-top-2">
+            <div className="flex items-start gap-3.5">
+              <div className="p-2.5 bg-gradient-to-br from-[#2563eb] to-[#4f46e5] text-white rounded-xl shadow-xs flex-none mt-0.5 ring-4 ring-blue-50">
+                <Sparkles className="w-5 h-5 text-white" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm font-black text-[#1e3a8a]">
+                    New Version Available: {notice.version}
+                  </h3>
+                  <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-100 text-[#1e40af] border border-blue-200">
+                    Latest Release
+                  </span>
+                  <span className="text-[11px] font-medium text-[#475569]">
+                    (Current: {notice.currentVersion})
+                  </span>
+                </div>
+                <p className="text-xs text-[#334155] leading-relaxed max-w-2xl">
+                  {notice.releaseName ? `${notice.releaseName} is ready.` : `A new version of Minomeet (${notice.version}) is available.`}{' '}
+                  Download the update from GitHub releases or view the release notes to see what&apos;s new.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap justify-end pt-1 md:pt-0">
+              <button
+                onClick={handleDownload}
+                className="px-4 py-2 bg-gradient-to-r from-[#2563eb] to-[#4f46e5] hover:from-[#1d4ed8] hover:to-[#4338ca] text-white text-xs font-black rounded-xl shadow-xs transition cursor-pointer inline-flex items-center gap-1.5 active:scale-95 flex-none"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download</span>
+              </button>
+              <button
+                onClick={handleViewReleaseNotes}
+                className="px-3.5 py-2 bg-white hover:bg-[#f8fafd] text-[#1e3a8a] border border-[#bfdbfe] hover:border-[#93c5fd] text-xs font-bold rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 active:scale-95 flex-none shadow-xs"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#2563eb]" />
+                <span>Release Notes</span>
+              </button>
+              <button
+                onClick={handleRemindLater}
+                className="px-3 py-2 text-[#475569] hover:text-[#1e293b] hover:bg-white/70 text-xs font-medium rounded-xl transition cursor-pointer inline-flex items-center gap-1 active:scale-95 flex-none"
+                title="Dismiss for this session"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Remind me later</span>
+              </button>
+              <button
+                onClick={handleSkipVersion}
+                className="px-3 py-2 text-[#64748b] hover:text-[#0f172a] hover:bg-white/70 text-xs font-medium rounded-xl transition cursor-pointer inline-flex items-center gap-1 active:scale-95 flex-none"
+                title="Do not show again for this version"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Skip this version</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* AI Setup Alert Banner if model not installed or not configured */}
         {!activeAI.isUsable && (

@@ -63,6 +63,8 @@ const DEFAULT_TEMPLATES: MOMTemplate[] = [...DEFAULT_MOM_TEMPLATES];
 export const defaultSettings: AppSettings = {
   theme: 'light',
   notifications: true,
+  notifyOnStartup: true,
+  autoCheckUpdates: true,
   storagePath: 'Default Application Recordings',
   autoDeleteRecordingsDays: 50,
   saveAudio: true,
@@ -106,7 +108,6 @@ export const defaultSettings: AppSettings = {
   betaDiarization: true,
   betaAskMeetings: true,
   betaAutoFollowUp: true,
-  autoCheckUpdates: false,
   calendarPreferences: {
     meetingsEnabled: true,
     defaultView: 'today',
@@ -1891,7 +1892,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     const settings = await this.getSettings();
     const templates = await this.getTemplates();
     const backup = {
-      version: '1.2.2',
+      version: '0.1.23',
       exportedAt: new Date().toISOString(),
       app: 'Minomeet AI Meeting Assistant',
       totalMeetings: meetings.length,
@@ -2353,7 +2354,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         } catch {}
       }
     }
-    if (!currentVersion) currentVersion = '0.1.17';
+    if (!currentVersion) currentVersion = '0.1.23';
 
     const CACHE_KEY = 'minomeet_update_check_cache';
     const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -2392,6 +2393,23 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
 
       if (res.status === 200) {
         const data = await res.json();
+
+        // Stage 3: Ignore draft and prerelease releases
+        if (data.draft || data.prerelease) {
+          return {
+            status: 'up_to_date',
+            currentVersion,
+            latestVersion: currentVersion,
+            hasUpdate: false,
+            releaseName: currentVersion,
+            releaseNotes: '',
+            releaseUrl: RELEASES_URL,
+            repoUrl: REPO_URL,
+            lastCheckedTime,
+            isCached: false
+          };
+        }
+
         const latestTag = data.tag_name || currentVersion;
         const hasUpdate = isNewerVersion(latestTag, currentVersion);
 
