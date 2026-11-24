@@ -9,12 +9,12 @@ const cards = [
   {
     title: 'Report a Bug or Suggest a Feature',
     description: 'Found an issue or have an idea to improve Minomeet AI? Open an issue on GitHub to help us improve.',
-    links: [{ label: 'Open GitHub Issues', url: 'https://github.com/shareefmx/minomeet/issues' }],
+    links: [{ label: 'Open GitHub Issues', url: 'https://github.com/shareefmx/Minomeet/issues' }],
   },
   {
     title: 'Minomeet AI Repository',
     description: 'Explore the full open-source codebase, star the repository, and check out new releases.',
-    links: [{ label: 'GitHub Repository', url: 'https://github.com/shareefmx/minomeet' }],
+    links: [{ label: 'GitHub Repository', url: 'https://github.com/shareefmx/Minomeet' }],
   },
   {
     title: 'Creator & Community',

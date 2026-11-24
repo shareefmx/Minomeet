@@ -60,18 +60,18 @@ describe('Semver Comparison Utilities', () => {
 describe('App Configuration and Safe URL Openers', () => {
   it('defines correct repository coordinates', () => {
     expect(GITHUB_OWNER).toBe('shareefmx');
-    expect(GITHUB_REPO).toBe('Minomeet-Desktop-Application');
-    expect(REPO_URL).toBe('https://github.com/shareefmx/Minomeet-Desktop-Application');
-    expect(RELEASES_URL).toBe('https://github.com/shareefmx/Minomeet-Desktop-Application/releases');
-    expect(LATEST_RELEASE_API).toBe('https://api.github.com/repos/shareefmx/Minomeet-Desktop-Application/releases/latest');
-    expect(ISSUES_URL).toBe('https://github.com/shareefmx/Minomeet-Desktop-Application/issues');
-    expect(CHANGELOG_URL).toBe('https://github.com/shareefmx/Minomeet-Desktop-Application/blob/main/CHANGELOG.md');
+    expect(GITHUB_REPO).toBe('Minomeet');
+    expect(REPO_URL).toBe('https://github.com/shareefmx/Minomeet');
+    expect(RELEASES_URL).toBe('https://github.com/shareefmx/Minomeet/releases');
+    expect(LATEST_RELEASE_API).toBe('https://api.github.com/repos/shareefmx/Minomeet/releases/latest');
+    expect(ISSUES_URL).toBe('https://github.com/shareefmx/Minomeet/issues');
+    expect(CHANGELOG_URL).toBe('https://github.com/shareefmx/Minomeet/blob/main/CHANGELOG.md');
     expect(AUTHOR_URL).toBe('https://github.com/shareefmx');
   });
 
   it('isSafeGithubUrl validates strict HTTPS and github.com host', () => {
-    expect(isSafeGithubUrl('https://github.com/shareefmx/Minomeet-Desktop-Application')).toBe(true);
-    expect(isSafeGithubUrl('https://github.com/shareefmx/Minomeet-Desktop-Application/releases')).toBe(true);
+    expect(isSafeGithubUrl('https://github.com/shareefmx/Minomeet')).toBe(true);
+    expect(isSafeGithubUrl('https://github.com/shareefmx/Minomeet/releases')).toBe(true);
     expect(isSafeGithubUrl('http://github.com/shareefmx/Minomeet')).toBe(false);
     expect(isSafeGithubUrl('https://malicious-github.com/shareefmx/Minomeet')).toBe(false);
     expect(isSafeGithubUrl('javascript:alert(1)')).toBe(false);
@@ -87,7 +87,7 @@ describe('App Configuration and Safe URL Openers', () => {
       tauriVersion: '2.6.2'
     });
 
-    expect(url.startsWith('https://github.com/shareefmx/Minomeet-Desktop-Application/issues/new')).toBe(true);
+    expect(url.startsWith('https://github.com/shareefmx/Minomeet/issues/new')).toBe(true);
     expect(url).toContain(encodeURIComponent('0.1.23'));
     expect(url).toContain(encodeURIComponent('macOS'));
     expect(url).toContain(encodeURIComponent('arm64'));
@@ -156,7 +156,7 @@ describe('Live GitHub Update Check Service', () => {
       json: async () => ({
         tag_name: 'v0.1.24',
         name: 'Minomeet AI v0.1.24',
-        html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.24',
+        html_url: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.24',
         published_at: '2026-11-24T20:00:00Z',
         body: 'Exciting updates.'
       })
@@ -176,7 +176,7 @@ describe('Live GitHub Update Check Service', () => {
       json: async () => ({
         tag_name: 'v0.1.23',
         name: 'Minomeet AI v0.1.23',
-        html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.23',
+        html_url: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.23',
         published_at: '2026-11-24T20:00:00Z',
         body: 'Current stable release.'
       })
@@ -234,7 +234,7 @@ describe('Live GitHub Update Check Service', () => {
         json: async () => ({
           tag_name: 'v0.1.23',
           name: 'v0.1.23',
-          html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.23',
+          html_url: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.23',
           published_at: '2026-11-24T20:00:00Z',
           body: ''
         })
@@ -266,7 +266,7 @@ describe('Live GitHub Update Check Service', () => {
         name: 'Minomeet v0.1.24 Beta',
         prerelease: true,
         draft: false,
-        html_url: 'https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.24-beta',
+        html_url: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.24-beta',
         published_at: '2026-11-24T21:00:00Z',
         body: 'Pre-release draft build'
       })

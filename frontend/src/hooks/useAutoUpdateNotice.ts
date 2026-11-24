@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../context/MeetingContext';
 import { api, UpdateCheckResult } from '../services/api';
 import { useAppVersion } from './useAppVersion';
-import { isSafeGithubUrl } from '../config/app';
+import { isSafeGithubUrl, RELEASES_URL } from '../config/app';
 
 export interface UpdateNoticeData {
   version: string;
@@ -55,7 +55,7 @@ export function useAutoUpdateNotice() {
                 version: settings.lastSeenLatest,
                 currentVersion,
                 releaseName: `Minomeet ${settings.lastSeenLatest}`,
-                releaseUrl: `https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/${settings.lastSeenLatest}`,
+                releaseUrl: `${RELEASES_URL}/tag/${settings.lastSeenLatest}`,
                 releaseNotes: ''
               });
             }

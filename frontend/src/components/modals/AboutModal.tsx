@@ -3,6 +3,8 @@ import { useMeeting } from '../../context/MeetingContext';
 import { useAppVersion } from '../../hooks/useAppVersion';
 import { api, UpdateCheckResult } from '../../services/api';
 import {
+  GITHUB_OWNER,
+  GITHUB_REPO,
   REPO_URL,
   RELEASES_URL,
   CHANGELOG_URL,
@@ -327,7 +329,7 @@ export const AboutModal: React.FC = () => {
                   </div>
                   <div className="text-[11px] text-[#6b7280]">
                     {checkingUpdate
-                      ? 'Checking github.com/shareefmx/Minomeet-Desktop-Application…'
+                      ? `Checking github.com/${GITHUB_OWNER}/${GITHUB_REPO}…`
                       : hasChecked && updateInfo
                       ? updateInfo.status === 'update_available'
                         ? `Update available: ${updateInfo.latestVersion}${updateInfo.publishedAt ? ` · ${updateInfo.publishedAt}` : ''}`
@@ -340,7 +342,7 @@ export const AboutModal: React.FC = () => {
                         : updateInfo.status === 'not_found'
                         ? 'No releases published yet'
                         : updateInfo.errorMessage
-                      : 'Repository: shareefmx/Minomeet-Desktop-Application'}
+                      : `Repository: ${GITHUB_OWNER}/${GITHUB_REPO}`}
                   </div>
                 </div>
               </div>
@@ -787,7 +789,7 @@ export const AboutModal: React.FC = () => {
                 onClick={() => handleOpenUrl(REPO_URL)}
                 className="text-[#2563eb] hover:underline cursor-pointer"
               >
-                shareefmx/Minomeet-Desktop-Application
+                {GITHUB_OWNER}/{GITHUB_REPO}
               </button>
             </div>
           </div>

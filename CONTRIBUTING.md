@@ -21,7 +21,7 @@ Thank you for contributing to Minomeet! Application development is centered in `
 2. Clone your fork:
 
    ```bash
-   git clone https://github.com/YOUR_USERNAME/Minomeet-Desktop-Application.git
+   git clone https://github.com/YOUR_USERNAME/Minomeet.git
    cd Minomeet
    ```
 

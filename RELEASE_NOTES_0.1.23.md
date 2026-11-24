@@ -1,8 +1,8 @@
 # Minomeet v0.1.23 Release Notes
 
 **Release Date:** 2026-11-24  
-**GitHub Release:** [https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.23](https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.23)  
-**Repository:** [https://github.com/shareefmx/Minomeet-Desktop-Application](https://github.com/shareefmx/Minomeet-Desktop-Application)  
+**GitHub Release:** [https://github.com/shareefmx/Minomeet/releases/tag/v0.1.23](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.23)  
+**Repository:** [https://github.com/shareefmx/Minomeet](https://github.com/shareefmx/Minomeet)  
 
 ---
 
@@ -45,7 +45,7 @@
 ## 📦 Upgrade Instructions
 
 ### macOS (Apple Silicon & Intel)
-1. Download the latest `.dmg` installer from [GitHub Releases](https://github.com/shareefmx/Minomeet-Desktop-Application/releases/tag/v0.1.23).
+1. Download the latest `.dmg` installer from [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.23).
 2. Open the disk image and drag `Minomeet.app` into your `Applications` folder.
 3. Launch Minomeet. All existing meetings, settings, and encrypted credentials will be preserved automatically.
 

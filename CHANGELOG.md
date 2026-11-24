@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Standardized on 0.1.23 as single source of truth across tauri.conf.json, frontend/package.json, and Cargo.toml.
 - Replaced hard-coded version strings with dynamic runtime version hook (useAppVersion) and build commit tags.
-- Centralized GitHub repository coordinates to shareefmx/Minomeet-Desktop-Application.
+- Centralized GitHub repository coordinates to shareefmx/Minomeet.
 - Replaced hard-coded sidebar version labels with dynamic runtime version display.
 - Elevated Start Recording and Import Recording actions above search for rapid capture access.
 - Responsive automatic sidebar collapse behavior tailored for compact window viewports.
