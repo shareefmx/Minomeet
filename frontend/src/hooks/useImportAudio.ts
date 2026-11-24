@@ -17,6 +17,7 @@ export interface ImportProgress {
   stage: string;
   progress_percentage: number;
   message: string;
+  elapsed_seconds?: number;
 }
 
 export interface ImportResult {

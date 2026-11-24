@@ -205,7 +205,16 @@ export function ActionItemSyncModal({
     }
 
     try {
-      new URL(webhookUrl);
+      const parsed = new URL(webhookUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        toast.error('Webhook URL must use HTTP or HTTPS');
+        return;
+      }
+      const host = parsed.hostname.toLowerCase();
+      if (parsed.protocol === 'http:' && host !== 'localhost' && host !== '127.0.0.1') {
+        toast.error('HTTP is only permitted for localhost development. Please use HTTPS for remote endpoints.');
+        return;
+      }
     } catch {
       toast.error('Invalid URL format. Please enter an HTTP/HTTPS endpoint');
       return;

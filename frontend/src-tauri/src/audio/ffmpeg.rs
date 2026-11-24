@@ -25,18 +25,69 @@ fn find_ffmpeg_path_internal() -> Option<PathBuf> {
     debug!("Starting search for ffmpeg executable");
 
     // ============================================================
-    // PRIORITY 1: Bundled Binary (Production)
+    // PRIORITY 1: Bundled Binary & Sidecars (Production & Dev)
     // ============================================================
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let sidecar_name = "ffmpeg-aarch64-apple-darwin";
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    let sidecar_name = "ffmpeg-x86_64-apple-darwin";
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    let sidecar_name = "ffmpeg-x86_64-pc-windows-msvc.exe";
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let sidecar_name = "ffmpeg-x86_64-unknown-linux-gnu";
+    #[cfg(not(any(
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    )))]
+    let sidecar_name = EXECUTABLE_NAME;
+
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_folder) = exe_path.parent() {
+            // Check bare executable name
             let bundled = exe_folder.join(EXECUTABLE_NAME);
             if bundled.exists() && bundled.is_file() {
                 debug!("Found bundled ffmpeg: {:?}", bundled);
                 return Some(bundled);
             }
+            // Check sidecar triple name
+            let sidecar_bin = exe_folder.join(sidecar_name);
+            if sidecar_bin.exists() && sidecar_bin.is_file() {
+                debug!("Found sidecar ffmpeg: {:?}", sidecar_bin);
+                return Some(sidecar_bin);
+            }
         }
     }
 
+    // Check dev-mode binaries folders
+    if let Ok(cwd) = std::env::current_dir() {
+        let dev_candidates = [
+            cwd.join("binaries").join(sidecar_name),
+            cwd.join("binaries").join(EXECUTABLE_NAME),
+            cwd.join("src-tauri").join("binaries").join(sidecar_name),
+            cwd.join("src-tauri").join("binaries").join(EXECUTABLE_NAME),
+            cwd.join("frontend").join("src-tauri").join("binaries").join(sidecar_name),
+            cwd.join("frontend").join("src-tauri").join("binaries").join(EXECUTABLE_NAME),
+        ];
+        for candidate in &dev_candidates {
+            if candidate.exists() && candidate.is_file() {
+                debug!("Found ffmpeg in dev binaries folder: {:?}", candidate);
+                return Some(candidate.clone());
+            }
+        }
+    }
+
+    // Check well-known macOS system paths
+    #[cfg(target_os = "macos")]
+    {
+        for path_str in &["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"] {
+            let p = PathBuf::from(path_str);
+            if p.exists() && p.is_file() {
+                debug!("Found ffmpeg at known system location: {:?}", p);
+                return Some(p);
+            }
+        }
+    }
 
     // ============================================================
     // PRIORITY 2: Fallback to Existing Logic

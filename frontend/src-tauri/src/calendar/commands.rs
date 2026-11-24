@@ -41,10 +41,10 @@ pub async fn get_valid_access_token(
             let _ = update_account_status(
                 app_state.db_manager.pool(),
                 &account.id,
-                "store_error",
-                Some("Could not read saved sign-in"),
+                "reconnect_needed",
+                Some("No saved sign-in found. Reconnection required."),
             ).await;
-            return Err("Could not read saved sign-in".to_string());
+            return Err("No saved sign-in found. Reconnection required.".to_string());
         }
         Err(token_store::TokenStoreError::AccessDenied(_)) => {
             let app_state = app.state::<AppState>();
@@ -91,10 +91,10 @@ pub async fn get_valid_access_token(
             let _ = update_account_status(
                 app_state.db_manager.pool(),
                 &account.id,
-                "store_error",
-                Some("Could not read saved sign-in"),
+                "reconnect_needed",
+                Some("No saved sign-in found. Reconnection required."),
             ).await;
-            return Err("Could not read saved sign-in".to_string());
+            return Err("No saved sign-in found.".to_string());
         }
         Err(token_store::TokenStoreError::AccessDenied(_)) => {
             let app_state = app.state::<AppState>();
@@ -139,7 +139,7 @@ pub async fn get_valid_access_token(
     let refreshed = match account.provider.as_str() {
         "google" => google::refresh_access_token(&state.client, &refresh_token).await,
         "microsoft" => microsoft::refresh_access_token(&state.client, &refresh_token).await,
-        other => Err(RefreshError::Transient(format!("Unsupported provider: {}", other))),
+        other => Err(RefreshError::InvalidClient(format!("Unsupported provider: {}", other))),
     };
 
     match refreshed {
@@ -152,56 +152,26 @@ pub async fn get_valid_access_token(
             let _ = update_account_status(app_state.db_manager.pool(), &account.id, "active", None).await;
             Ok(access_tok)
         }
-        Err(RefreshError::InvalidGrant { reason_display: _, code: _, description }) => {
-            // ONLY OAuth error invalid_grant may set reconnect_needed!
-            // Before showing the banner, retry the refresh once more and re-read the token store, so a temporary glitch never shows it.
-            log::warn!("First refresh attempt for {} failed with invalid_grant: {}. Waiting 500ms and retrying once...", account.email, description);
-            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-
-            let re_read = token_store::get_tokens_result(&account.provider, &account.id);
-            let retry_rt = match re_read {
-                Ok(Some(ref t)) if t.refresh_token.is_some() => t.refresh_token.clone().unwrap(),
-                _ => refresh_token.clone(),
-            };
-
-            let retry_refreshed = match account.provider.as_str() {
-                "google" => google::refresh_access_token(&state.client, &retry_rt).await,
-                "microsoft" => microsoft::refresh_access_token(&state.client, &retry_rt).await,
-                _ => Err(RefreshError::Transient("Unsupported provider".to_string())),
-            };
-
-            match retry_refreshed {
-                Ok(new_tokens) => {
-                    log::info!("Retry refresh succeeded for {} after transient invalid_grant glitch!", account.email);
-                    let access_tok = new_tokens.access_token.clone();
-                    if let Err(e) = token_store::save_tokens(&account.provider, &account.id, &new_tokens) {
-                        warn!("Failed to save refreshed tokens in store: {}", e);
-                    }
-                    let app_state = app.state::<AppState>();
-                    let _ = update_account_status(app_state.db_manager.pool(), &account.id, "active", None).await;
-                    Ok(access_tok)
-                }
-                Err(RefreshError::InvalidGrant { reason_display: final_reason, .. }) => {
-                    log::warn!("Retry refresh confirmed invalid_grant for {}. Marking reconnect_needed.", account.email);
-                    let app_state = app.state::<AppState>();
-                    let _ = update_account_status(
-                        app_state.db_manager.pool(),
-                        &account.id,
-                        "reconnect_needed",
-                        Some(&final_reason),
-                    ).await;
-                    Err(final_reason)
-                }
-                Err(e) => {
-                    log::warn!("Retry refresh returned transient error for {}: {}. Keeping account active.", account.email, e);
-                    Err(format!("Token refresh transient error: {}", e))
-                }
-            }
+        Err(RefreshError::InvalidGrant { reason_display, .. }) => {
+            // ONLY OAuth error invalid_grant (or invalid_client) may set reconnect_needed!
+            let app_state = app.state::<AppState>();
+            let _ = update_account_status(
+                app_state.db_manager.pool(),
+                &account.id,
+                "reconnect_needed",
+                Some(&reason_display),
+            ).await;
+            Err(reason_display)
         }
         Err(RefreshError::InvalidClient(msg)) => {
-            // Missing configuration or invalid_client is NOT invalid_grant! Keep account active and use cached meetings.
-            log::warn!("Token refresh config/client error for {}: {}. Keeping account active.", account.email, msg);
-            Err(format!("Token refresh configuration error: {}", msg))
+            let app_state = app.state::<AppState>();
+            let _ = update_account_status(
+                app_state.db_manager.pool(),
+                &account.id,
+                "reconnect_needed",
+                Some(&format!("Invalid client: {}", msg)),
+            ).await;
+            Err(msg)
         }
         Err(RefreshError::Transient(msg)) => {
             // Network errors, timeouts, 5xx, 429 must KEEP the account active!
@@ -439,30 +409,26 @@ pub async fn calendar_list_accounts(app: AppHandle) -> Result<Vec<CalendarAccoun
 
     for acc in accounts.iter_mut() {
         match token_store::get_tokens_result(&acc.provider, &acc.id) {
-            Ok(Some(tokens)) => {
-                let has_valid_rt = tokens.refresh_token.as_ref().map_or(false, |rt| !rt.trim().is_empty());
-                let is_revocation_reason = acc
-                    .status_reason
-                    .as_deref()
-                    .map_or(false, |r| r.contains("revoked") || r.contains("expired (testing mode"));
-
-                if has_valid_rt && (!is_revocation_reason || acc.status != "reconnect_needed") {
-                    if acc.status != "active" || acc.status_reason.is_some() {
-                        acc.status = "active".to_string();
-                        acc.status_reason = None;
-                        let _ = update_account_status(pool, &acc.id, "active", None).await;
-                    }
-                } else if !has_valid_rt {
-                    acc.status = "reconnect_needed".to_string();
-                    acc.status_reason = Some("No refresh token available. Reconnection required.".to_string());
-                    let _ = update_account_status(pool, &acc.id, "reconnect_needed", acc.status_reason.as_deref()).await;
+            Ok(Some(_)) => {
+                if acc.status == "store_error"
+                    || acc.status == "keychain_locked"
+                    || (acc.status == "reconnect_needed"
+                        && acc
+                            .status_reason
+                            .as_deref()
+                            .map_or(false, |r| r.contains("saved sign-in") || r.contains("Account tokens missing")))
+                {
+                    acc.status = "active".to_string();
+                    acc.status_reason = None;
+                    let _ = update_account_status(pool, &acc.id, "active", None).await;
                 }
             }
             Ok(None) => {
-                // A missing or unreadable token store must NOT mark accounts expired silently!
-                acc.status = "store_error".to_string();
-                acc.status_reason = Some("Could not read saved sign-in".to_string());
-                let _ = update_account_status(pool, &acc.id, "store_error", acc.status_reason.as_deref()).await;
+                if acc.status == "active" {
+                    acc.status = "reconnect_needed".to_string();
+                    acc.status_reason = Some("No saved sign-in found. Reconnection required.".to_string());
+                    let _ = update_account_status(pool, &acc.id, "reconnect_needed", acc.status_reason.as_deref()).await;
+                }
             }
             Err(token_store::TokenStoreError::AccessDenied(_)) => {
                 acc.status = "keychain_locked".to_string();
@@ -492,7 +458,7 @@ pub async fn calendar_retry_keychain_access(
 
     let (new_status, reason) = match token_store::get_tokens_result(&provider, &account_id) {
         Ok(Some(_)) => ("active", None),
-        Ok(None) => ("store_error", Some("Could not read saved sign-in")),
+        Ok(None) => ("reconnect_needed", Some("No saved sign-in found. Reconnection required.")),
         Err(token_store::TokenStoreError::AccessDenied(_)) => ("keychain_locked", Some("Keychain locked or access denied")),
         Err(_) => ("store_error", Some("Could not read saved sign-in")),
     };
@@ -638,7 +604,7 @@ pub async fn force_refresh_access_token(
         Ok(Some(t)) => t,
         Ok(None) => {
             let app_state = app.state::<AppState>();
-            let _ = update_account_status(app_state.db_manager.pool(), &account.id, "store_error", Some("Could not read saved sign-in")).await;
+            let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed", Some("No saved sign-in found.")).await;
             return Err("Account tokens missing from store.".to_string());
         }
         Err(token_store::TokenStoreError::AccessDenied(_)) => {
@@ -665,7 +631,7 @@ pub async fn force_refresh_access_token(
     let refreshed = match account.provider.as_str() {
         "google" => google::refresh_access_token(&state.client, &refresh_token).await,
         "microsoft" => microsoft::refresh_access_token(&state.client, &refresh_token).await,
-        other => Err(RefreshError::Transient(format!("Unsupported provider: {}", other))),
+        other => Err(RefreshError::InvalidClient(format!("Unsupported provider: {}", other))),
     };
 
     match refreshed {
@@ -676,47 +642,15 @@ pub async fn force_refresh_access_token(
             let _ = update_account_status(app_state.db_manager.pool(), &account.id, "active", None).await;
             Ok(access_tok)
         }
-        Err(RefreshError::InvalidGrant { reason_display: _, code: _, description }) => {
-            // Before showing the banner, retry the refresh once more and re-read the token store, so a temporary glitch never shows it.
-            log::warn!("First force-refresh for {} failed with invalid_grant: {}. Retrying once...", account.email, description);
-            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-
-            let re_read = token_store::get_tokens_result(&account.provider, &account.id);
-            let retry_rt = match re_read {
-                Ok(Some(ref t)) if t.refresh_token.is_some() => t.refresh_token.clone().unwrap(),
-                _ => refresh_token.clone(),
-            };
-
-            let retry_refreshed = match account.provider.as_str() {
-                "google" => google::refresh_access_token(&state.client, &retry_rt).await,
-                "microsoft" => microsoft::refresh_access_token(&state.client, &retry_rt).await,
-                _ => Err(RefreshError::Transient("Unsupported provider".to_string())),
-            };
-
-            match retry_refreshed {
-                Ok(new_tokens) => {
-                    log::info!("Retry force-refresh succeeded for {}!", account.email);
-                    let access_tok = new_tokens.access_token.clone();
-                    let _ = token_store::save_tokens(&account.provider, &account.id, &new_tokens);
-                    let app_state = app.state::<AppState>();
-                    let _ = update_account_status(app_state.db_manager.pool(), &account.id, "active", None).await;
-                    Ok(access_tok)
-                }
-                Err(RefreshError::InvalidGrant { reason_display: final_reason, .. }) => {
-                    log::warn!("Retry force-refresh confirmed invalid_grant for {}.", account.email);
-                    let app_state = app.state::<AppState>();
-                    let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed", Some(&final_reason)).await;
-                    Err(final_reason)
-                }
-                Err(e) => {
-                    log::warn!("Retry force-refresh returned transient error for {}: {}. Keeping active.", account.email, e);
-                    Err(format!("Token refresh transient error: {}", e))
-                }
-            }
+        Err(RefreshError::InvalidGrant { reason_display, .. }) => {
+            let app_state = app.state::<AppState>();
+            let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed", Some(&reason_display)).await;
+            Err(reason_display)
         }
         Err(RefreshError::InvalidClient(msg)) => {
-            log::warn!("Invalid client config for {}: {}. Keeping active.", account.email, msg);
-            Err(format!("Configuration error: {}", msg))
+            let app_state = app.state::<AppState>();
+            let _ = update_account_status(app_state.db_manager.pool(), &account.id, "reconnect_needed", Some(&format!("Invalid client: {}", msg))).await;
+            Err(msg)
         }
         Err(RefreshError::Transient(msg)) => {
             warn!("Transient error during force refresh for {}: {}", account.email, msg);
@@ -738,7 +672,7 @@ pub async fn proactive_refresh_accounts(app: &AppHandle, state: &CalendarState) 
     if let Some(app_state) = app.try_state::<AppState>() {
         let pool = app_state.db_manager.pool();
         let accounts = sqlx::query_as::<_, CalendarAccount>(
-            "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status, status_reason FROM calendar_accounts WHERE status != 'deleted'",
+            "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status, status_reason FROM calendar_accounts WHERE status = 'active'",
         )
         .fetch_all(pool)
         .await

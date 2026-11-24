@@ -58,14 +58,23 @@ pub async fn parakeet_get_available_models() -> Result<Vec<ModelInfo>, String> {
         guard.as_ref().cloned()
     };
 
-    if let Some(engine) = engine {
-        engine
-            .discover_models()
-            .await
-            .map_err(|e| format!("Failed to discover Parakeet models: {}", e))
-    } else {
-        Err("Parakeet engine not initialized".to_string())
-    }
+    let engine = match engine {
+        Some(e) => e,
+        None => {
+            log::info!("Parakeet engine not yet initialized, running parakeet_init()");
+            parakeet_init().await?;
+            let guard = PARAKEET_ENGINE.lock().unwrap();
+            guard
+                .as_ref()
+                .cloned()
+                .ok_or_else(|| "Failed to obtain Parakeet engine after initialization".to_string())?
+        }
+    };
+
+    engine
+        .discover_models()
+        .await
+        .map_err(|e| format!("Failed to discover Parakeet models: {}", e))
 }
 
 #[command]

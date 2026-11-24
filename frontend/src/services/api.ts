@@ -19,6 +19,37 @@ import { DEFAULT_MOM_TEMPLATES, migrateTemplates, isBuiltInTemplateId, normalize
 import { LATEST_RELEASE_API, RELEASES_URL, REPO_URL } from '../config/app';
 import { isNewerVersion } from '../utils/semver';
 
+export interface AudioFileInfo {
+  path: string;
+  filename: string;
+  duration_seconds: number;
+  size_bytes: number;
+  format: string;
+}
+
+export interface ImportProgressPayload {
+  stage: string;
+  progress_percentage: number;
+  message: string;
+  elapsed_seconds: number;
+}
+
+export interface ImportCompletePayload {
+  meeting_id: string;
+  title: string;
+  segments_count: number;
+  duration_seconds: number;
+}
+
+export interface ImportErrorPayload {
+  error: string;
+}
+
+export interface ImportWarningPayload {
+  warning: string;
+  details?: string;
+}
+
 export type UpdateStatus = 'up_to_date' | 'update_available' | 'offline' | 'rate_limited' | 'not_found' | 'error';
 
 export interface UpdateCheckResult {
@@ -643,6 +674,62 @@ export const api = {
       localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(filtered));
     }
     return true;
+  },
+
+  // ==========================================
+  // AUDIO & VIDEO IMPORT
+  // ==========================================
+  async validateAudioFile(path: string): Promise<AudioFileInfo> {
+    if (isTauri()) {
+      return await invoke<AudioFileInfo>('validate_audio_file_command', { path });
+    }
+    // Web mock fallback
+    return {
+      path,
+      filename: path.split('/').pop() || 'media',
+      duration_seconds: 60,
+      size_bytes: 1024 * 1024,
+      format: path.split('.').pop()?.toUpperCase() || 'AUDIO'
+    };
+  },
+
+  async selectAndValidateAudio(): Promise<AudioFileInfo | null> {
+    if (isTauri()) {
+      return await invoke<AudioFileInfo | null>('select_and_validate_audio_command');
+    }
+    return null;
+  },
+
+  async startImportAudio(payload: {
+    sourcePath: string;
+    title: string;
+    language?: string;
+    model?: string;
+    provider?: string;
+  }): Promise<{ message: string }> {
+    if (isTauri()) {
+      return await invoke<{ message: string }>('start_import_audio_command', {
+        sourcePath: payload.sourcePath,
+        title: payload.title,
+        language: payload.language,
+        model: payload.model,
+        provider: payload.provider
+      });
+    }
+    return { message: 'Web import started' };
+  },
+
+  async cancelImport(): Promise<void> {
+    if (isTauri()) {
+      await invoke('cancel_import_command');
+    }
+  },
+
+  async isImportInProgress(): Promise<boolean> {
+    if (isTauri()) {
+      return await invoke<boolean>('is_import_in_progress_command');
+    }
+    return false;
   },
 
   async importAudio(payload: {

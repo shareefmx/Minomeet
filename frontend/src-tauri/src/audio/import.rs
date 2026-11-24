@@ -71,12 +71,24 @@ pub struct AudioFileInfo {
     pub format: String,
 }
 
+/// RAII guard to ensure temporary files are deleted on drop
+pub struct TempFileGuard(pub PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.0.exists() {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
 /// Progress update emitted during import
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportProgress {
-    pub stage: String, // "copying", "decoding", "vad", "transcribing", "saving"
+    pub stage: String, // "preparing", "extracting_audio", "decoding", "detecting_speech", "transcribing", "saving", "done"
     pub progress_percentage: u32,
     pub message: String,
+    pub elapsed_seconds: f64,
 }
 
 /// Result of import
@@ -202,8 +214,37 @@ pub fn extract_duration_with_ffmpeg(path: &Path) -> Result<f64> {
     Err(anyhow!("Could not extract duration from FFmpeg output"))
 }
 
-/// Extract clean audio from video file to high-compatibility AAC audio (silent and seamless)
+/// Check if an audio/video file contains an audio stream
+pub fn has_audio_stream(path: &Path) -> bool {
+    if let Some(ffmpeg_path) = crate::audio::ffmpeg::find_ffmpeg_path() {
+        if let Some(path_str) = path.to_str() {
+            let mut cmd = std::process::Command::new(ffmpeg_path);
+            cmd.args(["-i", path_str])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+
+            if let Ok(output) = cmd.output() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return stderr.contains("Audio: ");
+            }
+        }
+    }
+    false
+}
+
+/// Extract clean 16 kHz mono WAV audio from video file using bundled FFmpeg sidecar
 pub fn extract_audio_from_video(source_path: &Path, dest_audio_path: &Path) -> Result<()> {
+    if !has_audio_stream(source_path) {
+        return Err(anyhow!("This video has no audio track"));
+    }
+
     let ffmpeg_path = crate::audio::ffmpeg::find_ffmpeg_path()
         .ok_or_else(|| anyhow!("FFmpeg not found. Required to convert video to audio."))?;
 
@@ -215,7 +256,7 @@ pub fn extract_audio_from_video(source_path: &Path, dest_audio_path: &Path) -> R
         .ok_or_else(|| anyhow!("Invalid destination path"))?;
 
     info!(
-        "Converting video to audio track: {} -> {}",
+        "Converting video to 16kHz mono WAV: {} -> {}",
         source_path.display(),
         dest_audio_path.display()
     );
@@ -224,9 +265,9 @@ pub fn extract_audio_from_video(source_path: &Path, dest_audio_path: &Path) -> R
     cmd.args([
         "-i", source_str,
         "-vn", // Strip all video tracks
-        "-c:a", "aac", // Clean 16-bit 44.1kHz AAC audio
-        "-b:a", "192k",
-        "-ar", "44100",
+        "-ac", "1", // Mono
+        "-ar", "16000", // 16 kHz
+        "-c:a", "pcm_s16le", // 16-bit PCM WAV
         "-y", // Overwrite output if exists
         dest_str,
     ])
@@ -271,6 +312,15 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         return Err(anyhow!("File does not exist: {}", path.display()));
     }
 
+    // Get file size
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| anyhow!("Cannot read file: {}", e))?;
+    let size_bytes = metadata.len();
+
+    if size_bytes == 0 {
+        return Err(anyhow!("File is empty (0 bytes)"));
+    }
+
     // Check extension
     let extension = path
         .extension()
@@ -286,11 +336,6 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         ));
     }
 
-    // Get file size
-    let metadata = std::fs::metadata(path)
-        .map_err(|e| anyhow!("Cannot read file: {}", e))?;
-    let size_bytes = metadata.len();
-
     // Check file size limit
     if size_bytes > MAX_FILE_SIZE_BYTES {
         return Err(anyhow!(
@@ -298,6 +343,12 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
             size_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
             MAX_FILE_SIZE_BYTES / (1024 * 1024 * 1024)
         ));
+    }
+
+    // Check if video file has audio
+    let is_video = has_video_stream(path);
+    if is_video && !has_audio_stream(path) {
+        return Err(anyhow!("This video has no audio track"));
     }
 
     // Get filename without extension for title
@@ -308,7 +359,7 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         .to_string();
 
     // Try fast metadata-only validation first (FFmpeg for video, Symphonia with FFmpeg fallback for audio)
-    let duration_seconds = if has_video_stream(path) {
+    let duration_seconds = if is_video {
         match extract_duration_with_ffmpeg(path) {
             Ok(dur) => dur,
             Err(_) => match extract_duration_from_metadata(path) {
@@ -419,7 +470,9 @@ pub async fn start_import<R: Runtime>(
     // Reset cancellation flag
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
 
-    let use_parakeet = provider.as_deref() == Some("parakeet");
+    let use_parakeet = provider.as_deref() == Some("parakeet")
+        || model.as_deref().map(|m| m.to_lowercase().contains("parakeet")).unwrap_or(false);
+
     let result = run_import(
         app.clone(),
         source_path,
@@ -432,9 +485,6 @@ pub async fn start_import<R: Runtime>(
 
     // Unload the engine after the batch job (success, failure, or cancellation)
     super::common::unload_engine_after_batch(use_parakeet).await;
-
-    // Guard will automatically clear flag on drop
-    // No need for manual: IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
 
     match &result {
         Ok(res) => {
@@ -470,6 +520,8 @@ async fn run_import<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<ImportResult> {
+    let start_instant = std::time::Instant::now();
+
     let source = PathBuf::from(&source_path);
 
     // Validate source file
@@ -482,10 +534,11 @@ async fn run_import<R: Runtime>(
         title, source_path, language, model, provider
     );
 
-    // Determine which provider to use (default to whisper)
-    let use_parakeet = provider.as_deref() == Some("parakeet");
+    // Determine which provider to use (default to whisper, auto-detect parakeet)
+    let use_parakeet = provider.as_deref() == Some("parakeet")
+        || model.as_deref().map(|m| m.to_lowercase().contains("parakeet")).unwrap_or(false);
 
-    emit_progress(&app, "copying", 5, "Creating meeting folder...");
+    emit_progress(&app, "preparing", 5, "Creating meeting workspace...", start_instant.elapsed().as_secs_f64());
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -496,32 +549,44 @@ async fn run_import<R: Runtime>(
     let base_folder = get_default_recordings_folder();
     let meeting_folder = create_meeting_folder(&base_folder, &title, false)?;
 
-    // Copy audio file to meeting folder (or extract audio seamlessly if it is a video file)
+    // Handle video vs audio files
     let is_video = has_video_stream(&source);
+    if is_video && !has_audio_stream(&source) {
+        let _ = std::fs::remove_dir_all(&meeting_folder);
+        return Err(anyhow!("This video has no audio track"));
+    }
+
     let dest_filename = if is_video {
-        "audio.mp4".to_string()
+        "audio.wav".to_string()
     } else {
         format!(
             "audio.{}",
             source
                 .extension()
                 .and_then(|e| e.to_str())
-                .unwrap_or("mp4")
+                .unwrap_or("mp3")
         )
     };
     let dest_path = meeting_folder.join(&dest_filename);
 
     if is_video {
-        emit_progress(&app, "copying", 10, "Preparing audio...");
+        emit_progress(&app, "extracting_audio", 10, "Extracting audio track from video...", start_instant.elapsed().as_secs_f64());
+        let temp_wav = std::env::temp_dir().join(format!("minomeet_extract_{}.wav", Uuid::new_v4()));
+        let temp_guard = TempFileGuard(temp_wav.clone());
+
         let src = source.clone();
-        let dst = dest_path.clone();
-        tokio::task::spawn_blocking(move || extract_audio_from_video(&src, &dst))
+        let tmp = temp_wav.clone();
+        tokio::task::spawn_blocking(move || extract_audio_from_video(&src, &tmp))
             .await
             .map_err(|e| anyhow!("Video conversion task join error: {}", e))?
             .map_err(|e| anyhow!("Failed to extract audio from video: {}", e))?;
+
+        std::fs::copy(&temp_wav, &dest_path)
+            .map_err(|e| anyhow!("Failed to save extracted audio into meeting directory: {}", e))?;
+        drop(temp_guard);
         info!("Extracted audio from video to: {}", dest_path.display());
     } else {
-        emit_progress(&app, "copying", 10, "Copying audio file...");
+        emit_progress(&app, "preparing", 10, "Copying audio file...", start_instant.elapsed().as_secs_f64());
         let src = source.clone();
         let dst = dest_path.clone();
         tokio::task::spawn_blocking(move || std::fs::copy(&src, &dst))
@@ -533,19 +598,18 @@ async fn run_import<R: Runtime>(
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        // Cleanup: remove the meeting folder
         let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "decoding", 15, "Decoding audio file...");
+    emit_progress(&app, "decoding", 15, "Decoding audio stream...", start_instant.elapsed().as_secs_f64());
 
     // Decode the audio file with progress updates
     let app_for_decode = app.clone();
+    let t_decode = start_instant;
     let decode_progress = Box::new(move |progress: u32, msg: &str| {
-        // Map decode progress: 15% + (progress * 0.05) to go from 15% to 20%
         let overall_progress = 15 + ((progress as f32 * 0.05) as u32);
-        emit_progress(&app_for_decode, "decoding", overall_progress, msg);
+        emit_progress(&app_for_decode, "decoding", overall_progress, msg, t_decode.elapsed().as_secs_f64());
     });
 
     let path_for_decode = dest_path.clone();
@@ -561,7 +625,7 @@ async fn run_import<R: Runtime>(
         duration_seconds, decoded.sample_rate, decoded.channels
     );
 
-    emit_progress(&app, "resampling", 20, "Converting audio format...");
+    emit_progress(&app, "decoding", 20, "Converting audio format...", start_instant.elapsed().as_secs_f64());
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -571,10 +635,10 @@ async fn run_import<R: Runtime>(
 
     // Convert to 16kHz mono format with progress updates
     let app_for_resample = app.clone();
+    let t_resample = start_instant;
     let resample_progress = Box::new(move |progress: u32, msg: &str| {
-        // Map resample progress: 20% + (progress * 0.05) to go from 20% to 25%
         let overall_progress = 20 + ((progress as f32 * 0.05) as u32);
-        emit_progress(&app_for_resample, "resampling", overall_progress, msg);
+        emit_progress(&app_for_resample, "decoding", overall_progress, msg, t_resample.elapsed().as_secs_f64());
     });
 
     let audio_samples = tokio::task::spawn_blocking(move || {
@@ -587,7 +651,7 @@ async fn run_import<R: Runtime>(
         audio_samples.len()
     );
 
-    emit_progress(&app, "vad", 25, "Detecting speech segments...");
+    emit_progress(&app, "detecting_speech", 25, "Detecting speech segments...", start_instant.elapsed().as_secs_f64());
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -597,21 +661,23 @@ async fn run_import<R: Runtime>(
 
     // Use VAD to find speech segments
     let app_for_vad = app.clone();
+    let t_vad = start_instant;
 
     let speech_segments = tokio::task::spawn_blocking(move || {
         get_speech_chunks_with_progress(
             &audio_samples,
             VAD_REDEMPTION_TIME_MS,
-            |vad_progress, segments_found| {
+            move |vad_progress, segments_found| {
                 let overall_progress = 25 + (vad_progress as f32 * 0.05) as u32;
                 emit_progress(
                     &app_for_vad,
-                    "vad",
+                    "detecting_speech",
                     overall_progress,
                     &format!(
                         "Detecting speech segments... {}% ({} found)",
                         vad_progress, segments_found
                     ),
+                    t_vad.elapsed().as_secs_f64(),
                 );
                 !IMPORT_CANCELLED.load(Ordering::SeqCst)
             },
@@ -624,47 +690,17 @@ async fn run_import<R: Runtime>(
     let total_segments = speech_segments.len();
     info!("VAD detected {} speech segments (redemption_time={}ms)", total_segments, VAD_REDEMPTION_TIME_MS);
 
-    // Diagnostic: log segment duration distribution
-    if !speech_segments.is_empty() {
-        let durations_ms: Vec<f64> = speech_segments.iter()
-            .map(|s| s.end_timestamp_ms - s.start_timestamp_ms)
-            .collect();
-        let total_speech_ms: f64 = durations_ms.iter().sum();
-        let avg_duration = total_speech_ms / durations_ms.len() as f64;
-        let min_duration = durations_ms.iter().cloned().fold(f64::INFINITY, f64::min);
-        let max_duration = durations_ms.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        info!(
-            "VAD segment stats: avg={:.0}ms, min={:.0}ms, max={:.0}ms, total_speech={:.1}s/{:.1}s ({:.0}%)",
-            avg_duration, min_duration, max_duration,
-            total_speech_ms / 1000.0, duration_seconds,
-            (total_speech_ms / 1000.0 / duration_seconds) * 100.0
-        );
-        // Log first 10 segments for detailed inspection
-        for (i, seg) in speech_segments.iter().take(10).enumerate() {
-            let dur = seg.end_timestamp_ms - seg.start_timestamp_ms;
-            debug!("  Segment {}: {:.0}ms-{:.0}ms ({:.0}ms, {} samples)",
-                i, seg.start_timestamp_ms, seg.end_timestamp_ms, dur, seg.samples.len());
-        }
-        if total_segments > 10 {
-            debug!("  ... and {} more segments", total_segments - 10);
-        }
-    }
-
     if total_segments == 0 {
         warn!("No speech detected in audio");
-
-        // Emit warning to frontend
         let _ = app.emit(
             "import-warning",
             ImportWarning {
                 warning: "No speech detected in audio file".to_string(),
                 details: Some(
-                    "The file was imported successfully, but VAD did not detect any speech. \
-                     The meeting was created but contains no transcripts.".to_string()
+                    "The file was imported successfully, but VAD did not detect any speech. The meeting was created with no transcripts.".to_string()
                 ),
             },
         );
-        // Still create the meeting, just with no transcripts
     }
 
     // Check for cancellation
@@ -673,7 +709,7 @@ async fn run_import<R: Runtime>(
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "transcribing", 30, "Loading transcription engine...");
+    emit_progress(&app, "transcribing", 30, "Initializing speech transcription...", start_instant.elapsed().as_secs_f64());
 
     // Initialize the appropriate engine
     let whisper_engine = if !use_parakeet && total_segments > 0 {
@@ -687,9 +723,7 @@ async fn run_import<R: Runtime>(
         None
     };
 
-    // Split very long segments at silence boundaries for better transcription quality.
-    // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
-    // for the lowest-energy window near the target split point and cut there.
+    // Split very long segments at silence boundaries for optimal transcription quality
     const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
 
     let mut processable_segments: Vec<crate::audio::vad::SpeechSegment> = Vec::new();
@@ -722,7 +756,7 @@ async fn run_import<R: Runtime>(
             return Err(anyhow!("Import cancelled"));
         }
 
-        let progress = 30 + ((i as f32 / processable_count.max(1) as f32) * 50.0) as u32;
+        let progress = 30 + ((i as f32 / processable_count.max(1) as f32) * 55.0) as u32;
         let segment_duration_sec = (segment.end_timestamp_ms - segment.start_timestamp_ms) / 1000.0;
         emit_progress(
             &app,
@@ -734,6 +768,7 @@ async fn run_import<R: Runtime>(
                 processable_count,
                 segment_duration_sec
             ),
+            start_instant.elapsed().as_secs_f64(),
         );
 
         // Skip very short segments
@@ -795,7 +830,7 @@ async fn run_import<R: Runtime>(
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "saving", 85, "Creating meeting...");
+    emit_progress(&app, "saving", 88, "Saving meeting transcripts...", start_instant.elapsed().as_secs_f64());
 
     // Create transcript segments
     let segments = create_transcript_segments(&all_transcripts);
@@ -814,7 +849,7 @@ async fn run_import<R: Runtime>(
     .await?;
 
     // Write transcripts.json and metadata.json to the meeting folder
-    emit_progress(&app, "saving", 90, "Writing transcript files...");
+    emit_progress(&app, "saving", 94, "Writing transcript files...", start_instant.elapsed().as_secs_f64());
 
     if let Err(e) = write_transcripts_json(&meeting_folder, &segments) {
         warn!("Failed to write transcripts.json: {}", e);
@@ -831,7 +866,7 @@ async fn run_import<R: Runtime>(
         warn!("Failed to write metadata.json: {}", e);
     }
 
-    emit_progress(&app, "complete", 100, "Import complete");
+    emit_progress(&app, "done", 100, "Import complete", start_instant.elapsed().as_secs_f64());
 
     Ok(ImportResult {
         meeting_id,
@@ -842,13 +877,14 @@ async fn run_import<R: Runtime>(
 }
 
 /// Emit progress event
-fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, message: &str) {
+fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, message: &str, elapsed_seconds: f64) {
     let _ = app.emit(
         "import-progress",
         ImportProgress {
             stage: stage.to_string(),
             progress_percentage: progress,
             message: message.to_string(),
+            elapsed_seconds,
         },
     );
 }
@@ -920,45 +956,51 @@ async fn get_or_init_whisper<R: Runtime>(
     app: &AppHandle<R>,
     requested_model: Option<&str>,
 ) -> Result<Arc<WhisperEngine>> {
-    use crate::whisper_engine::commands::WHISPER_ENGINE;
+    use crate::whisper_engine::commands::{whisper_init, WHISPER_ENGINE};
 
     let engine = {
         let guard = WHISPER_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().cloned()
     };
 
-    match engine {
-        Some(e) => {
-            let target_model = match requested_model {
-                Some(model) => model.to_string(),
-                None => get_configured_model(app, "whisper").await?,
-            };
-
-            let current_model = e.get_current_model().await;
-            let needs_load = match &current_model {
-                Some(loaded) => loaded != &target_model,
-                None => true,
-            };
-
-            if needs_load {
-                info!(
-                    "Loading Whisper model '{}' (current: {:?})",
-                    target_model, current_model
-                );
-
-                if let Err(e) = e.discover_models().await {
-                    warn!("Model discovery error (continuing): {}", e);
-                }
-
-                e.load_model(&target_model)
-                    .await
-                    .map_err(|e| anyhow!("Failed to load model '{}': {}", target_model, e))?;
-            }
-
-            Ok(e)
+    let engine = match engine {
+        Some(e) => e,
+        None => {
+            info!("Whisper engine not yet initialized, running whisper_init()");
+            whisper_init().await.map_err(|e| anyhow!("Failed to initialize Whisper engine: {}", e))?;
+            let guard = WHISPER_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().cloned().ok_or_else(|| anyhow!("Whisper engine not available after init"))?
         }
-        None => Err(anyhow!("Whisper engine not initialized")),
+    };
+
+    let target_model = match requested_model {
+        Some(model) => model.to_string(),
+        None => get_configured_model(app, "whisper").await?,
+    };
+
+    let current_model = engine.get_current_model().await;
+    let needs_load = match &current_model {
+        Some(loaded) => loaded != &target_model,
+        None => true,
+    };
+
+    if needs_load {
+        info!(
+            "Loading Whisper model '{}' (current: {:?})",
+            target_model, current_model
+        );
+
+        if let Err(e) = engine.discover_models().await {
+            warn!("Model discovery error (continuing): {}", e);
+        }
+
+        engine
+            .load_model(&target_model)
+            .await
+            .map_err(|e| anyhow!("Failed to load model '{}': {}", target_model, e))?;
     }
+
+    Ok(engine)
 }
 
 /// Get or initialize the Parakeet engine
@@ -966,45 +1008,51 @@ async fn get_or_init_parakeet<R: Runtime>(
     app: &AppHandle<R>,
     requested_model: Option<&str>,
 ) -> Result<Arc<ParakeetEngine>> {
-    use crate::parakeet_engine::commands::PARAKEET_ENGINE;
+    use crate::parakeet_engine::commands::{parakeet_init, PARAKEET_ENGINE};
 
     let engine = {
         let guard = PARAKEET_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().cloned()
     };
 
-    match engine {
-        Some(e) => {
-            let target_model = match requested_model {
-                Some(model) => model.to_string(),
-                None => get_configured_model(app, "parakeet").await?,
-            };
-
-            let current_model = e.get_current_model().await;
-            let needs_load = match &current_model {
-                Some(loaded) => loaded != &target_model,
-                None => true,
-            };
-
-            if needs_load {
-                info!(
-                    "Loading Parakeet model '{}' (current: {:?})",
-                    target_model, current_model
-                );
-
-                if let Err(e) = e.discover_models().await {
-                    warn!("Model discovery error (continuing): {}", e);
-                }
-
-                e.load_model(&target_model)
-                    .await
-                    .map_err(|e| anyhow!("Failed to load model '{}': {}", target_model, e))?;
-            }
-
-            Ok(e)
+    let engine = match engine {
+        Some(e) => e,
+        None => {
+            info!("Parakeet engine not yet initialized, running parakeet_init()");
+            parakeet_init().await.map_err(|e| anyhow!("Failed to initialize Parakeet engine: {}", e))?;
+            let guard = PARAKEET_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().cloned().ok_or_else(|| anyhow!("Parakeet engine not available after init"))?
         }
-        None => Err(anyhow!("Parakeet engine not initialized")),
+    };
+
+    let target_model = match requested_model {
+        Some(model) => model.to_string(),
+        None => get_configured_model(app, "parakeet").await?,
+    };
+
+    let current_model = engine.get_current_model().await;
+    let needs_load = match &current_model {
+        Some(loaded) => loaded != &target_model,
+        None => true,
+    };
+
+    if needs_load {
+        info!(
+            "Loading Parakeet model '{}' (current: {:?})",
+            target_model, current_model
+        );
+
+        if let Err(e) = engine.discover_models().await {
+            warn!("Model discovery error (continuing): {}", e);
+        }
+
+        engine
+            .load_model(&target_model)
+            .await
+            .map_err(|e| anyhow!("Failed to load model '{}': {}", target_model, e))?;
     }
+
+    Ok(engine)
 }
 
 /// Get the configured model from database
@@ -1488,5 +1536,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_fixtures_validation() {
+        let fixtures_dir = Path::new("../../tests/fixtures");
+        if !fixtures_dir.exists() {
+            return;
+        }
+
+        // 1. Valid audio & video files
+        for filename in &["test_5s.wav", "test_5s.mp3", "test_5s.m4a", "test_5s.mp4", "test_5s.mov"] {
+            let path = fixtures_dir.join(filename);
+            let res = validate_audio_file(&path);
+            assert!(res.is_ok(), "Validation failed for {}: {:?}", filename, res.err());
+            let info = res.unwrap();
+            assert!(info.duration_seconds > 0.0, "Invalid duration for {}", filename);
+            assert!(info.size_bytes > 0, "Invalid size for {}", filename);
+        }
+
+        // 2. Video with no audio track must fail with explicit message
+        let no_audio_path = fixtures_dir.join("test_no_audio.mp4");
+        let res_no_audio = validate_audio_file(&no_audio_path);
+        assert!(res_no_audio.is_err(), "Video with no audio track should fail validation");
+        assert!(
+            res_no_audio.unwrap_err().to_string().contains("This video has no audio track"),
+            "Error message should mention no audio track"
+        );
+
+        // 3. Corrupt file must fail validation
+        let corrupt_path = fixtures_dir.join("test_corrupt.mp3");
+        let res_corrupt = validate_audio_file(&corrupt_path);
+        assert!(res_corrupt.is_err(), "Corrupt audio file should fail validation");
+    }
+
+    #[test]
+    fn test_extract_audio_from_video_fixtures() {
+        let fixtures_dir = Path::new("../../tests/fixtures");
+        if !fixtures_dir.exists() {
+            return;
+        }
+
+        // Test extraction from valid video
+        let valid_video = fixtures_dir.join("test_5s.mp4");
+        let temp_dir = std::env::temp_dir();
+        let temp_wav = temp_dir.join("test_extract_output.wav");
+        let _guard = TempFileGuard(temp_wav.clone());
+
+        let res = extract_audio_from_video(&valid_video, &temp_wav);
+        assert!(res.is_ok(), "Failed to extract audio from test_5s.mp4: {:?}", res.err());
+        assert!(temp_wav.exists());
+        assert!(std::fs::metadata(&temp_wav).unwrap().len() > 1000);
+
+        // Test extraction from video without audio track
+        let no_audio_video = fixtures_dir.join("test_no_audio.mp4");
+        let temp_wav2 = temp_dir.join("test_no_audio_output.wav");
+        let _guard2 = TempFileGuard(temp_wav2.clone());
+
+        let res_no_audio = extract_audio_from_video(&no_audio_video, &temp_wav2);
+        assert!(res_no_audio.is_err());
+        assert!(res_no_audio.unwrap_err().to_string().contains("This video has no audio track"));
     }
 }
