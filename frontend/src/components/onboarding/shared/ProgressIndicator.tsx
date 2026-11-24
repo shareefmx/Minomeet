@@ -1,71 +1,76 @@
 import React from 'react';
-import { Check } from 'lucide-react';
+import { Check, Lock, BrainCircuit, Download, CheckCircle2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-interface ProgressIndicatorProps {
+export interface ProgressIndicatorProps {
   current: number;
   total?: number;
   onStepClick?: (step: number) => void;
 }
 
-const STEP_LABELS = [
-  'Welcome',
-  'Setup',
-  'Download',
-  'Permissions',
+const STEP_ICONS = [
+  Lock,         // Step 1: Welcome
+  BrainCircuit, // Step 2: Choose Engine / Setup
+  Download,     // Step 3: Download & Connect
+  CheckCircle2, // Step 4: Permissions
 ];
 
 export function ProgressIndicator({ current, total = 4, onStepClick }: ProgressIndicatorProps) {
   const steps = Array.from({ length: total }, (_, i) => i + 1);
 
   return (
-    <nav aria-label="Onboarding Progress" className="hidden sm:flex items-center justify-center py-2">
-      <ol className="flex items-center gap-3">
+    <nav aria-label="Onboarding Stepper" className="flex items-center justify-center my-2">
+      <div className="flex items-center gap-2">
         {steps.map((step, index) => {
           const isActive = step === current;
           const isCompleted = step < current;
-          const isClickable = isCompleted && onStepClick;
-          const label = STEP_LABELS[index] || `Step ${step}`;
+          const isClickable = isCompleted && Boolean(onStepClick);
+          const StepIcon = STEP_ICONS[index] || CheckCircle2;
 
           return (
-            <li key={step} className="flex items-center gap-2">
+            <React.Fragment key={step}>
+              {/* Step Circle */}
               <button
                 type="button"
-                onClick={() => isClickable && onStepClick(step)}
+                onClick={() => isClickable && onStepClick?.(step)}
                 disabled={!isClickable}
                 aria-current={isActive ? 'step' : undefined}
+                data-testid={`stepper-step-${step}`}
+                data-state={isCompleted ? 'completed' : isActive ? 'active' : 'upcoming'}
                 className={cn(
-                  'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all duration-200',
-                  isActive && 'bg-[#181f2c] text-white shadow-xs',
-                  isCompleted && 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer',
-                  !isActive && !isCompleted && 'text-gray-400 bg-gray-100/80 cursor-default'
+                  'relative flex items-center justify-center transition-all duration-300',
+                  isCompleted && 'w-8 h-8 rounded-full bg-emerald-600 shadow-xs text-white',
+                  isActive && 'w-9 h-9 rounded-full bg-[#1e1b4b] text-white ring-4 ring-indigo-500/20 shadow-xs',
+                  !isActive && !isCompleted && 'w-7 h-7 rounded-full bg-gray-200 text-gray-500',
+                  isClickable ? 'cursor-pointer hover:scale-105' : 'cursor-default'
                 )}
               >
-                <span
-                  className={cn(
-                    'w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-semibold flex-shrink-0',
-                    isActive && 'bg-white/20 text-white',
-                    isCompleted && 'bg-emerald-600 text-white',
-                    !isActive && !isCompleted && 'bg-gray-300 text-gray-600'
-                  )}
-                >
-                  {isCompleted ? <Check className="w-2.5 h-2.5 stroke-[3]" /> : step}
-                </span>
-                <span>{label}</span>
+                {isCompleted ? (
+                  <Check className="w-4 h-4 text-white stroke-[2.5]" />
+                ) : (
+                  <StepIcon
+                    className={cn(
+                      'transition-all duration-300',
+                      isActive ? 'w-4 h-4 text-white' : 'w-3.5 h-3.5 text-gray-500'
+                    )}
+                  />
+                )}
               </button>
 
+              {/* Connector Line */}
               {index < steps.length - 1 && (
                 <div
+                  data-testid={`stepper-line-${step}`}
                   className={cn(
-                    'w-5 h-[1.5px] transition-colors duration-200',
-                    isCompleted ? 'bg-emerald-300' : 'bg-gray-200'
+                    'h-0.5 w-8 transition-colors duration-300',
+                    isCompleted ? 'bg-emerald-600' : 'bg-gray-200'
                   )}
                 />
               )}
-            </li>
+            </React.Fragment>
           );
         })}
-      </ol>
+      </div>
     </nav>
   );
 }

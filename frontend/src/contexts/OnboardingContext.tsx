@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import type { PermissionStatus, OnboardingPermissions } from '@/types/onboarding';
 import { resolveOnboardingSummaryModelStatus } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import { api, defaultSettings } from '@/services/api';
 
 const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
 
@@ -528,6 +529,23 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           apiKey: apiKey.trim() || null,
           endpoint: apiEndpoint.trim() || null,
         });
+
+        // Sync with frontend settings store immediately so activeAIProvider and API key reflect everywhere
+        await api.updateSettings({
+          activeAIProvider: apiProvider,
+          selectedModel: modelToSave,
+          aiProviders: {
+            ...defaultSettings.aiProviders,
+            [apiProvider]: {
+              apiKey: apiKey.trim(),
+              selectedModel: modelToSave,
+              baseUrl: apiEndpoint.trim() || undefined,
+              status: 'connected',
+              statusMessage: 'Connected & Active',
+            }
+          }
+        }).catch(err => console.warn('[OnboardingContext] Failed to sync settings on onboarding complete:', err));
+
         setCompleted(true);
         console.log('[OnboardingContext] Onboarding completed with API provider:', apiProvider, 'model:', modelToSave);
       } else {
@@ -552,6 +570,24 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           mode: 'local',
           provider: 'builtin-ai',
         });
+
+        // Sync with frontend settings store immediately
+        await api.updateSettings({
+          activeAIProvider: 'builtin-ai',
+          selectedModel: modelToSave,
+          aiProviders: {
+            ...defaultSettings.aiProviders,
+            'builtin-ai': {
+              apiKey: '',
+              selectedModel: modelToSave,
+              status: selectedModelReady ? 'connected' : 'invalid',
+              statusMessage: selectedModelReady
+                ? 'Ready (On-Device Neural Engine)'
+                : 'AI model not installed. Install a model from Settings → AI Models to enable this feature.',
+            }
+          }
+        }).catch(err => console.warn('[OnboardingContext] Failed to sync settings on onboarding complete:', err));
+
         setCompleted(true);
         console.log('[OnboardingContext] Onboarding completed with local model:', modelToSave);
       }

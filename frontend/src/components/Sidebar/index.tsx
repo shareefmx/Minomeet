@@ -10,6 +10,7 @@ import { AskMeetingsModal } from '../AskMeetingsModal';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { SettingTabs } from '../SettingTabs';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
+import { navigateToAIModelSettings } from '@/utils/navigation';
 import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -978,7 +979,7 @@ const Sidebar: React.FC = () => {
         onClose={() => setShowAskMeetingsAI(false)}
         meetings={meetings.map(m => ({ id: m.id, title: m.title }))}
         currentMeetingId={currentMeeting?.id}
-        onOpenSettings={() => router.push('/settings?tab=summary')}
+        onOpenSettings={() => navigateToAIModelSettings({ router })}
       />
     </div>
   );

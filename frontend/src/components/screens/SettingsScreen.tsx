@@ -230,7 +230,7 @@ export interface SettingsScreenProps {
   initialTab?: SettingsTab;
 }
 
-export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab = 'recording' }) => {
+export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) => {
 
   const {
     settings,
@@ -488,8 +488,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab = 're
     return `Audio transcription is captured in ${label}. Structured MOM output is generated in ${label}.`;
   }, [activeTransLang]);
 
-  // Check Built-in AI Model Disk Status on Mount & Selection Change
+  // Check Built-in AI Model Disk Status on Mount & Selection Change & Listen for Download Progress
   useEffect(() => {
+    let unlisten: (() => void) | undefined;
     if (selectedProviderId === 'builtin-ai' || selectedProviderId === 'builtin') {
       if (isTauri()) {
         invokeTauri<boolean>('builtin_ai_is_model_ready', { modelName: selectedModelId, refresh: true })
@@ -497,25 +498,69 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab = 're
             setBuiltinModelStatus(ready ? 'ready' : 'download_required');
           })
           .catch(() => setBuiltinModelStatus('download_required'));
+
+        import('@tauri-apps/api/event').then(({ listen }) => {
+          listen<{
+            model: string;
+            progress: number;
+            downloaded_mb?: number;
+            total_mb?: number;
+            speed_mbps?: number;
+            status: string;
+          }>('builtin-ai-download-progress', (event) => {
+            if (event.payload.model === selectedModelId) {
+              setBuiltinDownloadProgress(event.payload.progress);
+              if (event.payload.status === 'completed' || event.payload.progress >= 100) {
+                setBuiltinModelStatus('ready');
+                setConnectionStatus('connected');
+                setConnectionStatusMessage('On-Device Neural Engine Ready & Active');
+              } else if (event.payload.status === 'error') {
+                setBuiltinModelStatus('download_required');
+              } else {
+                setBuiltinModelStatus('downloading');
+              }
+            }
+          }).then((fn) => {
+            unlisten = fn;
+          });
+        });
       }
     }
+    return () => {
+      if (unlisten) unlisten();
+    };
   }, [selectedProviderId, selectedModelId]);
 
   const handleDownloadBuiltinModel = async () => {
     setBuiltinModelStatus('downloading');
-    setBuiltinDownloadProgress(10);
-    showToast('Download Started', `Downloading local neural model ${selectedModelId}…`, 'info');
+    setBuiltinDownloadProgress(5);
+    showToast('Download Started', `Downloading local neural model ${selectedModelId} (~2.6 GB)…`, 'info');
     try {
       if (isTauri()) {
         await invokeTauri('builtin_ai_download_model', { modelName: selectedModelId });
         setBuiltinModelStatus('ready');
         setConnectionStatus('connected');
         setConnectionStatusMessage('On-Device Neural Engine Ready & Active');
+        await updateSettings({
+          activeAIProvider: 'builtin-ai',
+          selectedModel: selectedModelId,
+          aiProviders: {
+            ...settings?.aiProviders,
+            'builtin-ai': {
+              apiKey: '',
+              selectedModel: selectedModelId,
+              status: 'connected',
+              statusMessage: 'Ready (On-Device Neural Engine)',
+            }
+          }
+        });
         showToast('Download Complete', `${selectedModelId} is ready and active.`, 'success');
       }
     } catch (err: any) {
-      setBuiltinModelStatus('download_required');
-      showToast('Download Failed', err.message || 'Failed to download model.', 'error');
+      if (!String(err).includes('Download already in progress')) {
+        setBuiltinModelStatus('download_required');
+        showToast('Download Failed', err.message || 'Failed to download model.', 'error');
+      }
     }
   };
 
@@ -2986,35 +3031,65 @@ if (!settings) return null;
 
               {/* Built-in provider status row */}
               {(selectedProviderId === 'builtin' || selectedProviderId === 'builtin-ai') && (
-                <div className="p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] flex flex-col sm:flex-row sm:items-center justify-between gap-3 dark:border-neutral-800 dark:bg-neutral-900">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-[#111827] dark:text-neutral-100">{selectedModelId}</span>
-                    <span className="text-[10px] text-[#6b7280]">On-Device Neural Engine (GGUF)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {builtinModelStatus === 'downloading' ? (
-                      <div className="flex items-center gap-2">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563eb]" />
-                        <span className="text-[11px] font-bold text-[#2563eb]">
-                          Downloading… {builtinDownloadProgress > 0 ? `${builtinDownloadProgress}%` : ''}
-                        </span>
+                <>
+                  {builtinModelStatus === 'download_required' ? (
+                    <div className="p-4 sm:p-5 rounded-2xl border-2 border-amber-200 bg-amber-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-bold text-amber-900">No Built-in AI Model Installed</h4>
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                            Size: ~2.6 GB (Qwen 3.5 4B)
+                          </span>
+                        </div>
+                        <p className="text-xs text-amber-800/90 leading-relaxed max-w-xl">
+                          Download a built-in AI model to generate meeting summaries, MOM reports, and AI insights locally.
+                        </p>
                       </div>
-                    ) : builtinModelStatus === 'download_required' ? (
                       <button
                         type="button"
                         onClick={handleDownloadBuiltinModel}
-                        className="px-3 py-1 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-bold shadow-xs transition cursor-pointer"
+                        className="px-4 py-2.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-md transition cursor-pointer flex-none flex items-center justify-center gap-2 active:scale-95"
                       >
-                        Download Model
+                        <Download className="w-4 h-4" />
+                        <span>Download Model</span>
                       </button>
-                    ) : (
+                    </div>
+                  ) : builtinModelStatus === 'downloading' ? (
+                    <div className="p-4 sm:p-5 rounded-2xl border border-blue-200 bg-blue-50/60 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin text-[#2563eb]" />
+                          <span className="text-xs font-bold text-[#1e3a8a]">
+                            Downloading Built-in AI Model ({selectedModelId})…
+                          </span>
+                        </div>
+                        <span className="text-xs font-black text-[#2563eb]">
+                          {builtinDownloadProgress}%
+                        </span>
+                      </div>
+                      <div className="w-full bg-blue-100 h-2 rounded-full overflow-hidden">
+                        <div
+                          className="bg-[#2563eb] h-full transition-all duration-300 rounded-full"
+                          style={{ width: `${Math.max(5, builtinDownloadProgress)}%` }}
+                        />
+                      </div>
+                      <p className="text-[11px] text-[#475569]">
+                        Downloading quantized neural weights (~2.6 GB). Once finished, local AI features will be immediately active.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] flex flex-col sm:flex-row sm:items-center justify-between gap-3 dark:border-neutral-800 dark:bg-neutral-900">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-[#111827] dark:text-neutral-100">{selectedModelId}</span>
+                        <span className="text-[10px] text-[#6b7280]">On-Device Neural Engine (GGUF)</span>
+                      </div>
                       <StatusBadge tone="success">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#16a34a]" />
                         <span>Ready &amp; Active</span>
                       </StatusBadge>
-                    )}
-                  </div>
-                </div>
+                    </div>
+                  )}
+                </>
               )}
 
               {/* Privacy Notice Banner */}

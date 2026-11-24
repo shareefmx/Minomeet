@@ -3,7 +3,8 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Mic, Sparkles, Check, Loader2, RotateCw, XCircle } from 'lucide-react';
+import { Mic, Sparkles, Check, Loader2, RotateCw, XCircle, Download } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { AIProviderConnector } from '../shared/AIProviderConnector';
 import { useOnboarding } from '@/contexts/OnboardingContext';
@@ -58,8 +59,8 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   const [parakeetState, setParakeetState] = useState<ModelDownloadState>({
     status: parakeetDownloaded ? 'ready' : 'queued',
     progress: parakeetDownloaded ? 100 : 0,
-    downloadedMb: parakeetDownloaded ? 640 : 0,
-    totalMb: 640,
+    downloadedMb: parakeetDownloaded ? 639.6 : 0,
+    totalMb: 639.6,
     speedMbps: 0,
     etaSeconds: 0,
   });
@@ -67,8 +68,8 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   const [summaryState, setSummaryState] = useState<ModelDownloadState>({
     status: summaryModelDownloaded ? 'ready' : 'queued',
     progress: summaryModelDownloaded ? 100 : 0,
-    downloadedMb: summaryModelDownloaded ? 2614 : 0,
-    totalMb: 2614,
+    downloadedMb: summaryModelDownloaded ? 2614.0 : 0,
+    totalMb: 2614.0,
     speedMbps: 0,
     etaSeconds: 0,
   });
@@ -88,113 +89,107 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     checkPlatform();
   }, []);
 
-  // Format ETA helper
-  const formatEta = (seconds: number) => {
-    if (seconds <= 0) return '';
-    if (seconds < 60) return `${seconds}s left`;
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}m ${secs}s left`;
-  };
-
   // 1. Kick off downloads on mount
   useEffect(() => {
-    if (!parakeetStartedRef.current && !parakeetDownloaded) {
+    // Start Parakeet download if not downloaded
+    if (!parakeetDownloaded && !parakeetStartedRef.current) {
       parakeetStartedRef.current = true;
-      setParakeetState(prev => ({ ...prev, status: 'downloading' }));
-      startBackgroundDownloads({
-        includeParakeet: true,
-        includeSummary: false,
-      }).catch(err => {
-        console.error('Failed to start Parakeet download:', err);
-        setParakeetState(prev => ({ ...prev, status: 'failed', error: String(err) }));
+      setParakeetState((prev) => ({ ...prev, status: 'downloading' }));
+      invoke('parakeet_download_model', { modelName: PARAKEET_MODEL }).catch((err) => {
+        const errStr = String(err);
+        if (!errStr.includes('already in progress')) {
+          console.error('[DownloadProgressStep] Parakeet start failed:', err);
+          setParakeetState((prev) => ({
+            ...prev,
+            status: 'failed',
+            error: errStr,
+          }));
+        }
       });
     }
 
-    if (setupMode === 'local' && !summaryStartedRef.current && !summaryModelDownloaded) {
-      const modelToDownload = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
+    // Start summary model download only in local mode
+    if (setupMode === 'local' && !summaryModelDownloaded && !summaryStartedRef.current) {
       summaryStartedRef.current = true;
-      setSummaryState(prev => ({ ...prev, status: 'downloading' }));
-      startBackgroundDownloads({
-        includeParakeet: false,
-        includeSummary: true,
-        summaryModel: modelToDownload,
-      }).catch(err => {
-        console.error('Failed to start Summary model download:', err);
-        setSummaryState(prev => ({ ...prev, status: 'failed', error: String(err) }));
+      const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
+      setSummaryState((prev) => ({ ...prev, status: 'downloading' }));
+      invoke('builtin_ai_download_model', { modelName: targetModel }).catch((err) => {
+        const errStr = String(err);
+        if (!errStr.includes('already in progress')) {
+          console.error('[DownloadProgressStep] Summary start failed:', err);
+          setSummaryState((prev) => ({
+            ...prev,
+            status: 'failed',
+            error: errStr,
+          }));
+        }
       });
     }
-  }, [setupMode, parakeetDownloaded, summaryModelDownloaded, selectedSummaryModel, recommendedSummaryModel, startBackgroundDownloads]);
+  }, [
+    parakeetDownloaded,
+    summaryModelDownloaded,
+    setupMode,
+    selectedSummaryModel,
+    recommendedSummaryModel,
+  ]);
 
-  // 2. Parakeet progress listeners with cleanup
+  // 2. Parakeet download progress event listeners
   useEffect(() => {
-    let unmounted = false;
-
     const unlistenProgress = listen<ParakeetDownloadProgressEvent>(
       'parakeet-model-download-progress',
       (event) => {
-        if (unmounted) return;
         const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
         if (modelName !== PARAKEET_MODEL) return;
 
-        if (status === 'cancelled') {
-          setParakeetState(prev => ({
-            ...prev,
-            status: 'cancelled',
-            progress: 0,
-            downloadedMb: 0,
-            speedMbps: 0,
-            etaSeconds: 0,
-          }));
-          return;
-        }
+        setParakeetState((prev) => {
+          if (status === 'completed') {
+            setParakeetDownloaded(true);
+            return {
+              ...prev,
+              status: 'ready',
+              progress: 100,
+              downloadedMb: total_mb ?? 639.6,
+              totalMb: total_mb ?? 639.6,
+              speedMbps: 0,
+              etaSeconds: 0,
+            };
+          }
+          if (status === 'cancelled') {
+            return {
+              ...prev,
+              status: 'cancelled',
+              speedMbps: 0,
+              etaSeconds: 0,
+            };
+          }
 
-        const validTotalMb = total_mb && total_mb > 0 ? total_mb : 640;
-        const validDownloadedMb = downloaded_mb ?? 0;
-        const validSpeed = speed_mbps ?? 0;
-        const remainingMb = Math.max(0, validTotalMb - validDownloadedMb);
-        const etaSeconds = validSpeed > 0 ? Math.round(remainingMb / validSpeed) : 0;
-
-        setParakeetState(prev => {
-          const nextProgress = Math.max(prev.progress, Math.min(100, progress));
-          const nextStatus: ModelStatus =
-            status === 'completed' || nextProgress >= 100
-              ? 'ready'
-              : nextProgress >= 99 && validDownloadedMb >= validTotalMb * 0.98
-              ? 'verifying'
-              : 'downloading';
-
+          const curProg = Math.max(prev.progress, progress ?? 0);
           return {
-            status: nextStatus,
-            progress: nextProgress,
-            downloadedMb: Math.max(prev.downloadedMb, validDownloadedMb),
-            totalMb: validTotalMb,
-            speedMbps: validSpeed,
-            etaSeconds,
+            ...prev,
+            status: 'downloading',
+            progress: curProg,
+            downloadedMb: downloaded_mb ?? prev.downloadedMb,
+            totalMb: total_mb ?? prev.totalMb,
+            speedMbps: speed_mbps ?? prev.speedMbps,
             error: undefined,
           };
         });
-
-        if (status === 'completed' || progress >= 100) {
-          setParakeetDownloaded(true);
-        }
       }
     );
 
     const unlistenComplete = listen<{ modelName: string }>(
       'parakeet-model-download-complete',
       (event) => {
-        if (unmounted) return;
         if (event.payload.modelName === PARAKEET_MODEL) {
-          setParakeetState(prev => ({
+          setParakeetDownloaded(true);
+          setParakeetState((prev) => ({
             ...prev,
             status: 'ready',
             progress: 100,
-            downloadedMb: prev.totalMb,
+            downloadedMb: prev.totalMb || 639.6,
             speedMbps: 0,
             etaSeconds: 0,
           }));
-          setParakeetDownloaded(true);
         }
       }
     );
@@ -202,29 +197,28 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     const unlistenError = listen<{ modelName: string; error: string }>(
       'parakeet-model-download-error',
       (event) => {
-        if (unmounted) return;
         if (event.payload.modelName === PARAKEET_MODEL) {
-          setParakeetState(prev => ({
+          setParakeetState((prev) => ({
             ...prev,
             status: 'failed',
-            error: event.payload.error,
+            error: event.payload.error || 'Download failed',
+            speedMbps: 0,
+            etaSeconds: 0,
           }));
         }
       }
     );
 
     return () => {
-      unmounted = true;
-      unlistenProgress.then(fn => fn());
-      unlistenComplete.then(fn => fn());
-      unlistenError.then(fn => fn());
+      unlistenProgress.then((fn) => fn());
+      unlistenComplete.then((fn) => fn());
+      unlistenError.then((fn) => fn());
     };
   }, [setParakeetDownloaded]);
 
-  // 3. Summary progress listeners with cleanup
+  // 3. Summary model download progress event listeners
   useEffect(() => {
     if (setupMode !== 'local') return;
-    let unmounted = false;
 
     const unlisten = listen<{
       model: string;
@@ -235,293 +229,265 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
       status: string;
       error?: string;
     }>('builtin-ai-download-progress', (event) => {
-      if (unmounted) return;
       const { progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
 
-      if (status === 'error') {
-        setSummaryState(prev => ({
-          ...prev,
-          status: 'failed',
-          error,
-        }));
-        return;
-      }
+      setSummaryState((prev) => {
+        if (status === 'completed' || progress >= 100) {
+          setSummaryModelDownloaded(true);
+          return {
+            ...prev,
+            status: 'ready',
+            progress: 100,
+            downloadedMb: total_mb ?? 2614.0,
+            totalMb: total_mb ?? 2614.0,
+            speedMbps: 0,
+            etaSeconds: 0,
+          };
+        }
+        if (status === 'error') {
+          return {
+            ...prev,
+            status: 'failed',
+            error: error || 'Summary download error',
+            speedMbps: 0,
+            etaSeconds: 0,
+          };
+        }
+        if (status === 'cancelled') {
+          return {
+            ...prev,
+            status: 'cancelled',
+            speedMbps: 0,
+            etaSeconds: 0,
+          };
+        }
 
-      const validTotalMb = total_mb && total_mb > 0 ? total_mb : 2614;
-      const validDownloadedMb = downloaded_mb ?? 0;
-      const validSpeed = speed_mbps ?? 0;
-      const remainingMb = Math.max(0, validTotalMb - validDownloadedMb);
-      const etaSeconds = validSpeed > 0 ? Math.round(remainingMb / validSpeed) : 0;
-
-      setSummaryState(prev => {
-        const nextProgress = Math.max(prev.progress, Math.min(100, progress));
-        const nextStatus: ModelStatus =
-          status === 'completed' || nextProgress >= 100
-            ? 'ready'
-            : nextProgress >= 99
-            ? 'verifying'
-            : 'downloading';
-
+        const curProg = Math.max(prev.progress, progress ?? 0);
         return {
-          status: nextStatus,
-          progress: nextProgress,
-          downloadedMb: Math.max(prev.downloadedMb, validDownloadedMb),
-          totalMb: validTotalMb,
-          speedMbps: validSpeed,
-          etaSeconds,
+          ...prev,
+          status: 'downloading',
+          progress: curProg,
+          downloadedMb: downloaded_mb ?? prev.downloadedMb,
+          totalMb: total_mb ?? prev.totalMb,
+          speedMbps: speed_mbps ?? prev.speedMbps,
           error: undefined,
         };
       });
-
-      if (status === 'completed' || progress >= 100) {
-        setSummaryModelDownloaded(true);
-      }
     });
 
     return () => {
-      unmounted = true;
-      unlisten.then(fn => fn());
+      unlisten.then((fn) => fn());
     };
   }, [setupMode, setSummaryModelDownloaded]);
 
-  // Cancel handlers
+  // Cancel / Retry Handlers
   const handleCancelParakeet = async () => {
     try {
       await invoke('parakeet_cancel_download', { modelName: PARAKEET_MODEL });
-      setParakeetState(prev => ({ ...prev, status: 'cancelled', progress: 0, downloadedMb: 0 }));
+      setParakeetState((prev) => ({ ...prev, status: 'cancelled' }));
     } catch (e) {
-      console.error('Failed to cancel parakeet download:', e);
+      console.error('[DownloadProgressStep] Cancel parakeet failed:', e);
     }
   };
 
   const handleRetryParakeet = async () => {
-    setParakeetState(prev => ({ ...prev, status: 'downloading', error: undefined }));
+    setParakeetState((prev) => ({
+      ...prev,
+      status: 'downloading',
+      error: undefined,
+      progress: 0,
+    }));
     try {
       await invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL });
     } catch (e) {
-      console.error('Failed to retry parakeet download:', e);
-      setParakeetState(prev => ({ ...prev, status: 'failed', error: String(e) }));
+      console.error('[DownloadProgressStep] Retry parakeet failed:', e);
+      setParakeetState((prev) => ({
+        ...prev,
+        status: 'failed',
+        error: String(e),
+      }));
     }
   };
 
   const handleCancelSummary = async () => {
+    const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
     try {
-      const modelName = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
-      await invoke('builtin_ai_cancel_download', { modelName });
-      setSummaryState(prev => ({ ...prev, status: 'cancelled', progress: 0, downloadedMb: 0 }));
+      await invoke('builtin_ai_cancel_download', { modelName: targetModel });
+      setSummaryState((prev) => ({ ...prev, status: 'cancelled' }));
     } catch (e) {
-      console.error('Failed to cancel summary download:', e);
+      console.error('[DownloadProgressStep] Cancel summary failed:', e);
     }
   };
 
   const handleRetrySummary = async () => {
-    setSummaryState(prev => ({ ...prev, status: 'downloading', error: undefined }));
+    const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
+    setSummaryState((prev) => ({
+      ...prev,
+      status: 'downloading',
+      error: undefined,
+      progress: 0,
+    }));
     try {
-      const modelName = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
-      await invoke('builtin_ai_download_model', { modelName });
+      await invoke('builtin_ai_download_model', { modelName: targetModel });
     } catch (e) {
-      console.error('Failed to retry summary download:', e);
-      setSummaryState(prev => ({ ...prev, status: 'failed', error: String(e) }));
+      console.error('[DownloadProgressStep] Retry summary failed:', e);
+      setSummaryState((prev) => ({
+        ...prev,
+        status: 'failed',
+        error: String(e),
+      }));
     }
   };
 
-  // Continue Handler
+  // Continue gating logic
+  const isTranscriptionReady = parakeetState.status === 'ready' || parakeetDownloaded;
+  const isApiReady = setupMode === 'api' ? apiTestStatus === 'connected' : true;
+  const canContinue = isTranscriptionReady && isApiReady && !isCompleting;
+
   const handleContinue = async () => {
-    // If local mode and summary is still downloading, notify background
-    if (setupMode === 'local' && summaryState.status !== 'ready') {
-      toast.info('Summary model downloading in background', {
-        description: 'You can start using the app now. Meeting summaries will activate once complete.',
-        duration: 5000,
-      });
-    }
+    if (!canContinue) return;
 
     if (isMac) {
+      // On macOS, navigate to permissions step
       goNext();
     } else {
+      // Non-macOS: complete onboarding immediately
       setIsCompleting(true);
       try {
         await completeOnboarding();
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('minomeet_first_time_setup_completed', 'true');
-        }
-        if (onComplete) {
-          onComplete();
-        } else {
-          window.location.reload();
-        }
+        onComplete?.();
       } catch (e) {
-        console.error('Failed to complete setup:', e);
-        toast.error('Failed to complete setup. Please try again.');
+        console.error('[DownloadProgressStep] Failed to complete onboarding:', e);
+        toast.error('Failed to complete onboarding');
+      } finally {
         setIsCompleting(false);
       }
     }
   };
 
-  // Validation conditions for Continue button
-  const isParakeetReady = parakeetState.status === 'ready' || parakeetDownloaded;
-  const isSummaryReady = summaryState.status === 'ready' || summaryModelDownloaded;
-  const isApiTested = apiTestStatus === 'connected';
-
-  // Allowed to continue:
-  // If LOCAL: Parakeet must be ready. If summary not ready, it allows background continue if parakeet is ready!
-  // If API: Parakeet must be ready AND API test passed.
-  const canContinue = setupMode === 'local'
-    ? isParakeetReady
-    : (isParakeetReady && isApiTested);
-
-  // Overall progress calculation
-  const totalWeightMb = setupMode === 'local'
-    ? parakeetState.totalMb + summaryState.totalMb
-    : parakeetState.totalMb;
-
-  const downloadedWeightMb = setupMode === 'local'
-    ? parakeetState.downloadedMb + summaryState.downloadedMb
-    : parakeetState.downloadedMb;
-
-  const overallProgress = totalWeightMb > 0
-    ? Math.min(100, Math.round((downloadedWeightMb / totalWeightMb) * 100))
-    : 0;
-
-  // Render individual download card
+  // Render a single download card matching the old design
   const renderDownloadCard = (
     title: string,
-    modelName: string,
     icon: React.ReactNode,
     state: ModelDownloadState,
+    unit: string,
     onCancel: () => void,
     onRetry: () => void
   ) => {
     const isReady = state.status === 'ready';
-    const isVerifying = state.status === 'verifying';
     const isDownloading = state.status === 'downloading';
-    const isFailed = state.status === 'failed' || state.status === 'cancelled';
+    const isFailed = state.status === 'failed';
+    const isCancelled = state.status === 'cancelled';
 
     return (
-      <div className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs p-4 sm:p-4.5 space-y-3 text-left">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={cn(
-                'w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0',
-                isReady
-                  ? 'bg-emerald-50 text-emerald-600'
-                  : 'bg-blue-50 text-blue-600'
-              )}
-            >
+      <div className="bg-white rounded-2xl border border-[#e5e7eb] shadow-sm p-5 space-y-3 text-left">
+        {/* Top Header */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-full bg-gray-100 flex items-center justify-center flex-shrink-0 text-gray-700">
               {icon}
             </div>
-            <div className="min-w-0">
-              <h3 className="font-semibold text-gray-900 text-sm tracking-tight truncate">
-                {title}
-              </h3>
-              <p className="text-xs text-gray-500 font-mono">
-                {modelName} • {state.totalMb >= 1000 ? `${(state.totalMb / 1024).toFixed(1)} GB` : `${state.totalMb} MB`}
+            <div>
+              <h3 className="font-semibold text-gray-900 text-base">{title}</h3>
+              <p className="text-sm text-gray-500 font-medium">
+                {state.totalMb.toFixed(1)} {unit}
               </p>
             </div>
           </div>
 
-          {/* Status Badge */}
-          <div className="flex-shrink-0">
-            {isReady && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                Ready
-              </span>
-            )}
-            {isVerifying && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
-                <Loader2 className="w-3 h-3 animate-spin" />
-                Verifying model...
-              </span>
-            )}
+          {/* Right Status Indicator */}
+          <div className="flex items-center gap-2">
             {isDownloading && (
-              <span className="text-xs font-semibold text-indigo-600 font-mono">
-                {state.progress}%
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  title="Cancel download"
+                  className="text-gray-400 hover:text-gray-600 transition p-1 cursor-pointer"
+                >
+                  <XCircle className="w-4 h-4" />
+                </button>
+                <Loader2 className="w-5 h-5 text-gray-700 animate-spin" />
+              </div>
             )}
-            {state.status === 'queued' && (
-              <span className="text-xs text-gray-400 font-medium">Queued</span>
+            {isReady && (
+              <div className="w-6 h-6 rounded-full bg-[#2563eb] flex items-center justify-center text-white shadow-2xs">
+                <Check className="w-3.5 h-3.5 text-white stroke-[2.5]" />
+              </div>
             )}
             {isFailed && (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg transition cursor-pointer"
-              >
-                <RotateCw className="w-3 h-3" />
-                Retry
-              </button>
+              <span className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md">
+                Failed
+              </span>
+            )}
+            {isCancelled && (
+              <span className="text-xs font-semibold text-gray-600 bg-gray-100 px-2 py-0.5 rounded-md">
+                Cancelled
+              </span>
             )}
           </div>
         </div>
 
-        {/* Progress Bar & Real Metrics */}
-        {(isDownloading || isVerifying || isReady) && (
-          <div className="space-y-1.5 pt-1">
-            <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-              <div
-                className={cn(
-                  'h-full rounded-full transition-all duration-300',
-                  isReady
-                    ? 'bg-emerald-500'
-                    : 'bg-gradient-to-r from-indigo-500 to-blue-600'
-                )}
-                style={{ width: `${state.progress}%` }}
-              />
-            </div>
+        {/* Progress Bar & Stats */}
+        <div className="space-y-1.5 pt-1">
+          <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+            <div
+              className={cn(
+                'h-full rounded-full transition-all duration-300',
+                isReady
+                  ? 'bg-[#2563eb]'
+                  : 'bg-gradient-to-r from-[#4f46e5] to-[#312e81]'
+              )}
+              style={{ width: `${Math.min(100, Math.max(0, state.progress))}%` }}
+            />
+          </div>
 
-            <div className="flex items-center justify-between text-[11px] text-gray-500 font-medium">
-              <span>
-                {state.downloadedMb >= 1000
-                  ? `${(state.downloadedMb / 1024).toFixed(1)} GB`
-                  : `${Math.round(state.downloadedMb)} MB`}{' '}
-                /{' '}
-                {state.totalMb >= 1000
-                  ? `${(state.totalMb / 1024).toFixed(1)} GB`
-                  : `${state.totalMb} MB`}{' '}
-                ({state.progress}%)
+          <div className="flex items-center justify-between text-xs text-gray-500 font-medium">
+            <span>
+              {state.downloadedMb.toFixed(1)} {unit} / {state.totalMb.toFixed(1)} {unit}
+            </span>
+            <div className="flex items-center gap-2">
+              {state.speedMbps > 0 && !isReady && (
+                <span className="text-gray-500">
+                  {state.speedMbps.toFixed(1)} {unit}/s
+                </span>
+              )}
+              <span className="font-bold text-gray-900">
+                {Math.round(state.progress)}%
               </span>
-              <div className="flex items-center gap-2">
-                {isDownloading && state.speedMbps > 0 && (
-                  <span className="text-gray-400 font-mono">
-                    {state.speedMbps.toFixed(1)} MB/s
-                  </span>
-                )}
-                {isDownloading && state.etaSeconds > 0 && (
-                  <span className="text-gray-400">
-                    • {formatEta(state.etaSeconds)}
-                  </span>
-                )}
-                {isDownloading && (
-                  <button
-                    type="button"
-                    onClick={onCancel}
-                    className="text-gray-400 hover:text-red-600 transition ml-1 cursor-pointer"
-                    title="Cancel download"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
             </div>
           </div>
-        )}
+        </div>
 
-        {/* Error Details */}
-        {isFailed && state.error && (
-          <p className="text-xs text-red-600 pt-1 leading-tight">{state.error}</p>
+        {/* Error / Retry Box */}
+        {(isFailed || isCancelled) && (
+          <div className="p-3 bg-red-50 border border-red-200/80 rounded-xl flex items-center justify-between gap-3 mt-2">
+            <p className="text-xs text-red-700 font-medium truncate">
+              {state.error || (isCancelled ? 'Download cancelled' : 'Download failed')}
+            </p>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-3 py-1 bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer flex-shrink-0"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+          </div>
         )}
       </div>
     );
   };
 
+  const isLocal = setupMode === 'local';
+
   return (
     <OnboardingContainer
-      title={setupMode === 'local' ? 'Downloading AI Engines' : 'Download & Connect'}
+      title={isLocal ? 'Getting things ready' : 'Connect and download'}
       description={
-        setupMode === 'local'
-          ? 'Minomeet is downloading speech-to-text and summary models to run 100% offline.'
-          : 'Minomeet is downloading the on-device transcription engine and configuring your API provider.'
+        isLocal
+          ? 'You can start using Minomeet after downloading the Transcription Engine.'
+          : 'Set up your API provider and download the transcription model to begin.'
       }
       step={3}
       totalSteps={4}
@@ -529,82 +495,73 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
       onPrevious={goPrevious}
       canGoNext={canContinue}
       isNextLoading={isCompleting}
-      nextLabel={
-        setupMode === 'local' && isParakeetReady && !isSummaryReady
-          ? 'Continue (Download in background)'
-          : 'Continue'
-      }
+      nextLabel={isCompleting ? 'Finalizing...' : 'Continue'}
+      showBackButton={true}
     >
-      <div className="w-full max-w-xl space-y-4 my-auto">
-        {/* Overall Progress Bar */}
-        <div className="p-3.5 bg-gray-50/90 rounded-2xl border border-gray-200/80 space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-gray-700">Total Setup Progress</span>
-            <span className="font-bold text-gray-900 font-mono">{overallProgress}%</span>
-          </div>
-          <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-indigo-600 rounded-full transition-all duration-300"
-              style={{ width: `${overallProgress}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Dynamic Cards depending on Setup Mode */}
-        {setupMode === 'local' ? (
-          <div className="space-y-3">
-            {renderDownloadCard(
-              'Transcription Engine',
-              'Parakeet TDT Neural STT',
-              <Mic className="w-5 h-5 stroke-[2]" />,
-              parakeetState,
-              handleCancelParakeet,
-              handleRetryParakeet
-            )}
-
-            {renderDownloadCard(
-              'Summary Engine',
-              selectedSummaryModel || 'Qwen 3.5 4B',
-              <Sparkles className="w-5 h-5 stroke-[2]" />,
-              summaryState,
-              handleCancelSummary,
-              handleRetrySummary
-            )}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {renderDownloadCard(
-              'Transcription Engine',
-              'Parakeet TDT Neural STT',
-              <Mic className="w-5 h-5 stroke-[2]" />,
-              parakeetState,
-              handleCancelParakeet,
-              handleRetryParakeet
-            )}
-
-            <AIProviderConnector
-              provider={apiProvider}
-              apiKey={apiKey}
-              model={apiModel}
-              endpoint={apiEndpoint}
-              onProviderChange={setApiProvider}
-              onApiKeyChange={setApiKey}
-              onModelChange={setApiModel}
-              onEndpointChange={setApiEndpoint}
-              onTestResult={(success, err) => {
-                if (success) {
-                  setApiTestStatus('connected');
-                  setApiErrorMessage(undefined);
-                } else {
-                  setApiTestStatus('error');
-                  setApiErrorMessage(err);
-                }
-              }}
-              testStatus={apiTestStatus}
-              errorMessage={apiErrorMessage}
-            />
-          </div>
+      <div className="w-full max-w-xl space-y-4">
+        {/* Transcription Engine Card (Always required) */}
+        {renderDownloadCard(
+          'Transcription Engine',
+          <Mic className="w-5 h-5 text-gray-700" />,
+          parakeetState,
+          'MB',
+          handleCancelParakeet,
+          handleRetryParakeet
         )}
+
+        {/* Mode-specific second card */}
+        {isLocal ? (
+          // Summary Engine Download Card (Local Mode)
+          renderDownloadCard(
+            'Summary Engine',
+            <Sparkles className="w-5 h-5 text-gray-700" />,
+            summaryState,
+            'MiB',
+            handleCancelSummary,
+            handleRetrySummary
+          )
+        ) : (
+          // API Provider Connector Card (API Mode)
+          <AIProviderConnector
+            provider={apiProvider}
+            apiKey={apiKey}
+            model={apiModel}
+            endpoint={apiEndpoint}
+            onProviderChange={setApiProvider}
+            onApiKeyChange={setApiKey}
+            onModelChange={setApiModel}
+            onEndpointChange={setApiEndpoint}
+            onTestResult={(success, err) => {
+              setApiTestStatus(success ? 'connected' : 'error');
+              setApiErrorMessage(err);
+            }}
+            testStatus={apiTestStatus}
+            errorMessage={apiErrorMessage}
+          />
+        )}
+
+        {/* Old Info Message Banner (LOCAL mode only when Transcription is downloaded) */}
+        <AnimatePresence>
+          {isLocal && isTranscriptionReady && !summaryModelDownloaded && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.25, ease: 'easeOut' }}
+              className="bg-[#eef2ff] border border-indigo-100 rounded-2xl p-4 text-sm text-indigo-950 flex items-start gap-3 shadow-xs text-left"
+            >
+              <Download className="w-5 h-5 text-indigo-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-indigo-900">
+                  You can continue while this finishes
+                </p>
+                <p className="text-indigo-700/90 text-xs mt-0.5 leading-relaxed">
+                  Download will continue in the background.
+                </p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </OnboardingContainer>
   );

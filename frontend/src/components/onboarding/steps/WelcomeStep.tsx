@@ -1,7 +1,5 @@
-'use client';
-
 import React from 'react';
-import { Mic, Sparkles, Calendar, ShieldCheck } from 'lucide-react';
+import { Mic, Mail, Sparkles, ShieldCheck } from 'lucide-react';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 
@@ -11,66 +9,67 @@ export function WelcomeStep() {
   const features = [
     {
       icon: Mic,
-      title: 'On-device Speech-to-Text',
-      description: 'Fast, offline, private transcription powered by Parakeet TDT.',
-      color: 'bg-blue-50 text-blue-600',
+      title: 'Record, Transcribe & Summarize',
+      description: 'Capture meetings, transcribe conversations, and generate summaries automatically.',
+    },
+    {
+      icon: Mail,
+      title: 'One-Click Automated Follow-Up Emails',
+      description: 'Generate professional follow-up emails from meeting discussions with one click.',
     },
     {
       icon: Sparkles,
-      title: 'Intelligent Summaries',
-      description: 'Agenda, decisions, and action items extracted in seconds.',
-      color: 'bg-indigo-50 text-indigo-600',
+      title: 'Intelligent MOM Summaries & Insights',
+      description: 'Automatically extract meeting summaries, key decisions, action items, and useful insights.',
     },
     {
-      icon: Calendar,
-      title: 'Safe Calendar Integration',
-      description: 'Read-only sync with Google and Outlook, zero tracking.',
-      color: 'bg-emerald-50 text-emerald-600',
+      icon: ShieldCheck,
+      title: 'Privacy First — Your Data Never Leaves Your Device',
+      description: 'Keep meeting data private with on-device processing.',
     },
   ];
 
   return (
     <OnboardingContainer
-      title="Meetings, minuted automatically"
-      description="Transcribe audio in real-time, generate structured minutes, and search every word later. Everything is private by default."
-      step={1}
-      totalSteps={4}
-      hideProgress={true}
-      onNext={goNext}
-      nextLabel="Get Started"
-      secondaryAction={
-        <div className="flex flex-col items-center gap-1">
-          <p className="text-xs text-gray-500">About 3 minutes • 1-time setup</p>
-          <p className="text-[11px] text-gray-400">
-            Speech-to-text model download required for live transcription.
-          </p>
+      title="Welcome to Minomeet"
+      description={
+        <div className="flex flex-col items-center gap-1 text-center">
+          <span className="font-semibold text-gray-800 text-sm sm:text-base">
+            Meetings in. Minutes out. Follow-ups automated.
+          </span>
+          <span className="text-xs sm:text-sm text-gray-500">
+            AI-powered MOM reports, made simple and private.
+          </span>
         </div>
       }
+      step={1}
+      totalSteps={4}
+      onNext={goNext}
+      nextLabel="Get Started"
+      helperText="Take less than 2 minutes"
+      showBackButton={false}
     >
-      <div className="w-full max-w-lg space-y-3.5 my-auto">
-        {features.map((feature, index) => {
-          const Icon = feature.icon;
-          return (
-            <div
-              key={index}
-              className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs p-4 sm:p-4.5 flex items-start gap-3.5 text-left transition hover:border-gray-300"
-            >
-              <div
-                className={`w-9 h-9 rounded-xl ${feature.color} flex items-center justify-center flex-shrink-0 mt-0.5`}
-              >
-                <Icon className="w-4.5 h-4.5 stroke-[2]" />
+      <div className="w-full max-w-xl flex flex-col items-center space-y-4">
+        {/* Short centered divider line */}
+        <div className="w-16 h-px bg-gray-300 my-1" />
+
+        {/* Features Card: 4 features */}
+        <div className="w-full bg-white rounded-2xl border border-[#e5e7eb] shadow-sm p-5 space-y-3.5 text-left">
+          {features.map((feature, index) => {
+            const Icon = feature.icon;
+            return (
+              <div key={index} className="flex items-start gap-3.5">
+                <div className="w-9 h-9 rounded-xl bg-[#eef2ff] flex items-center justify-center flex-shrink-0 text-indigo-600 mt-0.5">
+                  <Icon className="w-4 h-4 stroke-[2]" />
+                </div>
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-sm font-bold text-gray-900 leading-snug">{feature.title}</p>
+                  <p className="text-xs text-gray-500 leading-relaxed">{feature.description}</p>
+                </div>
               </div>
-              <div className="space-y-0.5 flex-1 min-w-0">
-                <h3 className="text-sm font-semibold text-gray-900 tracking-tight">
-                  {feature.title}
-                </h3>
-                <p className="text-xs text-gray-500 leading-relaxed">
-                  {feature.description}
-                </p>
-              </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </OnboardingContainer>
   );

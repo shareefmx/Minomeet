@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Cloud, Cpu, Check, AlertCircle, HardDrive } from 'lucide-react';
+import React, { useEffect, useCallback } from 'react';
+import { Cpu, Key, Check, AlertTriangle } from 'lucide-react';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 import { cn } from '@/lib/utils';
@@ -16,215 +16,171 @@ export function SetupOverviewStep() {
     checkDiskSpace,
   } = useOnboarding();
 
-  const [checkingDisk, setCheckingDisk] = useState(false);
-
   useEffect(() => {
-    let mounted = true;
-    setCheckingDisk(true);
-    checkDiskSpace().finally(() => {
-      if (mounted) setCheckingDisk(false);
-    });
-    return () => {
-      mounted = false;
-    };
+    checkDiskSpace();
   }, [checkDiskSpace]);
 
-  // Keyboard navigation for card selection (ArrowUp / ArrowDown)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowUp') {
+  // Keyboard navigation between the two options
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent, targetMode: 'local' | 'api') => {
+      if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
-        setSetupMode('local');
-      } else if (e.key === 'ArrowDown') {
+        setSetupMode(targetMode);
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        setSetupMode('api');
+        setSetupMode(setupMode === 'local' ? 'api' : 'local');
       }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [setSetupMode]);
+    },
+    [setSetupMode, setupMode]
+  );
 
-  // Disk space requirements
-  const requiredDiskSpaceGb = setupMode === 'local' ? 5.0 : 1.5;
-  const hasInsufficientSpace =
-    availableDiskSpaceGb !== null && availableDiskSpaceGb < requiredDiskSpaceGb;
+  const isLocal = setupMode === 'local';
+  const isSpaceShort =
+    availableDiskSpaceGb !== null &&
+    (isLocal ? availableDiskSpaceGb < 5.0 : availableDiskSpaceGb < 1.0);
 
   return (
     <OnboardingContainer
       title="Choose how to generate summaries"
-      description="Transcription always runs locally on your Mac. Choose where summary generation happens."
+      description="Speech-to-text always runs on your device. Pick where summaries are written."
       step={2}
       totalSteps={4}
       onNext={goNext}
       onPrevious={goPrevious}
-      canGoNext={!hasInsufficientSpace}
       nextLabel="Continue"
+      showBackButton={true}
     >
-      <div className="w-full max-w-xl space-y-4 my-auto">
-        {/* Choice Cards (stacked or responsive grid) */}
-        <div className="grid grid-cols-1 gap-3.5">
-          {/* Card A: Run 100% locally */}
-          <button
-            type="button"
+      <div className="w-full max-w-xl space-y-4">
+        {/* Selection Card */}
+        <div
+          role="radiogroup"
+          aria-label="Summary Generation Engine"
+          className="bg-white rounded-2xl border border-[#e5e7eb] shadow-sm p-4 space-y-3"
+        >
+          {/* Option A: 100% Local */}
+          <div
+            role="radio"
+            aria-checked={isLocal}
+            tabIndex={0}
             onClick={() => setSetupMode('local')}
+            onKeyDown={(e) => handleKeyDown(e, 'local')}
+            data-testid="engine-option-local"
             className={cn(
-              'w-full text-left p-4.5 rounded-2xl border-2 transition-all relative cursor-pointer shadow-2xs',
-              setupMode === 'local'
-                ? 'border-indigo-600 bg-indigo-50/20 ring-1 ring-indigo-600/30'
-                : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/50'
+              'group relative flex items-start gap-3.5 p-4 rounded-xl border-2 transition-all duration-200 cursor-pointer outline-hidden',
+              isLocal
+                ? 'border-indigo-600 bg-[#eef2ff]/50 shadow-xs'
+                : 'border-transparent hover:bg-gray-50/80'
             )}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3.5">
-                <div
-                  className={cn(
-                    'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5',
-                    setupMode === 'local'
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-gray-100 text-gray-700'
-                  )}
-                >
-                  <ShieldCheck className="w-5 h-5 stroke-[2]" />
-                </div>
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold text-gray-900 tracking-tight">
-                      Run 100% locally
-                    </h3>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">
-                      Recommended
-                    </span>
-                  </div>
-                  <ul className="text-xs text-gray-600 space-y-1 pt-0.5">
-                    <li className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-                      Complete privacy — audio and text never leave your computer
-                    </li>
-                    <li className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-                      Works completely offline
-                    </li>
-                    <li className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-                      Uses Apple Silicon GPU (Metal hardware acceleration)
-                    </li>
-                  </ul>
-                  <p className="text-[11px] font-medium text-gray-500 pt-1">
-                    Model: Qwen 3.5 4B (2.6 GB download, runs on 8 GB+ RAM Macs)
-                  </p>
-                </div>
-              </div>
+            {/* Icon tile in light indigo */}
+            <div className="w-10 h-10 rounded-xl bg-[#eef2ff] text-indigo-600 flex items-center justify-center flex-shrink-0 mt-0.5">
+              <Cpu className="w-5 h-5 stroke-[1.75]" />
+            </div>
 
-              {/* Radio Indicator */}
-              <div
-                className={cn(
-                  'w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-1',
-                  setupMode === 'local'
-                    ? 'border-indigo-600 bg-indigo-600 text-white'
-                    : 'border-gray-300 bg-white'
-                )}
-              >
-                {setupMode === 'local' && <Check className="w-3 h-3 stroke-[3]" />}
+            {/* Details */}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-gray-900 text-sm sm:text-base">
+                  Run 100% locally
+                </span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+                  Recommended
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-gray-600 leading-relaxed mt-1">
+                Downloads an on-device Qwen 3.5 4B model. Nothing leaves your computer. Works offline.
+              </p>
+              <div className="text-[11px] font-medium text-gray-500 mt-2">
+                Download size: <span className="font-semibold text-gray-700">~2.6 GiB</span> (2614.0 MiB)
               </div>
             </div>
-          </button>
 
-          {/* Card B: Use your own API key */}
-          <button
-            type="button"
-            onClick={() => setSetupMode('api')}
-            className={cn(
-              'w-full text-left p-4.5 rounded-2xl border-2 transition-all relative cursor-pointer shadow-2xs',
-              setupMode === 'api'
-                ? 'border-indigo-600 bg-indigo-50/20 ring-1 ring-indigo-600/30'
-                : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/50'
-            )}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3.5">
-                <div
-                  className={cn(
-                    'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5',
-                    setupMode === 'api'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-gray-100 text-gray-700'
-                  )}
-                >
-                  <Cloud className="w-5 h-5 stroke-[2]" />
+            {/* Radio / Check indicator */}
+            <div className="flex-shrink-0 ml-1 mt-1">
+              {isLocal ? (
+                <div className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
                 </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-gray-900 tracking-tight">
-                    Use your own API key
-                  </h3>
-                  <ul className="text-xs text-gray-600 space-y-1 pt-0.5">
-                    <li className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                      Faster on older Macs or Intel systems
-                    </li>
-                    <li className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                      No large download for summaries (saves 2.6 GB)
-                    </li>
-                    <li className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                      Supports OpenAI, Anthropic, Gemini, Groq, OpenRouter
-                    </li>
-                  </ul>
-                  <p className="text-[11px] font-medium text-gray-500 pt-1">
-                    Transcription is still 100% local (640 MB). Only summary prompts use the API.
-                  </p>
-                </div>
-              </div>
-
-              {/* Radio Indicator */}
-              <div
-                className={cn(
-                  'w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-1',
-                  setupMode === 'api'
-                    ? 'border-indigo-600 bg-indigo-600 text-white'
-                    : 'border-gray-300 bg-white'
-                )}
-              >
-                {setupMode === 'api' && <Check className="w-3 h-3 stroke-[3]" />}
-              </div>
-            </div>
-          </button>
-        </div>
-
-        {/* Download & Disk Space Summary Card */}
-        <div className="p-3.5 bg-gray-50/80 rounded-xl border border-gray-200/80 flex items-center justify-between text-xs text-gray-600">
-          <div className="flex items-center gap-2">
-            <HardDrive className="w-4 h-4 text-gray-500 flex-shrink-0" />
-            <span>
-              {setupMode === 'local' ? (
-                <>
-                  Total download: <strong>~3.2 GB</strong> (Transcription 640 MB + Summary 2.6 GB)
-                </>
               ) : (
-                <>
-                  Total download: <strong>~640 MB</strong> (Transcription engine only)
-                </>
+                <div className="w-5 h-5 rounded-full border-2 border-gray-300 group-hover:border-gray-400" />
               )}
-            </span>
-          </div>
-          {availableDiskSpaceGb !== null && (
-            <span className="text-[11px] text-gray-500 font-mono">
-              {availableDiskSpaceGb.toFixed(1)} GB free
-            </span>
-          )}
-        </div>
-
-        {/* Insufficient Disk Space Warning Banner */}
-        {hasInsufficientSpace && (
-          <div className="p-3 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
-            <div className="text-xs text-red-700">
-              <strong>Insufficient disk space:</strong>{' '}
-              {availableDiskSpaceGb?.toFixed(1)} GB available, {requiredDiskSpaceGb} GB required.
-              Please free up disk space to continue.
             </div>
           </div>
-        )}
+
+          {/* Option B: API Key */}
+          <div
+            role="radio"
+            aria-checked={!isLocal}
+            tabIndex={0}
+            onClick={() => setSetupMode('api')}
+            onKeyDown={(e) => handleKeyDown(e, 'api')}
+            data-testid="engine-option-api"
+            className={cn(
+              'group relative flex items-start gap-3.5 p-4 rounded-xl border-2 transition-all duration-200 cursor-pointer outline-hidden',
+              !isLocal
+                ? 'border-indigo-600 bg-[#eef2ff]/50 shadow-xs'
+                : 'border-transparent hover:bg-gray-50/80'
+            )}
+          >
+            {/* Icon tile in light indigo */}
+            <div className="w-10 h-10 rounded-xl bg-[#eef2ff] text-indigo-600 flex items-center justify-center flex-shrink-0 mt-0.5">
+              <Key className="w-5 h-5 stroke-[1.75]" />
+            </div>
+
+            {/* Details */}
+            <div className="flex-1 min-w-0">
+              <span className="font-bold text-gray-900 text-sm sm:text-base">
+                Add your own API key
+              </span>
+              <p className="text-xs sm:text-sm text-gray-600 leading-relaxed mt-1">
+                Skip the large download. Use OpenAI, Anthropic, Gemini, Groq or OpenRouter with your key. Summary text is sent to that provider.
+              </p>
+              <div className="text-[11px] font-medium text-gray-500 mt-2">
+                Download size: <span className="font-semibold text-gray-700">0 MB</span> for summarization
+              </div>
+            </div>
+
+            {/* Radio / Check indicator */}
+            <div className="flex-shrink-0 ml-1 mt-1">
+              {!isLocal ? (
+                <div className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                </div>
+              ) : (
+                <div className="w-5 h-5 rounded-full border-2 border-gray-300 group-hover:border-gray-400" />
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Gray line with download summary under the card */}
+        <div className="space-y-2 text-center pt-1">
+          <p className="text-xs text-gray-500 font-medium">
+            {isLocal ? (
+              <span>
+                Will download: <strong className="text-gray-700">Transcription engine 639.6 MB</strong> + <strong className="text-gray-700">Summary model 2614.0 MiB</strong>
+              </span>
+            ) : (
+              <span>
+                Will download: <strong className="text-gray-700">Transcription engine 639.6 MB</strong>. Summaries use your API key.
+              </span>
+            )}
+          </p>
+
+          {/* Disk space warning in amber if space is short */}
+          {isSpaceShort && (
+            <div className="flex items-center justify-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-800 text-xs font-medium">
+              <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+              <span>
+                Low disk space warning: Only {availableDiskSpaceGb.toFixed(1)} GB free. {isLocal ? 'Recommended: at least 5 GB for local models.' : 'Recommended: at least 1 GB for transcription model.'}
+              </span>
+            </div>
+          )}
+
+          <p className="text-[11px] text-gray-400">
+            {"You can change this later in Settings > AI Model."}
+          </p>
+        </div>
       </div>
     </OnboardingContainer>
   );

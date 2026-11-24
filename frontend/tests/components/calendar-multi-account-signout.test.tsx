@@ -4,7 +4,7 @@ import { resolve } from 'path';
 
 describe('STAGE 5: Multi-Account and Sign Out Verification Suite', () => {
   const desktopRoot = resolve(__dirname, '../../');
-  const webRoot = resolve(__dirname, '../../../../minomeet/client');
+  const webRoot = [resolve(__dirname, '../../../../Minomeet-prototype/client'), resolve(__dirname, '../../../../minomeet/client')].find(p => existsSync(p)) || resolve(__dirname, '../../../../minomeet/client');
 
   it('STEP 1: CalendarSignOutModal handles single account confirmation', () => {
     for (const root of [desktopRoot, webRoot]) {

@@ -288,9 +288,15 @@ export function getAvailableModelsForProvider(
 }
 
 export function resolveModel(settings: AppSettings | null | undefined, agentId: string): ResolvedAIModel {
-  const globalProviderId = (settings?.activeAIProvider === 'builtin' || settings?.activeAIProvider === 'builtin-ai')
+  let globalProviderId = (settings?.activeAIProvider === 'builtin' || settings?.activeAIProvider === 'builtin-ai')
     ? 'builtin-ai'
     : (settings?.activeAIProvider || 'builtin-ai');
+
+  // Alias normalization for backend provider names
+  if (globalProviderId === 'gemini') globalProviderId = 'google';
+  else if (globalProviderId === 'claude') globalProviderId = 'anthropic';
+  else if (globalProviderId === 'custom-openai') globalProviderId = 'custom';
+
   const globalProvDef = AI_PROVIDERS_CONFIG.find(p => p.id === globalProviderId) || AI_PROVIDERS_CONFIG[0];
   let globalModelId = settings?.selectedModel || globalProvDef.models[0]?.id || 'qwen3.5:4b';
   const globalCred = settings?.aiProviders?.[globalProviderId];
@@ -305,8 +311,12 @@ export function resolveModel(settings: AppSettings | null | undefined, agentId: 
 
   if (globalProviderId === 'builtin-ai') {
     status = globalCred?.status || 'connected';
-    isUsable = status !== 'invalid' && status !== 'error' && status !== ('download_required' as any);
-    error = globalCred?.statusMessage;
+    if (status === 'invalid' || status === 'error' || status === 'not_configured' || status !== 'connected') {
+      isUsable = false;
+      error = 'AI model not installed. Install a model from Settings → AI Models to enable this feature.';
+    } else {
+      isUsable = true;
+    }
   } else if (globalProviderId === 'ollama') {
     const fetched = globalCred?.fetchedModels || [];
     if (status !== 'connected' && fetched.length === 0) {

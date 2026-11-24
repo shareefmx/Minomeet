@@ -1,0 +1,258 @@
+[
+  {
+    "version": "0.1.21",
+    "date": "2026-11-23",
+    "sections": {
+      "Added": [
+        "GitHub-connected update checker in About modal with real-time semver validation, rate limit handling, and 6-hour caching.",
+        "Offline changelog viewer bundled from build-time markdown with expandable previous versions history.",
+        "System diagnostics card with sanitized runtime specs, GPU detection, and one-click bug report copy.",
+        "Collapsible \"How to use Minomeet\" quickstart guide directly inside the About modal.",
+        "Configurable \"Check for updates automatically\" setting with offline-by-default behavior."
+      ],
+      "Changed": [
+        "Refactored version resolution to runtime Tauri API, eliminating all hard-coded version strings across the desktop UI.",
+        "Centralized all GitHub repository coordinates and derived URLs into `src/config/app.ts`.",
+        "Updated Onboarding Step 1 hero with refined copy, tagline, and 4 detailed feature capability rows.",
+        "Rebuilt Step 3 success indicator with brand primary blue badge and white checkmark."
+      ],
+      "Fixed": [
+        "Fixed AI model readiness detection across Home, Notes MOM generation, Chatbot, and Follow-up email drafts.",
+        "Added \"No Built-in AI Model Installed\" download card in Settings → AI Models with real-time download progress.",
+        "Fixed API key and cloud provider synchronization between onboarding and backend settings storage."
+      ]
+    },
+    "rawText": "### Added\n- GitHub-connected update checker in About modal with real-time semver validation, rate limit handling, and 6-hour caching.\n- Offline changelog viewer bundled from build-time markdown with expandable previous versions history.\n- System diagnostics card with sanitized runtime specs, GPU detection, and one-click bug report copy.\n- Collapsible \"How to use Minomeet\" quickstart guide directly inside the About modal.\n- Configurable \"Check for updates automatically\" setting with offline-by-default behavior.\n\n### Changed\n- Refactored version resolution to runtime Tauri API, eliminating all hard-coded version strings across the desktop UI.\n- Centralized all GitHub repository coordinates and derived URLs into `src/config/app.ts`.\n- Updated Onboarding Step 1 hero with refined copy, tagline, and 4 detailed feature capability rows.\n- Rebuilt Step 3 success indicator with brand primary blue badge and white checkmark.\n\n### Fixed\n- Fixed AI model readiness detection across Home, Notes MOM generation, Chatbot, and Follow-up email drafts.\n- Added \"No Built-in AI Model Installed\" download card in Settings → AI Models with real-time download progress.\n- Fixed API key and cloud provider synchronization between onboarding and backend settings storage."
+  },
+  {
+    "version": "0.1.20",
+    "date": "2026-11-22",
+    "sections": {
+      "Added": [
+        "Encrypted file-based default token store with zero-popup migration.",
+        "Auto-recovery of account status on startup when valid tokens exist in store."
+      ],
+      "Changed": [
+        "Enforced `http://localhost` dynamic loopback redirect URI for Microsoft OAuth.",
+        "Added Microsoft single-tenant configuration support with raw AADSTS error preservation."
+      ],
+      "Fixed": [
+        "Eliminated repeated macOS keychain access prompts with in-memory token caching and non-blocking recovery.",
+        "Eliminated session expired loops with proactive token renewal and resilient refresh error handling.",
+        "Fixed startup hangs, silenced compiler warnings, and hardened calendar session recovery."
+      ]
+    },
+    "rawText": "### Added\n- Encrypted file-based default token store with zero-popup migration.\n- Auto-recovery of account status on startup when valid tokens exist in store.\n\n### Changed\n- Enforced `http://localhost` dynamic loopback redirect URI for Microsoft OAuth.\n- Added Microsoft single-tenant configuration support with raw AADSTS error preservation.\n\n### Fixed\n- Eliminated repeated macOS keychain access prompts with in-memory token caching and non-blocking recovery.\n- Eliminated session expired loops with proactive token renewal and resilient refresh error handling.\n- Fixed startup hangs, silenced compiler warnings, and hardened calendar session recovery."
+  },
+  {
+    "version": "0.1.19",
+    "date": "2026-11-22",
+    "sections": {
+      "Added": [
+        "Calendar events fetching and normalization for Google Calendar and Microsoft Outlook.",
+        "Full Meetings screen implementation with day navigation, week strip, and grouped event list.",
+        "One-click \"Join\" and \"Record & Join\" action buttons with join URL allowlist validation.",
+        "Multi-account switcher and account sign-out workflows in Settings > Meetings tab."
+      ],
+      "Fixed": [
+        "Fixed 401 retry handling and added local SQLite event caching with automatic deduplication."
+      ]
+    },
+    "rawText": "### Added\n- Calendar events fetching and normalization for Google Calendar and Microsoft Outlook.\n- Full Meetings screen implementation with day navigation, week strip, and grouped event list.\n- One-click \"Join\" and \"Record & Join\" action buttons with join URL allowlist validation.\n- Multi-account switcher and account sign-out workflows in Settings > Meetings tab.\n\n### Fixed\n- Fixed 401 retry handling and added local SQLite event caching with automatic deduplication."
+  },
+  {
+    "version": "0.1.18",
+    "date": "2026-11-22",
+    "sections": {
+      "Added": [
+        "Meetings screen and dedicated sidebar navigation entry.",
+        "OAuth 2.0 PKCE authentication flow executing in system browser backend with loopback listener.",
+        "Keychain-backed secure storage for calendar access and refresh tokens.",
+        "Calendar connection modal with Google and Microsoft provider selection."
+      ]
+    },
+    "rawText": "### Added\n- Meetings screen and dedicated sidebar navigation entry.\n- OAuth 2.0 PKCE authentication flow executing in system browser backend with loopback listener.\n- Keychain-backed secure storage for calendar access and refresh tokens.\n- Calendar connection modal with Google and Microsoft provider selection."
+  },
+  {
+    "version": "0.1.17",
+    "date": "2026-11-18",
+    "sections": {
+      "Added": [
+        "Action Items webhook synchronization.",
+        "Meeting Insights dynamics card in meeting review.",
+        "Sidebar filter presets and tag-based search."
+      ]
+    },
+    "rawText": "### Added\n- Action Items webhook synchronization.\n- Meeting Insights dynamics card in meeting review.\n- Sidebar filter presets and tag-based search."
+  },
+  {
+    "version": "0.1.16",
+    "date": "2026-11-15",
+    "sections": {
+      "Added": [
+        "Global hotkeys for instant recording start and stop."
+      ]
+    },
+    "rawText": "### Added\n- Global hotkeys for instant recording start and stop."
+  },
+  {
+    "version": "0.1.15",
+    "date": "2026-11-13",
+    "sections": {
+      "Added": [
+        "Application About modal with project credits and runtime architecture overview."
+      ]
+    },
+    "rawText": "### Added\n- Application About modal with project credits and runtime architecture overview."
+  },
+  {
+    "version": "0.1.14",
+    "date": "2026-11-10",
+    "sections": {
+      "Added": [
+        "FollowUpEmailModal with email client launcher and tone selector."
+      ]
+    },
+    "rawText": "### Added\n- FollowUpEmailModal with email client launcher and tone selector."
+  },
+  {
+    "version": "0.1.13",
+    "date": "2026-11-07",
+    "sections": {
+      "Added": [
+        "Support for custom OpenAI-compatible server URLs (vLLM, LM Studio, Together AI)."
+      ]
+    },
+    "rawText": "### Added\n- Support for custom OpenAI-compatible server URLs (vLLM, LM Studio, Together AI)."
+  },
+  {
+    "version": "0.1.12",
+    "date": "2026-11-04",
+    "sections": {
+      "Added": [
+        "Default MOM templates for Standup, Client Sync, Executive Review, and Brainstorm."
+      ]
+    },
+    "rawText": "### Added\n- Default MOM templates for Standup, Client Sync, Executive Review, and Brainstorm."
+  },
+  {
+    "version": "0.1.11",
+    "date": "2026-10-31",
+    "sections": {
+      "Added": [
+        "One-click copy to clipboard for executive summaries and transcripts."
+      ]
+    },
+    "rawText": "### Added\n- One-click copy to clipboard for executive summaries and transcripts."
+  },
+  {
+    "version": "0.1.10",
+    "date": "2026-10-27",
+    "sections": {
+      "Added": [
+        "Real-time auto-scroll with user scroll lock and catch-up button."
+      ]
+    },
+    "rawText": "### Added\n- Real-time auto-scroll with user scroll lock and catch-up button."
+  },
+  {
+    "version": "0.1.9",
+    "date": "2026-10-23",
+    "sections": {
+      "Added": [
+        "Permission warning banner and macOS security prompts for microphone and screen recording."
+      ]
+    },
+    "rawText": "### Added\n- Permission warning banner and macOS security prompts for microphone and screen recording."
+  },
+  {
+    "version": "0.1.8",
+    "date": "2026-10-19",
+    "sections": {
+      "Added": [
+        "SQLite transcript segments table with timestamps and speaker tags."
+      ]
+    },
+    "rawText": "### Added\n- SQLite transcript segments table with timestamps and speaker tags."
+  },
+  {
+    "version": "0.1.7",
+    "date": "2026-10-15",
+    "sections": {
+      "Added": [
+        "Audio pipeline dispatchers connecting system tap to transcription engine."
+      ]
+    },
+    "rawText": "### Added\n- Audio pipeline dispatchers connecting system tap to transcription engine."
+  },
+  {
+    "version": "0.1.6",
+    "date": "2026-10-12",
+    "sections": {
+      "Changed": [
+        "Optimized batch transcription inference latency on Apple Silicon with Metal."
+      ]
+    },
+    "rawText": "### Changed\n- Optimized batch transcription inference latency on Apple Silicon with Metal."
+  },
+  {
+    "version": "0.1.5",
+    "date": "2026-10-10",
+    "sections": {
+      "Added": [
+        "NVIDIA CUDA and Intel/AMD Vulkan GPU compilation features."
+      ]
+    },
+    "rawText": "### Added\n- NVIDIA CUDA and Intel/AMD Vulkan GPU compilation features."
+  },
+  {
+    "version": "0.1.4",
+    "date": "2026-10-08",
+    "sections": {
+      "Changed": [
+        "Circular ring buffer memory pooling to prevent GC jitter during long recordings."
+      ]
+    },
+    "rawText": "### Changed\n- Circular ring buffer memory pooling to prevent GC jitter during long recordings."
+  },
+  {
+    "version": "0.1.3",
+    "date": "2026-10-06",
+    "sections": {
+      "Changed": [
+        "Thread priorities and lock-free ring buffers for system audio capture."
+      ]
+    },
+    "rawText": "### Changed\n- Thread priorities and lock-free ring buffers for system audio capture."
+  },
+  {
+    "version": "0.1.2",
+    "date": "2026-10-04",
+    "sections": {
+      "Added": [
+        "macOS screen and system audio permission check utility."
+      ]
+    },
+    "rawText": "### Added\n- macOS screen and system audio permission check utility."
+  },
+  {
+    "version": "0.1.1",
+    "date": "2026-10-02",
+    "sections": {
+      "Added": [
+        "Linux installer and update manifest generators."
+      ]
+    },
+    "rawText": "### Added\n- Linux installer and update manifest generators."
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-09-29",
+    "sections": {
+      "Added": [
+        "Initial Minomeet Desktop release with multi-source recording, Whisper transcription, and local SQLite storage."
+      ]
+    },
+    "rawText": "### Added\n- Initial Minomeet Desktop release with multi-source recording, Whisper transcription, and local SQLite storage."
+  }
+]

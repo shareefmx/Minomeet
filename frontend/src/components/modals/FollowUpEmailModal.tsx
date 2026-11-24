@@ -3,10 +3,10 @@ import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
 import { exportService } from '../../services/export';
 import { getEffectiveModelForAgent } from '../../utils/aiModelConfig';
-import { Mail, X, Copy, Send, Sparkles, Loader2 } from 'lucide-react';
+import { Mail, X, Copy, Send, Sparkles, Loader2, Download } from 'lucide-react';
 
 export const FollowUpEmailModal: React.FC = () => {
-  const { modals, closeModal, activeMeeting, showToast, settings, setCurrentScreen, setSettingsTab } = useMeeting();
+  const { modals, closeModal, activeMeeting, showToast, settings, navigateToAIModelSettings } = useMeeting();
   const [tone, setTone] = useState<'professional' | 'concise' | 'action-oriented'>('professional');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
@@ -39,6 +39,14 @@ export const FollowUpEmailModal: React.FC = () => {
     selectedTone: 'professional' | 'concise' | 'action-oriented',
     seed: number = 0
   ) => {
+    if (!agentModel.isUsable) {
+      showToast(
+        'AI model not installed',
+        agentModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.',
+        'error'
+      );
+      return;
+    }
     setLoading(true);
     try {
       const res = await api.generateFollowUpEmail(activeMeeting.id, selectedTone, undefined, seed);
@@ -78,6 +86,24 @@ export const FollowUpEmailModal: React.FC = () => {
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Missing Model Alert Banner */}
+        {!agentModel.isUsable && (
+          <div className="mx-4 sm:mx-6 my-2.5 p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-900 flex-none">
+            <div className="flex items-center gap-2">
+              <span className="font-medium">
+                {agentModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.'}
+              </span>
+            </div>
+            <button
+              onClick={navigateToAIModelSettings}
+              className="px-3 py-1.5 bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-bold rounded-lg shrink-0 transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Install Model</span>
+            </button>
+          </div>
+        )}
 
         {/* Tone Selector */}
         <div className="px-4 sm:px-6 py-2.5 sm:py-3 bg-[#f8fafd] border-b border-[#e5e7eb] flex items-center justify-between flex-wrap gap-2 flex-none">
@@ -152,11 +178,7 @@ export const FollowUpEmailModal: React.FC = () => {
             </span>
           </div>
           <button
-            onClick={() => {
-              closeModal('email');
-              setSettingsTab('model');
-              setCurrentScreen('settings');
-            }}
+            onClick={navigateToAIModelSettings}
             className="text-xs font-bold text-[#2563eb] hover:underline cursor-pointer flex-none"
           >
             Configure in Settings &rarr;

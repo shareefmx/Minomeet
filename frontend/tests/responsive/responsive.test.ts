@@ -4,7 +4,7 @@ import path from 'path';
 
 describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1080px', () => {
   const desktopRoot = path.resolve(__dirname, '../../');
-  const webRoot = path.resolve(__dirname, '../../../../minomeet/client');
+  const webRoot = [path.resolve(__dirname, '../../../../Minomeet-prototype/client'), path.resolve(__dirname, '../../../../minomeet/client')].find(p => fs.existsSync(p)) || path.resolve(__dirname, '../../../../minomeet/client');
 
   test('STEP 1: Tauri window minWidth and minHeight constraints', () => {
     const tauriConfPath = path.join(desktopRoot, 'src-tauri/tauri.conf.json');

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Key, Eye, EyeOff, CheckCircle2, AlertCircle, Loader2, Sparkles, ShieldCheck } from 'lucide-react';
+import { Key, Eye, EyeOff, CheckCircle2, AlertCircle, Loader2, Sparkles, ShieldCheck, WifiOff, RefreshCw } from 'lucide-react';
 import { api } from '@/services/api';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
@@ -24,10 +24,11 @@ export interface AIProviderConnectorProps {
 
 const PROVIDERS = [
   { id: 'openai', name: 'OpenAI', defaultModel: 'gpt-4o-mini', placeholder: 'sk-...' },
-  { id: 'claude', name: 'Anthropic (Claude)', defaultModel: 'claude-3-5-haiku-latest', placeholder: 'sk-ant-...' },
+  { id: 'claude', name: 'Anthropic Claude', defaultModel: 'claude-3-5-haiku-latest', placeholder: 'sk-ant-...' },
   { id: 'gemini', name: 'Google Gemini', defaultModel: 'gemini-1.5-flash', placeholder: 'AIza...' },
   { id: 'groq', name: 'Groq', defaultModel: 'llama-3.3-70b-versatile', placeholder: 'gsk_...' },
   { id: 'openrouter', name: 'OpenRouter', defaultModel: 'meta-llama/llama-3.3-70b-instruct', placeholder: 'sk-or-...' },
+  { id: 'custom', name: 'Custom (OpenAI-compatible)', defaultModel: 'default', placeholder: 'Custom API Key' },
 ];
 
 export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
@@ -46,6 +47,8 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
   const [showKey, setShowKey] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
 
   const selectedProviderMeta = PROVIDERS.find(p => p.id === provider) || PROVIDERS[0];
 
@@ -56,6 +59,8 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
       onModelChange(meta.defaultModel);
     }
     setAvailableModels([]);
+    setLatencyMs(null);
+    setIsOffline(false);
     onTestResult(false);
   };
 
@@ -65,68 +70,108 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
       return;
     }
 
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      onTestResult(false, 'You appear to be offline');
+      return;
+    }
+
     try {
-      setIsLoadingModels(true);
+      setIsOffline(false);
+      const startTime = performance.now();
       const res = await api.testAIConnection({
         provider,
         apiKey: apiKey.trim(),
         model: model || selectedProviderMeta.defaultModel,
         baseUrl: endpoint,
       });
+      const elapsed = Math.round(performance.now() - startTime);
 
       if (res.success || res.status === 'connected') {
+        setLatencyMs(elapsed);
         onTestResult(true);
-        // Try fetching provider models
-        try {
-          const modelsRes = await api.fetchAIProviderModels({
-            provider,
-            apiKey: apiKey.trim(),
-            baseUrl: endpoint,
-          });
-          if (modelsRes.success && modelsRes.models && modelsRes.models.length > 0) {
-            setAvailableModels(modelsRes.models);
-            if (!modelsRes.models.includes(model)) {
-              onModelChange(modelsRes.models[0]);
-            }
-          }
-        } catch {
-          // Keep default model if fetch fails
-        }
       } else {
+        setLatencyMs(null);
         onTestResult(false, res.message || 'Connection test failed');
       }
     } catch (err: any) {
-      onTestResult(false, err.message || 'Connection test failed');
+      setLatencyMs(null);
+      const msg = err?.message || String(err);
+      if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('offline')) {
+        setIsOffline(true);
+      }
+      onTestResult(false, msg || 'Connection test failed');
+    }
+  };
+
+  const handleFetchModels = async () => {
+    if (!apiKey.trim()) {
+      onTestResult(false, 'Please enter an API key first');
+      return;
+    }
+
+    try {
+      setIsLoadingModels(true);
+      const modelsRes = await api.fetchAIProviderModels({
+        provider,
+        apiKey: apiKey.trim(),
+        baseUrl: endpoint,
+      });
+
+      if (modelsRes.success && modelsRes.models && modelsRes.models.length > 0) {
+        setAvailableModels(modelsRes.models);
+        if (!modelsRes.models.includes(model)) {
+          onModelChange(modelsRes.models[0]);
+        }
+      } else {
+        // Fallback default
+        setAvailableModels([selectedProviderMeta.defaultModel]);
+      }
+    } catch (err: any) {
+      console.warn('[AIProviderConnector] Failed to fetch models:', err);
+      setAvailableModels([selectedProviderMeta.defaultModel]);
     } finally {
       setIsLoadingModels(false);
     }
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs p-5 space-y-4 text-left">
-      <div className="flex items-center justify-between pb-1 border-b border-gray-100">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-            <Key className="w-4 h-4" />
+    <div className="bg-white rounded-2xl border border-[#e5e7eb] shadow-sm p-5 space-y-4 text-left">
+      <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#eef2ff] text-indigo-600 flex items-center justify-center flex-shrink-0">
+            <Key className="w-5 h-5 stroke-[1.75]" />
           </div>
           <div>
-            <h3 className="font-semibold text-gray-900 text-sm">Connect Your AI Provider</h3>
+            <h3 className="font-semibold text-gray-900 text-sm">Connect your AI provider</h3>
             <p className="text-xs text-gray-500">Only summary prompts use your key</p>
           </div>
         </div>
-        {testStatus === 'connected' && (
+
+        {/* Status Badges */}
+        {isOffline ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+            <WifiOff className="w-3.5 h-3.5" />
+            Offline
+          </span>
+        ) : testStatus === 'connected' ? (
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
             <CheckCircle2 className="w-3.5 h-3.5" />
-            Connected
+            Connected {latencyMs !== null ? `(${latencyMs}ms)` : ''}
           </span>
-        )}
+        ) : testStatus === 'error' ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-red-50 text-red-700 border border-red-200">
+            <AlertCircle className="w-3.5 h-3.5" />
+            Error
+          </span>
+        ) : null}
       </div>
 
       {/* Provider Selector */}
       <div className="space-y-1.5">
         <Label className="text-xs font-medium text-gray-700">Provider</Label>
         <Select value={provider} onValueChange={handleProviderSelect}>
-          <SelectTrigger className="w-full h-9 text-xs rounded-lg border-gray-200 bg-white">
+          <SelectTrigger className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white">
             <SelectValue placeholder="Select provider" />
           </SelectTrigger>
           <SelectContent className="bg-white">
@@ -151,7 +196,7 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
             value={apiKey}
             onChange={(e) => onApiKeyChange(e.target.value)}
             placeholder={selectedProviderMeta.placeholder}
-            className="w-full h-9 text-xs pr-9 rounded-lg border-gray-200 bg-white font-mono"
+            className="w-full h-9 text-xs pr-9 rounded-xl border-gray-200 bg-white font-mono"
             autoComplete="off"
             spellCheck="false"
           />
@@ -165,17 +210,31 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
         </div>
       </div>
 
-      {/* Model Selection */}
+      {/* Optional Endpoint for Custom */}
+      {provider === 'custom' && (
+        <div className="space-y-1.5">
+          <Label className="text-xs font-medium text-gray-700">Custom Base URL (optional)</Label>
+          <Input
+            type="text"
+            value={endpoint || ''}
+            onChange={(e) => onEndpointChange?.(e.target.value)}
+            placeholder="https://api.custom-ai.com/v1"
+            className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white font-mono"
+          />
+        </div>
+      )}
+
+      {/* Model Selection - Disabled until models fetched */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <Label className="text-xs font-medium text-gray-700">Summary Model</Label>
           {availableModels.length > 0 && (
-            <span className="text-[11px] text-gray-400">{availableModels.length} models available</span>
+            <span className="text-[11px] text-gray-400">{availableModels.length} models fetched</span>
           )}
         </div>
         {availableModels.length > 0 ? (
           <Select value={model} onValueChange={onModelChange}>
-            <SelectTrigger className="w-full h-9 text-xs rounded-lg border-gray-200 bg-white font-mono">
+            <SelectTrigger className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white font-mono">
               <SelectValue placeholder="Select model" />
             </SelectTrigger>
             <SelectContent className="bg-white max-h-56">
@@ -187,54 +246,76 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
             </SelectContent>
           </Select>
         ) : (
-          <Input
-            value={model}
-            onChange={(e) => onModelChange(e.target.value)}
-            placeholder={selectedProviderMeta.defaultModel}
-            className="w-full h-9 text-xs rounded-lg border-gray-200 bg-white font-mono"
-          />
+          <Select disabled value="">
+            <SelectTrigger className="w-full h-9 text-xs rounded-xl border-gray-200 bg-gray-50 text-gray-400 font-mono">
+              <SelectValue placeholder="Fetch models to select" />
+            </SelectTrigger>
+            <SelectContent className="bg-white" />
+          </Select>
         )}
       </div>
 
-      {/* Test Connection Button */}
-      <div className="pt-1 flex items-center justify-between gap-3">
-        <Button
-          type="button"
-          onClick={handleTestConnection}
-          disabled={!apiKey.trim() || testStatus === 'testing' || isLoadingModels}
-          variant="outline"
-          className="h-8.5 px-4 text-xs font-medium rounded-lg border-gray-300 hover:bg-gray-50 text-gray-700 cursor-pointer"
-        >
-          {testStatus === 'testing' || isLoadingModels ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-              Testing...
-            </>
-          ) : (
-            'Test Connection'
-          )}
-        </Button>
+      {/* Action Buttons: Test Connection & Fetch Models */}
+      <div className="pt-1 flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            onClick={handleTestConnection}
+            disabled={!apiKey.trim() || testStatus === 'testing'}
+            variant="outline"
+            className="h-8.5 px-3.5 text-xs font-medium rounded-xl border-gray-300 hover:bg-gray-50 text-gray-700 cursor-pointer"
+          >
+            {testStatus === 'testing' ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                Testing...
+              </>
+            ) : (
+              'Test Connection'
+            )}
+          </Button>
+
+          <Button
+            type="button"
+            onClick={handleFetchModels}
+            disabled={!apiKey.trim() || isLoadingModels}
+            variant="outline"
+            className="h-8.5 px-3.5 text-xs font-medium rounded-xl border-gray-300 hover:bg-gray-50 text-gray-700 cursor-pointer"
+          >
+            {isLoadingModels ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                Fetching...
+              </>
+            ) : (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                Fetch Models
+              </>
+            )}
+          </Button>
+        </div>
 
         {testStatus === 'connected' && (
           <span className="text-xs text-emerald-600 font-medium flex items-center gap-1">
             <CheckCircle2 className="w-3.5 h-3.5" />
-            Key verified successfully
+            Verified
           </span>
         )}
       </div>
 
-      {/* Error Message */}
+      {/* Real Provider Error Message */}
       {testStatus === 'error' && errorMessage && (
-        <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2">
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
           <p className="text-xs text-red-700 leading-tight">{errorMessage}</p>
         </div>
       )}
 
       {/* Honest Privacy Note */}
-      <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 flex items-start gap-2.5">
-        <ShieldCheck className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
-        <p className="text-[11px] text-blue-900 leading-relaxed">
+      <div className="p-3 bg-[#eef2ff] rounded-xl border border-indigo-100 flex items-start gap-2.5">
+        <ShieldCheck className="w-4 h-4 text-indigo-600 flex-shrink-0 mt-0.5" />
+        <p className="text-[11px] text-indigo-950 leading-relaxed">
           <strong>Privacy Note:</strong> Speech-to-text audio processing is 100% on-device (audio never leaves your Mac). Only the transcribed text is sent to {selectedProviderMeta.name} to generate executive minutes.
         </p>
       </div>

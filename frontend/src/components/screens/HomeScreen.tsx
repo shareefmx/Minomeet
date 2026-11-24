@@ -17,6 +17,7 @@ import {
   Trash2,
   Key,
   ChevronRight,
+  Download,
   X
 } from 'lucide-react';
 
@@ -29,8 +30,7 @@ export const HomeScreen: React.FC = () => {
     openDeleteModal,
     openRenameModal,
     selectMeeting,
-    setCurrentScreen,
-    setSettingsTab
+    navigateToAIModelSettings
   } = useMeeting();
 
   const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
@@ -132,47 +132,59 @@ export const HomeScreen: React.FC = () => {
     <div className="flex-1 overflow-y-auto no-scrollbar p-4 sm:p-6 lg:p-8 bg-gradient-to-b from-white via-[#fcfdff] to-[#f8fafd]">
       <div className="max-w-5xl mx-auto space-y-6 sm:space-y-8">
 
-        {/* AI API Setup Alert Banner if not configured */}
+        {/* AI Setup Alert Banner if model not installed or not configured */}
         {!activeAI.isUsable && (
           <div className="bg-gradient-to-r from-[#eff6ff] via-[#f5f3ff] to-[#fffbeb] border-2 border-[#93c5fd] rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 animate-in fade-in slide-in-from-top-2">
             <div className="flex items-start gap-4">
               <div className="p-3 bg-gradient-to-br from-[#2563eb] to-[#4f46e5] text-white rounded-xl shadow-xs flex-none mt-0.5 ring-4 ring-indigo-50">
-                <Key className="w-5 h-5" />
+                {activeAI.providerId === 'builtin-ai' ? <Download className="w-5 h-5" /> : <Key className="w-5 h-5" />}
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-sm font-black text-[#1e3a8a]">
-                    AI Model Not Configured — First-Time Setup Required
+                    {activeAI.providerId === 'builtin-ai'
+                      ? 'AI model not installed. Install a model from Settings → AI Models to enable this feature.'
+                      : 'AI Model Not Configured — First-Time Setup Required'}
                   </h3>
                   <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] border border-[#fde68a]">
                     Action Required
                   </span>
                 </div>
                 <p className="text-xs text-[#334155] leading-relaxed max-w-2xl">
-                  Minomeet requires an AI model API key to generate automated <b>Minutes of Meeting (MOM)</b>, executive summaries, extract key decisions, assign action items, and power semantic Q&amp;A.
+                  {activeAI.providerId === 'builtin-ai'
+                    ? 'AI model not installed. Install a model from Settings → AI Models to enable this feature.'
+                    : 'Minomeet requires an AI model API key to generate automated Minutes of Meeting (MOM), executive summaries, extract key decisions, assign action items, and power semantic Q&A.'}
                 </p>
-                <div className="flex items-center gap-2 flex-wrap pt-0.5 text-[11px] text-[#475569]">
-                  <span className="font-semibold text-[#1e293b]">Supported Providers:</span>
-                  <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">Google Gemini</span>
-                  <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">OpenAI GPT-4o</span>
-                  <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">Claude 3.7</span>
-                  <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">Groq</span>
-                  <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">Ollama (Local)</span>
-                </div>
+                {activeAI.providerId !== 'builtin-ai' && (
+                  <div className="flex items-center gap-2 flex-wrap pt-0.5 text-[11px] text-[#475569]">
+                    <span className="font-semibold text-[#1e293b]">Supported Providers:</span>
+                    <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">Google Gemini</span>
+                    <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">OpenAI GPT-4o</span>
+                    <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">Claude 3.7</span>
+                    <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">Groq</span>
+                    <span className="px-2 py-0.5 rounded-md bg-white border border-[#cbd5e1] font-medium text-[#1e3a8a]">Ollama (Local)</span>
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="flex-none pt-2 md:pt-0">
               <button
-                onClick={() => {
-                  setCurrentScreen('settings');
-                  setSettingsTab('model');
-                }}
+                onClick={navigateToAIModelSettings}
                 className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-[#2563eb] to-[#4f46e5] hover:from-[#1d4ed8] hover:to-[#4338ca] text-white text-xs font-black rounded-xl shadow-md transition cursor-pointer inline-flex items-center justify-center gap-2 active:scale-95"
               >
-                <Key className="w-3.5 h-3.5" />
-                <span>Configure AI Model &amp; API Key</span>
-                <ChevronRight className="w-4 h-4" />
+                {activeAI.providerId === 'builtin-ai' ? (
+                  <>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Install Model</span>
+                  </>
+                ) : (
+                  <>
+                    <Key className="w-3.5 h-3.5" />
+                    <span>Configure AI Model &amp; API Key</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -327,10 +339,7 @@ export const HomeScreen: React.FC = () => {
 
           {/* Default AI LLM Model Card (stacks vertically cleanly) */}
           <div
-            onClick={() => {
-              setCurrentScreen('settings');
-              setSettingsTab('model');
-            }}
+            onClick={navigateToAIModelSettings}
             className="bg-white rounded-xl border border-[#e5e7eb] hover:border-[#bfdbfe] p-4 sm:p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between cursor-pointer group sm:col-span-2 lg:col-span-1"
           >
             <div>
@@ -364,7 +373,7 @@ export const HomeScreen: React.FC = () => {
                 }>
                   {activeAI.status === 'connected' ? 'Ready & Active' :
                    activeAI.status === 'testing' ? 'Testing…' :
-                   'Configure in Settings'}
+                   activeAI.providerId === 'builtin-ai' ? 'Model Not Installed' : 'Configure in Settings'}
                 </span>
               </div>
 

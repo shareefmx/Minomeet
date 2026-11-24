@@ -16,6 +16,25 @@ import {
 import { invoke } from '@tauri-apps/api/core';
 import { AI_PROVIDERS_CONFIG, getEffectiveModelForAgent, isNonChatOrTranscriptionModel } from '../utils/aiModelConfig';
 import { DEFAULT_MOM_TEMPLATES, migrateTemplates, isBuiltInTemplateId, normalizeSections, resolveActiveTemplate } from '../utils/momTemplates';
+import { LATEST_RELEASE_API, RELEASES_URL, REPO_URL } from '../config/app';
+import { isNewerVersion } from '../utils/semver';
+
+export type UpdateStatus = 'up_to_date' | 'update_available' | 'offline' | 'rate_limited' | 'not_found' | 'error';
+
+export interface UpdateCheckResult {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName?: string;
+  releaseNotes?: string;
+  releaseUrl: string;
+  repoUrl: string;
+  publishedAt?: string;
+  lastCheckedTime?: string;
+  isCached?: boolean;
+  errorMessage?: string;
+}
 
 export interface EngineDiagnosticResult {
   healthy: boolean;
@@ -87,6 +106,7 @@ export const defaultSettings: AppSettings = {
   betaDiarization: true,
   betaAskMeetings: true,
   betaAutoFollowUp: true,
+  autoCheckUpdates: false,
   calendarPreferences: {
     meetingsEnabled: true,
     defaultView: 'today',
@@ -1583,24 +1603,45 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       try {
         const modelConf = await invoke<any>('api_get_model_config');
         if (modelConf && modelConf.provider) {
-          settings.activeAIProvider = modelConf.provider === 'builtin' ? 'builtin-ai' : modelConf.provider;
+          // Normalize native provider name to frontend provider ID
+          const rawProvider = (modelConf.provider || '').toLowerCase().trim();
+          let frontendProvider = rawProvider;
+          if (rawProvider === 'gemini') frontendProvider = 'google';
+          else if (rawProvider === 'claude') frontendProvider = 'anthropic';
+          else if (rawProvider === 'custom-openai') frontendProvider = 'custom';
+          else if (rawProvider === 'builtin') frontendProvider = 'builtin-ai';
+
+          settings.activeAIProvider = frontendProvider;
           settings.selectedModel = modelConf.model;
-          if (settings.aiProviders) {
-            const pId = settings.activeAIProvider || 'builtin-ai';
-            if (!settings.aiProviders[pId]) {
-              settings.aiProviders[pId] = {
-                apiKey: modelConf.api_key || '',
-                selectedModel: modelConf.model,
-                status: pId === 'builtin-ai' ? 'connected' : (modelConf.api_key ? 'connected' : 'not_configured'),
-                statusMessage: pId === 'builtin-ai' ? 'Ready (On-Device Neural Engine)' : 'Configured'
-              };
-            } else {
-              settings.aiProviders[pId].selectedModel = modelConf.model;
-              if (pId === 'builtin-ai') {
-                settings.aiProviders[pId].status = 'connected';
-                settings.aiProviders[pId].statusMessage = 'Ready (On-Device Neural Engine)';
-              }
-            }
+
+          if (!settings.aiProviders) {
+            settings.aiProviders = { ...(defaultSettings.aiProviders || {}) };
+          }
+
+          const isBuiltin = frontendProvider === 'builtin-ai';
+          let isBuiltinReady = false;
+          if (isBuiltin) {
+            isBuiltinReady = await invoke<boolean>('builtin_ai_is_model_ready', {
+              modelName: modelConf.model,
+              refresh: true
+            }).catch(() => false);
+          }
+
+          const providerEntry = {
+            apiKey: modelConf.api_key || '',
+            selectedModel: modelConf.model,
+            baseUrl: modelConf.ollama_endpoint || undefined,
+            status: isBuiltin
+              ? (isBuiltinReady ? ('connected' as const) : ('invalid' as const))
+              : (modelConf.api_key ? ('connected' as const) : ('not_configured' as const)),
+            statusMessage: isBuiltin
+              ? (isBuiltinReady ? 'Ready (On-Device Neural Engine)' : 'AI model not installed. Install a model from Settings → AI Models to enable this feature.')
+              : (modelConf.api_key ? 'Connected & Active' : 'API Key required. Please enter your API key in Settings.')
+          };
+
+          settings.aiProviders[frontendProvider] = { ...settings.aiProviders[frontendProvider], ...providerEntry };
+          if (rawProvider !== frontendProvider) {
+            settings.aiProviders[rawProvider] = { ...settings.aiProviders[rawProvider], ...providerEntry };
           }
         }
         const transConf = await invoke<any>('api_get_transcript_config');
@@ -2302,38 +2343,148 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   // ==========================================
   // UPDATES & PROVIDERS
   // ==========================================
-  async checkUpdate(): Promise<{
-    currentVersion: string;
-    latestVersion: string;
-    hasUpdate: boolean;
-    releaseName?: string;
-    releaseNotes?: string;
-    releaseUrl: string;
-    repoUrl: string;
-  }> {
-    const currentVersion = 'v1.2.2';
+  async checkUpdate(options?: { currentVersion?: string; force?: boolean }): Promise<UpdateCheckResult> {
+    let currentVersion = options?.currentVersion;
+    if (!currentVersion) {
+      if (isTauri()) {
+        try {
+          const { getVersion } = await import('@tauri-apps/api/app');
+          currentVersion = await getVersion();
+        } catch {}
+      }
+    }
+    if (!currentVersion) currentVersion = '0.1.17';
+
+    const CACHE_KEY = 'minomeet_update_check_cache';
+    const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+    // 1. Check 6-hour cache if not forcing
+    if (!options?.force && (typeof window !== 'undefined' || typeof localStorage !== 'undefined')) {
+      try {
+        const cachedRaw = localStorage.getItem(CACHE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached && cached.timestamp && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
+            return {
+              ...cached.result,
+              currentVersion,
+              isCached: true
+            };
+          }
+        }
+      } catch {}
+    }
+
+    const lastCheckedTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    // 2. Query GitHub REST API with 10s timeout
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
     try {
-      const res = await fetch('https://api.github.com/repos/shareefmx/minomeet/releases/latest');
-      if (res.ok) {
+      const res = await fetch(LATEST_RELEASE_API, {
+        headers: {
+          Accept: 'application/vnd.github+json'
+        },
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+
+      if (res.status === 200) {
         const data = await res.json();
-        const latest = data.tag_name || currentVersion;
-        return {
+        const latestTag = data.tag_name || currentVersion;
+        const hasUpdate = isNewerVersion(latestTag, currentVersion);
+
+        const result: UpdateCheckResult = {
+          status: hasUpdate ? 'update_available' : 'up_to_date',
           currentVersion,
-          latestVersion: latest,
-          hasUpdate: latest.replace(/^v/, '') > currentVersion.replace(/^v/, ''),
-          releaseUrl: data.html_url || 'https://github.com/shareefmx/minomeet/releases',
-          repoUrl: 'https://github.com/shareefmx/minomeet'
+          latestVersion: latestTag,
+          hasUpdate,
+          releaseName: data.name || latestTag,
+          releaseNotes: data.body || '',
+          releaseUrl: data.html_url || RELEASES_URL,
+          repoUrl: REPO_URL,
+          publishedAt: data.published_at ? new Date(data.published_at).toLocaleDateString() : undefined,
+          lastCheckedTime,
+          isCached: false
+        };
+
+        if (typeof window !== 'undefined' || typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem(CACHE_KEY, JSON.stringify({ timestamp: Date.now(), result }));
+          } catch {}
+        }
+        return result;
+      }
+
+      if (res.status === 403 || res.status === 429) {
+        return {
+          status: 'rate_limited',
+          currentVersion,
+          latestVersion: currentVersion,
+          hasUpdate: false,
+          releaseUrl: RELEASES_URL,
+          repoUrl: REPO_URL,
+          lastCheckedTime,
+          errorMessage: 'GitHub limit reached, try again later'
         };
       }
-    } catch (e) {}
 
-    return {
-      currentVersion,
-      latestVersion: currentVersion,
-      hasUpdate: false,
-      releaseUrl: 'https://github.com/shareefmx/minomeet/releases',
-      repoUrl: 'https://github.com/shareefmx/minomeet'
-    };
+      if (res.status === 404) {
+        return {
+          status: 'not_found',
+          currentVersion,
+          latestVersion: currentVersion,
+          hasUpdate: false,
+          releaseUrl: RELEASES_URL,
+          repoUrl: REPO_URL,
+          lastCheckedTime,
+          errorMessage: 'No releases found on GitHub'
+        };
+      }
+
+      return {
+        status: 'error',
+        currentVersion,
+        latestVersion: currentVersion,
+        hasUpdate: false,
+        releaseUrl: RELEASES_URL,
+        repoUrl: REPO_URL,
+        lastCheckedTime,
+        errorMessage: `GitHub returned status ${res.status}`
+      };
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+
+      // Check if we have previous cache to fallback on
+      let fallbackTime: string | undefined;
+      if (typeof window !== 'undefined') {
+        try {
+          const cachedRaw = localStorage.getItem(CACHE_KEY);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached?.result?.lastCheckedTime) {
+              fallbackTime = cached.result.lastCheckedTime;
+            }
+          }
+        } catch {}
+      }
+
+      const msg = fallbackTime
+        ? `Cannot reach GitHub. Showing last check: ${fallbackTime}`
+        : 'Cannot reach GitHub. Check your network or visit GitHub directly.';
+
+      return {
+        status: 'offline',
+        currentVersion,
+        latestVersion: currentVersion,
+        hasUpdate: false,
+        releaseUrl: RELEASES_URL,
+        repoUrl: REPO_URL,
+        lastCheckedTime: fallbackTime || lastCheckedTime,
+        errorMessage: msg
+      };
+    }
   },
 
   async fetchAIProviderModels(payload: {

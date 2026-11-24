@@ -4,7 +4,7 @@ import * as path from 'path';
 
 describe('STAGE 7: Frontend Calendar Integration Suite', () => {
   const desktopRoot = path.resolve(__dirname, '../../');
-  const webRoot = path.resolve(__dirname, '../../../../minomeet/client');
+  const webRoot = [path.resolve(__dirname, '../../../../Minomeet-prototype/client'), path.resolve(__dirname, '../../../../minomeet/client')].find(p => fs.existsSync(p)) || path.resolve(__dirname, '../../../../minomeet/client');
 
   it('STEP 1: Validates status badge calculations (now, soon, ended, tentative, cancelled)', () => {
     // Test the status badge logic as implemented in MeetingsScreen

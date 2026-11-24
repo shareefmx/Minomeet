@@ -24,6 +24,7 @@ import {
   MoreVertical,
   Loader2,
   Bot,
+  AlertCircle,
   X
 } from 'lucide-react';
 import { ActionItem } from '../../types/meeting';
@@ -149,6 +150,7 @@ export const NotesScreen: React.FC = () => {
     openModal,
     openDeleteModal,
     openRenameModal,
+    navigateToAIModelSettings,
     showToast,
     sendDesktopNotification
   } = useMeeting();
@@ -157,6 +159,8 @@ export const NotesScreen: React.FC = () => {
   const [activeTemplate, setActiveTemplate] = useState<string>(activeMeeting?.summary?.template || settings?.defaultTemplate || 'Standard Meeting Notes & MOM');
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+
+  const activeMomModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
@@ -490,6 +494,25 @@ export const NotesScreen: React.FC = () => {
 
         {/* ================= RIGHT PANE: MOM DOCUMENT ================= */}
         <div className="flex-1 flex flex-col min-w-0 bg-white">
+          {/* Missing Model Alert Banner */}
+          {!activeMomModel.isUsable && (
+            <div className="p-3 bg-amber-50 border-b border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-in fade-in flex-none">
+              <div className="flex items-center gap-2 text-amber-900">
+                <AlertCircle className="w-4 h-4 text-amber-600 flex-none" />
+                <span className="font-semibold">
+                  {activeMomModel.error || "AI model not installed. Install a model from Settings → AI Models to enable this feature."}
+                </span>
+              </div>
+              <button
+                onClick={navigateToAIModelSettings}
+                className="px-3 py-1.5 bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-bold rounded-lg shrink-0 transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Install Model</span>
+              </button>
+            </div>
+          )}
+
           {/* 2-Row MOM Top Toolbar */}
           <div
             ref={toolbarRef}
@@ -570,9 +593,9 @@ export const NotesScreen: React.FC = () => {
                 const activeModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
                 return (
                   <button
-                    onClick={() => openModal('model')}
+                    onClick={navigateToAIModelSettings}
                     className="w-full h-9 px-2.5 rounded-xl border border-[#e2e8f0] bg-white text-xs font-semibold text-[#374151] hover:bg-[#f8fafc] hover:border-[#cbd5e1] shadow-2xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 truncate"
-                    title={`AI Model: ${activeModel.modelId} (${activeModel.providerName}). Click to configure.`}
+                    title={`AI Model: ${activeModel.modelId} (${activeModel.providerName}). Click to configure in Settings.`}
                   >
                     <Cpu className="w-3.5 h-3.5 text-[#2563eb] flex-none" />
                     <span className="truncate">

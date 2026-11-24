@@ -12,8 +12,14 @@ import {
   Copy,
   Check,
   Layers,
-  Bot
+  Bot,
+  Download
 } from 'lucide-react';
+
+// Module-level cache to preserve conversation state across settings navigation
+let cachedAskMessages: ChatMessage[] = [];
+let cachedAskQuery: string = '';
+let cachedAskScope: string = 'all';
 
 export const AskMeetingsModal: React.FC = () => {
   const {
@@ -23,13 +29,12 @@ export const AskMeetingsModal: React.FC = () => {
     activeMeeting,
     showToast,
     settings,
-    setCurrentScreen,
-    setSettingsTab
+    navigateToAIModelSettings
   } = useMeeting();
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => cachedAskQuery);
   const [loading, setLoading] = useState(false);
-  const [selectedMeetingScope, setSelectedMeetingScope] = useState<string>('all');
+  const [selectedMeetingScope, setSelectedMeetingScope] = useState<string>(() => cachedAskScope);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
   const chatBottomRef = useRef<HTMLDivElement>(null);
@@ -37,8 +42,21 @@ export const AskMeetingsModal: React.FC = () => {
 
   const activeModel = getEffectiveModelForAgent(settings, 'ask_meetings');
 
-  // Initialize with empty chat for natural user conversations
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // Initialize with cached chat to preserve conversation when changing models in settings
+  const [messages, setMessages] = useState<ChatMessage[]>(() => cachedAskMessages);
+
+  // Keep module cache in sync with state
+  useEffect(() => {
+    cachedAskMessages = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    cachedAskQuery = query;
+  }, [query]);
+
+  useEffect(() => {
+    cachedAskScope = selectedMeetingScope;
+  }, [selectedMeetingScope]);
 
   // When modal opens, auto-scope to active meeting if available
   useEffect(() => {
@@ -60,6 +78,16 @@ export const AskMeetingsModal: React.FC = () => {
   if (!modals.ask) return null;
 
   const handleSendMessage = async (questionText?: string) => {
+    if (!activeModel.isUsable) {
+      showToast(
+        'AI model not installed',
+        activeModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.',
+        'error'
+      );
+      navigateToAIModelSettings();
+      return;
+    }
+
     const textToSend = (questionText || query).trim();
     if (!textToSend || loading) return;
 
@@ -116,7 +144,10 @@ export const AskMeetingsModal: React.FC = () => {
   };
 
   const handleClearChat = () => {
+    cachedAskMessages = [];
+    cachedAskQuery = '';
     setMessages([]);
+    setQuery('');
   };
 
   const handleCopyMessage = async (content: string, idx: number) => {
@@ -183,6 +214,24 @@ export const AskMeetingsModal: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* Missing Model Alert Banner */}
+        {!activeModel.isUsable && (
+          <div className="mx-4 sm:mx-6 my-2 p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-900 flex-none">
+            <div className="flex items-center gap-2">
+              <span className="font-medium">
+                {activeModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.'}
+              </span>
+            </div>
+            <button
+              onClick={navigateToAIModelSettings}
+              className="px-3 py-1.5 bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-bold rounded-lg shrink-0 transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Install Model</span>
+            </button>
+          </div>
+        )}
 
         {/* SCOPE CONTROLS */}
         <div className="px-4 sm:px-6 py-2 bg-[#fbfcfd] border-b border-[#e5e7eb] flex items-center justify-between gap-3 flex-none flex-wrap">
@@ -367,11 +416,7 @@ export const AskMeetingsModal: React.FC = () => {
             </span>
           </div>
           <button
-            onClick={() => {
-              closeModal('ask');
-              setSettingsTab('model');
-              setCurrentScreen('settings');
-            }}
+            onClick={navigateToAIModelSettings}
             className="text-xs font-bold text-[#2563eb] hover:underline cursor-pointer flex-none"
           >
             Configure in Settings &rarr;
@@ -391,18 +436,20 @@ export const AskMeetingsModal: React.FC = () => {
               ref={inputRef}
               type="text"
               placeholder={
-                selectedMeetingScope === 'all'
+                !activeModel.isUsable
+                  ? 'AI model not installed. Install a model from Settings → AI Models to enable this feature.'
+                  : selectedMeetingScope === 'all'
                   ? 'Ask anything about decisions, action items, or quotes across all meetings…'
                   : 'Ask anything about this specific meeting note…'
               }
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              disabled={loading}
-              className="flex-1 px-4 py-2.5 text-xs border border-[#d6dbe2] rounded-xl bg-[#fafbfc] focus:bg-white focus:outline-none focus:border-[#2563eb] focus:ring-1 focus:ring-[#2563eb] shadow-inner transition font-medium"
+              disabled={loading || !activeModel.isUsable}
+              className="flex-1 px-4 py-2.5 text-xs border border-[#d6dbe2] rounded-xl bg-[#fafbfc] focus:bg-white focus:outline-none focus:border-[#2563eb] focus:ring-1 focus:ring-[#2563eb] shadow-inner transition font-medium disabled:opacity-60"
             />
             <button
               type="submit"
-              disabled={!query.trim() || loading}
+              disabled={!query.trim() || loading || !activeModel.isUsable}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#4f46e5] hover:bg-[#4338ca] text-white text-xs font-bold rounded-xl transition disabled:opacity-40 shadow-xs cursor-pointer flex-none"
             >
               {loading ? (

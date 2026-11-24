@@ -4,7 +4,7 @@ import path from 'path';
 
 describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification Suite', () => {
   const desktopRoot = path.resolve(__dirname, '../../');
-  const webRoot = path.resolve(__dirname, '../../../../minomeet/client');
+  const webRoot = [path.resolve(__dirname, '../../../../Minomeet-prototype/client'), path.resolve(__dirname, '../../../../minomeet/client')].find(p => fs.existsSync(p)) || path.resolve(__dirname, '../../../../minomeet/client');
 
   test('STEP 1: Sidebar nav item "Meetings" is placed directly BELOW "Home"', () => {
     const desktopSidebar = fs.readFileSync(path.join(desktopRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import {
   Meeting,
   AppSettings,
@@ -18,6 +18,7 @@ import {
 } from '../types/meeting';
 import { api, toTauriModelName, toCanonicalModelId } from '../services/api';
 import { speechService } from '../services/speech';
+import { getEffectiveModelForAgent } from '../utils/aiModelConfig';
 
 interface MeetingContextType {
   meetings: Meeting[];
@@ -69,6 +70,7 @@ interface MeetingContextType {
   // Actions
   setCurrentScreen: (screen: ScreenType) => void;
   setSettingsTab: (tab: SettingsTab) => void;
+  navigateToAIModelSettings: () => void;
   setSearchQuery: (query: string) => void;
   setAudioSource: (src: AudioCaptureMode) => void;
   selectMeeting: (meeting: Meeting) => void;
@@ -935,8 +937,28 @@ export const MeetingProvider: React.FC<{
     showToast('Recording cancelled', '', 'info');
   };
 
+  const navigateToAIModelSettings = useCallback(() => {
+    setSettingsTab('model');
+    setCurrentScreen('settings');
+    closeModal('model');
+    closeModal('ask');
+    closeModal('email');
+  }, []);
+
   const generateSummaryForActive = async (template?: string, language?: string) => {
     if (!activeMeeting || isGeneratingSummary) return;
+
+    const activeModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
+    if (!activeModel.isUsable) {
+      showToast(
+        'AI model not installed',
+        activeModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.',
+        'error'
+      );
+      navigateToAIModelSettings();
+      return;
+    }
+
     setIsGeneratingSummary(true);
 
     try {
@@ -1198,6 +1220,7 @@ export const MeetingProvider: React.FC<{
         modals,
         setCurrentScreen,
         setSettingsTab,
+        navigateToAIModelSettings,
         setSearchQuery,
         setAudioSource,
         selectMeeting,

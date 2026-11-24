@@ -4,7 +4,7 @@ import { Cpu, X, Check, Sliders } from 'lucide-react';
 import { AI_PROVIDERS_CONFIG, getAvailableModelsForProvider } from '../../utils/aiModelConfig';
 
 export const ModelSettingsModal: React.FC = () => {
-  const { modals, closeModal, settings, updateSettings, showToast, setCurrentScreen, setSettingsTab } = useMeeting();
+  const { modals, closeModal, settings, updateSettings, showToast, navigateToAIModelSettings } = useMeeting();
   const [selected, setSelected] = useState<string>(settings?.selectedModel || 'qwen3.5:4b');
 
   React.useEffect(() => {
@@ -34,9 +34,7 @@ export const ModelSettingsModal: React.FC = () => {
   };
 
   const handleGoToSettings = () => {
-    closeModal('model');
-    setSettingsTab('model');
-    setCurrentScreen('settings');
+    navigateToAIModelSettings();
   };
 
   return (

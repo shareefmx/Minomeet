@@ -16,10 +16,15 @@ import {
   Clock,
   CheckSquare,
   ListTodo,
-  FileText
+  FileText,
+  Download
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
+import { navigateToAIModelSettings } from '@/utils/navigation';
+
+let cachedSidebarAskMessages: ChatMessage[] = [];
+let cachedSidebarAskInput: string = '';
 
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -67,14 +72,23 @@ export function AskMeetingsModal({
   const [mounted, setMounted] = useState(false);
   const [selectedScope, setSelectedScope] = useState<string>('all');
   const [meetingList, setMeetingList] = useState<MeetingItem[]>(meetings);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[]>(() => cachedSidebarAskMessages);
+  const [input, setInput] = useState(() => cachedSidebarAskInput);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    cachedSidebarAskMessages = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    cachedSidebarAskInput = input;
+  }, [input]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [modelConfig, setModelConfig] = useState<{ provider: string; model: string }>({
     provider: 'Built-in AI',
     model: 'Qwen 3.5 4B'
   });
+  const [isModelReady, setIsModelReady] = useState<boolean>(true);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -139,6 +153,17 @@ export function AskMeetingsModal({
             provider: providerDisplay,
             model: data.model || 'Default'
           });
+
+          const isBuiltin = data.provider === 'builtin-ai' || data.provider === 'builtin';
+          if (isBuiltin) {
+            const ready = await invoke<boolean>('builtin_ai_is_model_ready', {
+              modelName: data.model || 'qwen3.5:4b',
+              refresh: true
+            }).catch(() => false);
+            setIsModelReady(ready);
+          } else {
+            setIsModelReady(true);
+          }
         }
       } catch (err) {
         console.warn('Could not fetch model config for Ask AI modal:', err);
@@ -204,6 +229,12 @@ export function AskMeetingsModal({
   };
 
   const handleSend = async (queryText?: string) => {
+    if (!isModelReady) {
+      toast.error('AI model not installed. Install a model from Settings → AI Models to enable this feature.');
+      handleSettingsClick();
+      return;
+    }
+
     const textToSend = (queryText || input).trim();
     if (!textToSend || loading) return;
 
@@ -276,6 +307,8 @@ export function AskMeetingsModal({
   };
 
   const handleReset = () => {
+    cachedSidebarAskMessages = [];
+    cachedSidebarAskInput = '';
     setMessages([]);
     setInput('');
   };
@@ -285,7 +318,7 @@ export function AskMeetingsModal({
     if (onOpenSettings) {
       onOpenSettings();
     } else {
-      router.push('/settings?tab=summary');
+      navigateToAIModelSettings({ router });
     }
   };
 
@@ -329,6 +362,24 @@ export function AskMeetingsModal({
             </button>
           </div>
         </div>
+
+        {/* Missing Model Alert Banner */}
+        {!isModelReady && (
+          <div className="mx-6 my-2 p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-900 flex-none">
+            <div className="flex items-center gap-2">
+              <span className="font-medium">
+                AI model not installed. Install a model from Settings → AI Models to enable this feature.
+              </span>
+            </div>
+            <button
+              onClick={handleSettingsClick}
+              className="px-3 py-1.5 bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-bold rounded-lg shrink-0 transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Install Model</span>
+            </button>
+          </div>
+        )}
 
         {/* Scope Selector Bar */}
         <div className="px-6 py-2.5 bg-gray-50/90 border-b border-gray-100 flex items-center gap-3 text-xs text-gray-600">
@@ -519,16 +570,18 @@ export function AskMeetingsModal({
               value={input}
               onChange={e => setInput(e.target.value)}
               placeholder={
-                isAllScope
+                !isModelReady
+                  ? 'AI model not installed. Install a model from Settings → AI Models to enable this feature.'
+                  : isAllScope
                   ? 'Ask anything across all your meeting notes...'
                   : 'Ask anything about this specific meeting note...'
               }
-              disabled={loading}
+              disabled={loading || !isModelReady}
               className="flex-1 px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-gray-900 placeholder:text-gray-400 transition-all disabled:opacity-50"
             />
             <button
               type="submit"
-              disabled={!input.trim() || loading}
+              disabled={!input.trim() || loading || !isModelReady}
               className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-medium text-sm flex items-center gap-1.5 shadow-sm transition-all flex-shrink-0"
             >
               <Send className="w-4 h-4" />

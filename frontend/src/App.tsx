@@ -19,7 +19,7 @@ import { CalendarSignOutModal } from './components/modals/CalendarSignOutModal';
 import { X, AlertCircle, RotateCw } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const { currentScreen, hasDraftRecovery, recoverDraft, dismissDraft } = useMeeting();
+  const { currentScreen, settingsTab, hasDraftRecovery, recoverDraft, dismissDraft } = useMeeting();
 
   return (
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-white font-sans select-none text-[#111827]">
@@ -61,7 +61,7 @@ export const App: React.FC = () => {
           {currentScreen === 'meetings' && <MeetingsScreen />}
           {currentScreen === 'recording' && <RecordingScreen />}
           {currentScreen === 'notes' && <NotesScreen />}
-          {currentScreen === 'settings' && <SettingsScreen />}
+          {currentScreen === 'settings' && <SettingsScreen initialTab={settingsTab} />}
         </main>
       </div>
 

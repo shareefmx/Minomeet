@@ -9,15 +9,35 @@ import { SettingsTab } from '@/types/meeting';
 
 function SettingsContent() {
   const searchParams = useSearchParams();
-  const tabParam = searchParams.get('tab');
+  const rawTab = searchParams.get('tab');
+  const tabParam = rawTab ? rawTab.toLowerCase().trim() : null;
 
   let initialTab: SettingsTab = 'recording';
-  if (tabParam === 'summary' || tabParam === 'summaryModels') initialTab = 'summary';
-  else if (tabParam === 'transcription' || tabParam === 'Transcriptionmodels') initialTab = 'transcription';
-  else if (tabParam === 'recording') initialTab = 'recording';
-  else if (tabParam === 'model') initialTab = 'model';
-  else if (tabParam === 'templates') initialTab = 'templates';
-  else if (tabParam === 'general') initialTab = 'general';
+  if (
+    tabParam === 'model' ||
+    tabParam === 'models' ||
+    tabParam === 'ai-model' ||
+    tabParam === 'ai-models' ||
+    tabParam === 'aimodel' ||
+    tabParam === 'aimodels' ||
+    tabParam === 'ai'
+  ) {
+    initialTab = 'model';
+  } else if (tabParam === 'summary' || tabParam === 'summarymodels') {
+    initialTab = 'summary';
+  } else if (tabParam === 'transcription' || tabParam === 'transcriptionmodels') {
+    initialTab = 'transcription';
+  } else if (tabParam === 'recording') {
+    initialTab = 'recording';
+  } else if (tabParam === 'templates') {
+    initialTab = 'templates';
+  } else if (tabParam === 'meetings' || tabParam === 'calendar') {
+    initialTab = 'meetings';
+  } else if (tabParam === 'general') {
+    initialTab = 'general';
+  } else if (tabParam === 'beta') {
+    initialTab = 'beta';
+  }
 
   return (
     <div className="h-screen w-screen bg-white flex flex-col no-scrollbar overflow-hidden">

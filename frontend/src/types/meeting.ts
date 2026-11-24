@@ -117,6 +117,7 @@ export interface AppSettings {
   betaDiarization: boolean;
   betaAskMeetings: boolean;
   betaAutoFollowUp: boolean;
+  autoCheckUpdates?: boolean;
   calendarPreferences?: CalendarPreferences;
 }
 

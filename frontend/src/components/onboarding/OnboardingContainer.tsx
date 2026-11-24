@@ -22,7 +22,9 @@ export interface OnboardingContainerProps {
   canGoPrevious?: boolean;
   nextLabel?: string;
   isNextLoading?: boolean;
+  helperText?: React.ReactNode;
   secondaryAction?: React.ReactNode;
+  showBackButton?: boolean;
   hideFooter?: boolean;
 }
 
@@ -40,7 +42,9 @@ export function OnboardingContainer({
   canGoPrevious = true,
   nextLabel,
   isNextLoading = false,
+  helperText,
   secondaryAction,
+  showBackButton,
   hideFooter = false,
 }: OnboardingContainerProps) {
   const { goToStep, goPrevious, goNext } = useOnboarding();
@@ -65,23 +69,22 @@ export function OnboardingContainer({
     goToStep(s);
   }, [goToStep]);
 
+  // Back button visibility: default is true on steps 2 to 4
+  const shouldShowBackButton = showBackButton !== undefined ? showBackButton : step > 1;
+
   // Keyboard navigation: Enter to continue, Esc / Left arrow to go back
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if user is typing in an input or textarea
       const target = e.target as HTMLElement | null;
       const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
-      
+
       if (e.key === 'Enter' && !e.shiftKey) {
-        if (isInput && target?.tagName === 'INPUT' && (target as HTMLInputElement).type !== 'password') {
-          // Allow enter in text inputs if needed, but not if testing
-        }
         if (canGoNext && !isNextLoading && onNext) {
           e.preventDefault();
           handleNext();
         }
       } else if (!isInput && (e.key === 'Escape' || e.key === 'ArrowLeft')) {
-        if (step > 1 && canGoPrevious) {
+        if (step > 1 && canGoPrevious && shouldShowBackButton) {
           e.preventDefault();
           handlePrevious();
         }
@@ -90,12 +93,12 @@ export function OnboardingContainer({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [canGoNext, isNextLoading, onNext, step, canGoPrevious, handleNext, handlePrevious]);
+  }, [canGoNext, isNextLoading, onNext, step, canGoPrevious, shouldShowBackButton, handleNext, handlePrevious]);
 
   return (
-    <div className="fixed inset-0 bg-[#fafafa] flex flex-col items-center justify-between z-50 overflow-hidden select-none">
-      {/* Slim Stepper at Top - Clean, no fake traffic lights or logo badges */}
-      <header className="w-full max-w-[640px] pt-4 px-6 flex-shrink-0 flex items-center justify-center">
+    <div className="fixed inset-0 bg-[#f9fafb] flex flex-col items-center justify-between z-50 overflow-hidden select-none">
+      {/* Stepper at top: 4 circles joined by lines */}
+      <header className="w-full max-w-[640px] pt-5 pb-1 px-6 flex-shrink-0 flex items-center justify-center">
         {!hideProgress && step && (
           <ProgressIndicator
             current={step}
@@ -105,7 +108,19 @@ export function OnboardingContainer({
         )}
       </header>
 
-      {/* Main Container - max 640px wide, centered, scrollable with no-scrollbar */}
+      {/* Header Title & Subtitle - Fixed at top under Stepper (as in 80c9b31) */}
+      <div className="w-full max-w-[640px] px-6 pt-2 pb-3 text-center space-y-1.5 flex-shrink-0">
+        <h1 className="text-3xl sm:text-4xl font-extrabold text-gray-900 tracking-tight">
+          {title}
+        </h1>
+        {description && (
+          <p className="text-sm sm:text-base text-gray-600 max-w-lg mx-auto leading-relaxed">
+            {description}
+          </p>
+        )}
+      </div>
+
+      {/* Main Container - max 640px wide, centered, scrollable content */}
       <main className="w-full max-w-[640px] flex-1 flex flex-col px-6 py-2 min-h-0 overflow-y-auto no-scrollbar">
         <AnimatePresence mode="wait">
           <motion.div
@@ -114,71 +129,66 @@ export function OnboardingContainer({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
-            className={cn('w-full flex-1 flex flex-col my-auto', className)}
+            className={cn('w-full flex flex-col items-center', className)}
           >
-            {/* Header Title & Subtitle */}
-            <div className="mb-5 text-center space-y-1.5 flex-shrink-0">
-              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">
-                {title}
-              </h1>
-              {description && (
-                <div className="text-xs sm:text-sm text-gray-500 max-w-lg mx-auto leading-relaxed">
-                  {description}
-                </div>
-              )}
-            </div>
-
             {/* Step Body Content */}
-            <div className="w-full flex-1 flex flex-col items-center justify-center">
+            <div className="w-full flex flex-col items-center">
               {children}
             </div>
           </motion.div>
         </AnimatePresence>
       </main>
 
-      {/* Sticky Bottom Action Bar inside max-640px container - Always visible in 800x560 */}
+      {/* Sticky Bottom Action Bar inside max-640px container - Always fully visible at 800x560 */}
       {!hideFooter && (
-        <footer className="sticky bottom-0 w-full max-w-[640px] px-6 py-3.5 bg-[#fafafa]/95 backdrop-blur-xs border-t border-gray-200/80 flex-shrink-0 flex flex-col items-center gap-2 z-10">
-          <div className="flex items-center justify-between w-full gap-3">
-            {step > 1 ? (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={handlePrevious}
-                disabled={!canGoPrevious}
-                className="h-10 px-4 text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-200/60 rounded-xl transition cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4 mr-1" />
-                Back
-              </Button>
-            ) : (
-              <div className="w-16" />
-            )}
+        <footer className="sticky bottom-0 w-full max-w-[640px] px-6 py-4 bg-[#f9fafb]/95 backdrop-blur-xs flex-shrink-0 flex flex-col items-center z-10">
+          {/* Primary button: full width of the card (max 640px), rounded-2xl, h ~56px, gradient #4f46e5 to #312e81 */}
+          {onNext && (
+            <button
+              type="button"
+              onClick={handleNext}
+              disabled={!canGoNext || isNextLoading}
+              className={cn(
+                'w-full max-w-xl h-14 rounded-2xl text-white font-bold text-base shadow-sm transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer',
+                canGoNext && !isNextLoading
+                  ? 'bg-gradient-to-r from-[#4f46e5] to-[#312e81] hover:from-[#4338ca] hover:to-[#1e1b4b] active:scale-[0.99] shadow-indigo-500/15'
+                  : 'bg-gray-400 cursor-not-allowed opacity-60'
+              )}
+            >
+              {isNextLoading && (
+                <Loader2 className="w-5 h-5 animate-spin text-white" />
+              )}
+              <span>
+                {nextLabel || (step === totalSteps ? 'Finish Setup' : 'Continue')}
+              </span>
+            </button>
+          )}
 
-            {onNext && (
-              <Button
-                type="button"
-                onClick={handleNext}
-                disabled={!canGoNext || isNextLoading}
-                className={cn(
-                  'h-10 px-6 text-xs font-semibold text-white rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5',
-                  canGoNext && !isNextLoading
-                    ? 'bg-gradient-to-r from-indigo-600 to-indigo-800 hover:from-indigo-700 hover:to-indigo-900 cursor-pointer shadow-indigo-500/20'
-                    : 'bg-gray-400 cursor-not-allowed opacity-80'
-                )}
-              >
-                {isNextLoading && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
-                )}
-                <span>
-                  {nextLabel || (step === totalSteps ? 'Finish Setup' : 'Continue')}
-                </span>
-              </Button>
-            )}
-          </div>
+          {/* Small gray helper text under primary button */}
+          {helperText && (
+            <p className="text-xs text-center text-gray-500 mt-2">
+              {helperText}
+            </p>
+          )}
 
+          {/* Back button: ghost text button with left arrow, placed under primary button on pages 2 to 4 */}
+          {shouldShowBackButton && (
+            <button
+              type="button"
+              onClick={handlePrevious}
+              disabled={!canGoPrevious}
+              className="mt-2.5 flex items-center justify-center gap-1 text-sm font-medium text-gray-500 hover:text-gray-900 transition-colors cursor-pointer py-1 disabled:opacity-50"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+          )}
+
+          {/* Secondary Action (e.g. I'll do this later on permissions page) */}
           {secondaryAction && (
-            <div className="text-center">{secondaryAction}</div>
+            <div className="mt-1 text-center w-full">
+              {secondaryAction}
+            </div>
           )}
         </footer>
       )}
