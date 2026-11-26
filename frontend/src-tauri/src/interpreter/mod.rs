@@ -9,4 +9,7 @@ pub mod tts_queue;
 pub mod types;
 pub mod virtual_mic;
 
+#[cfg(test)]
+pub mod stage3_tests;
+
 pub use session::{forward_transcript_hook, stt_language_for_source, INTERPRETER_ACTIVE};
