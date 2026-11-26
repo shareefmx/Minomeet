@@ -18,6 +18,9 @@ import {
 } from '../types/meeting';
 import { api, toTauriModelName, toCanonicalModelId } from '../services/api';
 import { speechService } from '../services/speech';
+import { interpreterService } from '../services/interpreter';
+import { InterpreterConfig, InterpreterTranscriptSegment } from '../types/interpreter';
+import { upsertInterpreterSegment } from '../utils/interpreterTranscript';
 import {
   createInitialLiveTranscriptState,
   LivePartialSegment,
@@ -139,6 +142,16 @@ interface MeetingContextType {
   recoverDraft: () => void;
   dismissDraft: () => void;
   sendDesktopNotification: (title: string, body: string) => void;
+  isInterpreterModalOpen: boolean;
+  isInterpreterActive: boolean;
+  interpreterSessionId: string | null;
+  interpreterConfig: InterpreterConfig | null;
+  interpreterSegments: InterpreterTranscriptSegment[];
+  isInterpreterPaused: boolean;
+  openInterpreterModal: () => void;
+  closeInterpreterModal: () => void;
+  startInterpreter: (config: InterpreterConfig) => Promise<void>;
+  toggleInterpreterPause: () => Promise<void>;
 }
 
 const MeetingContext = createContext<MeetingContextType | undefined>(undefined);
@@ -176,6 +189,14 @@ export const MeetingProvider: React.FC<{
   const [meetingToRename, setMeetingToRename] = useState<Meeting | null>(null);
   const [meetingToName, setMeetingToName] = useState<NamingMeetingTarget | null>(null);
   const [hasDraftRecovery, setHasDraftRecovery] = useState<boolean>(false);
+  const [isInterpreterModalOpen, setIsInterpreterModalOpen] = useState<boolean>(false);
+  const [isInterpreterActive, setIsInterpreterActive] = useState<boolean>(false);
+  const [interpreterSessionId, setInterpreterSessionId] = useState<string | null>(null);
+  const [interpreterConfig, setInterpreterConfig] = useState<InterpreterConfig | null>(null);
+  const [interpreterSegments, setInterpreterSegments] = useState<InterpreterTranscriptSegment[]>([]);
+  const [isInterpreterPaused, setIsInterpreterPaused] = useState<boolean>(false);
+  const activeInterpreterSessionIdRef = useRef<string | null>(null);
+  const interpreterAiErrorShownRef = useRef<boolean>(false);
 
   const [modals, setModals] = useState({
     import: false,
@@ -910,6 +931,86 @@ export const MeetingProvider: React.FC<{
     }
   };
 
+  const openInterpreterModal = () => setIsInterpreterModalOpen(true);
+  const closeInterpreterModal = () => setIsInterpreterModalOpen(false);
+
+  useEffect(() => {
+    if (!isInterpreterActive || !interpreterSessionId) return;
+    let disposed = false;
+    let unlistenTranscript: (() => void) | undefined;
+    (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const cleanup = await listen<{ segment: InterpreterTranscriptSegment }>(
+          'interpreter-transcript',
+          (event) => {
+            const seg = event.payload?.segment;
+            if (!seg) return;
+            if (seg.translationStatus === 'failed' && !interpreterAiErrorShownRef.current) {
+              interpreterAiErrorShownRef.current = true;
+              notifyAiError({
+                feature: 'Translation',
+                code: 'provider_error',
+                message: 'Real-time translation failed. Original recording continues.',
+              });
+            }
+            setInterpreterSegments((prev) =>
+              upsertInterpreterSegment(prev, seg, activeInterpreterSessionIdRef.current)
+            );
+          }
+        );
+        if (disposed) {
+          cleanup();
+        } else {
+          unlistenTranscript = cleanup;
+        }
+      } catch {}
+    })();
+    return () => {
+      disposed = true;
+      unlistenTranscript?.();
+    };
+  }, [isInterpreterActive, interpreterSessionId]);
+
+  const startInterpreter = async (config: InterpreterConfig) => {
+    interpreterAiErrorShownRef.current = false;
+    setInterpreterSegments([]);
+    setInterpreterConfig(config);
+    setIsInterpreterPaused(false);
+
+    try {
+      const sid = await interpreterService.startSession(null, config);
+      activeInterpreterSessionIdRef.current = sid;
+      setInterpreterSessionId(sid);
+      setIsInterpreterActive(true);
+      await startRecording('mixed', config.meetingName || undefined);
+      showToast(
+        'AI Interpreter (Beta) Active',
+        `${config.myLanguage.toUpperCase()} ↔ ${config.participantLanguage.toUpperCase()} (Subtitles mode)`,
+        'success'
+      );
+    } catch (e: any) {
+      activeInterpreterSessionIdRef.current = null;
+      setInterpreterSessionId(null);
+      setIsInterpreterActive(false);
+      await interpreterService.stopSession().catch(() => {});
+      const parsed = parseAiError(e?.message || String(e));
+      notifyAiError({
+        feature: 'AI Interpreter',
+        code: parsed.code,
+        message: parsed.message,
+      });
+      throw e;
+    }
+  };
+
+  const toggleInterpreterPause = async () => {
+    const next = !isInterpreterPaused;
+    if (next) await interpreterService.pauseTranslation();
+    else await interpreterService.resumeTranslation();
+    setIsInterpreterPaused(next);
+  };
+
   const startRecording = async (sourceType?: AudioCaptureMode, initialTitle?: string) => {
     setPendingMeetingTitle(initialTitle || null);
     const chosenSource = sourceType || settings?.defaultAudioSource || 'mixed';
@@ -1005,6 +1106,14 @@ export const MeetingProvider: React.FC<{
       setTimerInterval(null);
     }
     const audioBlob = await speechService.stopCapture();
+    if (isInterpreterActive) {
+      await interpreterService.stopSession().catch((e) => {
+        console.warn('Interpreter stop error:', e);
+      });
+      setIsInterpreterActive(false);
+      setIsInterpreterPaused(false);
+      setInterpreterSessionId(null);
+    }
     setIsRecording(false);
     setInterimTranscript('');
     setInterimLine(null);
@@ -1051,6 +1160,14 @@ export const MeetingProvider: React.FC<{
         template: settings?.defaultTemplate,
         language: settings?.defaultLanguage
       });
+
+      if (activeInterpreterSessionIdRef.current) {
+        const sid = activeInterpreterSessionIdRef.current;
+        activeInterpreterSessionIdRef.current = null;
+        await interpreterService.attachMeeting(sid, newMeeting.id).catch((e) => {
+          console.warn('Failed to attach interpreter session:', e);
+        });
+      }
 
       if (!shouldAutoSummarize) {
         newMeeting.summaryStatus = 'not_generated';
@@ -1116,6 +1233,13 @@ export const MeetingProvider: React.FC<{
       setTimerInterval(null);
     }
     speechService.stopCapture();
+    if (isInterpreterActive) {
+      activeInterpreterSessionIdRef.current = null;
+      setIsInterpreterActive(false);
+      setIsInterpreterPaused(false);
+      setInterpreterSessionId(null);
+      interpreterService.stopSession().catch(() => {});
+    }
     liveReducerRef.current = createInitialLiveTranscriptState();
     setIsRecording(false);
     setLiveTranscript([]);
@@ -1660,7 +1784,17 @@ export const MeetingProvider: React.FC<{
         refreshCalendarAccounts,
         startCalendarSignIn,
         cancelCalendarSignIn,
-        signOutCalendarAccount
+        signOutCalendarAccount,
+        isInterpreterModalOpen,
+        isInterpreterActive,
+        interpreterSessionId,
+        interpreterConfig,
+        interpreterSegments,
+        isInterpreterPaused,
+        openInterpreterModal,
+        closeInterpreterModal,
+        startInterpreter,
+        toggleInterpreterPause
       }}
     >
       {children}

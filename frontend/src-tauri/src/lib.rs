@@ -56,6 +56,7 @@ pub mod onboarding;
 pub mod openai;
 pub mod anthropic;
 pub mod groq;
+pub mod interpreter;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod state;
@@ -1159,6 +1160,19 @@ pub fn run() {
             calendar::commands::calendar_get_use_keychain,
             calendar::commands::calendar_set_use_keychain,
             calendar::commands::calendar_proactive_refresh,
+            // AI Interpreter (Beta) commands (M1)
+            interpreter::commands::interpreter_get_supported_languages,
+            interpreter::commands::interpreter_validate_config,
+            interpreter::commands::interpreter_get_settings,
+            interpreter::commands::interpreter_save_settings,
+            interpreter::commands::interpreter_reset_settings,
+            interpreter::commands::interpreter_start_session,
+            interpreter::commands::interpreter_stop_session,
+            interpreter::commands::interpreter_pause_translation,
+            interpreter::commands::interpreter_resume_translation,
+            interpreter::commands::interpreter_attach_meeting,
+            interpreter::commands::interpreter_get_session_segments,
+            interpreter::commands::interpreter_get_diagnostics,
         ])
         .build(tauri::generate_context!())
     {

@@ -17,12 +17,13 @@ import { RenameMeetingModal } from './components/modals/RenameMeetingModal';
 import { NameMeetingModal } from './components/modals/NameMeetingModal';
 import { ConnectCalendarModal } from './components/modals/ConnectCalendarModal';
 import { CalendarSignOutModal } from './components/modals/CalendarSignOutModal';
+import { InterpreterConfigModal } from './components/modals/InterpreterConfigModal';
 import { UpdateNoticeToast } from './components/UpdateNoticeToast';
 import { AiErrorToastHost } from './components/AiErrorToastHost';
 import { X, AlertCircle, RotateCw } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const { currentScreen, settingsTab, hasDraftRecovery, recoverDraft, dismissDraft } = useMeeting();
+  const { currentScreen, settingsTab, hasDraftRecovery, recoverDraft, dismissDraft, isInterpreterModalOpen, closeInterpreterModal, startInterpreter } = useMeeting();
 
   return (
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-white font-sans select-none text-[#111827]">
@@ -79,6 +80,11 @@ export const App: React.FC = () => {
       <NameMeetingModal />
       <ConnectCalendarModal />
       <CalendarSignOutModal />
+      <InterpreterConfigModal
+        isOpen={isInterpreterModalOpen}
+        onClose={closeInterpreterModal}
+        onStart={startInterpreter}
+      />
 
       {/* Update Notice Toast */}
       <UpdateNoticeToast />

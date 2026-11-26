@@ -17,7 +17,8 @@ import {
   Pin,
   PinOff,
   Menu,
-  X
+  X,
+  Languages
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -33,6 +34,8 @@ export const Sidebar: React.FC = () => {
     selectMeeting,
     startRecording,
     stopRecording,
+    isInterpreterActive,
+    openInterpreterModal,
     openModal,
     openDeleteModal,
     openRenameModal,
@@ -144,6 +147,34 @@ export const Sidebar: React.FC = () => {
             </span>
           </button>
 
+          {/* AI Interpreter (Beta) Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (isInterpreterActive) stopRecording();
+              else openInterpreterModal();
+              setIsMobileOpen(false);
+            }}
+            disabled={isRecording && !isInterpreterActive}
+            title="Record, transcribe and translate conversations into your preferred language in real time."
+            aria-label="AI Interpreter (Beta)"
+            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-[13px] transition active:scale-[0.99] cursor-pointer disabled:opacity-50 border ${
+              isInterpreterActive
+                ? 'bg-[#1d4ed8] text-white border-[#1d4ed8] animate-pulse'
+                : 'bg-[#eff6ff] text-[#1d4ed8] border-[#bfdbfe] hover:bg-[#dbeafe]'
+            }`}
+          >
+            <Languages className="w-4 h-4 flex-none" />
+            <span className="truncate">AI Interpreter</span>
+            <span
+              className={`px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider rounded ${
+                isInterpreterActive ? 'bg-white/20 text-white' : 'bg-[#2563eb]/15 text-[#1d4ed8]'
+              }`}
+            >
+              Beta
+            </span>
+          </button>
+
           {/* Import Recording Button */}
           <button
             onClick={() => {
@@ -178,6 +209,33 @@ export const Sidebar: React.FC = () => {
               </span>
             </button>
 
+            {/* AI Interpreter (Beta) Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (isInterpreterActive) stopRecording();
+                else openInterpreterModal();
+              }}
+              disabled={isRecording && !isInterpreterActive}
+              title="Record, transcribe and translate conversations into your preferred language in real time."
+              aria-label="AI Interpreter (Beta)"
+              className={`w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-[13px] transition active:scale-[0.99] cursor-pointer disabled:opacity-50 border ${
+                isInterpreterActive
+                  ? 'bg-[#1d4ed8] text-white border-[#1d4ed8] animate-pulse'
+                  : 'bg-[#eff6ff] text-[#1d4ed8] border-[#bfdbfe] hover:bg-[#dbeafe]'
+              }`}
+            >
+              <Languages className="w-4 h-4 flex-none" />
+              <span className="truncate">AI Interpreter</span>
+              <span
+                className={`px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider rounded ${
+                  isInterpreterActive ? 'bg-white/20 text-white' : 'bg-[#2563eb]/15 text-[#1d4ed8]'
+                }`}
+              >
+                Beta
+              </span>
+            </button>
+
             {/* Import Recording Button */}
             <button
               onClick={() => openModal('import')}
@@ -205,6 +263,25 @@ export const Sidebar: React.FC = () => {
               aria-label={isRecording ? 'Stop Recording' : 'Start Recording'}
             >
               <Mic className={`w-4 h-4 ${isRecording ? 'animate-spin' : ''}`} />
+            </button>
+
+            {/* AI Interpreter (Beta) Icon Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (isInterpreterActive) stopRecording();
+                else openInterpreterModal();
+              }}
+              disabled={isRecording && !isInterpreterActive}
+              className={`w-10 h-10 rounded-xl mx-auto flex items-center justify-center transition cursor-pointer disabled:opacity-50 border ${
+                isInterpreterActive
+                  ? 'bg-[#1d4ed8] text-white border-[#1d4ed8] animate-pulse'
+                  : 'bg-[#eff6ff] text-[#1d4ed8] border-[#bfdbfe] hover:bg-[#dbeafe]'
+              }`}
+              title="Record, transcribe and translate conversations into your preferred language in real time."
+              aria-label="AI Interpreter (Beta)"
+            >
+              <Languages className="w-4 h-4 flex-none" />
             </button>
 
             {/* Import Recording Icon Button */}

@@ -315,11 +315,12 @@ pub fn start_transcription_task<R: Runtime>(
                             &engine_clone,
                             samples,
                             sample_rate,
+                            &speaker_tag,
                             &app_clone,
                         )
                         .await
                         {
-                            Ok((transcript, confidence_opt, _provider_partial)) => {
+                            Ok((transcript, confidence_opt, _provider_partial, detected_lang)) => {
                                 let latency_ms = processing_started.elapsed().as_millis() as u64;
                                 if let Some(confidence) = confidence_opt {
                                     stats.confidence_total += confidence as f64;
@@ -472,6 +473,24 @@ pub fn start_transcription_task<R: Runtime>(
                                     } else {
                                         stats.record_failure(WorkerFailureCategory::TranscriptUpdateEmit);
                                     }
+
+                                    // Zero-overhead interpreter hook: runs ONLY when AI Interpreter session is active
+                                    if !is_partial && crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
+                                        let audio_source = crate::interpreter::types::AudioSource::from_worker_tag(&update.source);
+                                        crate::interpreter::forward_transcript_hook(
+                                            crate::interpreter::pipeline::InterpreterSegmentHook {
+                                                segment_id: update.segment_id.clone().unwrap_or_default(),
+                                                sequence_number: update.sequence_id,
+                                                source: audio_source,
+                                                stream_id: update.source.clone(),
+                                                text: update.text.clone(),
+                                                detected_language: detected_lang,
+                                                start_ms: update.start_ms.unwrap_or(0),
+                                                end_ms: update.end_ms.unwrap_or(0),
+                                                is_partial: false,
+                                            },
+                                        );
+                                    }
                                 } else {
                                     stats.empty += 1;
                                 }
@@ -608,13 +627,14 @@ pub fn start_transcription_task<R: Runtime>(
 }
 
 /// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based)
-/// Returns: (text, confidence Option, is_partial)
+/// Returns: (text, confidence Option, is_partial, detected_language Option)
 async fn transcribe_samples_with_provider<R: Runtime>(
     engine: &TranscriptionEngine,
     samples: Vec<f32>,
     sample_rate: u32,
+    speaker_tag: &str,
     app: &AppHandle<R>,
-) -> std::result::Result<(String, Option<f32>, bool), TranscriptionError> {
+) -> std::result::Result<(String, Option<f32>, bool, Option<String>), TranscriptionError> {
     let speech_samples = if sample_rate != 16000 {
         crate::audio::audio_processing::resample_audio(&samples, sample_rate, 16000)
     } else {
@@ -628,15 +648,18 @@ async fn transcribe_samples_with_provider<R: Runtime>(
         });
     }
 
+    let audio_source = crate::interpreter::types::AudioSource::from_worker_tag(speaker_tag);
+    let interp_lang = crate::interpreter::stt_language_for_source(audio_source);
+
     match engine {
         TranscriptionEngine::Whisper(whisper_engine) => {
-            let language = crate::get_language_preference_internal();
+            let language = interp_lang.or_else(crate::get_language_preference_internal);
             match whisper_engine
-                .transcribe_audio_with_confidence(speech_samples, language)
+                .transcribe_audio_with_language(speech_samples, language)
                 .await
             {
-                Ok((text, confidence, is_partial)) => {
-                    Ok((text.trim().to_string(), Some(confidence), is_partial))
+                Ok((text, confidence, is_partial, detected_lang)) => {
+                    Ok((text.trim().to_string(), Some(confidence), is_partial, detected_lang))
                 }
                 Err(error) => {
                     let transcription_error = TranscriptionError::EngineFailed(error.to_string());
@@ -655,7 +678,7 @@ async fn transcribe_samples_with_provider<R: Runtime>(
         }
         TranscriptionEngine::Parakeet(parakeet_engine) => {
             match parakeet_engine.transcribe_audio(speech_samples).await {
-                Ok(text) => Ok((text.trim().to_string(), None, false)),
+                Ok(text) => Ok((text.trim().to_string(), None, false, None)),
                 Err(error) => {
                     let transcription_error = TranscriptionError::EngineFailed(error.to_string());
                     let _ = app.emit(
@@ -672,12 +695,13 @@ async fn transcribe_samples_with_provider<R: Runtime>(
             }
         }
         TranscriptionEngine::Provider(provider) => {
-            let language = crate::get_language_preference_internal();
+            let language = interp_lang.or_else(crate::get_language_preference_internal);
             match provider.transcribe(speech_samples, language).await {
                 Ok(result) => Ok((
                     result.text.trim().to_string(),
                     result.confidence,
                     result.is_partial,
+                    None,
                 )),
                 Err(error) => {
                     let _ = app.emit(

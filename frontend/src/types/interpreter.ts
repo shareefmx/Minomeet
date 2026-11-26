@@ -1,0 +1,166 @@
+export type InterpreterSessionState =
+  | 'idle'
+  | 'configuring'
+  | 'validating'
+  | 'initializing'
+  | 'interpreting'
+  | 'translation_paused'
+  | 'degraded'
+  | 'stopping'
+  | 'saving'
+  | 'completed'
+  | 'failed';
+
+export type TranslationDirection = 'both' | 'incoming' | 'outgoing' | 'subtitles_only';
+export type ProcessingMode = 'local' | 'cloud' | 'hybrid';
+export type SegmentDirection = 'incoming' | 'outgoing';
+
+export interface LanguageCapability {
+  code: string;
+  name: string;
+  nativeName: string;
+  sttWhisper: boolean;
+  sttParakeet: boolean;
+  translationLocal: boolean;
+  translationCloud: boolean;
+  ttsLocalMacos: boolean;
+  ttsCloud: boolean;
+  notes: string;
+}
+
+export interface InterpreterConfig {
+  enabled: boolean;
+  meetingName: string;
+  myLanguage: string;
+  participantLanguage: string;
+  autoDetectSourceLanguage: boolean;
+  direction: TranslationDirection;
+  processingMode: ProcessingMode;
+  translationProvider: string;
+  translationModel?: string | null;
+  ttsProvider: string;
+  incomingVoice?: string | null;
+  outgoingVoice?: string | null;
+  micDeviceId?: string | null;
+  outputDeviceId?: string | null;
+  virtualMicDeviceId?: string | null;
+  incomingOriginalVolume: number;
+  incomingTranslatedVolume: number;
+  outgoingOriginalVolume: number;
+  outgoingTranslatedVolume: number;
+  masterVolume: number;
+  voicePitch: number;
+  voiceSpeed: number;
+  audioDucking: boolean;
+  echoCancellation: boolean;
+  noiseSuppression: boolean;
+  volumeNormalization: boolean;
+  enableLiveTranscription: boolean;
+  enableTranslatedTranscript: boolean;
+  enableIncomingVoice: boolean;
+  enableOutgoingVoice: boolean;
+  saveOriginalAudio: boolean;
+  saveTranslatedAudio: boolean;
+  generateMeetingSummary: boolean;
+  summaryLanguage?: string | null;
+  cloudConsentAccepted: boolean;
+  maxQueueSize: number;
+}
+
+export interface InterpreterTranscriptSegment {
+  segmentId: string;
+  sessionId: string;
+  meetingId?: string | null;
+  streamId: string;
+  direction: SegmentDirection;
+  sequenceNumber: number;
+  revision: number;
+  configuredSourceLanguage: string;
+  detectedLanguage?: string | null;
+  targetLanguage: string;
+  originalText: string;
+  translatedText?: string | null;
+  startTimeMs: number;
+  endTimeMs: number;
+  translationStatus: string;
+  isFinal: boolean;
+  translationLatencyMs?: number | null;
+}
+
+export interface ValidationCheckResult {
+  valid: boolean;
+  sttEngine: string;
+  canRunSubtitles: boolean;
+  canRunIncomingVoice: boolean;
+  canRunOutgoingVoice: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface InterpreterDiagnostics {
+  state: InterpreterSessionState;
+  sessionId?: string | null;
+  meetingId?: string | null;
+  micFramesReceived: number;
+  systemFramesReceived: number;
+  nonSttFramesRejected: number;
+  duplicateEventsPrevented: number;
+  segmentsProcessed: number;
+  translationFailures: number;
+  lastTranslationLatencyMs: number;
+  avgTranslationLatencyMs: number;
+  degradedReason?: string | null;
+}
+
+export const DEFAULT_INTERPRETER_CONFIG: InterpreterConfig = {
+  enabled: true,
+  meetingName: '',
+  myLanguage: 'en',
+  participantLanguage: 'ja',
+  autoDetectSourceLanguage: false,
+  direction: 'subtitles_only',
+  processingMode: 'local',
+  translationProvider: 'builtin-ai',
+  translationModel: null,
+  ttsProvider: 'native',
+  incomingVoice: null,
+  outgoingVoice: null,
+  micDeviceId: null,
+  outputDeviceId: null,
+  virtualMicDeviceId: null,
+  incomingOriginalVolume: 0.20,
+  incomingTranslatedVolume: 1.00,
+  outgoingOriginalVolume: 0.20,
+  outgoingTranslatedVolume: 1.00,
+  masterVolume: 1.0,
+  voicePitch: 1.0,
+  voiceSpeed: 1.0,
+  audioDucking: true,
+  echoCancellation: true,
+  noiseSuppression: true,
+  volumeNormalization: true,
+  enableLiveTranscription: true,
+  enableTranslatedTranscript: true,
+  enableIncomingVoice: false,
+  enableOutgoingVoice: false,
+  saveOriginalAudio: true,
+  saveTranslatedAudio: true,
+  generateMeetingSummary: true,
+  summaryLanguage: null,
+  cloudConsentAccepted: false,
+  maxQueueSize: 32,
+};
+
+export const FALLBACK_LANGUAGES: LanguageCapability[] = [
+  { code: 'en', name: 'English', nativeName: 'English', sttWhisper: true, sttParakeet: true, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Full support' },
+  { code: 'ml', name: 'Malayalam', nativeName: 'മലയാളം', sttWhisper: true, sttParakeet: false, translationLocal: true, translationCloud: true, ttsLocalMacos: false, ttsCloud: true, notes: 'Whisper STT required' },
+  { code: 'hi', name: 'Hindi', nativeName: 'हिन्दी', sttWhisper: true, sttParakeet: false, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Whisper STT required' },
+  { code: 'ta', name: 'Tamil', nativeName: 'தமிழ்', sttWhisper: true, sttParakeet: false, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Whisper STT required' },
+  { code: 'ja', name: 'Japanese', nativeName: '日本語', sttWhisper: true, sttParakeet: false, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Whisper STT required' },
+  { code: 'ko', name: 'Korean', nativeName: '한국어', sttWhisper: true, sttParakeet: false, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Whisper STT required' },
+  { code: 'zh', name: 'Mandarin Chinese', nativeName: '中文', sttWhisper: true, sttParakeet: false, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Whisper STT required' },
+  { code: 'ar', name: 'Arabic', nativeName: 'العربية', sttWhisper: true, sttParakeet: false, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Whisper STT required' },
+  { code: 'fr', name: 'French', nativeName: 'Français', sttWhisper: true, sttParakeet: true, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Full support' },
+  { code: 'de', name: 'German', nativeName: 'Deutsch', sttWhisper: true, sttParakeet: true, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Full support' },
+  { code: 'es', name: 'Spanish', nativeName: 'Español', sttWhisper: true, sttParakeet: true, translationLocal: true, translationCloud: true, ttsLocalMacos: true, ttsCloud: true, notes: 'Full support' },
+];

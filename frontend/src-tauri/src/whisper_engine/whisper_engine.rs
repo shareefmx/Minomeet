@@ -543,6 +543,18 @@ impl WhisperEngine {
     
     /// Transcribe audio with streaming support for partial results and adaptive quality
     pub async fn transcribe_audio_with_confidence(&self, audio_data: Vec<f32>, language: Option<String>) -> Result<(String, f32, bool)> {
+        let (text, confidence, is_partial, _) = self
+            .transcribe_audio_with_language(audio_data, language)
+            .await?;
+        Ok((text, confidence, is_partial))
+    }
+
+    /// Transcribe audio and return Whisper's detected source language code.
+    pub async fn transcribe_audio_with_language(
+        &self,
+        audio_data: Vec<f32>,
+        language: Option<String>,
+    ) -> Result<(String, f32, bool, Option<String>)> {
         let ctx_lock = self.current_context.read().await;
         let ctx = ctx_lock.as_ref()
             .ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
@@ -656,7 +668,13 @@ impl WhisperEngine {
             0.0
         };
 
-        Ok((cleaned_result, avg_confidence, is_partial))
+        let detected_language = state
+            .full_lang_id_from_state()
+            .ok()
+            .and_then(|id| whisper_rs::get_lang_str(id))
+            .map(|s| s.to_string());
+
+        Ok((cleaned_result, avg_confidence, is_partial, detected_language))
     }
 
     pub async fn transcribe_audio(
