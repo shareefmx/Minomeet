@@ -8,6 +8,7 @@ use crate::interpreter::session::{
     start_interpreter_session, stop_interpreter_session, update_interpreter_gains,
     validate_interpreter_config,
 };
+use crate::interpreter::tts::NativeTtsProvider;
 use crate::interpreter::types::{
     InterpreterConfig, InterpreterDiagnostics, InterpreterTranscriptSegment, SegmentDirection,
     ValidationCheckResult,
@@ -129,6 +130,11 @@ pub fn interpreter_list_output_devices() -> Vec<String> {
         return Vec::new();
     };
     devices.filter_map(|d| d.name().ok()).collect()
+}
+
+#[tauri::command]
+pub fn interpreter_list_tts_voices(language: Option<String>) -> Vec<String> {
+    NativeTtsProvider::list_voices(language.as_deref())
 }
 
 #[tauri::command]

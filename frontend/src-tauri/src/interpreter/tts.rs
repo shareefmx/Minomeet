@@ -60,6 +60,62 @@ impl NativeTtsProvider {
             None
         }
     }
+
+    pub fn list_voices(language_filter: Option<&str>) -> Vec<String> {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(output) = std::process::Command::new("/usr/bin/say").arg("-v").arg("?").output() else {
+                return Vec::new();
+            };
+            if !output.status.success() {
+                return Vec::new();
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            parse_macos_say_voices(&stdout, language_filter)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = language_filter;
+            Vec::new()
+        }
+    }
+}
+
+pub fn parse_macos_say_voices(stdout: &str, language_filter: Option<&str>) -> Vec<String> {
+    let filter_norm = language_filter
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+    let mut voices = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let before_comment = trimmed.split('#').next().unwrap_or("").trim_end();
+        let mut parts = before_comment.rsplitn(2, char::is_whitespace);
+        let locale_raw = parts.next().unwrap_or("").trim();
+        let voice_name = parts.next().unwrap_or("").trim();
+        if voice_name.is_empty() || locale_raw.is_empty() {
+            continue;
+        }
+        if let Some(ref lang) = filter_norm {
+            let locale_lang = locale_raw
+                .to_lowercase()
+                .split(&['_', '-'][..])
+                .next()
+                .unwrap_or("")
+                .to_string();
+            if locale_lang != *lang {
+                continue;
+            }
+        }
+        let name = voice_name.to_string();
+        if !voices.contains(&name) {
+            voices.push(name);
+        }
+    }
+    voices.sort();
+    voices
 }
 
 #[async_trait]
@@ -340,5 +396,20 @@ mod tests {
             .unwrap();
         assert_eq!(res.sample_rate, 22050);
         assert!(res.samples.len() > 2000);
+    }
+
+    #[test]
+    fn parse_macos_say_voices_filters_by_iso_language() {
+        let sample = "\
+Samantha            en_US    # Hello!\n\
+Lekha               hi_IN    # Namaste!\n\
+Eddy (Japanese (Japan)) ja_JP # Konnichiwa\n\
+Vani                ta_IN    # Vanakkam!\n";
+        assert_eq!(parse_macos_say_voices(sample, Some("hi")), vec!["Lekha"]);
+        assert_eq!(
+            parse_macos_say_voices(sample, Some("ja")),
+            vec!["Eddy (Japanese (Japan))"]
+        );
+        assert_eq!(parse_macos_say_voices(sample, None).len(), 4);
     }
 }

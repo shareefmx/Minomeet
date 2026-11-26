@@ -52,9 +52,11 @@ import {
   Printer,
   List,
   ListOrdered,
-  Calendar
+  Calendar,
+  Languages
 } from 'lucide-react';
 import { MeetingsSettingsTab } from './MeetingsSettingsTab';
+import { InterpreterSettingsTab } from './InterpreterSettingsTab';
 import { SettingsTab, MOMTemplate, MOMTemplateSection, MOMSectionType, AIConnectionStatus, ProviderCredential, AIAgentOverride, AUDIO_CAPTURE_MODES, AudioCaptureMode, TRANSCRIPTION_LANGUAGES, SUMMARY_LANGUAGES } from '../../types/meeting';
 import { normalizeSections, isBuiltInTemplateId, resolveActiveTemplate } from '../../utils/momTemplates';
 import { renderMomDocumentHtml, printMomDocument } from '../../utils/momDocumentRenderer';
@@ -1782,13 +1784,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     }
   }, [availableModels, selectedModelId]);
 
-  const tabs: { id: SettingsTab; label: string; shortLabel: string; icon: any }[] = [
+  const tabs: { id: SettingsTab; label: string; shortLabel: string; icon: any; badge?: string }[] = [
     { id: 'recording', label: 'Recording', shortLabel: 'Recording', icon: Mic },
     { id: 'transcription', label: 'Transcription', shortLabel: 'Transcribe', icon: FileAudio },
     { id: 'model', label: 'AI Model', shortLabel: 'AI Model', icon: Cpu },
     { id: 'summary', label: 'Summary', shortLabel: 'Summary', icon: Sparkles },
     { id: 'templates', label: 'Templates', shortLabel: 'Templates', icon: FileText },
     { id: 'meetings', label: 'Meetings', shortLabel: 'Meetings', icon: Calendar },
+    { id: 'interpreter', label: 'AI Interpreter', shortLabel: 'Interpreter', icon: Languages, badge: 'Beta' },
     { id: 'general', label: 'General', shortLabel: 'General', icon: Sliders }
   ];
 
@@ -1859,6 +1862,11 @@ if (!settings) return null;
               <span className="hidden xl:inline">{tab.label}</span>
               <span className="hidden md:inline xl:hidden">{tab.shortLabel}</span>
               <span className="md:hidden">{tab.shortLabel}</span>
+              {tab.badge && (
+                <span className="px-1 py-0.5 text-[9px] font-bold uppercase rounded bg-[#eff6ff] text-[#2563eb] border border-[#bfdbfe]">
+                  {tab.badge}
+                </span>
+              )}
             </button>
           );
         })}
@@ -4080,6 +4088,11 @@ if (!settings) return null;
         {/* 6. MEETINGS TAB */}
         {settingsTab === 'meetings' && (
           <MeetingsSettingsTab />
+        )}
+
+        {/* AI INTERPRETER (BETA) TAB */}
+        {settingsTab === 'interpreter' && (
+          <InterpreterSettingsTab onOpenAiModelSettings={() => setSettingsTab('model')} />
         )}
 
         {/* 7. GENERAL TAB */}

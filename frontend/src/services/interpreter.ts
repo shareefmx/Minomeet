@@ -118,6 +118,27 @@ export const interpreterService = {
     await invokeCmd('interpreter_save_settings', { config });
   },
 
+  async resetSettings(): Promise<InterpreterConfig> {
+    if (!isTauri()) {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+      return { ...DEFAULT_INTERPRETER_CONFIG };
+    }
+    return await invokeCmd<InterpreterConfig>('interpreter_reset_settings');
+  },
+
+  async listTtsVoices(language?: string): Promise<string[]> {
+    if (!isTauri()) return [];
+    try {
+      return await invokeCmd<string[]>('interpreter_list_tts_voices', {
+        language: language ?? null,
+      });
+    } catch {
+      return [];
+    }
+  },
+
   async startSession(meetingId: string | null, config: InterpreterConfig): Promise<string> {
     return await invokeCmd<string>('interpreter_start_session', { meetingId, config });
   },
