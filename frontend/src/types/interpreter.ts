@@ -113,7 +113,27 @@ export interface InterpreterDiagnostics {
   ttsQueueDepth: number;
   ttsStaleDropped: number;
   ttsFailures: number;
+  echoSuppressed: number;
+  outgoingTtsQueueDepth: number;
+  outgoingTtsFailures: number;
+  virtualMicDetected?: string | null;
   degradedReason?: string | null;
+}
+
+export interface VirtualMicInfo {
+  detectedDevices: string[];
+  recommendedDevice?: string | null;
+  installGuidance: string;
+  platform: string;
+}
+
+export interface VirtualMicTestResult {
+  ok: boolean;
+  deviceName?: string | null;
+  peakRms: number;
+  sampleCount: number;
+  durationMs: number;
+  message: string;
 }
 
 export const DEFAULT_INTERPRETER_CONFIG: InterpreterConfig = {

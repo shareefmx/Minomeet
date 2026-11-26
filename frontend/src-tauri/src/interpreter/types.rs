@@ -343,6 +343,10 @@ pub struct InterpreterDiagnostics {
     pub tts_queue_depth: usize,
     pub tts_stale_dropped: u64,
     pub tts_failures: u64,
+    pub echo_suppressed: u64,
+    pub outgoing_tts_queue_depth: usize,
+    pub outgoing_tts_failures: u64,
+    pub virtual_mic_detected: Option<String>,
     pub degraded_reason: Option<String>,
 }
 

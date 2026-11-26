@@ -57,8 +57,8 @@ describe('M2: AI Interpreter Incoming Voice — Defaults, Controls, Mixing & Saf
       'utf-8'
     );
     expect(modal).toContain('Incoming Voice + Subtitles (Headphones)');
-    expect(modal).toContain('Original Audio Gain');
-    expect(modal).toContain('Translated Voice Gain');
+    expect(modal).toContain('Incoming Original Gain');
+    expect(modal).toContain('Incoming Translated Gain');
     expect(modal).toContain('Voice Speed');
     expect(modal).toContain('Voice Pitch');
     expect(modal).toContain('listOutputDevices');

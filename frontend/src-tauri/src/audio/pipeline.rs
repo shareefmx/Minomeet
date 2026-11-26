@@ -827,6 +827,10 @@ impl AudioCapture {
                     }
                 }
             }
+
+            if crate::interpreter::INTERPRETER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+                crate::interpreter::session::forward_outgoing_original_audio(&mono_data, TARGET_SAMPLE_RATE);
+            }
         }
 
         // Create audio chunk with stream-specific timestamp (get ID first for logging)

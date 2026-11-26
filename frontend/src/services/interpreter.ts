@@ -6,6 +6,8 @@ import {
   InterpreterTranscriptSegment,
   LanguageCapability,
   ValidationCheckResult,
+  VirtualMicInfo,
+  VirtualMicTestResult,
 } from '../types/interpreter';
 
 const isTauri = (): boolean =>
@@ -48,20 +50,33 @@ export const interpreterService = {
       ) {
         errors.push('Local-Only mode forbids cloud translation providers.');
       }
-      const targetLang = FALLBACK_LANGUAGES.find((l) => l.code === config.myLanguage);
+      const myLang = FALLBACK_LANGUAGES.find((l) => l.code === config.myLanguage);
+      const partLang = FALLBACK_LANGUAGES.find((l) => l.code === config.participantLanguage);
       const wantsIncomingVoice =
         config.enableIncomingVoice &&
         (config.direction === 'incoming' || config.direction === 'both');
+      const wantsOutgoingVoice =
+        config.enableOutgoingVoice &&
+        (config.direction === 'outgoing' || config.direction === 'both');
       const ttsCloud = config.ttsProvider.toLowerCase().includes('openai');
       const warnings: string[] = [];
       let canRunIncomingVoice = false;
       if (wantsIncomingVoice) {
         if (ttsCloud && config.processingMode === 'local') {
           errors.push('Local-Only mode forbids cloud TTS providers.');
-        } else if (!ttsCloud && targetLang && !targetLang.ttsLocalMacos) {
-          warnings.push(`No local voice installed for ${targetLang.name}; falling back to subtitles.`);
+        } else if (!ttsCloud && myLang && !myLang.ttsLocalMacos) {
+          warnings.push(`No local voice installed for ${myLang.name}; falling back to subtitles.`);
         } else {
           canRunIncomingVoice = errors.length === 0;
+        }
+      }
+      if (wantsOutgoingVoice) {
+        if (ttsCloud && config.processingMode === 'local') {
+          errors.push('Local-Only mode forbids cloud TTS providers.');
+        } else if (!config.virtualMicDeviceId) {
+          warnings.push('No virtual microphone selected or detected (BlackHole 2ch / VB-CABLE).');
+        } else if (!ttsCloud && partLang && !partLang.ttsLocalMacos) {
+          warnings.push(`No local voice installed for ${partLang.name}; outgoing voice disabled.`);
         }
       }
       return {
@@ -69,7 +84,11 @@ export const interpreterService = {
         sttEngine: 'whisper',
         canRunSubtitles: errors.length === 0,
         canRunIncomingVoice,
-        canRunOutgoingVoice: false,
+        canRunOutgoingVoice:
+          errors.length === 0 &&
+          wantsOutgoingVoice &&
+          Boolean(config.virtualMicDeviceId) &&
+          (!partLang || ttsCloud || partLang.ttsLocalMacos),
         errors,
         warnings,
       };
@@ -144,6 +163,9 @@ export const interpreterService = {
         ttsQueueDepth: 0,
         ttsStaleDropped: 0,
         ttsFailures: 0,
+        echoSuppressed: 0,
+        outgoingTtsQueueDepth: 0,
+        outgoingTtsFailures: 0,
       };
     }
     return await invokeCmd<InterpreterDiagnostics>('interpreter_get_diagnostics');
@@ -158,6 +180,50 @@ export const interpreterService = {
     }
   },
 
+  async detectVirtualMics(): Promise<VirtualMicInfo> {
+    if (!isTauri()) {
+      return {
+        detectedDevices: [],
+        recommendedDevice: null,
+        installGuidance:
+          'Install BlackHole 2ch externally (brew install blackhole-2ch) and select it as Microphone in Meet/Zoom/Teams.',
+        platform: 'macos',
+      };
+    }
+    try {
+      return await invokeCmd<VirtualMicInfo>('interpreter_detect_virtual_mics');
+    } catch {
+      return {
+        detectedDevices: [],
+        recommendedDevice: null,
+        installGuidance: 'Virtual microphone scan unavailable.',
+        platform: 'unknown',
+      };
+    }
+  },
+
+  async runVirtualMicTest(
+    virtualMicDeviceId?: string | null,
+    language?: string | null,
+    voice?: string | null
+  ): Promise<VirtualMicTestResult> {
+    if (!isTauri()) {
+      return {
+        ok: false,
+        deviceName: null,
+        peakRms: 0,
+        sampleCount: 0,
+        durationMs: 0,
+        message: 'Tauri runtime unavailable for audio hardware loopback test.',
+      };
+    }
+    return await invokeCmd<VirtualMicTestResult>('interpreter_run_virtual_mic_test', {
+      virtualMicDeviceId: virtualMicDeviceId ?? null,
+      language: language ?? null,
+      voice: voice ?? null,
+    });
+  },
+
   async setMute(incoming?: boolean, outgoing?: boolean): Promise<void> {
     if (!isTauri()) return;
     await invokeCmd('interpreter_set_mute', {
@@ -170,7 +236,9 @@ export const interpreterService = {
     incomingOriginal: number,
     incomingTranslated: number,
     master = 1.0,
-    ducking = true
+    ducking = true,
+    outgoingOriginal?: number,
+    outgoingTranslated?: number
   ): Promise<void> {
     if (!isTauri()) return;
     await invokeCmd('interpreter_update_gains', {
@@ -178,6 +246,8 @@ export const interpreterService = {
       incomingTranslated,
       master,
       ducking,
+      outgoingOriginal: outgoingOriginal ?? null,
+      outgoingTranslated: outgoingTranslated ?? null,
     });
   },
 };

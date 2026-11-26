@@ -1171,6 +1171,8 @@ pub fn run() {
             interpreter::commands::interpreter_pause_translation,
             interpreter::commands::interpreter_resume_translation,
             interpreter::commands::interpreter_list_output_devices,
+            interpreter::commands::interpreter_detect_virtual_mics,
+            interpreter::commands::interpreter_run_virtual_mic_test,
             interpreter::commands::interpreter_set_mute,
             interpreter::commands::interpreter_update_gains,
             interpreter::commands::interpreter_attach_meeting,

@@ -12,6 +12,9 @@ use crate::interpreter::types::{
     InterpreterConfig, InterpreterDiagnostics, InterpreterTranscriptSegment, SegmentDirection,
     ValidationCheckResult,
 };
+use crate::interpreter::virtual_mic::{
+    detect_virtual_mics, run_virtual_mic_self_test, VirtualMicInfo, VirtualMicTestResult,
+};
 use crate::state::AppState;
 
 #[tauri::command]
@@ -129,6 +132,20 @@ pub fn interpreter_list_output_devices() -> Vec<String> {
 }
 
 #[tauri::command]
+pub fn interpreter_detect_virtual_mics() -> VirtualMicInfo {
+    detect_virtual_mics()
+}
+
+#[tauri::command]
+pub async fn interpreter_run_virtual_mic_test(
+    virtual_mic_device_id: Option<String>,
+    language: Option<String>,
+    voice: Option<String>,
+) -> Result<VirtualMicTestResult, String> {
+    Ok(run_virtual_mic_self_test(virtual_mic_device_id, language, voice).await)
+}
+
+#[tauri::command]
 pub fn interpreter_set_mute(incoming: Option<bool>, outgoing: Option<bool>) -> Result<(), String> {
     set_interpreter_mute(incoming, outgoing)
 }
@@ -139,8 +156,17 @@ pub fn interpreter_update_gains(
     incoming_translated: f32,
     master: f32,
     ducking: bool,
+    outgoing_original: Option<f32>,
+    outgoing_translated: Option<f32>,
 ) -> Result<(), String> {
-    update_interpreter_gains(incoming_original, incoming_translated, master, ducking)
+    update_interpreter_gains(
+        incoming_original,
+        incoming_translated,
+        master,
+        ducking,
+        outgoing_original,
+        outgoing_translated,
+    )
 }
 
 #[tauri::command]

@@ -17,6 +17,7 @@ use crate::interpreter::types::{
     InterpreterDiagnostics, InterpreterSessionState, ProcessingMode, TranslationDirection,
     ValidationCheckResult,
 };
+use crate::interpreter::virtual_mic::{detect_virtual_mics, resolve_virtual_mic_device};
 use crate::state::AppState;
 use crate::summary::ai_provider_store::get_active_api_key;
 use crate::summary::keychain;
@@ -61,6 +62,18 @@ pub fn forward_incoming_original_audio(samples: &[f32], sample_rate: u32) {
     if let Some(handle) = handle_opt {
         if let Some(ref mix) = handle.local_mix_stream {
             mix.push_original_samples(samples, sample_rate);
+        }
+    }
+}
+
+pub fn forward_outgoing_original_audio(samples: &[f32], sample_rate: u32) {
+    if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) || samples.is_empty() {
+        return;
+    }
+    let handle_opt = ACTIVE_SESSION.lock().ok().and_then(|g| g.as_ref().cloned());
+    if let Some(handle) = handle_opt {
+        if let Some(ref vmix) = handle.virtual_mix_stream {
+            vmix.push_original_samples(samples, sample_rate);
         }
     }
 }
@@ -215,12 +228,46 @@ pub async fn validate_interpreter_config<R: Runtime>(
         }
     }
 
+    // M3: Validate outgoing voice (virtual mic presence + target language voice availability)
+    let mut can_run_outgoing_voice = config.enable_outgoing_voice
+        && matches!(
+            config.direction,
+            TranslationDirection::Outgoing | TranslationDirection::Both
+        );
+    if can_run_outgoing_voice {
+        let resolved_vmic = resolve_virtual_mic_device(config.virtual_mic_device_id.as_deref());
+        if resolved_vmic.is_none() {
+            let info = detect_virtual_mics();
+            warnings.push(format!(
+                "No virtual microphone detected for outgoing voice. {}",
+                info.install_guidance
+            ));
+            can_run_outgoing_voice = false;
+        } else if config.tts_provider == "none" {
+            can_run_outgoing_voice = false;
+        } else if is_cloud_tts_provider(&config.tts_provider) {
+            if config.processing_mode == ProcessingMode::Local {
+                can_run_outgoing_voice = false;
+            } else if keychain::get_key("openai").map(|k| k.trim().is_empty()).unwrap_or(true) {
+                can_run_outgoing_voice = false;
+            }
+        } else if let Some(l) = part_lang {
+            if !l.tts_local_macos {
+                warnings.push(format!(
+                    "No local OS voice installed for {} on macOS. Outgoing voice is disabled unless Cloud TTS is enabled.",
+                    l.name
+                ));
+                can_run_outgoing_voice = false;
+            }
+        }
+    }
+
     ValidationCheckResult {
         valid: errors.is_empty(),
         stt_engine: stt_provider,
         can_run_subtitles: errors.is_empty(),
         can_run_incoming_voice,
-        can_run_outgoing_voice: false,
+        can_run_outgoing_voice,
         errors,
         warnings,
     }
@@ -328,20 +375,20 @@ pub async fn start_interpreter_session<R: Runtime>(
     *INTERPRETER_SEGMENT_TX.lock().unwrap() = Some(tx);
     *ACTIVE_CONFIG.lock().unwrap() = Some(config.clone());
 
-    let incoming_tts: Option<Arc<dyn SpeechSynthesizer>> = if validation.can_run_incoming_voice {
-        if is_cloud_tts_provider(&config.tts_provider) {
-            let tts_key = keychain::get_key("openai").unwrap_or_default();
-            CloudTtsProvider::new(tts_key, None, None, config.processing_mode)
-                .ok()
-                .map(|p| Arc::new(p) as Arc<dyn SpeechSynthesizer>)
-        } else {
-            let native = NativeTtsProvider;
-            if native.supports_language(&config.my_language) {
-                Some(Arc::new(native) as Arc<dyn SpeechSynthesizer>)
-            } else {
-                None
-            }
-        }
+    let incoming_tts = build_tts_synthesizer(
+        validation.can_run_incoming_voice,
+        &config.tts_provider,
+        config.processing_mode,
+        &config.my_language,
+    );
+    let outgoing_tts = build_tts_synthesizer(
+        validation.can_run_outgoing_voice,
+        &config.tts_provider,
+        config.processing_mode,
+        &config.participant_language,
+    );
+    let resolved_virtual_mic = if validation.can_run_outgoing_voice {
+        resolve_virtual_mic_device(config.virtual_mic_device_id.as_deref())
     } else {
         None
     };
@@ -353,6 +400,8 @@ pub async fn start_interpreter_session<R: Runtime>(
         config,
         translation_provider,
         incoming_tts,
+        outgoing_tts,
+        resolved_virtual_mic,
         rx,
     ));
 
@@ -410,6 +459,9 @@ pub fn set_interpreter_paused(paused: bool) -> Result<(), String> {
         if let Some(ref q) = handle.incoming_queue {
             q.clear();
         }
+        if let Some(ref q) = handle.outgoing_queue {
+            q.clear();
+        }
     }
     let next = if paused {
         InterpreterSessionState::TranslationPaused
@@ -423,7 +475,7 @@ pub fn set_interpreter_paused(paused: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn set_interpreter_mute(incoming: Option<bool>, _outgoing: Option<bool>) -> Result<(), String> {
+pub fn set_interpreter_mute(incoming: Option<bool>, outgoing: Option<bool>) -> Result<(), String> {
     let active = ACTIVE_SESSION.lock().unwrap();
     let Some(handle) = active.as_ref() else {
         return Err("No active interpreter session".to_string());
@@ -439,6 +491,17 @@ pub fn set_interpreter_mute(incoming: Option<bool>, _outgoing: Option<bool>) -> 
             mix.set_muted(m);
         }
     }
+    if let Some(m) = outgoing {
+        handle.mute_outgoing.store(m, Ordering::SeqCst);
+        if m {
+            if let Some(ref q) = handle.outgoing_queue {
+                q.clear();
+            }
+        }
+        if let Some(ref vmix) = handle.virtual_mix_stream {
+            vmix.set_muted(m);
+        }
+    }
     Ok(())
 }
 
@@ -447,26 +510,67 @@ pub fn update_interpreter_gains(
     incoming_translated: f32,
     master: f32,
     ducking: bool,
+    outgoing_original: Option<f32>,
+    outgoing_translated: Option<f32>,
 ) -> Result<(), String> {
     let active = ACTIVE_SESSION.lock().unwrap();
     let Some(handle) = active.as_ref() else {
         return Err("No active interpreter session".to_string());
     };
+    let clamped_master = master.clamp(0.0, 2.0);
     if let Ok(mut cfg) = handle.config.lock() {
         cfg.incoming_original_volume = incoming_original.clamp(0.0, 2.0);
         cfg.incoming_translated_volume = incoming_translated.clamp(0.0, 2.0);
-        cfg.master_volume = master.clamp(0.0, 2.0);
+        if let Some(oo) = outgoing_original {
+            cfg.outgoing_original_volume = oo.clamp(0.0, 2.0);
+        }
+        if let Some(ot) = outgoing_translated {
+            cfg.outgoing_translated_volume = ot.clamp(0.0, 2.0);
+        }
+        cfg.master_volume = clamped_master;
         cfg.audio_ducking = ducking;
     }
     if let Some(ref mix) = handle.local_mix_stream {
         mix.update_gains(
             incoming_original.clamp(0.0, 2.0),
             incoming_translated.clamp(0.0, 2.0),
-            master.clamp(0.0, 2.0),
+            clamped_master,
             ducking,
         );
     }
+    if let Some(ref vmix) = handle.virtual_mix_stream {
+        let (oo, ot) = handle
+            .config
+            .lock()
+            .map(|c| (c.outgoing_original_volume, c.outgoing_translated_volume))
+            .unwrap_or((0.20, 1.00));
+        vmix.update_gains(oo, ot, clamped_master, ducking);
+    }
     Ok(())
+}
+
+fn build_tts_synthesizer(
+    enabled: bool,
+    provider: &str,
+    processing_mode: ProcessingMode,
+    language: &str,
+) -> Option<Arc<dyn SpeechSynthesizer>> {
+    if !enabled {
+        return None;
+    }
+    if is_cloud_tts_provider(provider) {
+        let tts_key = keychain::get_key("openai").unwrap_or_default();
+        CloudTtsProvider::new(tts_key, None, None, processing_mode)
+            .ok()
+            .map(|p| Arc::new(p) as Arc<dyn SpeechSynthesizer>)
+    } else {
+        let native = NativeTtsProvider;
+        if native.supports_language(language) {
+            Some(Arc::new(native) as Arc<dyn SpeechSynthesizer>)
+        } else {
+            None
+        }
+    }
 }
 
 pub fn get_interpreter_diagnostics() -> InterpreterDiagnostics {

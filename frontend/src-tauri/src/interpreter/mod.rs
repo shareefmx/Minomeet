@@ -7,5 +7,6 @@ pub mod session;
 pub mod tts;
 pub mod tts_queue;
 pub mod types;
+pub mod virtual_mic;
 
 pub use session::{forward_transcript_hook, stt_language_for_source, INTERPRETER_ACTIVE};

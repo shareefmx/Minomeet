@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
-import { Copy, Pause, Play, Square, X, ArrowDown, Languages, Volume2, VolumeX } from 'lucide-react';
+import { Copy, Pause, Play, Square, X, ArrowDown, Languages, Volume2, VolumeX, Mic, MicOff } from 'lucide-react';
 import { exportService } from '../../services/export';
 import { speechService } from '../../services/speech';
 
@@ -20,8 +20,10 @@ export const RecordingScreen: React.FC = () => {
     interpreterSegments,
     isInterpreterPaused,
     isIncomingMuted,
+    isOutgoingMuted,
     toggleInterpreterPause,
-    toggleIncomingMute
+    toggleIncomingMute,
+    toggleOutgoingMute
   } = useMeeting();
 
   const [isPaused, setIsPaused] = useState(false);
@@ -144,7 +146,8 @@ export const RecordingScreen: React.FC = () => {
                 <span>{isInterpreterPaused ? 'Resume Trans.' : 'Pause Trans.'}</span>
               </button>
               {interpreterConfig?.enableIncomingVoice &&
-                interpreterConfig.direction !== 'subtitles_only' && (
+                (interpreterConfig.direction === 'incoming' ||
+                  interpreterConfig.direction === 'both') && (
                   <button
                     type="button"
                     onClick={toggleIncomingMute}
@@ -157,6 +160,23 @@ export const RecordingScreen: React.FC = () => {
                   >
                     {isIncomingMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
                     <span>{isIncomingMuted ? 'In Muted' : 'Mute In'}</span>
+                  </button>
+                )}
+              {interpreterConfig?.enableOutgoingVoice &&
+                (interpreterConfig.direction === 'outgoing' ||
+                  interpreterConfig.direction === 'both') && (
+                  <button
+                    type="button"
+                    onClick={toggleOutgoingMute}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      isOutgoingMuted
+                        ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
+                        : 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]'
+                    }`}
+                    title={isOutgoingMuted ? 'Unmute Outgoing Voice' : 'Mute Outgoing Voice'}
+                  >
+                    {isOutgoingMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+                    <span>{isOutgoingMuted ? 'Out Muted' : 'Mute Out'}</span>
                   </button>
                 )}
             </>
