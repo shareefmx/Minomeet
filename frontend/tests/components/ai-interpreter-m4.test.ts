@@ -4,7 +4,7 @@ import path from 'path';
 
 const ROOT = path.resolve(import.meta.dir, '../..');
 
-describe('M4: Independent AI Interpreter (Beta) Settings Tab', () => {
+describe('M4: Independent AI Interpreter (Beta) Settings Tab (Incoming-Only)', () => {
   test('SettingsTab union and SettingsScreen wire the AI Interpreter (Beta) tab without altering existing tabs', () => {
     const meetingTypes = fs.readFileSync(path.join(ROOT, 'src/types/meeting.ts'), 'utf-8');
     expect(meetingTypes).toContain("'interpreter'");
@@ -28,11 +28,11 @@ describe('M4: Independent AI Interpreter (Beta) Settings Tab', () => {
     expect(tab).toContain('saveSettings');
     expect(tab).toContain('resetSettings');
     expect(tab).toContain('listTtsVoices');
-    expect(tab).toContain('runVirtualMicTest');
-    expect(tab).toContain('Incoming Original Gain');
-    expect(tab).toContain('Outgoing Original Mic Gain');
+    expect(tab).toContain('Original Participant Audio Gain');
+    expect(tab).toContain('Translated Audio Gain');
+    expect(tab).toContain('Speech Recognition (Interpreter Only)');
+    expect(tab).not.toContain('Outgoing Audio (Virtual Mic)');
     expect(tab).not.toMatch(/purple|violet/i);
-    // Responsive layout grid checks
     expect(tab).toContain('grid-cols-1 sm:grid-cols-2');
     expect(tab).toContain('grid-cols-1 md:grid-cols-2');
   });

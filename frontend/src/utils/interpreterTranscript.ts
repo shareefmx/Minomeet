@@ -18,8 +18,16 @@ export function upsertInterpreterSegment(
   const idx = current.findIndex((s) => s.segmentId === incoming.segmentId);
   if (idx >= 0) {
     const existing = current[idx];
-    if (incoming.revision <= existing.revision) {
+    if (incoming.revision < existing.revision) {
       return current;
+    }
+    if (incoming.revision === existing.revision) {
+      // Finalized segments are strictly idempotent; partial streams only update while unfinalized
+      if (existing.isFinal || !incoming.isFinal) {
+        if (existing.isFinal || incoming.originalText === existing.originalText) {
+          return current;
+        }
+      }
     }
     const next = [...current];
     next[idx] = incoming;

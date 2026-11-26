@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
-import { Copy, Pause, Play, Square, X, ArrowDown, Languages, Volume2, VolumeX, Mic, MicOff } from 'lucide-react';
+import { Copy, Pause, Play, Square, X, ArrowDown, Languages, Volume2, VolumeX } from 'lucide-react';
 import { exportService } from '../../services/export';
 import { speechService } from '../../services/speech';
 
@@ -20,10 +20,8 @@ export const RecordingScreen: React.FC = () => {
     interpreterSegments,
     isInterpreterPaused,
     isIncomingMuted,
-    isOutgoingMuted,
     toggleInterpreterPause,
-    toggleIncomingMute,
-    toggleOutgoingMute
+    toggleIncomingMute
   } = useMeeting();
 
   const [isPaused, setIsPaused] = useState(false);
@@ -113,7 +111,9 @@ export const RecordingScreen: React.FC = () => {
           {isInterpreterActive && interpreterConfig && (
             <div className="flex items-center gap-2 bg-[#eff6ff] border border-[#bfdbfe] px-3 py-1 rounded-full text-xs font-bold text-[#1d4ed8]">
               <Languages className="w-3.5 h-3.5" />
-              <span>AI Interpreter &bull; BETA &bull; {interpreterConfig.myLanguage.toUpperCase()} &harr; {interpreterConfig.participantLanguage.toUpperCase()}</span>
+              <span>
+                AI Interpreter &bull; BETA &bull; {interpreterConfig.participantLanguage.toUpperCase()} &rarr; {interpreterConfig.myLanguage.toUpperCase()}
+              </span>
             </div>
           )}
         </div>
@@ -146,8 +146,7 @@ export const RecordingScreen: React.FC = () => {
                 <span>{isInterpreterPaused ? 'Resume Trans.' : 'Pause Trans.'}</span>
               </button>
               {interpreterConfig?.enableIncomingVoice &&
-                (interpreterConfig.direction === 'incoming' ||
-                  interpreterConfig.direction === 'both') && (
+                interpreterConfig.direction !== 'subtitles_only' && (
                   <button
                     type="button"
                     onClick={toggleIncomingMute}
@@ -160,23 +159,6 @@ export const RecordingScreen: React.FC = () => {
                   >
                     {isIncomingMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
                     <span>{isIncomingMuted ? 'In Muted' : 'Mute In'}</span>
-                  </button>
-                )}
-              {interpreterConfig?.enableOutgoingVoice &&
-                (interpreterConfig.direction === 'outgoing' ||
-                  interpreterConfig.direction === 'both') && (
-                  <button
-                    type="button"
-                    onClick={toggleOutgoingMute}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                      isOutgoingMuted
-                        ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
-                        : 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]'
-                    }`}
-                    title={isOutgoingMuted ? 'Unmute Outgoing Voice' : 'Mute Outgoing Voice'}
-                  >
-                    {isOutgoingMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-                    <span>{isOutgoingMuted ? 'Out Muted' : 'Mute Out'}</span>
                   </button>
                 )}
             </>
@@ -219,6 +201,7 @@ export const RecordingScreen: React.FC = () => {
             <>
               <div className="space-y-3" data-testid="interpreter-transcript-view">
                 {interpreterSegments.map((seg) => {
+                  const isYou = seg.direction === 'outgoing';
                   const srcCode = (seg.detectedLanguage || seg.configuredSourceLanguage).toUpperCase();
                   const dstCode = seg.targetLanguage.toUpperCase();
                   const mm = String(Math.floor(seg.startTimeMs / 60000)).padStart(2, '0');
@@ -231,36 +214,50 @@ export const RecordingScreen: React.FC = () => {
                     >
                       <div className="flex items-center justify-between text-xs text-[#6b7280]">
                         <span
-                          className={`font-bold px-2 py-0.5 rounded ${
-                            seg.direction === 'outgoing'
+                          className={`font-bold px-2 py-0.5 rounded uppercase tracking-wide ${
+                            isYou
                               ? 'bg-[#eff6ff] text-[#1e40af]'
                               : 'bg-[#ecfdf5] text-[#065f46]'
                           }`}
                         >
-                          {seg.direction === 'outgoing' ? 'You' : 'Participant'} ({srcCode} &rarr; {dstCode})
+                          {isYou ? 'YOU' : `PARTICIPANT (${srcCode} \u2192 ${dstCode})`}
                         </span>
                         <span className="font-mono tabular-nums">{mm}:{ss}</span>
                       </div>
-                      {(interpreterViewMode === 'original' || interpreterViewMode === 'both') && (
-                        <div className="text-[13.5px] text-[#4b5563]">
-                          <span className="font-semibold text-[11px] uppercase tracking-wide text-[#9ca3af] mr-1.5">
+
+                      {isYou ? (
+                        <div className="text-[14px] text-[#111827]">
+                          <span className="font-semibold text-[11px] uppercase tracking-wide text-[#6b7280] mr-1.5">
                             Original ({srcCode}):
                           </span>
                           {seg.originalText}
                         </div>
-                      )}
-                      {(interpreterViewMode === 'translated' || interpreterViewMode === 'both') && (
-                        <div className="text-[14.5px] font-medium text-[#111827]">
-                          <span className="font-semibold text-[11px] uppercase tracking-wide text-[#2563eb] mr-1.5">
-                            {dstCode}:
-                          </span>
-                          {seg.translatedText ||
-                            (seg.translationStatus === 'failed'
-                              ? '(Translation failed — original preserved)'
-                              : seg.translationStatus === 'paused'
-                              ? '(Translation paused)'
-                              : 'Translating…')}
-                        </div>
+                      ) : (
+                        <>
+                          {(interpreterViewMode === 'original' || interpreterViewMode === 'both') && (
+                            <div className="text-[13.5px] text-[#4b5563]">
+                              <span className="font-semibold text-[11px] uppercase tracking-wide text-[#9ca3af] mr-1.5">
+                                Original ({srcCode}):
+                              </span>
+                              {seg.originalText}
+                            </div>
+                          )}
+                          {(interpreterViewMode === 'translated' || interpreterViewMode === 'both') && (
+                            <div className="text-[14.5px] font-medium text-[#111827]">
+                              <span className="font-semibold text-[11px] uppercase tracking-wide text-[#2563eb] mr-1.5">
+                                Translated ({dstCode}):
+                              </span>
+                              {seg.translatedText ||
+                                (seg.translationStatus === 'failed'
+                                  ? '(Translation failed — original preserved)'
+                                  : seg.translationStatus === 'paused'
+                                  ? '(Translation paused)'
+                                  : seg.translationStatus === 'same_language'
+                                  ? seg.originalText
+                                  : 'Translating…')}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   );
@@ -339,8 +336,8 @@ export const RecordingScreen: React.FC = () => {
           </>
         )}
 
-        {/* Live Listening Indicator */}
-        {!isPaused && (liveTranscript.length > 0 || Boolean(interimLine) || Boolean(interimTranscript)) && (
+        {/* Live Listening Indicator (Standard Recording only — never mixes legacy lines into AI Interpreter) */}
+        {!isInterpreterActive && !isPaused && (liveTranscript.length > 0 || Boolean(interimLine) || Boolean(interimTranscript)) && (
           <div className="flex items-center gap-2 text-xs text-[#9aa2af] pt-2 font-medium">
             <span className="w-2 h-2 rounded-full bg-[#10b981] animate-pulse-dot" />
             <span>Live transcription active…</span>
@@ -349,7 +346,7 @@ export const RecordingScreen: React.FC = () => {
       </div>
 
       {/* Jump to latest button when user scrolled up */}
-      {!autoScrollEnabled && (liveTranscript.length > 0 || Boolean(interimLine) || Boolean(interimTranscript)) && (
+      {!isInterpreterActive && !autoScrollEnabled && (liveTranscript.length > 0 || Boolean(interimLine) || Boolean(interimTranscript)) && (
         <button
           type="button"
           onClick={jumpToLatest}

@@ -475,7 +475,8 @@ pub fn start_transcription_task<R: Runtime>(
                                     }
 
                                     // Zero-overhead interpreter hook: runs ONLY when AI Interpreter session is active
-                                    if !is_partial && crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
+                                    // Partials stream live original text into the active card; finals trigger incoming translation/TTS.
+                                    if crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
                                         let audio_source = crate::interpreter::types::AudioSource::from_worker_tag(&update.source);
                                         crate::interpreter::forward_transcript_hook(
                                             crate::interpreter::pipeline::InterpreterSegmentHook {
@@ -487,7 +488,7 @@ pub fn start_transcription_task<R: Runtime>(
                                                 detected_language: detected_lang,
                                                 start_ms: update.start_ms.unwrap_or(0),
                                                 end_ms: update.end_ms.unwrap_or(0),
-                                                is_partial: false,
+                                                is_partial,
                                             },
                                         );
                                     }
@@ -653,7 +654,13 @@ async fn transcribe_samples_with_provider<R: Runtime>(
 
     match engine {
         TranscriptionEngine::Whisper(whisper_engine) => {
-            let language = interp_lang.or_else(crate::get_language_preference_internal);
+            let mut language = interp_lang.or_else(crate::get_language_preference_internal);
+            // AI Interpreter must preserve original-language transcription, never Whisper translate-to-English
+            if crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed)
+                && language.as_deref() == Some("auto-translate")
+            {
+                language = Some("auto".to_string());
+            }
             match whisper_engine
                 .transcribe_audio_with_language(speech_samples, language)
                 .await

@@ -1,12 +1,15 @@
 use chrono::Utc;
 use once_cell::sync::Lazy;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::audio::audio_processing::resample_audio;
+use crate::audio::recording_state::RecordingState;
 use crate::interpreter::languages::find_language;
+use crate::interpreter::model_manager::{check_model_language_support, normalize_engine_name};
 use crate::interpreter::pipeline::{
     spawn_interpreter_pipeline, InterpreterSegmentHook, LivePipelineHandle,
 };
@@ -17,7 +20,6 @@ use crate::interpreter::types::{
     InterpreterDiagnostics, InterpreterSessionState, ProcessingMode, TranslationDirection,
     ValidationCheckResult,
 };
-use crate::interpreter::virtual_mic::{detect_virtual_mics, resolve_virtual_mic_device};
 use crate::state::AppState;
 use crate::summary::ai_provider_store::get_active_api_key;
 use crate::summary::keychain;
@@ -35,6 +37,69 @@ static INTERPRETER_SEGMENT_TX: Lazy<Mutex<Option<mpsc::UnboundedSender<Interpret
     Lazy::new(|| Mutex::new(None));
 
 static ACTIVE_SESSION: Lazy<Mutex<Option<Arc<LivePipelineHandle>>>> = Lazy::new(|| Mutex::new(None));
+
+static ACTIVE_STT_OVERRIDE: Lazy<Mutex<Option<(String, String)>>> = Lazy::new(|| Mutex::new(None));
+static ACTIVE_MIC_OVERRIDE: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
+static ACTIVE_AEC_STATE: Lazy<Mutex<Option<Arc<RecordingState>>>> = Lazy::new(|| Mutex::new(None));
+static PLAYBACK_AEC_REF_ACTIVE: AtomicBool = AtomicBool::new(false);
+static PLAYBACK_AEC_FRAMES_FED: AtomicU64 = AtomicU64::new(0);
+
+pub fn stt_engine_override() -> Option<(String, String)> {
+    if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
+        return None;
+    }
+    ACTIVE_STT_OVERRIDE.lock().ok().and_then(|g| g.clone())
+}
+
+pub fn mic_device_override() -> Option<String> {
+    if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
+        return None;
+    }
+    ACTIVE_MIC_OVERRIDE.lock().ok().and_then(|g| g.clone())
+}
+
+pub fn attach_aec_state(state: Arc<RecordingState>) {
+    if let Ok(mut g) = ACTIVE_AEC_STATE.lock() {
+        *g = Some(state);
+    }
+}
+
+pub fn detach_aec_state() {
+    PLAYBACK_AEC_REF_ACTIVE.store(false, Ordering::SeqCst);
+    if let Ok(mut g) = ACTIVE_AEC_STATE.lock() {
+        *g = None;
+    }
+}
+
+pub fn set_playback_aec_reference_active(active: bool) {
+    PLAYBACK_AEC_REF_ACTIVE.store(active, Ordering::SeqCst);
+}
+
+pub fn is_playback_aec_reference_active() -> bool {
+    INTERPRETER_ACTIVE.load(Ordering::Relaxed) && PLAYBACK_AEC_REF_ACTIVE.load(Ordering::Relaxed)
+}
+
+pub fn playback_aec_reference_frames_fed() -> u64 {
+    PLAYBACK_AEC_FRAMES_FED.load(Ordering::Relaxed)
+}
+
+pub fn feed_playback_aec_reference(samples: &[f32], src_sample_rate: u32) {
+    if !is_playback_aec_reference_active() || samples.is_empty() {
+        return;
+    }
+    let state_opt = ACTIVE_AEC_STATE.lock().ok().and_then(|g| g.as_ref().cloned());
+    if let Some(state) = state_opt {
+        let target = if src_sample_rate != 48000 {
+            resample_audio(samples, src_sample_rate, 48000)
+        } else {
+            samples.to_vec()
+        };
+        if !target.is_empty() {
+            PLAYBACK_AEC_FRAMES_FED.fetch_add(target.len() as u64, Ordering::Relaxed);
+            state.feed_aec_reference(&target);
+        }
+    }
+}
 
 pub fn current_session_state() -> InterpreterSessionState {
     *SESSION_STATE.lock().unwrap()
@@ -132,40 +197,40 @@ pub async fn validate_interpreter_config<R: Runtime>(
         ));
     }
 
-    // Determine active STT engine & verify language compatibility honestly
-    let stt_provider = match crate::api::api::api_get_transcript_config(
-        app.clone(),
-        app.clone().state(),
-        None,
+    // Determine effective interpreter STT engine & model dynamically without mutating global preferences.
+    let norm_engine = normalize_engine_name(&config.transcription_engine).unwrap_or("whisper");
+    let model_id = config.transcription_model_id.trim();
+    let compat = check_model_language_support(
+        app,
+        norm_engine,
+        if model_id.is_empty() { "small" } else { model_id },
+        &config.my_language,
+        &config.participant_language,
     )
-    .await
-    {
-        Ok(Some(c)) => c.provider,
-        _ => "parakeet".to_string(),
+    .await;
+
+    if !compat.compatible {
+        let mut msg = compat
+            .reason
+            .unwrap_or_else(|| "Selected transcription model is incompatible with chosen languages.".to_string());
+        if let Some(alt) = compat.compatible_installed.first().or_else(|| compat.compatible_downloadable.first()) {
+            msg.push_str(&format!(" Compatible alternative: {} ({}).", alt.name, alt.id));
+        }
+        errors.push(msg);
+    } else if let Some(ref sel) = compat.selected_model {
+        if !sel.installed {
+            errors.push(format!(
+                "Model '{}' ({}) is not downloaded yet. Click Download Model to install it before starting.",
+                sel.name, sel.id
+            ));
+        }
+    }
+
+    let stt_provider = if norm_engine == "parakeet" {
+        "parakeet".to_string()
+    } else {
+        "whisper".to_string()
     };
-
-    if stt_provider == "parakeet" {
-        if let Some(l) = my_lang {
-            if !l.stt_parakeet {
-                errors.push(format!(
-                    "Parakeet v3 does not support {} ({}). Switch to a Whisper model in Settings > Transcription.",
-                    l.name, l.code
-                ));
-            }
-        }
-        if let Some(l) = part_lang {
-            if !l.stt_parakeet {
-                errors.push(format!(
-                    "Parakeet v3 does not support {} ({}). Switch to a Whisper model in Settings > Transcription.",
-                    l.name, l.code
-                ));
-            }
-        }
-    }
-
-    if let Err(e) = crate::audio::transcription::validate_transcription_model_ready(app).await {
-        errors.push(format!("Speech recognition model not ready: {}", e));
-    }
 
     // Check translation credentials if cloud provider chosen
     if is_cloud_translation_provider(&config.translation_provider) {
@@ -198,7 +263,7 @@ pub async fn validate_interpreter_config<R: Runtime>(
         }
     }
 
-    // M2: Validate incoming voice TTS coverage truthfully
+    // Incoming-only voice validation (never requires virtual mics or outgoing TTS)
     let mut can_run_incoming_voice = config.enable_incoming_voice
         && matches!(
             config.direction,
@@ -226,39 +291,10 @@ pub async fn validate_interpreter_config<R: Runtime>(
                 can_run_incoming_voice = false;
             }
         }
-    }
-
-    // M3: Validate outgoing voice (virtual mic presence + target language voice availability)
-    let mut can_run_outgoing_voice = config.enable_outgoing_voice
-        && matches!(
-            config.direction,
-            TranslationDirection::Outgoing | TranslationDirection::Both
-        );
-    if can_run_outgoing_voice {
-        let resolved_vmic = resolve_virtual_mic_device(config.virtual_mic_device_id.as_deref());
-        if resolved_vmic.is_none() {
-            let info = detect_virtual_mics();
-            warnings.push(format!(
-                "No virtual microphone detected for outgoing voice. {}",
-                info.install_guidance
-            ));
-            can_run_outgoing_voice = false;
-        } else if config.tts_provider == "none" {
-            can_run_outgoing_voice = false;
-        } else if is_cloud_tts_provider(&config.tts_provider) {
-            if config.processing_mode == ProcessingMode::Local {
-                can_run_outgoing_voice = false;
-            } else if keychain::get_key("openai").map(|k| k.trim().is_empty()).unwrap_or(true) {
-                can_run_outgoing_voice = false;
-            }
-        } else if let Some(l) = part_lang {
-            if !l.tts_local_macos {
-                warnings.push(format!(
-                    "No local OS voice installed for {} on macOS. Outgoing voice is disabled unless Cloud TTS is enabled.",
-                    l.name
-                ));
-                can_run_outgoing_voice = false;
-            }
+        if can_run_incoming_voice && is_speaker_output_selected(config.output_device_id.as_deref()) {
+            warnings.push(
+                "Speaker output selected: wear headphones if possible to eliminate acoustic feedback.".to_string(),
+            );
         }
     }
 
@@ -267,20 +303,39 @@ pub async fn validate_interpreter_config<R: Runtime>(
         stt_engine: stt_provider,
         can_run_subtitles: errors.is_empty(),
         can_run_incoming_voice,
-        can_run_outgoing_voice,
+        can_run_outgoing_voice: false,
         errors,
         warnings,
     }
 }
 
+fn is_speaker_output_selected(output_device: Option<&str>) -> bool {
+    let lower = output_device.unwrap_or("").trim().to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    lower.contains("speaker") && !lower.contains("headphone")
+}
+
 pub async fn start_interpreter_session<R: Runtime>(
     app: &AppHandle<R>,
     meeting_id: Option<String>,
-    config: InterpreterConfig,
+    mut config: InterpreterConfig,
 ) -> Result<String, String> {
     if crate::audio::recording_commands::is_recording_active() {
         return Err("Another recording is already running. Stop it before starting AI Interpreter.".to_string());
     }
+
+    // Enforce incoming-only architecture for all new sessions
+    config.enable_outgoing_voice = false;
+    config.direction = if config.enable_incoming_voice
+        && !matches!(config.direction, TranslationDirection::SubtitlesOnly)
+    {
+        TranslationDirection::Incoming
+    } else {
+        TranslationDirection::SubtitlesOnly
+    };
+    config.enable_incoming_voice = config.direction == TranslationDirection::Incoming;
 
     {
         let mut st = SESSION_STATE.lock().unwrap();
@@ -299,6 +354,25 @@ pub async fn start_interpreter_session<R: Runtime>(
 
     *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Initializing;
     let _ = app.emit("interpreter-state-changed", InterpreterSessionState::Initializing);
+
+    // Apply session-scoped STT & Mic overrides WITHOUT altering global recording/model config in DB
+    let norm_engine = normalize_engine_name(&config.transcription_engine).unwrap_or("whisper");
+    let stt_provider_key = if norm_engine == "parakeet" {
+        "parakeet".to_string()
+    } else {
+        "localWhisper".to_string()
+    };
+    let model_id = if config.transcription_model_id.trim().is_empty() {
+        "small".to_string()
+    } else {
+        config.transcription_model_id.trim().to_string()
+    };
+    *ACTIVE_STT_OVERRIDE.lock().unwrap() = Some((stt_provider_key, model_id));
+    *ACTIVE_MIC_OVERRIDE.lock().unwrap() = config
+        .mic_device_id
+        .clone()
+        .filter(|s| !s.trim().is_empty());
+    PLAYBACK_AEC_FRAMES_FED.store(0, Ordering::SeqCst);
 
     let app_data_dir = app.path().app_data_dir().ok();
     let pool_opt = app.try_state::<AppState>().map(|s| s.db_manager.pool().clone());
@@ -381,17 +455,7 @@ pub async fn start_interpreter_session<R: Runtime>(
         config.processing_mode,
         &config.my_language,
     );
-    let outgoing_tts = build_tts_synthesizer(
-        validation.can_run_outgoing_voice,
-        &config.tts_provider,
-        config.processing_mode,
-        &config.participant_language,
-    );
-    let resolved_virtual_mic = if validation.can_run_outgoing_voice {
-        resolve_virtual_mic_device(config.virtual_mic_device_id.as_deref())
-    } else {
-        None
-    };
+    let headphone_warn = is_speaker_output_selected(config.output_device_id.as_deref());
 
     let handle = Arc::new(spawn_interpreter_pipeline(
         app.clone(),
@@ -400,8 +464,9 @@ pub async fn start_interpreter_session<R: Runtime>(
         config,
         translation_provider,
         incoming_tts,
-        outgoing_tts,
-        resolved_virtual_mic,
+        None,
+        None,
+        headphone_warn,
         rx,
     ));
 
@@ -428,6 +493,9 @@ pub async fn stop_interpreter_session<R: Runtime>(app: &AppHandle<R>) -> Result<
     INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
     *INTERPRETER_SEGMENT_TX.lock().unwrap() = None;
     *ACTIVE_CONFIG.lock().unwrap() = None;
+    *ACTIVE_STT_OVERRIDE.lock().unwrap() = None;
+    *ACTIVE_MIC_OVERRIDE.lock().unwrap() = None;
+    detach_aec_state();
 
     let handle_opt = ACTIVE_SESSION.lock().unwrap().take();
     if let Some(handle) = handle_opt {

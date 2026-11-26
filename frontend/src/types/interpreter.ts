@@ -28,12 +28,69 @@ export interface LanguageCapability {
   notes: string;
 }
 
+export interface TranscriptionModelCapability {
+  id: string;
+  name: string;
+  engine: 'whisper' | 'parakeet' | string;
+  supportedLanguages: string[];
+  multilingual: boolean;
+  supportsLanguageDetection: boolean;
+  supportsStreaming: boolean;
+  installed: boolean;
+  status:
+    | 'ready'
+    | 'installed'
+    | 'not_downloaded'
+    | 'downloading'
+    | 'verifying'
+    | 'incompatible'
+    | 'download_failed'
+    | 'insufficient_storage'
+    | string;
+  compatibleWithCurrentPlatform: boolean;
+  downloadSizeBytes?: number | null;
+  accuracy: string;
+  speed: string;
+  description: string;
+  sourceUrl?: string | null;
+}
+
+export interface ModelCompatibilityResult {
+  compatible: boolean;
+  reason?: string | null;
+  selectedModel?: TranscriptionModelCapability | null;
+  compatibleInstalled: TranscriptionModelCapability[];
+  compatibleDownloadable: TranscriptionModelCapability[];
+}
+
+export interface InterpreterModelDownloadStatus {
+  engine: string;
+  modelId: string;
+  status:
+    | 'idle'
+    | 'downloading'
+    | 'verifying'
+    | 'completed'
+    | 'cancelled'
+    | 'failed'
+    | 'insufficient_storage'
+    | string;
+  progressPercent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBytesPerSec: number;
+  etaSeconds?: number | null;
+  error?: string | null;
+}
+
 export interface InterpreterConfig {
   enabled: boolean;
   meetingName: string;
   myLanguage: string;
   participantLanguage: string;
   autoDetectSourceLanguage: boolean;
+  transcriptionEngine: string;
+  transcriptionModelId: string;
   direction: TranslationDirection;
   processingMode: ProcessingMode;
   translationProvider: string;
@@ -117,6 +174,11 @@ export interface InterpreterDiagnostics {
   outgoingTtsQueueDepth: number;
   outgoingTtsFailures: number;
   virtualMicDetected?: string | null;
+  echoCancellationActive: boolean;
+  aecReferenceFramesFed: number;
+  activeSttEngine?: string | null;
+  activeSttModel?: string | null;
+  headphoneRecommendedWarning: boolean;
   degradedReason?: string | null;
 }
 
@@ -142,6 +204,8 @@ export const DEFAULT_INTERPRETER_CONFIG: InterpreterConfig = {
   myLanguage: 'en',
   participantLanguage: 'ja',
   autoDetectSourceLanguage: false,
+  transcriptionEngine: 'whisper',
+  transcriptionModelId: 'small',
   direction: 'incoming',
   processingMode: 'local',
   translationProvider: 'builtin-ai',

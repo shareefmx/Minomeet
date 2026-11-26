@@ -743,25 +743,8 @@ impl WhisperEngine {
     }
 
     /// Validate if a model file is a valid GGML file by checking its header
-    async fn validate_model_file(&self, model_path: &PathBuf) -> Result<()> {
-        use tokio::io::AsyncReadExt;
-
-        let mut file = fs::File::open(model_path).await
-            .map_err(|e| anyhow!("Failed to open model file: {}", e))?;
-
-        // Read the first 8 bytes to check for GGML magic number
-        let mut buffer = [0u8; 8];
-        file.read_exact(&mut buffer).await
-            .map_err(|e| anyhow!("Failed to read model file header: {}", e))?;
-
-        // Check for GGML magic number (various versions and endianness)
-        if buffer.starts_with(b"ggml") || buffer.starts_with(b"GGUF") || buffer.starts_with(b"ggmf") ||
-           buffer.starts_with(b"lmgg") || buffer.starts_with(b"FUGU") || buffer.starts_with(b"fmgg") {
-            Ok(())
-        } else {
-            Err(anyhow!("Invalid model file: missing GGML/GGUF magic number. Found: {:?}",
-                       String::from_utf8_lossy(&buffer[..4])))
-        }
+    pub async fn validate_model_file(&self, model_path: &PathBuf) -> Result<()> {
+        validate_ggml_header_file(model_path).await
     }
 
     pub async fn delete_model(&self, model_name: &str) -> Result<String> {
@@ -982,26 +965,56 @@ impl WhisperEngine {
         result
     }
 
+    pub fn trusted_model_url(model_name: &str) -> Result<&'static str> {
+        match model_name {
+            "tiny" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"),
+            "base" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"),
+            "small" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"),
+            "medium" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"),
+            "large-v3-turbo" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"),
+            "large-v3" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"),
+            "tiny-q5_1" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin"),
+            "base-q5_1" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"),
+            "small-q5_1" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin"),
+            "medium-q5_0" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin"),
+            "large-v3-turbo-q5_0" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"),
+            "large-v3-q5_0" => Ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin"),
+            _ => Err(anyhow!("Unsupported model: {}", model_name)),
+        }
+    }
+
     pub async fn download_model(&self, model_name: &str, progress_callback: Option<Box<dyn Fn(u8) + Send>>) -> Result<()> {
         log::info!("Starting download for model: {}", model_name);
-
-        let model_url = match model_name {
-            "tiny" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
-            "base" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
-            "small" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
-            "medium" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
-            "large-v3-turbo" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
-            "large-v3" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
-            "tiny-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin",
-            "base-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
-            "small-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
-            "medium-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin",
-            "large-v3-turbo-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-            "large-v3-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin",
-            _ => return Err(anyhow!("Unsupported model: {}", model_name)),
-        };
-
+        let model_url = Self::trusted_model_url(model_name)?;
         self.download_model_from_url(model_name, model_url, progress_callback).await
+    }
+
+    pub async fn download_model_with_detailed_progress<F>(
+        &self,
+        model_name: &str,
+        detailed_callback: F,
+    ) -> Result<()>
+    where
+        F: Fn(u64, u64, u8) + Send + Sync + 'static,
+    {
+        let model_url = Self::trusted_model_url(model_name)?;
+        let active_download = self.reserve_active_download(model_name).await?;
+        let file_path = self.models_dir.join(format!("ggml-{}.bin", model_name));
+        let cb: Arc<dyn Fn(u64, u64, u8) + Send + Sync> = Arc::new(detailed_callback);
+
+        let result = self
+            .download_model_with_owner(
+                model_name,
+                model_url,
+                &file_path,
+                &active_download,
+                None,
+                Some(cb),
+            )
+            .await;
+
+        self.finish_download(model_name, &active_download, &file_path, result)
+            .await
     }
 
     async fn download_model_from_url(
@@ -1020,6 +1033,7 @@ impl WhisperEngine {
                 &file_path,
                 &active_download,
                 progress_callback,
+                None,
             )
             .await;
 
@@ -1034,6 +1048,7 @@ impl WhisperEngine {
         file_path: &PathBuf,
         active_download: &ActiveDownload,
         progress_callback: Option<Box<dyn Fn(u8) + Send>>,
+        detailed_callback: Option<Arc<dyn Fn(u64, u64, u8) + Send + Sync>>,
     ) -> Result<()> {
         if active_download.cancellation.is_cancelled() {
             return Err(DownloadCancelled.into());
@@ -1124,6 +1139,14 @@ impl WhisperEngine {
             };
             callback(initial_progress);
         }
+        if let Some(ref dcb) = detailed_callback {
+            let initial_progress = if total_size > 0 {
+                ((downloaded as f64 / total_size as f64) * 100.0) as u8
+            } else {
+                0
+            };
+            dcb(downloaded, total_size, initial_progress);
+        }
 
         loop {
             let chunk_result = tokio::select! {
@@ -1162,6 +1185,9 @@ impl WhisperEngine {
                 if let Some(ref callback) = progress_callback {
                     callback(progress);
                 }
+                if let Some(ref dcb) = detailed_callback {
+                    dcb(downloaded, total_size, progress);
+                }
 
                 last_progress_report = progress;
                 last_report_time = std::time::Instant::now();
@@ -1177,6 +1203,9 @@ impl WhisperEngine {
 
         if let Some(ref callback) = progress_callback {
             callback(100);
+        }
+        if let Some(ref dcb) = detailed_callback {
+            dcb(downloaded, total_size.max(downloaded), 100);
         }
 
         file.flush()
@@ -1227,6 +1256,34 @@ impl WhisperEngine {
         }
 
         Ok(CancelDownloadOutcome::Cancelled)
+    }
+}
+
+pub async fn validate_ggml_header_file(model_path: &PathBuf) -> Result<()> {
+    use tokio::io::AsyncReadExt;
+
+    let mut file = fs::File::open(model_path)
+        .await
+        .map_err(|e| anyhow!("Failed to open model file: {}", e))?;
+
+    let mut buffer = [0u8; 8];
+    file.read_exact(&mut buffer)
+        .await
+        .map_err(|e| anyhow!("Failed to read model file header: {}", e))?;
+
+    if buffer.starts_with(b"ggml")
+        || buffer.starts_with(b"GGUF")
+        || buffer.starts_with(b"ggmf")
+        || buffer.starts_with(b"lmgg")
+        || buffer.starts_with(b"FUGU")
+        || buffer.starts_with(b"fmgg")
+    {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "Invalid model file: missing GGML/GGUF magic number. Found: {:?}",
+            String::from_utf8_lossy(&buffer[..4])
+        ))
     }
 }
 

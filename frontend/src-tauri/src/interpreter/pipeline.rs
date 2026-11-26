@@ -16,7 +16,6 @@ use crate::interpreter::types::{
     AudioSource, InterpreterConfig, InterpreterDiagnostics, InterpreterSessionState,
     InterpreterTranscriptSegment, SegmentDirection, TranslationDirection,
 };
-use crate::interpreter::virtual_mic::EchoGuard;
 use crate::state::AppState;
 
 /// Emitted by `audio/transcription/worker.rs` ONLY when `INTERPRETER_ACTIVE` is true.
@@ -103,8 +102,9 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
     initial_config: InterpreterConfig,
     translation_provider: Arc<dyn TranslationProvider>,
     incoming_tts: Option<Arc<dyn SpeechSynthesizer>>,
-    outgoing_tts: Option<Arc<dyn SpeechSynthesizer>>,
-    resolved_virtual_mic: Option<String>,
+    _outgoing_tts: Option<Arc<dyn SpeechSynthesizer>>,
+    _resolved_virtual_mic: Option<String>,
+    headphone_recommended_warning: bool,
     mut segment_rx: mpsc::UnboundedReceiver<InterpreterSegmentHook>,
 ) -> LivePipelineHandle {
     let cancel = CancellationToken::new();
@@ -116,7 +116,10 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
         state: InterpreterSessionState::Interpreting,
         session_id: Some(session_id.clone()),
         meeting_id: meeting_id.clone(),
-        virtual_mic_detected: resolved_virtual_mic.clone(),
+        echo_cancellation_active: initial_config.echo_cancellation,
+        active_stt_engine: Some(initial_config.transcription_engine.clone()),
+        active_stt_model: Some(initial_config.transcription_model_id.clone()),
+        headphone_recommended_warning,
         ..Default::default()
     }));
 
@@ -127,25 +130,33 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
         )
         && incoming_tts.is_some();
 
-    let want_outgoing_voice = initial_config.enable_outgoing_voice
-        && matches!(
-            initial_config.direction,
-            TranslationDirection::Outgoing | TranslationDirection::Both
-        )
-        && outgoing_tts.is_some()
-        && resolved_virtual_mic.is_some();
+    let aec_sink: Option<Arc<dyn Fn(&[f32], u32) + Send + Sync>> = if want_incoming_voice
+        && initial_config.echo_cancellation
+    {
+        Some(Arc::new(|samples: &[f32], sample_rate: u32| {
+            crate::interpreter::session::feed_playback_aec_reference(samples, sample_rate);
+        }))
+    } else {
+        None
+    };
 
     let local_mix_stream: Option<Arc<LocalPlaybackMixStream>> = if want_incoming_voice {
-        match LocalPlaybackMixStream::open(
+        match LocalPlaybackMixStream::open_with_aec_sink(
             initial_config.output_device_id.as_deref(),
             initial_config.incoming_original_volume,
             initial_config.incoming_translated_volume,
             initial_config.master_volume,
             initial_config.audio_ducking,
+            aec_sink,
         ) {
-            Ok(stream) => Some(Arc::new(stream)),
+            Ok(stream) => {
+                crate::interpreter::session::set_playback_aec_reference_active(
+                    initial_config.echo_cancellation,
+                );
+                Some(Arc::new(stream))
+            }
             Err(e) => {
-                warn!("[INTERPRETER][M2] Failed to open headphone mix stream (degrading to subtitles): {}", e);
+                warn!("[INTERPRETER] Failed to open playback mix stream (degrading to subtitles): {}", e);
                 if let Ok(mut d) = diagnostics.lock() {
                     d.state = InterpreterSessionState::Degraded;
                     d.degraded_reason = Some(e);
@@ -157,41 +168,14 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
         None
     };
 
-    let virtual_mix_stream: Option<Arc<LocalPlaybackMixStream>> =
-        if want_outgoing_voice {
-            if let Some(ref vmic_name) = resolved_virtual_mic {
-                match LocalPlaybackMixStream::open(
-                    Some(vmic_name.as_str()),
-                    initial_config.outgoing_original_volume,
-                    initial_config.outgoing_translated_volume,
-                    initial_config.master_volume,
-                    initial_config.audio_ducking,
-                ) {
-                    Ok(stream) => Some(Arc::new(stream)),
-                    Err(e) => {
-                        warn!(
-                            "[INTERPRETER][M3] Failed to open virtual mic mix stream '{}': {}",
-                            vmic_name, e
-                        );
-                        if let Ok(mut d) = diagnostics.lock() {
-                            d.state = InterpreterSessionState::Degraded;
-                            d.degraded_reason = Some(e);
-                        }
-                        None
-                    }
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+    // Incoming-only architecture: outgoing virtual-mic TTS & virtual-mic streams remain deactivated.
+    let virtual_mix_stream: Option<Arc<LocalPlaybackMixStream>> = None;
+    let outgoing_queue: Option<Arc<BoundedTtsQueue>> = None;
 
     let incoming_queue: Option<Arc<BoundedTtsQueue>> = match (incoming_tts, local_mix_stream.clone()) {
         (Some(tts), Some(mix)) if want_incoming_voice => {
             let q = Arc::new(BoundedTtsQueue::new(initial_config.max_queue_size));
             let mix_for_cb = mix.clone();
-            let app_for_aec = app.clone();
             q.clone().spawn_worker(
                 tts,
                 cancel.clone(),
@@ -199,7 +183,6 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                 paused.clone(),
                 move |samples, sr| {
                     mix_for_cb.push_tts_samples(samples, sr);
-                    let _ = &app_for_aec;
                 },
             );
             Some(q)
@@ -207,40 +190,19 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
         _ => None,
     };
 
-    let outgoing_queue: Option<Arc<BoundedTtsQueue>> = match (outgoing_tts, virtual_mix_stream.clone()) {
-        (Some(tts), Some(vmix)) if want_outgoing_voice => {
-            let q = Arc::new(BoundedTtsQueue::new(initial_config.max_queue_size));
-            let vmix_for_cb = vmix.clone();
-            q.clone().spawn_worker(
-                tts,
-                cancel.clone(),
-                mute_outgoing.clone(),
-                paused.clone(),
-                move |samples, sr| {
-                    vmix_for_cb.push_tts_samples(samples, sr);
-                },
-            );
-            Some(q)
-        }
-        _ => None,
-    };
-
-    let echo_guard = Arc::new(EchoGuard::default());
     let cancel_w = cancel.clone();
     let paused_w = paused.clone();
     let mute_in_w = mute_incoming.clone();
-    let mute_out_w = mute_outgoing.clone();
+    let _mute_out_w = mute_outgoing.clone();
     let cfg_w = config.clone();
     let diag_w = diagnostics.clone();
     let sid = session_id.clone();
     let in_q_w = incoming_queue.clone();
-    let out_q_w = outgoing_queue.clone();
-    let echo_w = echo_guard.clone();
+    let _out_q_w = outgoing_queue.clone();
 
     tokio::spawn(async move {
         let mut seen_final_keys: HashSet<String> = HashSet::new();
         let mut incoming_ctx: VecDeque<String> = VecDeque::with_capacity(5);
-        let mut outgoing_ctx: VecDeque<String> = VecDeque::with_capacity(5);
         let mut total_trans_ms: u64 = 0;
         let mut trans_count: u64 = 0;
 
@@ -274,8 +236,61 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                         _ => {}
                     }
 
-                    // M1 translates finalized segments only so unstable partials never cause duplicate calls
-                    if item.is_partial || item.text.trim().is_empty() {
+                    let cfg = cfg_w.lock().unwrap().clone();
+                    let direction = if item.source == AudioSource::PhysicalMicrophone {
+                        SegmentDirection::Outgoing
+                    } else {
+                        SegmentDirection::Incoming
+                    };
+
+                    // Live partial updates stream straight to the UI on the same segment_id without
+                    // calling translation or TTS (only finalized system segments trigger translation).
+                    if item.is_partial {
+                        if item.text.trim().is_empty() {
+                            continue;
+                        }
+                        let src_lang = item
+                            .detected_language
+                            .clone()
+                            .filter(|l| !l.trim().is_empty())
+                            .unwrap_or_else(|| match direction {
+                                SegmentDirection::Incoming => cfg.participant_language.clone(),
+                                SegmentDirection::Outgoing => cfg.my_language.clone(),
+                            });
+                        let partial_seg = InterpreterTranscriptSegment {
+                            segment_id: item.segment_id.clone(),
+                            session_id: sid.clone(),
+                            meeting_id: meeting_id.clone(),
+                            stream_id: item.stream_id.clone(),
+                            direction,
+                            sequence_number: item.sequence_number,
+                            revision: 1,
+                            configured_source_language: src_lang.clone(),
+                            detected_language: item.detected_language.clone(),
+                            target_language: match direction {
+                                SegmentDirection::Incoming => cfg.my_language.clone(),
+                                SegmentDirection::Outgoing => cfg.my_language.clone(),
+                            },
+                            original_text: item.text.clone(),
+                            translated_text: None,
+                            start_time_ms: item.start_ms,
+                            end_time_ms: item.end_ms,
+                            translation_status: if direction == SegmentDirection::Outgoing {
+                                "original_only".to_string()
+                            } else {
+                                "partial".to_string()
+                            },
+                            is_final: false,
+                            translation_latency_ms: None,
+                        };
+                        let _ = app.emit(
+                            "interpreter-transcript",
+                            InterpreterTranscriptEvent { segment: partial_seg },
+                        );
+                        continue;
+                    }
+
+                    if item.text.trim().is_empty() {
                         continue;
                     }
 
@@ -288,43 +303,52 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                         continue;
                     }
 
-                    let cfg = cfg_w.lock().unwrap().clone();
-                    let direction = if item.source == AudioSource::PhysicalMicrophone {
-                        SegmentDirection::Outgoing
-                    } else {
-                        SegmentDirection::Incoming
-                    };
-
-                    // M3 Feedback/Echo guard: drop physical-mic captures matching recent incoming TTS leakage
-                    if direction == SegmentDirection::Outgoing
-                        && cfg.echo_cancellation
-                        && echo_w.is_likely_echo(&item.text)
-                    {
+                    // STRICT INCOMING-ONLY RULE:
+                    // Physical microphone speech ("You") is transcribed, attributed, emitted, and persisted
+                    // ONLY in original language — NEVER translated and NEVER sent to TTS or virtual mic.
+                    if direction == SegmentDirection::Outgoing {
+                        let mic_lang = item
+                            .detected_language
+                            .clone()
+                            .filter(|l| !l.trim().is_empty())
+                            .unwrap_or_else(|| cfg.my_language.clone());
+                        let mic_seg = InterpreterTranscriptSegment {
+                            segment_id: item.segment_id.clone(),
+                            session_id: sid.clone(),
+                            meeting_id: meeting_id.clone(),
+                            stream_id: item.stream_id.clone(),
+                            direction: SegmentDirection::Outgoing,
+                            sequence_number: item.sequence_number,
+                            revision: 2,
+                            configured_source_language: cfg.my_language.clone(),
+                            detected_language: item.detected_language.clone().or(Some(mic_lang)),
+                            target_language: cfg.my_language.clone(),
+                            original_text: item.text.clone(),
+                            translated_text: None,
+                            start_time_ms: item.start_ms,
+                            end_time_ms: item.end_ms,
+                            translation_status: "original_only".to_string(),
+                            is_final: true,
+                            translation_latency_ms: None,
+                        };
+                        let _ = app.emit(
+                            "interpreter-transcript",
+                            InterpreterTranscriptEvent { segment: mic_seg.clone() },
+                        );
+                        if let Some(app_state) = app.try_state::<AppState>() {
+                            let _ = upsert_segment_db(app_state.db_manager.pool(), &mic_seg).await;
+                        }
                         if let Ok(mut d) = diag_w.lock() {
-                            d.echo_suppressed += 1;
+                            d.aec_reference_frames_fed =
+                                crate::interpreter::session::playback_aec_reference_frames_fed();
+                            let _ = app.emit("interpreter-diagnostics", d.clone());
                         }
                         continue;
                     }
 
-                    // Respect configured direction filter (never drop original if needed; M1 records incoming or both)
-                    let translate_enabled_for_dir = match (cfg.direction, direction) {
-                        (TranslationDirection::Incoming, SegmentDirection::Outgoing) => false,
-                        (TranslationDirection::Outgoing, SegmentDirection::Incoming) => false,
-                        _ => true,
-                    };
-
-                    let (configured_src, target_lang, ctx_vec) = match direction {
-                        SegmentDirection::Incoming => (
-                            cfg.participant_language.clone(),
-                            cfg.my_language.clone(),
-                            incoming_ctx.iter().cloned().collect::<Vec<_>>(),
-                        ),
-                        SegmentDirection::Outgoing => (
-                            cfg.my_language.clone(),
-                            cfg.participant_language.clone(),
-                            outgoing_ctx.iter().cloned().collect::<Vec<_>>(),
-                        ),
-                    };
+                    let configured_src = cfg.participant_language.clone();
+                    let target_lang = cfg.my_language.clone();
+                    let ctx_vec = incoming_ctx.iter().cloned().collect::<Vec<_>>();
 
                     let effective_src = item
                         .detected_language
@@ -337,9 +361,9 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                         session_id: sid.clone(),
                         meeting_id: meeting_id.clone(),
                         stream_id: item.stream_id.clone(),
-                        direction,
+                        direction: SegmentDirection::Incoming,
                         sequence_number: item.sequence_number,
-                        revision: 1,
+                        revision: 2,
                         configured_source_language: configured_src.clone(),
                         detected_language: item.detected_language.clone(),
                         target_language: target_lang.clone(),
@@ -349,8 +373,6 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                         end_time_ms: item.end_ms,
                         translation_status: if paused_w.load(Ordering::SeqCst) {
                             "paused".to_string()
-                        } else if !translate_enabled_for_dir {
-                            "skipped_direction".to_string()
                         } else {
                             "pending".to_string()
                         },
@@ -358,7 +380,7 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                         translation_latency_ms: None,
                     };
 
-                    // Emit revision 1 immediately so segment appears in chronological speech order
+                    // Emit revision 2 immediately so committed original participant speech appears in order
                     let _ = app.emit(
                         "interpreter-transcript",
                         InterpreterTranscriptEvent { segment: seg.clone() },
@@ -367,7 +389,7 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                         let _ = upsert_segment_db(app_state.db_manager.pool(), &seg).await;
                     }
 
-                    if paused_w.load(Ordering::SeqCst) || !translate_enabled_for_dir {
+                    if paused_w.load(Ordering::SeqCst) {
                         continue;
                     }
 
@@ -380,7 +402,7 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
 
                     match translation_provider.translate(&req, Some(&cancel_w)).await {
                         Ok(res) => {
-                            seg.revision = 2;
+                            seg.revision = 3;
                             seg.translated_text = Some(res.translated_text.clone());
                             seg.translation_status = if res.skipped_same_language {
                                 "same_language".to_string()
@@ -389,23 +411,17 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                             };
                             seg.translation_latency_ms = Some(res.latency_ms);
 
-                            let ctx = match direction {
-                                SegmentDirection::Incoming => &mut incoming_ctx,
-                                SegmentDirection::Outgoing => &mut outgoing_ctx,
-                            };
-                            ctx.push_back(item.text.clone());
-                            while ctx.len() > 5 {
-                                ctx.pop_front();
+                            incoming_ctx.push_back(item.text.clone());
+                            while incoming_ctx.len() > 5 {
+                                incoming_ctx.pop_front();
                             }
 
-                            // M2: Enqueue finalized incoming translation into sequential bounded TTS queue
-                            if direction == SegmentDirection::Incoming
-                                && !res.translated_text.trim().is_empty()
+                            // Single incoming sequential TTS queue (Participant speech -> My Language)
+                            if !res.translated_text.trim().is_empty()
                                 && !res.skipped_same_language
                                 && !mute_in_w.load(Ordering::SeqCst)
                                 && !paused_w.load(Ordering::SeqCst)
                             {
-                                echo_w.record_incoming_phrase(&res.translated_text);
                                 if let Some(ref q) = in_q_w {
                                     q.enqueue(QueuedTtsUtterance {
                                         segment_id: seg.segment_id.clone(),
@@ -413,27 +429,6 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                                         text: res.translated_text.clone(),
                                         language: seg.target_language.clone(),
                                         voice: cfg.incoming_voice.clone(),
-                                        speed: cfg.voice_speed,
-                                        pitch: cfg.voice_pitch,
-                                        enqueued_ms: seg.start_time_ms,
-                                    });
-                                }
-                            }
-
-                            // M3: Enqueue finalized outgoing translation into virtual microphone TTS queue
-                            if direction == SegmentDirection::Outgoing
-                                && !res.translated_text.trim().is_empty()
-                                && !res.skipped_same_language
-                                && !mute_out_w.load(Ordering::SeqCst)
-                                && !paused_w.load(Ordering::SeqCst)
-                            {
-                                if let Some(ref q) = out_q_w {
-                                    q.enqueue(QueuedTtsUtterance {
-                                        segment_id: seg.segment_id.clone(),
-                                        revision: seg.revision,
-                                        text: res.translated_text.clone(),
-                                        language: seg.target_language.clone(),
-                                        voice: cfg.outgoing_voice.clone(),
                                         speed: cfg.voice_speed,
                                         pitch: cfg.voice_pitch,
                                         enqueued_ms: seg.start_time_ms,
@@ -451,21 +446,19 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                                 if trans_count > 0 {
                                     d.avg_translation_latency_ms = total_trans_ms / trans_count;
                                 }
+                                d.aec_reference_frames_fed =
+                                    crate::interpreter::session::playback_aec_reference_frames_fed();
                                 if let Some(ref q) = in_q_w {
                                     d.tts_queue_depth = q.len();
                                     d.tts_stale_dropped = q.dropped_stale.load(Ordering::Relaxed);
                                     d.tts_failures = q.tts_failures.load(Ordering::Relaxed);
                                     d.last_tts_latency_ms = q.last_tts_latency_ms.load(Ordering::Relaxed);
                                 }
-                                if let Some(ref q) = out_q_w {
-                                    d.outgoing_tts_queue_depth = q.len();
-                                    d.outgoing_tts_failures = q.tts_failures.load(Ordering::Relaxed);
-                                }
                             }
                         }
                         Err(e) => {
                             warn!("[INTERPRETER] Translation failed (original preserved): {}", e);
-                            seg.revision = 2;
+                            seg.revision = 3;
                             seg.translation_status = "failed".to_string();
                             if let Ok(mut d) = diag_w.lock() {
                                 d.translation_failures += 1;

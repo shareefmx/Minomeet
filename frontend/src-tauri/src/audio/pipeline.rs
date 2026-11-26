@@ -746,9 +746,13 @@ impl AudioCapture {
             }
         }
 
-        // Feed system audio to AEC reference buffer
+        // Feed AEC reference: when AI Interpreter incoming voice mixer is active, it feeds
+        // the combined mixed output (remote original + generated TTS) directly as the reference
+        // so acoustic echo cancellation covers both far-end audio and speaker TTS leakage.
         if matches!(self.device_type, DeviceType::System) {
-            self.state.feed_aec_reference(&mono_data);
+            if !crate::interpreter::session::is_playback_aec_reference_active() {
+                self.state.feed_aec_reference(&mono_data);
+            }
             if crate::interpreter::INTERPRETER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
                 crate::interpreter::session::forward_incoming_original_audio(&mono_data, TARGET_SAMPLE_RATE);
             }
@@ -826,10 +830,6 @@ impl AudioCapture {
                         }
                     }
                 }
-            }
-
-            if crate::interpreter::INTERPRETER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
-                crate::interpreter::session::forward_outgoing_original_audio(&mono_data, TARGET_SAMPLE_RATE);
             }
         }
 

@@ -125,6 +125,10 @@ pub struct InterpreterConfig {
     pub participant_language: String,
     #[serde(default)]
     pub auto_detect_source_language: bool,
+    #[serde(default = "default_transcription_engine")]
+    pub transcription_engine: String,
+    #[serde(default = "default_transcription_model_id")]
+    pub transcription_model_id: String,
     pub direction: TranslationDirection,
     pub processing_mode: ProcessingMode,
     pub translation_provider: String,
@@ -177,6 +181,12 @@ fn default_one() -> f32 {
 fn default_max_queue() -> usize {
     32
 }
+fn default_transcription_engine() -> String {
+    "whisper".to_string()
+}
+fn default_transcription_model_id() -> String {
+    "small".to_string()
+}
 
 impl Default for InterpreterConfig {
     fn default() -> Self {
@@ -186,6 +196,8 @@ impl Default for InterpreterConfig {
             my_language: "en".to_string(),
             participant_language: "ja".to_string(),
             auto_detect_source_language: false,
+            transcription_engine: "whisper".to_string(),
+            transcription_model_id: "small".to_string(),
             direction: TranslationDirection::SubtitlesOnly,
             processing_mode: ProcessingMode::Local,
             translation_provider: "builtin-ai".to_string(),
@@ -209,8 +221,8 @@ impl Default for InterpreterConfig {
             volume_normalization: true,
             enable_live_transcription: true,
             enable_translated_transcript: true,
-            enable_incoming_voice: true,
-            enable_outgoing_voice: true,
+            enable_incoming_voice: false,
+            enable_outgoing_voice: false,
             save_original_audio: true,
             save_translated_audio: true,
             generate_meeting_summary: true,
@@ -347,6 +359,11 @@ pub struct InterpreterDiagnostics {
     pub outgoing_tts_queue_depth: usize,
     pub outgoing_tts_failures: u64,
     pub virtual_mic_detected: Option<String>,
+    pub echo_cancellation_active: bool,
+    pub aec_reference_frames_fed: u64,
+    pub active_stt_engine: Option<String>,
+    pub active_stt_model: Option<String>,
+    pub headphone_recommended_warning: bool,
     pub degraded_reason: Option<String>,
 }
 

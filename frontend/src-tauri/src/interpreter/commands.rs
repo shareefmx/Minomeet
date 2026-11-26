@@ -3,6 +3,12 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use crate::interpreter::languages::{LanguageCapability, SUPPORTED_LANGUAGES};
+use crate::interpreter::model_manager::{
+    cancel_model_download, check_model_language_support, download_interpreter_model,
+    get_model_capabilities, get_model_download_status, normalize_engine_name,
+    validate_model_runtime, verify_model_integrity, InterpreterModelDownloadStatus,
+    ModelCompatibilityResult, TranscriptionModelCapability,
+};
 use crate::interpreter::session::{
     get_interpreter_diagnostics, set_interpreter_mute, set_interpreter_paused,
     start_interpreter_session, stop_interpreter_session, update_interpreter_gains,
@@ -21,6 +27,82 @@ use crate::state::AppState;
 #[tauri::command]
 pub fn interpreter_get_supported_languages() -> Vec<LanguageCapability> {
     SUPPORTED_LANGUAGES.to_vec()
+}
+
+#[tauri::command]
+pub async fn interpreter_list_models<R: Runtime>(
+    app: AppHandle<R>,
+    engine: Option<String>,
+) -> Vec<TranscriptionModelCapability> {
+    let all = get_model_capabilities(&app).await;
+    if let Some(eng) = engine.filter(|e| !e.trim().is_empty()) {
+        if let Ok(norm) = normalize_engine_name(&eng) {
+            return all.into_iter().filter(|m| m.engine == norm).collect();
+        }
+    }
+    all
+}
+
+#[tauri::command]
+pub async fn interpreter_get_model_capabilities<R: Runtime>(
+    app: AppHandle<R>,
+) -> Vec<TranscriptionModelCapability> {
+    get_model_capabilities(&app).await
+}
+
+#[tauri::command]
+pub async fn interpreter_check_model_language_support<R: Runtime>(
+    app: AppHandle<R>,
+    engine: String,
+    model_id: String,
+    my_language: String,
+    participant_language: String,
+) -> ModelCompatibilityResult {
+    check_model_language_support(&app, &engine, &model_id, &my_language, &participant_language).await
+}
+
+#[tauri::command]
+pub async fn interpreter_download_model<R: Runtime>(
+    app: AppHandle<R>,
+    engine: String,
+    model_id: String,
+) -> Result<(), String> {
+    download_interpreter_model(&app, &engine, &model_id).await
+}
+
+#[tauri::command]
+pub async fn interpreter_cancel_model_download<R: Runtime>(
+    app: AppHandle<R>,
+    engine: String,
+    model_id: String,
+) -> Result<(), String> {
+    cancel_model_download(&app, &engine, &model_id).await
+}
+
+#[tauri::command]
+pub fn interpreter_get_model_download_status(
+    engine: String,
+    model_id: String,
+) -> InterpreterModelDownloadStatus {
+    get_model_download_status(&engine, &model_id)
+}
+
+#[tauri::command]
+pub async fn interpreter_verify_model_integrity<R: Runtime>(
+    app: AppHandle<R>,
+    engine: String,
+    model_id: String,
+) -> Result<bool, String> {
+    verify_model_integrity(&app, &engine, &model_id).await
+}
+
+#[tauri::command]
+pub async fn interpreter_validate_model_runtime<R: Runtime>(
+    app: AppHandle<R>,
+    engine: String,
+    model_id: String,
+) -> Result<bool, String> {
+    validate_model_runtime(&app, &engine, &model_id).await
 }
 
 #[tauri::command]

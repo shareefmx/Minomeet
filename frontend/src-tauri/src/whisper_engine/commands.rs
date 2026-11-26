@@ -286,51 +286,27 @@ pub async fn whisper_validate_model_ready_with_config<R: tauri::Runtime>(
     };
 
     if let Some(engine) = engine {
-        // Check if a model is currently loaded
+        let eff_cfg = crate::audio::transcription::engine::resolve_effective_transcript_config(app).await;
+        let model_to_load = if eff_cfg.provider == "localWhisper" && !eff_cfg.model.is_empty() {
+            Some(eff_cfg.model)
+        } else {
+            None
+        };
+
         if engine.is_model_loaded().await {
             if let Some(current_model) = engine.get_current_model().await {
-                log::info!("Model already loaded: {}", current_model);
-                return Ok(current_model);
+                if model_to_load.as_deref() == Some(current_model.as_str()) || model_to_load.is_none() {
+                    log::info!("Model already loaded and matches target: {}", current_model);
+                    return Ok(current_model);
+                }
+                log::info!(
+                    "Unloading previously loaded Whisper model '{}' to switch cleanly to '{:?}'",
+                    current_model,
+                    model_to_load
+                );
+                engine.unload_model().await;
             }
         }
-
-        // No model loaded - try to load user's configured model from transcript config
-        let model_to_load = match crate::api::api::api_get_transcript_config(
-            app.clone(),
-            app.state(),
-            None,
-        )
-        .await
-        {
-            Ok(Some(config)) => {
-                log::info!(
-                    "Got transcript config from API - provider: {}, model: {}",
-                    config.provider,
-                    config.model
-                );
-                if config.provider == "localWhisper" && !config.model.is_empty() {
-                    log::info!("Using user's configured model: {}", config.model);
-                    Some(config.model)
-                } else {
-                    log::info!(
-                        "API config uses non-local provider ({}) or empty model, will auto-select",
-                        config.provider
-                    );
-                    None
-                }
-            }
-            Ok(None) => {
-                log::info!("No transcript config found in API, will auto-select model");
-                None
-            }
-            Err(e) => {
-                log::warn!(
-                    "Failed to get transcript config from API: {}, will auto-select model",
-                    e
-                );
-                None
-            }
-        };
 
         // Check available models
         let models = engine
@@ -350,12 +326,16 @@ pub async fn whisper_validate_model_ready_with_config<R: tauri::Runtime>(
             );
         }
 
-        // Try to load user's configured model if specified
+        let has_override = crate::interpreter::session::stt_engine_override().is_some();
         let model_name = if let Some(configured_model) = model_to_load {
-            // Check if configured model is available
             if available_models.iter().any(|m| m.name == configured_model) {
-                log::info!("Loading user's configured model: {}", configured_model);
+                log::info!("Loading target Whisper model: {}", configured_model);
                 configured_model
+            } else if has_override {
+                return Err(format!(
+                    "Selected AI Interpreter model '{}' is not installed. Download it inside the AI Interpreter popup.",
+                    configured_model
+                ));
             } else {
                 log::warn!(
                     "Configured model '{}' not found, falling back to first available: {}",
@@ -365,11 +345,6 @@ pub async fn whisper_validate_model_ready_with_config<R: tauri::Runtime>(
                 available_models[0].name.clone()
             }
         } else {
-            // No configured model, use first available
-            log::info!(
-                "No configured model, loading first available: {}",
-                available_models[0].name
-            );
             available_models[0].name.clone()
         };
 

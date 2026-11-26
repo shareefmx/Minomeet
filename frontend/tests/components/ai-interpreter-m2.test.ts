@@ -6,8 +6,8 @@ import { interpreterService } from '../../src/services/interpreter';
 
 const ROOT = path.resolve(import.meta.dir, '../..');
 
-describe('M2: AI Interpreter Incoming Voice — Defaults, Controls, Mixing & Safety', () => {
-  test('DEFAULT_INTERPRETER_CONFIG enforces exact M2 audio defaults (20% orig, 100% trans, 1.0x pitch/speed)', () => {
+describe('M2: AI Interpreter Incoming-Only Voice — Defaults, Controls, Mixing & Safety', () => {
+  test('DEFAULT_INTERPRETER_CONFIG enforces 20% original / 100% translated / 1.0x speed/pitch & incoming-only defaults', () => {
     expect(DEFAULT_INTERPRETER_CONFIG.direction).toBe('incoming');
     expect(DEFAULT_INTERPRETER_CONFIG.enableIncomingVoice).toBe(true);
     expect(DEFAULT_INTERPRETER_CONFIG.enableOutgoingVoice).toBe(false);
@@ -16,6 +16,7 @@ describe('M2: AI Interpreter Incoming Voice — Defaults, Controls, Mixing & Saf
     expect(DEFAULT_INTERPRETER_CONFIG.voicePitch).toBe(1.0);
     expect(DEFAULT_INTERPRETER_CONFIG.voiceSpeed).toBe(1.0);
     expect(DEFAULT_INTERPRETER_CONFIG.audioDucking).toBe(true);
+    expect(DEFAULT_INTERPRETER_CONFIG.echoCancellation).toBe(true);
   });
 
   test('validateConfig blocks cloud TTS in Local-Only mode and warns for unsupported local TTS language (Malayalam)', async () => {
@@ -49,18 +50,18 @@ describe('M2: AI Interpreter Incoming Voice — Defaults, Controls, Mixing & Saf
     });
     expect(enLocalVoice.valid).toBe(true);
     expect(enLocalVoice.canRunIncomingVoice).toBe(true);
+    expect(enLocalVoice.canRunOutgoingVoice).toBe(false);
   });
 
-  test('InterpreterConfigModal and RecordingScreen wire M2 incoming controls with zero purple accents', () => {
+  test('InterpreterConfigModal and RecordingScreen expose incoming-only controls with zero purple accents', () => {
     const modal = fs.readFileSync(
       path.join(ROOT, 'src/components/modals/InterpreterConfigModal.tsx'),
       'utf-8'
     );
-    expect(modal).toContain('Incoming Voice + Subtitles (Headphones)');
-    expect(modal).toContain('Incoming Original Gain');
-    expect(modal).toContain('Incoming Translated Gain');
+    expect(modal).toContain('Subtitles + Voice');
+    expect(modal).toContain('Original Participant Gain');
+    expect(modal).toContain('Translated Voice Gain');
     expect(modal).toContain('Voice Speed');
-    expect(modal).toContain('Voice Pitch');
     expect(modal).toContain('listOutputDevices');
     expect(modal).not.toMatch(/purple|violet|#[789a-f][0-9a-f]3[a-f]/i);
 
@@ -70,6 +71,7 @@ describe('M2: AI Interpreter Incoming Voice — Defaults, Controls, Mixing & Saf
     );
     expect(rec).toContain('toggleIncomingMute');
     expect(rec).toContain('Mute In');
+    expect(rec).not.toContain('Mute Out');
   });
 
   test('core_audio.rs excludes Minomeet PID and applies TapMuteBehavior only when INTERPRETER_ACTIVE is true', () => {

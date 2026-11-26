@@ -6,6 +6,7 @@ use realfft::RealFftPlanner;
 use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use nnnoiseless::DenoiseState;
 
@@ -380,7 +381,7 @@ impl HighPassFilter {
 pub struct EchoCancellationProcessor {
     filter_length: usize,
     weights: Vec<f32>,
-    history: Vec<f32>,
+    history: VecDeque<f32>,
     step_size: f32,
 }
 
@@ -389,12 +390,12 @@ impl EchoCancellationProcessor {
         Self {
             filter_length,
             weights: vec![0.0; filter_length],
-            history: vec![0.0; filter_length * 2],
+            history: VecDeque::with_capacity(filter_length * 2),
             step_size,
         }
     }
 
-    /// Process microphone audio against far-end reference audio (system audio)
+    /// Process microphone audio against far-end reference audio (system + TTS playback mix)
     pub fn process(&mut self, mic_samples: &[f32], ref_samples: &[f32]) -> Vec<f32> {
         if mic_samples.is_empty() {
             return Vec::new();
@@ -406,9 +407,9 @@ impl EchoCancellationProcessor {
         let mut output = Vec::with_capacity(mic_samples.len());
         for (i, &d) in mic_samples.iter().enumerate() {
             let x = if i < ref_samples.len() { ref_samples[i] } else { 0.0 };
-            self.history.push(x);
+            self.history.push_back(x);
             if self.history.len() > self.filter_length {
-                self.history.remove(0);
+                self.history.pop_front();
             }
 
             let mut y_hat = 0.0f32;
@@ -830,7 +831,7 @@ mod tests {
         let mut aec = EchoCancellationProcessor::new(64, 0.05);
         aec.weights[0] = 0.42;
         aec.weights[5] = -0.15;
-        aec.history.push(0.5);
+        aec.history.push_back(0.5);
         assert!(aec.weights.iter().any(|&w| w != 0.0));
         assert!(!aec.history.is_empty());
 

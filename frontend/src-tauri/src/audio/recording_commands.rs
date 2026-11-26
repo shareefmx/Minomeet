@@ -546,11 +546,13 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         .map_err(|e| format!("Failed to load recording preferences: {}", e))?;
     info!("📋 Loaded recording preferences: auto_save={}, preferred_mic={:?}, preferred_system={:?}, default_mode={:?}",
           prefs.auto_save, prefs.preferred_mic_device, prefs.preferred_system_device, prefs.default_audio_source);
-    let (preferred_mic_name, preferred_system_name) = prefs.start_device_selection(
+    let (preferred_mic_default, preferred_system_name) = prefs.start_device_selection(
         prefs.preferred_mic_device.clone(),
         prefs.preferred_system_device.clone(),
         cfg!(target_os = "linux"),
     )?;
+    let preferred_mic_name = crate::interpreter::session::mic_device_override()
+        .or(preferred_mic_default);
     let auto_save = prefs.auto_save;
     let pref_capture_mode = prefs.default_audio_source;
 
@@ -641,6 +643,11 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
 
     // Configure filter states and backend on session state
     let state = manager.get_state();
+    if crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
+        crate::interpreter::session::attach_aec_state(state.clone());
+    } else {
+        crate::interpreter::session::detach_aec_state();
+    }
     let ns = prefs.noise_suppression.unwrap_or(true);
     let ec = prefs.echo_cancellation.unwrap_or(true);
     let agc = prefs.auto_gain_control.unwrap_or(true);
@@ -803,7 +810,9 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     let prefs = super::recording_preferences::load_recording_preferences(&app).await
         .map_err(|e| format!("Failed to load recording preferences: {}", e))?;
-    let (resolved_mic_name, resolved_system_name) = super::recording_preferences::resolve_start_devices(&prefs, mic_device_name.clone(), system_device_name.clone()).await?;
+    let (resolved_mic_default, resolved_system_name) = super::recording_preferences::resolve_start_devices(&prefs, mic_device_name.clone(), system_device_name.clone()).await?;
+    let resolved_mic_name = crate::interpreter::session::mic_device_override()
+        .or(resolved_mic_default);
     let auto_save = prefs.auto_save;
 
     let effective_mode: AudioCaptureMode = match capture_mode.as_deref() {
@@ -892,6 +901,11 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     // Configure filter states and backend on session state
     let state = manager.get_state();
+    if crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
+        crate::interpreter::session::attach_aec_state(state.clone());
+    } else {
+        crate::interpreter::session::detach_aec_state();
+    }
     let ns = prefs.noise_suppression.unwrap_or(true);
     let ec = prefs.echo_cancellation.unwrap_or(true);
     let agc = prefs.auto_gain_control.unwrap_or(true);

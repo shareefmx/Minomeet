@@ -46,6 +46,24 @@ impl LocalPlaybackMixStream {
         initial_master_gain: f32,
         ducking_enabled: bool,
     ) -> Result<Self, String> {
+        Self::open_with_aec_sink(
+            device_name,
+            initial_orig_gain,
+            initial_trans_gain,
+            initial_master_gain,
+            ducking_enabled,
+            None,
+        )
+    }
+
+    pub fn open_with_aec_sink(
+        device_name: Option<&str>,
+        initial_orig_gain: f32,
+        initial_trans_gain: f32,
+        initial_master_gain: f32,
+        ducking_enabled: bool,
+        aec_sink: Option<Arc<dyn Fn(&[f32], u32) + Send + Sync>>,
+    ) -> Result<Self, String> {
         let requested_name = device_name
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty());
@@ -68,6 +86,7 @@ impl LocalPlaybackMixStream {
         let mg_cb = master_gain.clone();
         let duck_cb = ducking_flag.clone();
         let mute_cb = muted.clone();
+        let aec_cb = aec_sink;
 
         std::thread::Builder::new()
             .name("interpreter-mix-out".to_string())
@@ -106,6 +125,7 @@ impl LocalPlaybackMixStream {
                 };
                 let sample_rate = config.sample_rate().0;
                 let channels = config.channels().max(1) as usize;
+                let mut ref_buf = Vec::with_capacity(512);
 
                 let stream = match device.build_output_stream(
                     &config.into(),
@@ -118,6 +138,7 @@ impl LocalPlaybackMixStream {
 
                         let mut oq = orig_cb.lock().unwrap();
                         let mut tq = tts_cb.lock().unwrap();
+                        ref_buf.clear();
 
                         for frame in data.chunks_mut(channels) {
                             let o_s: f32 = oq.pop_front().unwrap_or(0.0);
@@ -125,8 +146,17 @@ impl LocalPlaybackMixStream {
                             let tts_active = t_s.abs() > 0.002;
                             let eff_og = if duck && tts_active { og * 0.5 } else { og };
                             let mixed = soft_limit_sample((o_s * eff_og + t_s * tg) * mg);
+                            if aec_cb.is_some() {
+                                ref_buf.push(mixed);
+                            }
                             for ch in frame {
                                 *ch = mixed;
+                            }
+                        }
+
+                        if let Some(ref sink) = aec_cb {
+                            if !ref_buf.is_empty() {
+                                sink(&ref_buf, sample_rate);
                             }
                         }
                     },

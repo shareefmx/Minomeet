@@ -55,6 +55,6 @@ describe('M1: AI Interpreter (Subtitles Only) — UI, Validation, and Isolation'
 
   test('worker.rs gates interpreter hook behind atomic INTERPRETER_ACTIVE check', () => {
     const worker = fs.readFileSync(path.join(ROOT, 'src-tauri/src/audio/transcription/worker.rs'), 'utf-8');
-    expect(worker).toContain('!is_partial && crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed)');
+    expect(worker).toContain('if crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed)');
   });
 });

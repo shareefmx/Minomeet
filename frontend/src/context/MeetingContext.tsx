@@ -988,22 +988,23 @@ export const MeetingProvider: React.FC<{
     setIsOutgoingMuted(false);
 
     try {
-      const sid = await interpreterService.startSession(null, config);
+      const sanitizedMode =
+        config.direction === 'subtitles_only' ? 'subtitles_only' : 'incoming';
+      const sid = await interpreterService.startSession(null, {
+        ...config,
+        direction: sanitizedMode,
+        enableIncomingVoice: sanitizedMode !== 'subtitles_only',
+        enableOutgoingVoice: false,
+      });
       activeInterpreterSessionIdRef.current = sid;
       setInterpreterSessionId(sid);
       setIsInterpreterActive(true);
       await startRecording('mixed', config.meetingName || undefined);
       const modeLabel =
-        config.direction === 'both'
-          ? 'Bidirectional Voice'
-          : config.direction === 'outgoing'
-          ? 'Outgoing Voice + Subtitles'
-          : config.enableIncomingVoice && config.direction === 'incoming'
-          ? 'Incoming Voice + Subtitles'
-          : 'Subtitles mode';
+        sanitizedMode === 'subtitles_only' ? 'Subtitles Only' : 'Subtitles + Voice';
       showToast(
         'AI Interpreter (Beta) Active',
-        `${config.myLanguage.toUpperCase()} ↔ ${config.participantLanguage.toUpperCase()} (${modeLabel})`,
+        `${config.participantLanguage.toUpperCase()} → ${config.myLanguage.toUpperCase()} (${modeLabel})`,
         'success'
       );
     } catch (e: any) {

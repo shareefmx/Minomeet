@@ -1,0 +1,9 @@
+# 01 — Existing Architecture Analysis & Root Causes
+
+## Root Causes in Previous Bidirectional Implementation
+1. **Unnecessary Bidirectional Complexity:** Mic audio (`PhysicalMicrophone`) was routed through outbound translation (`my_language -> participant_language`), outbound TTS synthesis, and `VirtualMicMixStream` (`BlackHole 2ch` / `VB-CABLE`), requiring external virtual drivers and risking voice-routing misconfiguration in Google Meet/Zoom/Teams.
+2. **Incomplete AEC Playback Reference:** `audio/pipeline.rs` fed ONLY raw remote system audio (`DeviceType::System`) into `RecordingState::feed_aec_reference`. Generated incoming translated TTS played at 100% gain through speakers was absent from the AEC reference, causing NLMS echo cancellation (`EchoCancellationProcessor`) to miss TTS speaker leakage.
+3. **O(N) Ring Shift in AEC:** `EchoCancellationProcessor::process` used `Vec::remove(0)` on `self.history` per sample at 48 kHz.
+4. **Global STT Coupling in Validation & Loading:** `audio/transcription/engine.rs`, `whisper_engine/commands.rs`, and `parakeet_engine/commands.rs` always read global DB `transcript_config`. Selecting Parakeet globally blocked Hindi/Malayalam inside AI Interpreter with no in-popup model switcher or download manager, and previously loaded models were returned even when a different model was configured.
+5. **Streaming Partials Gated Out:** `worker.rs` only forwarded finalized segments (`!is_partial`), while `RecordingScreen.tsx` also rendered legacy `Live transcription active…` / `Jump to latest` state tied to `liveTranscript` outside the interpreter branch.
+6. **Non-Text Deduplication Limitation:** An `EchoGuard` text heuristic tried to filter speaker leaks at the transcript layer rather than solving acoustic reference alignment at the audio DSP layer.
