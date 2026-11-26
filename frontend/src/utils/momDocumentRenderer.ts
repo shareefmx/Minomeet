@@ -58,34 +58,35 @@ export function resolveDocumentData(
           { name: 'Alex Rivera', role: 'Tech Lead', attendance: 'Present' }
         ];
 
-    // Combine sectionsData from summary with baseline fallback
+    // Combine sectionsData from summary without hallucinating deleted sections
     const sectionsData: Record<string, any> = { ...(summary?.sectionsData || {}) };
 
-    // Map legacy fields into sectionsData if not already present
-    if (summary?.summary) {
-      if (!sectionsData['Executive Summary']) sectionsData['Executive Summary'] = summary.summary;
-      if (!sectionsData['Summary']) sectionsData['Summary'] = summary.summary;
-      if (!sectionsData['Executive Summary & Strategic Context']) sectionsData['Executive Summary & Strategic Context'] = summary.summary;
-    }
-    if (summary?.keyDecisions && summary.keyDecisions.length > 0) {
-      if (!sectionsData['Key Decisions']) sectionsData['Key Decisions'] = summary.keyDecisions;
-      if (!sectionsData['Decisions']) sectionsData['Decisions'] = summary.keyDecisions;
-      if (!sectionsData['Key Decisions & Strategic Choices']) sectionsData['Key Decisions & Strategic Choices'] = summary.keyDecisions;
-    }
-    if (summary?.actionItems && summary.actionItems.length > 0) {
-      if (!sectionsData['Action Items']) sectionsData['Action Items'] = summary.actionItems;
-      if (!sectionsData['Action Items & Ownership']) sectionsData['Action Items & Ownership'] = summary.actionItems;
-      if (!sectionsData['Action Items Matrix']) sectionsData['Action Items Matrix'] = summary.actionItems;
-      if (!sectionsData['Immediate Action Items']) sectionsData['Immediate Action Items'] = summary.actionItems;
-    }
-    if (summary?.discussionHighlights && summary.discussionHighlights.length > 0) {
-      if (!sectionsData['Discussion Highlights']) sectionsData['Discussion Highlights'] = summary.discussionHighlights;
-      if (!sectionsData['Highlights']) sectionsData['Highlights'] = summary.discussionHighlights;
-      if (!sectionsData['Key Discussion Points']) sectionsData['Key Discussion Points'] = summary.discussionHighlights;
-    }
-    if (summary?.nextSteps && summary.nextSteps.length > 0) {
-      if (!sectionsData['Next Steps']) sectionsData['Next Steps'] = summary.nextSteps;
-      if (!sectionsData['Immediate Next Steps']) sectionsData['Immediate Next Steps'] = summary.nextSteps;
+    // Explicitly synchronize top-level edited fields so deleted sections stay deleted
+    const setOrDeleteKeys = (keys: string[], value: any, isEmpty: boolean) => {
+      for (const k of keys) {
+        if (isEmpty) {
+          delete sectionsData[k];
+        } else if (!sectionsData[k] || (Array.isArray(sectionsData[k]) && sectionsData[k].length === 0)) {
+          sectionsData[k] = value;
+        }
+      }
+    };
+
+    if (summary) {
+      const sumText = (summary.summary || '').trim();
+      setOrDeleteKeys(['exec-summary', 'Executive Summary', 'Summary', 'Executive Summary & Strategic Context'], sumText, sumText.length === 0);
+
+      const decArr = summary.keyDecisions || [];
+      setOrDeleteKeys(['key-decisions', 'Key Decisions', 'Decisions', 'Key Decisions & Strategic Choices'], decArr, decArr.length === 0);
+
+      const actArr = summary.actionItems || [];
+      setOrDeleteKeys(['action-items', 'Action Items', 'Action Items & Ownership', 'Action Items Matrix', 'Immediate Action Items'], actArr, actArr.length === 0);
+
+      const highArr = summary.discussionHighlights || [];
+      setOrDeleteKeys(['discussion-highlights', 'Discussion Highlights', 'Highlights', 'Key Discussion Points'], highArr, highArr.length === 0);
+
+      const nextArr = summary.nextSteps || [];
+      setOrDeleteKeys(['next-steps', 'Next Steps', 'Immediate Next Steps'], nextArr, nextArr.length === 0);
     }
 
     return {
@@ -103,7 +104,7 @@ export function resolveDocumentData(
         'Discussion of technical proposals and key blockers',
         'Ratify architecture decisions and assign ownership'
       ],
-      sections: Object.keys(sectionsData).length > 0 ? sectionsData : (baselineSample?.sections || {}),
+      sections: summary ? sectionsData : (baselineSample?.sections || {}),
       nextMeeting: baselineSample?.nextMeeting || 'November 7, 2024 · 10:00 AM',
       distribution: baselineSample?.distribution || 'All Attendees, Exec Staff, Engineering Leads',
       approvedBy: baselineSample?.approvedBy || 'Sarah Chen'
@@ -291,7 +292,8 @@ export function renderMomDocumentHtml(
         </p>
       `).join('');
     } else {
-      contentHtml = `<p style="font-size: 11px; color: #94a3b8; font-style: italic; margin: 4px 0;">No notes recorded for this section.</p>`;
+      // Omit empty/deleted sections cleanly in HTML/Word/Print exports
+      return '';
     }
 
     return `
@@ -532,8 +534,8 @@ export function renderMomDocumentMarkdown(
     }
     const isDecisionSection = secName.toLowerCase().includes('decision');
 
-    md += `### ${secName}\n`;
     if (Array.isArray(rawVal) && rawVal.length > 0 && typeof rawVal[0] === 'object' && rawVal[0] !== null) {
+      md += `### ${secName}\n`;
       const cols = sec.columns && sec.columns.length > 0
         ? sec.columns
         : Object.keys(rawVal[0]).filter(k => k !== 'id');
@@ -559,6 +561,7 @@ export function renderMomDocumentMarkdown(
       }
       md += `\n`;
     } else if (Array.isArray(rawVal) && rawVal.length > 0) {
+      md += `### ${secName}\n`;
       rawVal.forEach((item, idx) => {
         const str = String(item);
         if (isDecisionSection && !str.startsWith('[D-')) {
@@ -569,9 +572,8 @@ export function renderMomDocumentMarkdown(
       });
       md += `\n`;
     } else if (typeof rawVal === 'string' && rawVal.trim().length > 0) {
+      md += `### ${secName}\n`;
       md += `${rawVal}\n\n`;
-    } else {
-      md += `_No notes recorded._\n\n`;
     }
   }
 

@@ -7,6 +7,8 @@ import { GITHUB_REPO, REPO_URL, LATEST_RELEASE_API } from '../../src/config/app'
 describe('STAGE 1: Home Cleanup & Simplified AI Card', () => {
   const homePath = resolve(__dirname, '../../src/components/screens/HomeScreen.tsx');
   const homeContent = readFileSync(homePath, 'utf8');
+  const cardResolverPath = resolve(__dirname, '../../src/utils/defaultLlmCard.ts');
+  const cardResolverContent = readFileSync(cardResolverPath, 'utf8');
 
   it('completely removes update banners and AI setup banners from HomeScreen', () => {
     // Both banners and their triggers are gone
@@ -20,14 +22,19 @@ describe('STAGE 1: Home Cleanup & Simplified AI Card', () => {
   });
 
   it('Default AI Model card renders "Not set up" with "Set up" link when unconfigured', () => {
-    expect(homeContent).toContain('Not set up');
-    expect(homeContent).toContain('Set up');
+    expect(cardResolverContent).toContain("statusLabel: 'Not set up'");
+    expect(cardResolverContent).toContain("actionLabel: 'Set up'");
+    expect(homeContent).toContain('llmCard.statusLabel');
+    expect(homeContent).toContain('llmCard.actionLabel');
     expect(homeContent).toContain('navigateToAIModelSettings');
   });
 
-  it('Default AI Model card renders "Ready & Active" with "Change" link when active', () => {
-    expect(homeContent).toContain('Ready &amp; Active');
-    expect(homeContent).toContain('Change');
+  it('Default AI Model card renders "Ready" and status states with "Change" link when active', () => {
+    expect(cardResolverContent).toContain("statusLabel: 'Ready'");
+    expect(cardResolverContent).toContain("actionLabel: 'Change'");
+    expect(cardResolverContent).toContain("statusLabel: 'Key missing'");
+    expect(cardResolverContent).toContain("statusLabel: 'Model not installed'");
+    expect(homeContent).toContain('llmCard.actionLabel');
     expect(homeContent).toContain('navigateToAIModelSettings');
   });
 });

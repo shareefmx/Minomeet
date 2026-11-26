@@ -3,6 +3,9 @@ export interface TranscriptLine {
   time: string;
   speaker?: string;
   text: string;
+  sequenceId?: number;
+  startMs?: number;
+  endMs?: number;
   originalText?: string;
   enhanced?: boolean;
   enhancedAt?: string;
@@ -33,6 +36,9 @@ export interface MOMSummary {
   language: string;
   modelUsed: string;
   generatedAt: string;
+  generationTimeMs?: number;
+  usedFallback?: boolean;
+  aiError?: { code: string; message: string } | null;
 }
 
 export interface Meeting {
@@ -101,6 +107,9 @@ export interface AppSettings {
   transcriptionEngine: string;
   liveCaptions: boolean;
   speakerLabels: boolean;
+  livePauseMs?: number;
+  liveMaxSegmentMs?: number;
+  liveSpeakerChangeCut?: boolean;
   askToNameMeetings?: boolean;
   autoSummary: boolean;
   autoSummaryOnConclude?: boolean;

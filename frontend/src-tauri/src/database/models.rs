@@ -9,6 +9,7 @@ pub struct MeetingModel {
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
     pub folder_path: Option<String>,
+    #[sqlx(default)]
     pub duration: Option<f64>,
 }
 
@@ -135,4 +136,44 @@ pub struct TranscriptSetting {
     #[sqlx(rename = "openaiApiKey")]
     #[serde(rename = "openaiApiKey")]
     pub openai_api_key: Option<String>,
+    #[sqlx(default)]
+    #[serde(rename = "livePauseMs")]
+    pub live_pause_ms: Option<i64>,
+    #[sqlx(default)]
+    #[serde(rename = "liveMaxSegmentMs")]
+    pub live_max_segment_ms: Option<i64>,
+    #[sqlx(default)]
+    #[serde(rename = "liveSpeakerChangeCut")]
+    pub live_speaker_change_cut: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveSegmentationConfig {
+    #[serde(rename = "livePauseMs")]
+    pub pause_ms: u32,
+    #[serde(rename = "liveMaxSegmentMs")]
+    pub max_seg_ms: u32,
+    #[serde(rename = "liveSpeakerChangeCut")]
+    pub speaker_change_cut: bool,
+}
+
+impl Default for LiveSegmentationConfig {
+    fn default() -> Self {
+        Self {
+            pause_ms: 2000,
+            max_seg_ms: 15000,
+            speaker_change_cut: true,
+        }
+    }
+}
+
+impl LiveSegmentationConfig {
+    /// Clamp configured durations to safe runtime bounds.
+    pub fn sanitized(self) -> Self {
+        Self {
+            pause_ms: self.pause_ms.clamp(1000, 3000),
+            max_seg_ms: self.max_seg_ms.clamp(8000, 30000),
+            speaker_change_cut: self.speaker_change_cut,
+        }
+    }
 }

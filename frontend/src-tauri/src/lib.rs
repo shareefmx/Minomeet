@@ -797,6 +797,25 @@ pub fn run() {
                 log::error!("[STARTUP] Failed to initialize database: {}", e);
             }
 
+            // One-time folder name migration (saves backup mapping JSON first)
+            let app_handle_for_folder_mig = _app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(state) = app_handle_for_folder_mig.try_state::<state::AppState>() {
+                    if let Ok(app_dir) = app_handle_for_folder_mig.path().app_data_dir() {
+                        let root = audio::storage::audio_dir(&app_handle_for_folder_mig).await;
+                        if let Err(e) = audio::meeting_folders::migrate_existing_folders_once(
+                            state.db_manager.pool(),
+                            &root,
+                            &app_dir,
+                        )
+                        .await
+                        {
+                            log::warn!("[STARTUP] Folder migration skipped/warning: {}", e);
+                        }
+                    }
+                }
+            });
+
             // Initialize bundled templates directory for dynamic template discovery
             log::info!("Initializing bundled templates directory...");
             if let Ok(resource_path) = _app.handle().path().resource_dir() {
@@ -826,6 +845,19 @@ pub fn run() {
             let profile = audio::hardware_detector::HardwareProfile::detect();
             let is_metal = matches!(profile.gpu_type, audio::hardware_detector::GpuType::Metal);
             log::info!("[STARTUP] Hardware detection: Metal={}, gpu_type={:?}", is_metal, profile.gpu_type);
+
+            // One-time AI provider consistency repair + non-blocking startup AI health check
+            let app_handle_for_ai_health = _app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                if let Some(state) = app_handle_for_ai_health.try_state::<state::AppState>() {
+                    let pool = state.db_manager.pool();
+                    if let Some(repair_msg) = summary::ai_provider_store::repair_provider_mismatch_if_needed(pool).await {
+                        let _ = tauri::Emitter::emit(&app_handle_for_ai_health, "ai-provider-repaired", repair_msg);
+                    }
+                    let _ = summary::ai_provider_store::run_ai_health_check_inner(&app_handle_for_ai_health, pool).await;
+                }
+            });
 
             log::info!("[STARTUP] Application ready");
 
@@ -970,6 +1002,8 @@ pub fn run() {
             api::api_get_transcript_config,
             api::api_save_transcript_config,
             api::api_get_transcript_api_key,
+            api::api_get_live_timing_settings,
+            api::api_save_live_timing_settings,
             api::api_delete_meeting,
             api::api_get_meeting,
             api::api_get_meeting_metadata,
@@ -992,6 +1026,8 @@ pub fn run() {
             summary::ai_provider_store::ai_provider_test,
             summary::ai_provider_store::api_get_default_llm,
             summary::ai_provider_store::api_set_default_llm,
+            summary::ai_provider_store::api_run_ai_health_check,
+            summary::ai_provider_store::api_query_default_llm,
             // Summary commands
             summary::commands::api_process_transcript,
             summary::commands::api_get_summary,
@@ -1002,7 +1038,10 @@ pub fn run() {
             summary::commands::api_save_meeting_detected_summary_language,
             summary::commands::api_detect_transcript_summary_language,
             summary::commands::api_cancel_summary,
+            summary::structured_mom::api_generate_structured_mom,
+            summary::structured_mom::api_cancel_structured_mom,
             summary::commands::api_suggest_meeting_title,
+            summary::followup_email::api_generate_followup_email,
             summary::ask_ai::api_ask_meetings_ai,
             // Transcript enhance commands
             summary::transcript_enhance::transcript_enhance,
@@ -1031,6 +1070,10 @@ pub fn run() {
             audio::storage::api_scan_storage,
             audio::storage::api_get_storage_stats,
             audio::storage::api_invalidate_storage_cache,
+            audio::meeting_folders::api_scan_orphan_folders,
+            audio::meeting_folders::api_trash_orphan_folders,
+            audio::meeting_folders::api_import_orphan_folder,
+            audio::meeting_folders::api_bulk_delete_meetings,
             audio::storage::open_mailto,
             audio::storage::open_url,
             audio::recording_preferences::get_available_audio_backends,

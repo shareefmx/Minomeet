@@ -288,10 +288,27 @@ export function getAvailableModelsForProvider(
   return baseModels;
 }
 
+export function toFrontendProviderId(providerId?: string | null): string {
+  const raw = (providerId || 'builtin-ai').trim().toLowerCase();
+  if (raw === 'gemini' || raw === 'google') return 'google';
+  if (raw === 'claude' || raw === 'anthropic') return 'anthropic';
+  if (raw === 'custom-openai' || raw === 'custom') return 'custom';
+  if (raw === 'builtin' || raw === 'builtin-ai') return 'builtin-ai';
+  if (raw === 'openai' || raw === 'groq' || raw === 'openrouter' || raw === 'ollama') return raw;
+  return 'builtin-ai';
+}
+
+export function getProviderDisplayName(providerId?: string | null): string {
+  const norm = toFrontendProviderId(providerId);
+  return AI_PROVIDERS_CONFIG.find(p => p.id === norm)?.name || 'Cloud AI Provider';
+}
+
 export function resolveModel(settings: AppSettings | null | undefined, agentId: string): ResolvedAIModel {
-  let globalProviderId = (settings?.activeAIProvider === 'builtin' || settings?.activeAIProvider === 'builtin-ai')
-    ? (settings?.summaryProvider && settings.summaryProvider !== 'builtin-ai' && settings.summaryProvider !== 'builtin' ? settings.summaryProvider : 'builtin-ai')
-    : (settings?.activeAIProvider || (settings?.summaryProvider && settings.summaryProvider !== 'builtin-ai' && settings.summaryProvider !== 'builtin' ? settings.summaryProvider : 'builtin-ai'));
+  const rawActive = settings?.activeAIProvider;
+  const rawSummary = settings?.summaryProvider;
+  let globalProviderId = (rawActive === 'builtin' || rawActive === 'builtin-ai')
+    ? (rawSummary && rawSummary !== 'builtin-ai' && rawSummary !== 'builtin' ? toFrontendProviderId(rawSummary) : 'builtin-ai')
+    : toFrontendProviderId(rawActive || (rawSummary && rawSummary !== 'builtin-ai' && rawSummary !== 'builtin' ? rawSummary : 'builtin-ai'));
 
   // If active is still builtin-ai but not connected, check if an API provider is configured
   if (globalProviderId === 'builtin-ai') {
@@ -303,15 +320,10 @@ export function resolveModel(settings: AppSettings | null | undefined, agentId: 
         return c && (c.status === 'connected' || Boolean(c.apiKey));
       });
       if (configuredApiProv) {
-        globalProviderId = configuredApiProv;
+        globalProviderId = toFrontendProviderId(configuredApiProv);
       }
     }
   }
-
-  // Alias normalization for backend provider names
-  if (globalProviderId === 'gemini') globalProviderId = 'google';
-  else if (globalProviderId === 'claude') globalProviderId = 'anthropic';
-  else if (globalProviderId === 'custom-openai') globalProviderId = 'custom';
 
   const globalProvDef = AI_PROVIDERS_CONFIG.find(p => p.id === globalProviderId) || AI_PROVIDERS_CONFIG[0];
   let globalModelId = settings?.selectedModel || globalProvDef.models[0]?.id || 'qwen3.5:4b';

@@ -1,4 +1,4 @@
-use crate::database::models::{Setting, TranscriptSetting};
+use crate::database::models::{LiveSegmentationConfig, Setting, TranscriptSetting};
 use crate::summary::CustomOpenAIConfig;
 use sqlx::SqlitePool;
 
@@ -155,6 +155,51 @@ impl SettingsRepository {
         );
         let api_key = sqlx::query_scalar(&query).fetch_optional(pool).await?;
         Ok(api_key)
+    }
+
+    pub async fn get_live_timing_settings(
+        pool: &SqlitePool,
+    ) -> std::result::Result<LiveSegmentationConfig, sqlx::Error> {
+        let row = sqlx::query_as::<_, TranscriptSetting>(
+            "SELECT * FROM transcript_settings LIMIT 1",
+        )
+        .fetch_optional(pool)
+        .await?;
+
+        Ok(match row {
+            Some(ts) => LiveSegmentationConfig {
+                pause_ms: ts.live_pause_ms.unwrap_or(2000) as u32,
+                max_seg_ms: ts.live_max_segment_ms.unwrap_or(15000) as u32,
+                speaker_change_cut: ts.live_speaker_change_cut.unwrap_or(true),
+            }
+            .sanitized(),
+            None => LiveSegmentationConfig::default(),
+        })
+    }
+
+    pub async fn save_live_timing_settings(
+        pool: &SqlitePool,
+        config: LiveSegmentationConfig,
+    ) -> std::result::Result<LiveSegmentationConfig, sqlx::Error> {
+        let sanitized = config.sanitized();
+        sqlx::query(
+            r#"
+            INSERT INTO transcript_settings (id, provider, model, live_pause_ms, live_max_segment_ms, live_speaker_change_cut)
+            VALUES ('1', 'parakeet', $1, $2, $3, $4)
+            ON CONFLICT(id) DO UPDATE SET
+                live_pause_ms = excluded.live_pause_ms,
+                live_max_segment_ms = excluded.live_max_segment_ms,
+                live_speaker_change_cut = excluded.live_speaker_change_cut
+            "#,
+        )
+        .bind(crate::config::DEFAULT_PARAKEET_MODEL)
+        .bind(sanitized.pause_ms as i64)
+        .bind(sanitized.max_seg_ms as i64)
+        .bind(if sanitized.speaker_change_cut { 1_i64 } else { 0_i64 })
+        .execute(pool)
+        .await?;
+
+        Ok(sanitized)
     }
 
     pub async fn get_transcript_config(

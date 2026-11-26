@@ -414,7 +414,10 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
         if (status.completed) {
           setCurrentStep(status.current_step);
-          setCompleted(true);
+          if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ai-settings-changed'));
+        }
+        setCompleted(true);
           const verifiedStatus = await verifyModelStatus(status);
           setParakeetDownloaded(verifiedStatus.parakeetDownloaded);
           setSummaryModelDownloaded(verifiedStatus.summaryModelDownloaded);
@@ -573,7 +576,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           apiKey: apiKey.trim() || undefined,
         }).catch((err) => console.warn('[OnboardingContext] setDefaultLlm failed:', err));
 
-        // Verify by reading back
+        // Verify by reading back and store normalized frontend provider ID
         const verifiedDefault = await api.getDefaultLlm().catch(() => null);
         console.log('[OnboardingContext] Verified default LLM:', verifiedDefault);
 
@@ -586,15 +589,17 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           endpoint: apiEndpoint.trim() || null,
         });
 
+        const normFrontendProv = verifiedDefault?.frontendProvider || (apiProvider === 'gemini' ? 'google' : apiProvider === 'claude' ? 'anthropic' : apiProvider);
+
         // 3. Frontend store holds ONLY the masked key string; never the raw secret!
         await api.updateSettings({
-          activeAIProvider: apiProvider,
+          activeAIProvider: normFrontendProv,
           selectedModel: modelToSave,
-          summaryProvider: apiProvider,
+          summaryProvider: normFrontendProv,
           summaryModel: modelToSave,
           aiProviders: {
             ...defaultSettings.aiProviders,
-            [apiProvider]: {
+            [normFrontendProv]: {
               apiKey: savedStatus.masked_key || '',
               selectedModel: modelToSave,
               baseUrl: apiEndpoint.trim() || undefined,
@@ -605,6 +610,9 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           }
         }).catch(err => console.warn('[OnboardingContext] Failed to sync settings on onboarding complete:', err));
 
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ai-settings-changed'));
+        }
         setCompleted(true);
         console.log('[OnboardingContext] Onboarding completed with API provider:', apiProvider, 'model:', modelToSave);
       } else {
@@ -663,6 +671,9 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           }
         }).catch(err => console.warn('[OnboardingContext] Failed to sync settings on onboarding complete:', err));
 
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ai-settings-changed'));
+        }
         setCompleted(true);
         console.log('[OnboardingContext] Onboarding completed with local model:', modelToSave);
       }

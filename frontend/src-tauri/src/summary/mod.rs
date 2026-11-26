@@ -33,12 +33,14 @@ pub struct CustomOpenAIConfig {
 pub mod ai_provider_store;
 pub mod ask_ai;
 pub mod commands;
+pub mod followup_email;
 pub mod keychain;
 pub(crate) mod language_detection;
 pub mod llm_client;
 pub(crate) mod metadata;
 pub mod processor;
 pub mod service;
+pub mod structured_mom;
 pub mod summary_engine;
 pub mod template_commands;
 pub mod templates;
@@ -69,9 +71,14 @@ pub use commands::{
 // Re-export template commands
 pub use ai_provider_store::{
     ai_provider_clear, ai_provider_load_status, ai_provider_save, ai_provider_test,
-    api_get_default_llm, api_set_default_llm,
+    api_get_default_llm, api_query_default_llm, api_run_ai_health_check, api_set_default_llm,
     __cmd__ai_provider_clear, __cmd__ai_provider_load_status, __cmd__ai_provider_save, __cmd__ai_provider_test,
-    __cmd__api_get_default_llm, __cmd__api_set_default_llm,
+    __cmd__api_get_default_llm, __cmd__api_query_default_llm, __cmd__api_run_ai_health_check, __cmd__api_set_default_llm,
+};
+pub use followup_email::{api_generate_followup_email, __cmd__api_generate_followup_email};
+pub use structured_mom::{
+    api_cancel_structured_mom, api_generate_structured_mom, __cmd__api_cancel_structured_mom,
+    __cmd__api_generate_structured_mom,
 };
 pub use template_commands::{
     __cmd__api_get_template_details, __cmd__api_list_templates, __cmd__api_validate_template,

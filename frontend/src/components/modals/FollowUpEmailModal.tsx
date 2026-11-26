@@ -3,6 +3,7 @@ import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
 import { exportService } from '../../services/export';
 import { getEffectiveModelForAgent } from '../../utils/aiModelConfig';
+import { notifyAiError, parseAiError } from '../../utils/aiErrorNotifier';
 import {
   buildGmailUrl,
   buildOutlookWorkUrl,
@@ -76,16 +77,20 @@ interface StatusMessage {
 }
 
 export const FollowUpEmailModal: React.FC = () => {
-  const { modals, closeModal, activeMeeting, showToast, settings, navigateToAIModelSettings } = useMeeting();
+  const { modals, closeModal, activeMeeting, showToast, settings, navigateToAIModelSettings, generateSummaryForActive } = useMeeting();
   const [tone, setTone] = useState<'professional' | 'concise' | 'action-oriented'>('professional');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [loading, setLoading] = useState(false);
+  const [needsSummaryPrompt, setNeedsSummaryPrompt] = useState(false);
+  const [draftModelUsed, setDraftModelUsed] = useState<string>('');
   const [variantSeed, setVariantSeed] = useState(0);
   const [cooldown, setCooldown] = useState(false);
   const [activeService, setActiveService] = useState<WebmailService | null>(null);
   const [statusMessage, setStatusMessage] = useState<StatusMessage | null>(null);
   const [copied, setCopied] = useState(false);
+  const lastLoadedMeetingIdRef = useRef<string | null>(null);
+  const hasUserEditedRef = useRef(false);
 
   // Split button & menu state
   const [menuOpen, setMenuOpen] = useState(false);
@@ -116,11 +121,21 @@ export const FollowUpEmailModal: React.FC = () => {
   const agentModel = getEffectiveModelForAgent(settings, 'follow_up_email');
 
   useEffect(() => {
-    if (modals.email && activeMeeting) {
-      setStatusMessage(null);
-      loadEmailDraft(tone, variantSeed);
+    if (!modals.email) {
+      lastLoadedMeetingIdRef.current = null;
+      hasUserEditedRef.current = false;
+      return;
     }
-  }, [modals.email, activeMeeting]);
+    if (activeMeeting) {
+      const sameMeeting = lastLoadedMeetingIdRef.current === activeMeeting.id;
+      if (sameMeeting && (hasUserEditedRef.current || body.trim().length > 0)) {
+        return;
+      }
+      lastLoadedMeetingIdRef.current = activeMeeting.id;
+      setStatusMessage(null);
+      loadEmailDraft(tone, variantSeed, false);
+    }
+  }, [modals.email, activeMeeting?.id, Boolean(activeMeeting?.summary)]);
 
   // Click outside to close chevron menu
   useEffect(() => {
@@ -143,37 +158,86 @@ export const FollowUpEmailModal: React.FC = () => {
     setTone(newTone);
     setVariantSeed(0);
     setStatusMessage(null);
-    loadEmailDraft(newTone, 0);
+    hasUserEditedRef.current = false;
+    loadEmailDraft(newTone, 0, needsSummaryPrompt);
   };
 
   const handleRegenerate = () => {
     const nextSeed = variantSeed + 1;
     setVariantSeed(nextSeed);
     setStatusMessage(null);
-    loadEmailDraft(tone, nextSeed);
+    hasUserEditedRef.current = false;
+    loadEmailDraft(tone, nextSeed, needsSummaryPrompt);
   };
 
   if (!modals.email || !activeMeeting) return null;
 
   const loadEmailDraft = async (
     selectedTone: 'professional' | 'concise' | 'action-oriented',
-    seed: number = 0
+    seed: number = 0,
+    allowExcerpt: boolean = false
   ) => {
     if (!agentModel.isUsable) {
-      showToast(
-        'AI model not installed',
-        agentModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.',
-        'error'
-      );
+      const reasonMsg = agentModel.error || 'AI model not configured in Settings → AI Model.';
+      notifyAiError({
+        feature: 'Follow-Up Email',
+        code: agentModel.status === 'loading' ? 'model_not_loaded' : 'not_configured',
+        message: reasonMsg
+      });
+      setStatusMessage({
+        type: 'error',
+        text: `AI not ready: ${reasonMsg}`
+      });
       return;
     }
     setLoading(true);
+    setNeedsSummaryPrompt(false);
     try {
-      const res = await api.generateFollowUpEmail(activeMeeting.id, selectedTone, undefined, seed);
+      const res = await api.generateFollowUpEmail(
+        activeMeeting.id,
+        selectedTone,
+        undefined,
+        seed,
+        allowExcerpt
+      );
+      if (res.needsSummary && !allowExcerpt) {
+        setNeedsSummaryPrompt(true);
+        setSubject('');
+        setBody('');
+        setDraftModelUsed(res.modelUsed || '');
+        return;
+      }
       setSubject(res.subject);
       setBody(res.body);
+      setDraftModelUsed(res.modelUsed || '');
+      hasUserEditedRef.current = false;
+      if (res.aiError || res.usedFallback) {
+        const parsed = res.aiError
+          ? parseAiError(res.aiError)
+          : parseAiError(res.warning || 'Used fallback template due to AI failure.');
+        notifyAiError({
+          feature: 'Follow-Up Email',
+          code: parsed.code,
+          message: parsed.message,
+          onRetry: () => loadEmailDraft(selectedTone, seed, allowExcerpt)
+        });
+        setStatusMessage({
+          type: 'error',
+          text: `${parsed.message} (Loaded concise fallback draft)`
+        });
+      }
     } catch (err: any) {
-      showToast('Draft generation failed', err.message, 'error');
+      const parsed = parseAiError(err);
+      notifyAiError({
+        feature: 'Follow-Up Email',
+        code: parsed.code,
+        message: parsed.message,
+        onRetry: () => loadEmailDraft(selectedTone, seed, allowExcerpt)
+      });
+      setStatusMessage({
+        type: 'error',
+        text: parsed.message
+      });
     } finally {
       setLoading(false);
     }
@@ -384,7 +448,7 @@ export const FollowUpEmailModal: React.FC = () => {
           <div className="mx-4 sm:mx-6 my-2.5 p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-900 dark:text-amber-200 flex-none">
             <div className="flex items-center gap-2">
               <span className="font-medium">
-                {agentModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.'}
+                AI not ready: {agentModel.error || 'Configure a model in Settings → AI Model to enable this feature.'}
               </span>
             </div>
             <button
@@ -431,6 +495,37 @@ export const FollowUpEmailModal: React.FC = () => {
                 Synthesizing {tone} draft using {agentModel.modelId || 'AI LLM'}…
               </p>
             </div>
+          ) : needsSummaryPrompt ? (
+            <div className="py-10 px-4 text-center space-y-4 border border-dashed border-[#cbd5e1] dark:border-neutral-700 rounded-2xl bg-[#f8fafc] dark:bg-neutral-800/40">
+              <div className="space-y-1.5 max-w-md mx-auto">
+                <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">
+                  Generate summary first for the best follow-up email
+                </h4>
+                <p className="text-xs text-[#4b5563] dark:text-neutral-400 leading-relaxed">
+                  Follow-up emails work from decisions, owners, and deadlines in your meeting summary so raw transcript lines aren&apos;t pasted in.
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    closeModal('email');
+                    await generateSummaryForActive();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Generate summary first</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => loadEmailDraft(tone, variantSeed, true)}
+                  className="px-4 py-2 rounded-xl bg-white dark:bg-neutral-800 border border-[#d1d5db] dark:border-neutral-700 text-[#374151] dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-700 text-xs font-semibold transition cursor-pointer"
+                >
+                  Draft from short transcript excerpt
+                </button>
+              </div>
+            </div>
           ) : (
             <>
               <div>
@@ -440,7 +535,10 @@ export const FollowUpEmailModal: React.FC = () => {
                 <input
                   type="text"
                   value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
+                  onChange={(e) => {
+                    hasUserEditedRef.current = true;
+                    setSubject(e.target.value);
+                  }}
                   className="w-full px-3.5 py-2 text-xs font-bold text-[#111827] dark:text-neutral-100 bg-white dark:bg-neutral-800 border border-[#d6dbe2] dark:border-neutral-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#2563eb]"
                 />
               </div>
@@ -452,7 +550,10 @@ export const FollowUpEmailModal: React.FC = () => {
                 <textarea
                   rows={10}
                   value={body}
-                  onChange={(e) => setBody(e.target.value)}
+                  onChange={(e) => {
+                    hasUserEditedRef.current = true;
+                    setBody(e.target.value);
+                  }}
                   className="w-full p-3.5 text-xs text-[#374151] dark:text-neutral-200 font-mono leading-relaxed bg-white dark:bg-neutral-800 border border-[#d6dbe2] dark:border-neutral-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#2563eb] resize-none"
                 />
               </div>
@@ -465,7 +566,7 @@ export const FollowUpEmailModal: React.FC = () => {
           <div className="flex items-center gap-2">
             <span className="font-bold text-[#475569] dark:text-neutral-400">AI Model:</span>
             <span className="font-semibold text-[#1e293b] dark:text-neutral-200">
-              {agentModel.providerName} &bull; {agentModel.modelId}
+              {draftModelUsed || `${agentModel.providerName} • ${agentModel.modelId}`}
             </span>
             <span
               className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${

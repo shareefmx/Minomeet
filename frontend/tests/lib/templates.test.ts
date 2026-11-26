@@ -111,12 +111,12 @@ describe('Templates Rebuild - Full Verification Suite', () => {
     });
 
     it('renderMomDocumentHtml generates valid A4 document with accent top bar and metadata', () => {
-      const tmpl = BUILT_IN_TEMPLATES[1]; // exec-board (purple #7c3aed)
+      const tmpl = BUILT_IN_TEMPLATES[1]; // exec-board (#1d4ed8 blue)
       const html = renderMomDocumentHtml(tmpl, undefined, { embedBodyOnly: true });
 
       expect(html).toContain('mom-sheet');
       expect(html).toContain('MINUTES OF MEETING');
-      expect(html).toContain(tmpl.accentColor || '#7c3aed');
+      expect(html).toContain(tmpl.accentColor || '#1d4ed8');
       expect(html).toContain('Attendees &amp; Quorum');
       expect(html).toContain('[D-01]');
       expect(html).toContain('Minutes approved by:');

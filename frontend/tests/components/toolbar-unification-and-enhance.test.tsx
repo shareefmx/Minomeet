@@ -44,8 +44,8 @@ describe('Unified Toolbar Buttons & Enhance Transcript Suite', () => {
     });
 
     test('Toolbar buttons use shared ToolbarButton component with dedicated semantic variants', () => {
-      // Save and Email use ToolbarButton with proper variants
-      expect(notesCode).toContain('variant="purple"');
+      // Save and Email use ToolbarButton with blue/navy variants (zero purple)
+      expect(notesCode).toContain('variant="primary"');
       expect(notesCode).toContain('variant="navy"');
       expect(notesCode).toContain('Save Document');
       expect(notesCode).toContain('Email Draft');

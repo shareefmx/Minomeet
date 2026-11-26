@@ -224,8 +224,8 @@ describe('REBUILT FIRST-LAUNCH SETUP WIZARD (OLD DESIGN & NEW CONTENT)', () => {
     expect(askModalContent).toContain('Install Model');
     expect(followUpContent).toContain('Install Model');
 
-    // API key synchronization in OnboardingContext
+    // API key synchronization in OnboardingContext (normalized frontend provider ID)
     expect(onboardingCtxContent).toContain('api.updateSettings');
-    expect(onboardingCtxContent).toContain('activeAIProvider: apiProvider');
+    expect(onboardingCtxContent).toContain('activeAIProvider: normFrontendProv');
   });
 });

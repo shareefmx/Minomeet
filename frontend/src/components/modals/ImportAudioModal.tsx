@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api, AudioFileInfo } from '../../services/api';
 import { getEffectiveModelForAgent } from '../../utils/aiModelConfig';
+import { notifyAiError, parseAiError } from '../../utils/aiErrorNotifier';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import {
   Upload,
@@ -239,6 +240,19 @@ export const ImportAudioModal: React.FC = () => {
           setCompletedSegmentsCount(count);
 
           await refreshMeetings().catch(() => {});
+
+          if (p.summaryStatus === 'failed' || p.summaryError) {
+            const parsed = p.summaryError
+              ? parseAiError(p.summaryError)
+              : parseAiError(p.summaryReason || 'Auto-summary failed during import.');
+            setSummaryStatus(p.summaryStatus || 'failed');
+            setSummaryReason(parsed.message);
+            notifyAiError({
+              feature: 'Import Summary',
+              code: parsed.code,
+              message: parsed.message
+            });
+          }
 
           if (settings?.notifications !== false) {
             showToast(
@@ -592,12 +606,12 @@ export const ImportAudioModal: React.FC = () => {
               {modalState === 'running' && (
                 <div className="flex items-center justify-center gap-1.5 h-10">
                   <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#60a5fa] rounded-full animate-eq-1 shadow-xs" />
-                  <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#818cf8] rounded-full animate-eq-2 shadow-xs" />
-                  <span className="w-1.5 bg-gradient-to-t from-[#4f46e5] to-[#a78bfa] rounded-full animate-eq-3 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#1d4ed8] to-[#3b82f6] rounded-full animate-eq-2 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#93c5fd] rounded-full animate-eq-3 shadow-xs" />
                   <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#38bdf8] rounded-full animate-eq-4 shadow-xs" />
-                  <span className="w-1.5 bg-gradient-to-t from-[#7c3aed] to-[#c084fc] rounded-full animate-eq-5 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#1d4ed8] to-[#60a5fa] rounded-full animate-eq-5 shadow-xs" />
                   <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#60a5fa] rounded-full animate-eq-6 shadow-xs" />
-                  <span className="w-1.5 bg-gradient-to-t from-[#4f46e5] to-[#818cf8] rounded-full animate-eq-7 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#1d4ed8] to-[#60a5fa] rounded-full animate-eq-7 shadow-xs" />
                 </div>
               )}
 
@@ -645,7 +659,7 @@ export const ImportAudioModal: React.FC = () => {
                       ? 'bg-gradient-to-r from-red-500 to-rose-600'
                       : modalState === 'cancelled'
                       ? 'bg-gradient-to-r from-amber-500 to-orange-500'
-                      : 'bg-gradient-to-r from-[#2563eb] via-[#4f46e5] to-[#7c3aed]'
+                      : 'bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)]'
                   }`}
                   style={{ width: `${Math.max(progressPercent, 4)}%` }}
                 />
@@ -864,7 +878,7 @@ export const ImportAudioModal: React.FC = () => {
                 <div
                   className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-2 ${
                     selectedFile && isVideo
-                      ? 'bg-purple-50 text-[#7c3aed]'
+                      ? 'bg-[#eff6ff] text-[#1d4ed8]'
                       : selectedFile
                       ? 'bg-green-50 text-green-600'
                       : 'bg-blue-50 text-[#2563eb]'

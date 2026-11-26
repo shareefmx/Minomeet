@@ -189,7 +189,7 @@ describe('Minomeet Notes & MOM Generation Redesign Verification Suite', () => {
     });
 
     test('guards against missing or uninstalled model and navigates to settings', () => {
-      expect(contextCode).toContain('AI model not installed');
+      expect(contextCode).toContain('AI not ready');
       expect(contextCode).toContain('navigateToAIModelSettings()');
     });
 
@@ -199,7 +199,7 @@ describe('Minomeet Notes & MOM Generation Redesign Verification Suite', () => {
     });
 
     test('preserves existing summary on failure in MeetingContext without wiping', () => {
-      expect(contextCode).toContain('showToast(\'Generation failed\', err.message, \'error\');');
+      expect(contextCode).toContain('showToast(\'Generation failed\', parsed.message, \'error\');');
       // No setActiveMeeting(prev => ({ ...prev, summary: undefined }))
       expect(contextCode).not.toContain('summary: undefined');
     });

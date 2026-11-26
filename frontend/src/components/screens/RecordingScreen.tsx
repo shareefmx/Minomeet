@@ -1,28 +1,46 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
-import { Copy, Pause, Play, Square, X, AlertCircle } from 'lucide-react';
+import { Copy, Pause, Play, Square, X, ArrowDown } from 'lucide-react';
 import { exportService } from '../../services/export';
 import { speechService } from '../../services/speech';
+
+const SCROLL_BOTTOM_THRESHOLD_PX = 48;
 
 export const RecordingScreen: React.FC = () => {
   const {
     recordingTimer,
     liveTranscript,
     interimTranscript,
+    interimLine,
     stopRecording,
     cancelRecording,
     showToast
   } = useMeeting();
 
   const [isPaused, setIsPaused] = useState(false);
+  const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll as new transcript lines or interim speech arrive
-  useEffect(() => {
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setAutoScrollEnabled(distanceFromBottom < SCROLL_BOTTOM_THRESHOLD_PX);
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [liveTranscript, interimTranscript]);
+    setAutoScrollEnabled(true);
+  }, []);
+
+  // Auto-scroll only when the user has not scrolled up away from the bottom
+  useEffect(() => {
+    if (autoScrollEnabled && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [liveTranscript, interimTranscript, interimLine, autoScrollEnabled]);
 
   const formatTimer = (seconds: number) => {
     const m = String(Math.floor(seconds / 60)).padStart(2, '0');
@@ -94,8 +112,12 @@ export const RecordingScreen: React.FC = () => {
       </div>
 
       {/* Live Transcript Stream Container */}
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 space-y-3 pb-36 sm:pb-28 no-scrollbar">
-        {liveTranscript.length === 0 && !interimTranscript ? (
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 space-y-2.5 pb-36 sm:pb-28 no-scrollbar relative"
+      >
+        {liveTranscript.length === 0 && !interimLine && !interimTranscript ? (
           <div className="flex flex-col items-center justify-center h-full text-center py-20">
             <div className="flex items-center gap-2 text-sm text-[#9aa2af] font-medium animate-pulse">
               <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6] animate-ping" />
@@ -110,13 +132,14 @@ export const RecordingScreen: React.FC = () => {
             {liveTranscript.map((line, idx) => (
               <div
                 key={line.id || idx}
+                data-segment-id={line.id}
                 className="flex items-start gap-3 text-[14.5px] leading-relaxed group py-1"
               >
-                <span className="text-xs text-[#9aa2af] font-mono select-none pt-0.5 min-w-[45px]">
+                <span className="text-xs text-[#9aa2af] font-mono tabular-nums select-none pt-0.5 min-w-[48px]">
                   [{line.time}]
                 </span>
-                <div className="flex-1">
-                  {line.speaker && (
+                <div className="flex-1 min-w-0">
+                  {line.speaker && !['you', 'remote', 'audio', 'speaker', 'unknown'].includes(line.speaker.trim().toLowerCase()) && (
                     <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded mr-1.5 ${getSpeakerBadgeStyle(line.speaker)}`}>
                       {line.speaker}
                     </span>
@@ -132,16 +155,21 @@ export const RecordingScreen: React.FC = () => {
               </div>
             ))}
 
-            {/* Real-time Sub-50ms Interim Live Caption Bubble */}
-            {interimTranscript && (
-              <div className="flex items-start gap-3 text-[14.5px] leading-relaxed bg-[#f0fdf4] border border-[#bbf7d0] p-3 rounded-xl shadow-2xs animate-in fade-in duration-75 mt-3">
-                <span className="text-xs text-[#16a34a] font-mono font-bold select-none pt-0.5 min-w-[45px] flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#16a34a] animate-ping" />
-                  Live
+            {/* Open Segment Partial / In-Progress Line (replaced in place without layout jump) */}
+            {(interimLine || interimTranscript) && (
+              <div
+                data-segment-partial={interimLine?.segmentId || 'live-interim'}
+                className="flex items-start gap-3 text-[14.5px] leading-relaxed py-1 min-h-[28px] transition-opacity"
+              >
+                <span className="text-xs text-[#9ca3af] font-mono tabular-nums select-none pt-0.5 min-w-[48px] flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#9ca3af] animate-pulse" />
+                  <span>{interimLine?.time ? `[${interimLine.time}]` : 'Live'}</span>
                 </span>
-                <div className="flex-1">
-                  <span className="text-[#14532d] font-medium">
-                    {interimTranscript}
+                <div className="flex-1 min-w-0">
+                  <span className="text-[#6b7280] italic">
+                    {(interimLine?.text || interimTranscript) && (interimLine?.text || interimTranscript) !== '...'
+                      ? (interimLine?.text || interimTranscript)
+                      : '…'}
                   </span>
                 </div>
               </div>
@@ -150,13 +178,25 @@ export const RecordingScreen: React.FC = () => {
         )}
 
         {/* Live Listening Indicator */}
-        {!isPaused && (liveTranscript.length > 0 || interimTranscript) && (
+        {!isPaused && (liveTranscript.length > 0 || Boolean(interimLine) || Boolean(interimTranscript)) && (
           <div className="flex items-center gap-2 text-xs text-[#9aa2af] pt-2 font-medium">
             <span className="w-2 h-2 rounded-full bg-[#10b981] animate-pulse-dot" />
             <span>Live transcription active…</span>
           </div>
         )}
       </div>
+
+      {/* Jump to latest button when user scrolled up */}
+      {!autoScrollEnabled && (liveTranscript.length > 0 || Boolean(interimLine) || Boolean(interimTranscript)) && (
+        <button
+          type="button"
+          onClick={jumpToLatest}
+          className="absolute bottom-20 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1e293b] text-white text-xs font-semibold shadow-lg hover:bg-[#0f172a] transition cursor-pointer"
+        >
+          <ArrowDown className="w-3.5 h-3.5" />
+          <span>Jump to latest</span>
+        </button>
+      )}
 
       {/* Floating Bottom Recording Control Bar */}
       <div className="absolute bottom-4 sm:bottom-6 left-1/2 transform -translate-x-1/2 bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-full shadow-2xl border border-[#d6dbe2] flex flex-wrap items-center justify-center gap-2.5 sm:gap-3.5 px-3.5 sm:px-4 py-2 z-30 max-w-[calc(100vw-2rem)]">

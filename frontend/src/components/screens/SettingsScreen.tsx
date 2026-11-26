@@ -61,7 +61,9 @@ import { renderMomDocumentHtml, printMomDocument } from '../../utils/momDocument
 import {
   AI_PROVIDERS_CONFIG,
   AI_AGENTS_CONFIG,
-  getAvailableModelsForProvider
+  getAvailableModelsForProvider,
+  toFrontendProviderId,
+  getProviderDisplayName
 } from '../../utils/aiModelConfig';
 
 const isTauri = (): boolean => {
@@ -255,6 +257,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     openModal,
     sendDesktopNotification,
     refreshStorageStats,
+    refreshMeetings,
     pauseTranscriptionModel,
     resumeTranscriptionModel,
     stopTranscriptionModel
@@ -311,6 +314,85 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
   const [isSavingAutoSummary, setIsSavingAutoSummary] = useState<boolean>(false);
   const [isSavingComponents, setIsSavingComponents] = useState<boolean>(false);
   const [isSavingLanguage, setIsSavingLanguage] = useState<boolean>(false);
+
+  // Orphan Recordings Scanner State
+  const [orphanFolders, setOrphanFolders] = useState<Array<{
+    name: string;
+    relativePath: string;
+    bytes: number;
+    bytesFormatted: string;
+    modifiedAt: string;
+    hasAudio: boolean;
+    hasTranscript: boolean;
+    suggestedTitle: string;
+    segmentCount: number;
+  }> | null>(null);
+  const [isScanningOrphans, setIsScanningOrphans] = useState(false);
+  const [selectedOrphans, setSelectedOrphans] = useState<Set<string>>(new Set());
+  const [isTrashingOrphans, setIsTrashingOrphans] = useState(false);
+  const [confirmTrashOrphans, setConfirmTrashOrphans] = useState(false);
+  const [importingOrphanName, setImportingOrphanName] = useState<string | null>(null);
+
+  const handleScanOrphanFolders = async () => {
+    setIsScanningOrphans(true);
+    setConfirmTrashOrphans(false);
+    try {
+      const found = await api.scanOrphanFolders();
+      setOrphanFolders(found);
+      setSelectedOrphans(new Set());
+      if (found.length === 0) {
+        showToast('No Orphan Folders', 'Every folder in your recordings directory matches an active meeting.', 'success');
+      } else {
+        showToast('Orphan Scan Complete', `Found ${found.length} folder(s) with no matching meeting in library.`, 'info');
+      }
+    } catch (err: any) {
+      showToast('Orphan Scan Failed', err?.message || 'Could not scan recordings directory.', 'error');
+    } finally {
+      setIsScanningOrphans(false);
+    }
+  };
+
+  const handleTrashSelectedOrphans = async () => {
+    const names = Array.from(selectedOrphans);
+    if (names.length === 0) return;
+    setIsTrashingOrphans(true);
+    try {
+      const res = await api.trashOrphanFolders(names);
+      const trashedSet = new Set(res.trashed || []);
+      setOrphanFolders(prev => prev ? prev.filter(o => !trashedSet.has(o.name)) : null);
+      setSelectedOrphans(new Set());
+      setConfirmTrashOrphans(false);
+      await refreshStorageStats(true);
+      if (res.failed?.length) {
+        showToast('Partial Trash Result', `Moved ${res.trashed.length} folder(s) to Trash; ${res.failed.length} failed.`, 'warning');
+      } else {
+        showToast('Moved to Trash', `Moved ${res.trashed.length} orphan folder(s) to Trash.`, 'success');
+      }
+    } catch (err: any) {
+      showToast('Trash Failed', err?.message || 'Failed to move orphan folders to Trash.', 'error');
+    } finally {
+      setIsTrashingOrphans(false);
+    }
+  };
+
+  const handleImportOrphanFolder = async (folderName: string) => {
+    setImportingOrphanName(folderName);
+    try {
+      const imported = await api.importOrphanFolder(folderName);
+      setOrphanFolders(prev => prev ? prev.filter(o => o.name !== folderName) : null);
+      setSelectedOrphans(prev => {
+        const next = new Set(prev);
+        next.delete(folderName);
+        return next;
+      });
+      await Promise.all([refreshMeetings(), refreshStorageStats(true)]);
+      showToast('Meeting Imported', `Imported "${imported.title}" (${imported.segmentsCount} segments) into your library.`, 'success');
+    } catch (err: any) {
+      showToast('Import Failed', err?.message || `Failed to import folder "${folderName}".`, 'error');
+    } finally {
+      setImportingOrphanName(null);
+    }
+  };
 
   const handleToggleAutoSummary = async (newVal: boolean) => {
     if (isSavingAutoSummary) return;
@@ -608,9 +690,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
   // Sync settings into local AI Model state
   useEffect(() => {
     if (settings) {
-      const activeProv = (settings.activeAIProvider === 'builtin' || settings.activeAIProvider === 'builtin-ai')
-        ? 'builtin-ai'
-        : (settings.activeAIProvider || 'builtin-ai');
+      const activeProv = toFrontendProviderId(settings.activeAIProvider);
       setSelectedProviderId(activeProv);
       const defaultModelForProv = AI_PROVIDERS_CONFIG.find(p => p.id === activeProv)?.models[0]?.id || 'qwen3.5:4b';
       const activeModel = settings.selectedModel || defaultModelForProv;
@@ -626,18 +706,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       }).catch(() => {});
       setBaseUrlInput(savedCred?.baseUrl || (activeProv === 'ollama' ? 'http://127.0.0.1:11434' : 'http://localhost:8000/v1'));
       setCustomModelInput(savedCred?.customModelName || 'custom-model');
-      const isBuiltin = activeProv === 'builtin' || activeProv === 'builtin-ai';
+      const isBuiltin = activeProv === 'builtin-ai';
       setConnectionStatus(savedCred?.status || (isBuiltin ? 'connected' : (savedCred?.apiKey ? 'connected' : 'not_configured')));
       setConnectionStatusMessage(savedCred?.statusMessage || (isBuiltin ? 'Ready (On-Device Neural Engine)' : ''));
 
-      // Load default LLM from unified backend store
+      // Load default LLM from unified backend store and normalize backend -> frontend provider ID
       api.getDefaultLlm().then(def => {
         if (def && def.provider) {
-          setSelectedProviderId(def.provider);
+          const normFrontendProv = toFrontendProviderId(def.frontendProvider || def.provider);
+          setSelectedProviderId(normFrontendProv);
           setSelectedModelId(def.model);
           if (def.endpoint) setBaseUrlInput(def.endpoint);
+          if (def.repairedNotice) {
+            showToast('AI Configuration Repaired', def.repairedNotice, 'info');
+          }
 
-          const isDefBuiltin = def.provider === 'builtin' || def.provider === 'builtin-ai';
+          const isDefBuiltin = normFrontendProv === 'builtin-ai';
           api.aiProviderLoadStatus(def.provider).then(status => {
             if (status.masked_key) {
               setApiKeyInput(status.masked_key);
@@ -645,6 +729,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
             if (isDefBuiltin) {
               setConnectionStatus(def.ready ? 'connected' : 'invalid');
               setConnectionStatusMessage(def.ready ? 'Ready (On-Device Neural Engine)' : (def.reason || 'Built-in model not ready'));
+            } else if (def.lastOk === false && def.lastError) {
+              setConnectionStatus('invalid');
+              setConnectionStatusMessage(def.lastError);
             } else {
               const isConn = def.ready || def.keyPresent || status.has_key;
               setConnectionStatus(isConn ? 'connected' : 'not_configured');
@@ -763,6 +850,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
         }
 
         showToast('Models Loaded', `Fetched ${res.models.length} available models from ${provDef?.name || pId}.`, 'success');
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ai-settings-changed'));
+        }
       } else {
         if (pId === selectedProviderId) {
           setConnectionStatus('invalid');
@@ -2051,11 +2141,11 @@ if (!settings) return null;
                       isSystemOnly
                         ? 'border-[#e5e7eb] bg-[#f9fafb] opacity-60'
                         : settings.echoCancellation !== false
-                        ? 'border-[#e9d5ff] bg-[#faf5ff]'
+                        ? 'border-[#bfdbfe] bg-[#eff6ff]'
                         : 'border-[#e5e7eb] bg-white'
                     }`}>
                       <div className="flex items-start gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-[#f3e8ff] text-[#9333ea] flex items-center justify-center flex-none mt-0.5 border border-[#e9d5ff]">
+                        <div className="w-9 h-9 rounded-xl bg-[#dbeafe] text-[#1d4ed8] flex items-center justify-center flex-none mt-0.5 border border-[#bfdbfe]">
                           <RotateCw className="w-4.5 h-4.5" />
                         </div>
                         <div>
@@ -2949,6 +3039,101 @@ if (!settings) return null;
               </div>
             )}
             </div>
+
+            {/* Card 3: Live Transcript Timing */}
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[#f3f4f6]">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-[#2563eb]" />
+                  <h4 className="text-sm font-bold text-[#111827]">Live transcript timing</h4>
+                </div>
+                <span className="text-[11px] font-medium text-[#6b7280]">
+                  Apply on next recording
+                </span>
+              </div>
+
+              <p className="text-xs text-[#6b7280] leading-relaxed">
+                Each line closes automatically after a natural pause, when the speaker changes, or when it reaches the maximum length.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[#374151]">
+                    Pause before closing a line
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { ms: 1000, label: '1 s' },
+                      { ms: 1500, label: '1.5 s' },
+                      { ms: 2000, label: '2 s' },
+                      { ms: 3000, label: '3 s' },
+                    ].map((opt) => {
+                      const active = (settings?.livePauseMs ?? 2000) === opt.ms;
+                      return (
+                        <button
+                          key={opt.ms}
+                          type="button"
+                          onClick={() => updateSettings({ livePauseMs: opt.ms })}
+                          className={`py-1.5 px-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                            active
+                              ? 'bg-[#eff6ff] border-[#2563eb] text-[#1d4ed8]'
+                              : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f9fafb]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[#374151]">
+                    Max line length
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { ms: 10000, label: '10 s' },
+                      { ms: 15000, label: '15 s' },
+                      { ms: 20000, label: '20 s' },
+                      { ms: 30000, label: '30 s' },
+                    ].map((opt) => {
+                      const active = (settings?.liveMaxSegmentMs ?? 15000) === opt.ms;
+                      return (
+                        <button
+                          key={opt.ms}
+                          type="button"
+                          onClick={() => updateSettings({ liveMaxSegmentMs: opt.ms })}
+                          className={`py-1.5 px-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                            active
+                              ? 'bg-[#eff6ff] border-[#2563eb] text-[#1d4ed8]'
+                              : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f9fafb]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-[#111827]">
+                    Start a new line when the speaker changes
+                  </div>
+                  <div className="text-[11px] text-[#6b7280]">
+                    Microphone vs system audio
+                  </div>
+                </div>
+                <Toggle
+                  checked={settings?.liveSpeakerChangeCut !== false}
+                  onChange={(checked) => updateSettings({ liveSpeakerChangeCut: checked })}
+                  label="Start a new line when the speaker changes (microphone vs system audio)"
+                />
+              </div>
+            </div>
           </div>
         )}
 
@@ -3252,7 +3437,7 @@ if (!settings) return null;
                 <div className="p-3 rounded-xl bg-[#eff6ff] border border-[#bfdbfe] text-[11px] text-[#1e3a8a] flex items-start gap-2">
                   <Shield className="w-4 h-4 text-[#2563eb] flex-none mt-0.5" />
                   <div>
-                    <span className="font-bold">Cloud Provider Notice:</span> Transcripts and queries are sent to {AI_PROVIDERS_CONFIG.find(p => p.id === selectedProviderId)?.name} for processing. API keys are stored securely in the macOS Keychain.
+                    <span className="font-bold">Cloud Provider Notice:</span> Transcripts and queries are sent to {getProviderDisplayName(selectedProviderId)} for processing. API keys are stored securely in the macOS Keychain.
                   </div>
                 </div>
               ) : (
@@ -3773,7 +3958,7 @@ if (!settings) return null;
                               {sec.type === 'table' ? (
                                 <Table className="w-2.5 h-2.5 text-[#15803d]" />
                               ) : sec.type === 'numbered' ? (
-                                <ListOrdered className="w-2.5 h-2.5 text-[#7c3aed]" />
+                                <ListOrdered className="w-2.5 h-2.5 text-[#1d4ed8]" />
                               ) : sec.type === 'text' ? (
                                 <FileText className="w-2.5 h-2.5 text-[#2563eb]" />
                               ) : (
@@ -4056,6 +4241,22 @@ if (!settings) return null;
                         </button>
                       </div>
 
+                      <button
+                        type="button"
+                        onClick={handleScanOrphanFolders}
+                        disabled={!hasPath || isScanningOrphans}
+                        className="w-full h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#bfdbfe] bg-[#eff6ff] px-2.5 text-xs font-bold text-[#1d4ed8] hover:bg-[#dbeafe] transition cursor-pointer disabled:opacity-50"
+                      >
+                        {isScanningOrphans ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Search className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {isScanningOrphans ? 'Scanning...' : 'Scan for orphan folders'}
+                        </span>
+                      </button>
+
                       {/* Spacer and Verify status row */}
                       <div className="mt-auto pt-1 flex items-start gap-2 text-xs font-semibold min-w-0">
                         {isVerifyingStorage ? (
@@ -4322,6 +4523,142 @@ if (!settings) return null;
                   );
                 })()}
               </div>
+
+              {/* Orphan Folders Review Panel (user confirmation required before Trashing) */}
+              {orphanFolders !== null && (
+                <div className="mt-4 rounded-2xl border border-[#bfdbfe] bg-[#f8fafc] p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-[#111827] flex items-center gap-2">
+                        <span>Orphan Recording Folders ({orphanFolders.length})</span>
+                      </h4>
+                      <p className="text-[11px] text-[#4b5563]">
+                        Folders in your recordings directory not linked to any active meeting. Nothing is deleted automatically.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {orphanFolders.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (selectedOrphans.size === orphanFolders.length) {
+                                setSelectedOrphans(new Set());
+                              } else {
+                                setSelectedOrphans(new Set(orphanFolders.map(o => o.name)));
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-[#d1d5db] bg-white text-[11px] font-semibold text-[#374151] hover:bg-gray-50 cursor-pointer"
+                          >
+                            {selectedOrphans.size === orphanFolders.length ? 'Deselect All' : 'Select All'}
+                          </button>
+
+                          {!confirmTrashOrphans ? (
+                            <button
+                              type="button"
+                              disabled={selectedOrphans.size === 0 || isTrashingOrphans}
+                              onClick={() => setConfirmTrashOrphans(true)}
+                              className="px-3 py-1 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-40 inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Move selected to Trash ({selectedOrphans.size})</span>
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-1.5 bg-red-50 border border-red-200 px-2.5 py-1 rounded-lg">
+                              <span className="text-[11px] font-bold text-red-700">
+                                Move {selectedOrphans.size} folder(s) to Trash?
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isTrashingOrphans}
+                                onClick={handleTrashSelectedOrphans}
+                                className="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold hover:bg-red-700 cursor-pointer"
+                              >
+                                {isTrashingOrphans ? 'Moving…' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmTrashOrphans(false)}
+                                className="px-2 py-0.5 rounded bg-white border border-gray-300 text-[10px] font-semibold text-gray-700 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setOrphanFolders(null)}
+                        className="p-1 text-gray-400 hover:text-gray-600 rounded-lg cursor-pointer"
+                        title="Close orphan list"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {orphanFolders.length === 0 ? (
+                    <div className="text-xs text-[#15803d] font-medium bg-[#dcfce7] border border-[#bbf7d0] rounded-xl px-3 py-2">
+                      No orphan folders found. All disk folders belong to saved meetings.
+                    </div>
+                  ) : (
+                    <div className="max-h-64 overflow-y-auto divide-y divide-[#e5e7eb] rounded-xl border border-[#e5e7eb] bg-white">
+                      {orphanFolders.map((orphan) => {
+                        const checked = selectedOrphans.has(orphan.name);
+                        return (
+                          <div key={orphan.name} className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-[#f9fafb]">
+                            <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setConfirmTrashOrphans(false);
+                                  setSelectedOrphans(prev => {
+                                    const next = new Set(prev);
+                                    if (next.has(orphan.name)) next.delete(orphan.name);
+                                    else next.add(orphan.name);
+                                    return next;
+                                  });
+                                }}
+                                className="w-3.5 h-3.5 rounded border-gray-300 text-[#2563eb] cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-[#111827] truncate">{orphan.name}</div>
+                                <div className="text-[11px] text-[#6b7280] flex items-center gap-2 flex-wrap">
+                                  <span>{orphan.bytesFormatted}</span>
+                                  <span>•</span>
+                                  <span>{orphan.modifiedAt}</span>
+                                  {orphan.hasAudio && (
+                                    <span className="px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 font-semibold border border-blue-200">
+                                      Audio
+                                    </span>
+                                  )}
+                                  {orphan.hasTranscript && (
+                                    <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                                      {orphan.segmentCount} lines
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </label>
+                            {(orphan.hasAudio || orphan.hasTranscript) && (
+                              <button
+                                type="button"
+                                disabled={importingOrphanName === orphan.name}
+                                onClick={() => handleImportOrphanFolder(orphan.name)}
+                                className="px-2.5 py-1 rounded-lg border border-[#bfdbfe] bg-[#eff6ff] hover:bg-[#dbeafe] text-[#1d4ed8] text-[11px] font-bold transition cursor-pointer shrink-0 disabled:opacity-50"
+                              >
+                                {importingOrphanName === orphan.name ? 'Importing…' : 'Import as meeting'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Note on managed paths */}
               <p className="mt-3 text-[11px] text-[#6b7280]">
@@ -4596,13 +4933,13 @@ if (!settings) return null;
                   <div className="flex items-center gap-2 flex-wrap">
                     {[
                       { name: 'Blue', color: '#2563eb' },
-                      { name: 'Purple', color: '#7c3aed' },
+                      { name: 'Royal Blue', color: '#1d4ed8' },
                       { name: 'Emerald', color: '#059669' },
                       { name: 'Amber', color: '#d97706' },
                       { name: 'Rose', color: '#e11d48' },
                       { name: 'Cyan', color: '#0891b2' },
                       { name: 'Slate', color: '#475569' },
-                      { name: 'Indigo', color: '#4f46e5' }
+                      { name: 'Sky Blue', color: '#0284c7' }
                     ].map(sw => (
                       <button
                         key={sw.color}

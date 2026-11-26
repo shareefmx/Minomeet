@@ -4,9 +4,10 @@ use crate::database::repositories::{
     summary::SummaryProcessesRepository,
 };
 use crate::state::AppState;
+use crate::summary::ai_provider_store::{get_active_api_key, get_default_llm_status, map_summary_error};
 use crate::summary::llm_client::{generate_summary, LLMProvider};
 use crate::summary::processor::clean_llm_markdown_detailed;
-use log::{error as log_error, info as log_info, warn as log_warn};
+use log::{error as log_error, info as log_info};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -59,41 +60,21 @@ pub async fn api_ask_meetings_ai<R: Runtime>(
 
     let pool = state.db_manager.pool();
 
-    // 1. Fetch current AI configuration
-    let config = match SettingsRepository::get_model_config(pool).await {
-        Ok(Some(cfg)) => cfg,
-        Ok(None) => {
-            return Err("No AI model configured. Please go to Settings > Summary to select an AI provider and model.".to_string());
-        }
-        Err(e) => {
-            log_error!("Failed to get model config: {}", e);
-            return Err(format!("Database error retrieving model config: {}", e));
-        }
-    };
+    // 1. Resolve default AI strictly through unified ai_provider_store::get_default_llm_status
+    let llm_status = get_default_llm_status(&app, pool)
+        .await
+        .map_err(|e| format!("Failed to resolve default AI configuration: {}", e))?;
 
-    let provider = LLMProvider::from_str(config.provider.trim()).map_err(|e| {
-        log_error!("Invalid provider {}: {}", config.provider, e);
+    let provider = LLMProvider::from_str(llm_status.provider.trim()).map_err(|e| {
+        log_error!("Invalid provider {}: {}", llm_status.provider, e);
         e
     })?;
 
-    let key_provider = match provider {
-        LLMProvider::Gemini => "google",
-        _ => config.provider.trim(),
-    };
-    let mut api_key = match SettingsRepository::get_api_key(pool, &key_provider.to_lowercase()).await {
-        Ok(key) => key.unwrap_or_default(),
-        Err(e) => {
-            log_warn!("Could not get API key for {}: {}", config.provider, e);
-            String::new()
-        }
-    };
-    if api_key.trim().is_empty() && provider == LLMProvider::Gemini {
-        if let Ok(key) = SettingsRepository::get_api_key(pool, "gemini").await {
-            api_key = key.unwrap_or_default();
-        }
-    }
+    let mut api_key = get_active_api_key(pool, &llm_status.provider)
+        .await
+        .unwrap_or_default();
 
-    let mut custom_openai_endpoint = None;
+    let mut custom_openai_endpoint = llm_status.endpoint.clone();
     let mut custom_max_tokens = None;
     let mut custom_temperature = None;
     let mut custom_top_p = None;
@@ -109,30 +90,21 @@ pub async fn api_ask_meetings_ai<R: Runtime>(
                     api_key = k;
                 }
             }
-        } else {
-            return Err("Custom OpenAI provider is selected, but no endpoint is configured. Please open Settings > Summary to configure it.".to_string());
+        } else if custom_openai_endpoint.as_deref().unwrap_or("").trim().is_empty() {
+            return Err("Custom OpenAI provider is selected, but no endpoint is configured. Please open Settings > AI Model to configure it.".to_string());
         }
     }
 
     // Verify API key for cloud providers
     if matches!(provider, LLMProvider::OpenAI | LLMProvider::Claude | LLMProvider::Groq | LLMProvider::OpenRouter | LLMProvider::Gemini) && api_key.trim().is_empty() {
-        let provider_name = match provider {
-            LLMProvider::OpenAI => "OpenAI",
-            LLMProvider::Claude => "Claude",
-            LLMProvider::Groq => "Groq",
-            LLMProvider::OpenRouter => "OpenRouter",
-            LLMProvider::Gemini => "Google Gemini",
-            _ => "the selected provider",
-        };
         return Err(format!(
-            "API key for {} is missing. Please go to Settings > Summary, enter your API key, and click Save.",
-            provider_name
+            "API key for {} is missing. Please go to Settings > AI Model, enter your API key, and click Save.",
+            llm_status.provider_name
         ));
     }
 
     let app_data_dir: Option<PathBuf> = app.path().app_data_dir().ok();
-
-    let mut effective_model = config.model.clone();
+    let mut effective_model = llm_status.model.clone();
 
     // Verify Built-in AI model availability and integrity
     if provider == LLMProvider::BuiltInAI {
@@ -173,10 +145,10 @@ pub async fn api_ask_meetings_ai<R: Runtime>(
                                 // Auto-heal config in database
                                 let _ = SettingsRepository::save_model_config(
                                     pool,
-                                    &config.provider,
+                                    &llm_status.provider,
                                     &effective_model,
-                                    &config.whisper_model,
-                                    config.ollama_endpoint.as_deref(),
+                                    "large-v3",
+                                    llm_status.endpoint.as_deref(),
                                 ).await;
                                 break;
                             }
@@ -205,8 +177,8 @@ pub async fn api_ask_meetings_ai<R: Runtime>(
         if all_meetings.is_empty() {
             return Ok(AskMeetingsAIResponse {
                 answer: "You don't have any meeting notes recorded in Minomeet yet!\n\nTo start using **Ask Your Meetings AI**:\n1. Click **Start Recording** on the Home screen to capture and transcribe a meeting.\n2. Or click **Import Audio** to transcribe an existing audio recording.\n\nOnce a meeting is saved, you can ask anything about meeting duration, key decisions, topics, and action items!".to_string(),
-                provider: config.provider,
-                model: config.model,
+                provider: llm_status.provider,
+                model: llm_status.model,
             });
         }
 
@@ -223,15 +195,22 @@ pub async fn api_ask_meetings_ai<R: Runtime>(
                     meeting.created_at.0.to_rfc3339()
                 );
 
-                // Try fetching summary
+                // Try fetching summary (supports markdown or structured JSON)
                 if let Ok(Some(proc)) = SummaryProcessesRepository::get_summary_data(pool, &meeting.id).await {
                     if let Some(res_str) = proc.result {
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&res_str) {
-                            if let Some(md) = v.get("markdown").and_then(|m| m.as_str()) {
+                            let md = v.get("markdown")
+                                .and_then(|m| m.as_str())
+                                .map(|s| s.to_string())
+                                .or_else(|| {
+                                    let sum = v.get("summary").and_then(|x| x.as_str()).unwrap_or("");
+                                    if sum.is_empty() { None } else { Some(sum.to_string()) }
+                                });
+                            if let Some(md) = md {
                                 let truncated = if md.len() > 1500 {
                                     format!("{}...\n[Summary truncated]", &md[..1500])
                                 } else {
-                                    md.to_string()
+                                    md
                                 };
                                 meeting_block.push_str(&format!("Summary:\n{}\n", truncated));
                             }
@@ -371,7 +350,7 @@ Guidelines:
         &api_key,
         system_prompt,
         &full_user_prompt,
-        config.ollama_endpoint.as_deref(),
+        llm_status.endpoint.as_deref(),
         custom_openai_endpoint.as_deref(),
         custom_max_tokens,
         custom_temperature,
@@ -382,11 +361,12 @@ Guidelines:
     .await
     .map_err(|e| {
         log_error!("Failed to generate AI response: {}", e);
+        let mapped = map_summary_error(&e);
         if provider == LLMProvider::Ollama {
-            let host = config.ollama_endpoint.as_deref().unwrap_or("http://localhost:11434");
-            format!("Failed to connect to Ollama at {}. Please make sure Ollama is running ('ollama serve') and model '{}' is installed. Error: {}", host, effective_model, e)
+            let host = llm_status.endpoint.as_deref().unwrap_or("http://localhost:11434");
+            format!("Failed to connect to Ollama at {}. Please make sure Ollama is running ('ollama serve') and model '{}' is installed. Error: {}", host, effective_model, mapped.message)
         } else {
-            format!("Failed to get response from AI model ({} • {}): {}", config.provider, effective_model, e)
+            serde_json::to_string(&mapped).unwrap_or_else(|_| mapped.message)
         }
     })?;
 
@@ -394,7 +374,7 @@ Guidelines:
 
     Ok(AskMeetingsAIResponse {
         answer: cleaned_answer,
-        provider: config.provider,
+        provider: llm_status.provider,
         model: effective_model,
     })
 }

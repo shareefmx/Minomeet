@@ -299,7 +299,7 @@ export const AboutModal: React.FC = () => {
             <div className="p-3.5 rounded-2xl bg-white dark:bg-neutral-800/60 border border-gray-200/90 dark:border-neutral-700/80 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center gap-1.5 font-bold text-xs text-gray-900 dark:text-neutral-100 mb-1">
-                  <Cpu className="w-3.5 h-3.5 text-purple-600" />
+                  <Cpu className="w-3.5 h-3.5 text-[#2563eb]" />
                   <span>Multi-Model AI</span>
                 </div>
                 <p className="text-[11px] text-gray-500 dark:text-neutral-400 leading-relaxed">

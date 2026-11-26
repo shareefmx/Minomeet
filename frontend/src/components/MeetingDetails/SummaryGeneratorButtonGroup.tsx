@@ -101,7 +101,7 @@ export function SummaryGeneratorButtonGroup({
         <Button
           variant="outline"
           size="sm"
-          className="bg-gradient-to-r from-blue-50 to-purple-50 hover:from-blue-100 hover:to-purple-100 border-blue-200 px-3 gap-2"
+          className="bg-gradient-to-r from-[#eff6ff] to-[#dbeafe] hover:from-[#dbeafe] hover:to-[#bfdbfe] border-blue-200 px-3 gap-2"
           onClick={() => {
             Analytics.trackButtonClick('generate_summary', 'meeting_details');
             void onGenerateSummary(customPrompt);
@@ -196,7 +196,7 @@ export function SummaryGeneratorButtonGroup({
       <Button
         variant="outline"
         size="sm"
-        className="bg-indigo-50/50 hover:bg-indigo-100/70 border-indigo-200 text-indigo-700"
+        className="bg-[#eff6ff] hover:bg-[#dbeafe] border-[#bfdbfe] text-[#1d4ed8]"
         onClick={() => {
           if (typeof window !== 'undefined' && (window as any).openAskMeetingsAI) {
             (window as any).openAskMeetingsAI();
@@ -204,7 +204,7 @@ export function SummaryGeneratorButtonGroup({
         }}
         title="Ask questions about this meeting with AI"
       >
-        <MessageSquareText className="xl:mr-1.5 text-indigo-600" size={16} />
+        <MessageSquareText className="xl:mr-1.5 text-[#2563eb]" size={16} />
         <span className="hidden lg:inline font-medium">Ask AI</span>
       </Button>
     </ButtonGroup>

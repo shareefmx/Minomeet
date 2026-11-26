@@ -376,7 +376,18 @@ impl RecordingSaver {
         if !should_save_audio {
             info!("⚠️  No audio saver initialized (auto-save was disabled) - skipping audio finalization");
             info!("✅ Transcripts and metadata already saved incrementally");
-            return Ok(None);
+            let folder_rel = self.meeting_folder.as_ref().and_then(|f| {
+                f.file_name().map(|n| n.to_string_lossy().to_string())
+            });
+            let save_event = serde_json::json!({
+                "audio_file": "",
+                "transcript_file": self.meeting_folder.as_ref()
+                    .map(|f| f.join("transcripts.json").to_string_lossy().to_string()),
+                "meeting_name": self.meeting_name,
+                "meeting_folder": folder_rel
+            });
+            let _ = app.emit("recording-saved", &save_event);
+            return Ok(folder_rel);
         }
 
         // Finalize incremental saver (merge checkpoints into final audio.mp4)
@@ -436,14 +447,16 @@ impl RecordingSaver {
             info!("✅ Metadata updated with duration: {:?}s", metadata.duration_seconds);
         }
 
-        // Emit save event with audio and transcript paths
+        // Emit save event with relative meeting folder name and audio/transcript metadata
+        let folder_rel = self.meeting_folder.as_ref().and_then(|f| {
+            f.file_name().map(|n| n.to_string_lossy().to_string())
+        });
         let save_event = serde_json::json!({
             "audio_file": final_audio_path.to_string_lossy(),
             "transcript_file": self.meeting_folder.as_ref()
                 .map(|f| f.join("transcripts.json").to_string_lossy().to_string()),
             "meeting_name": self.meeting_name,
-            "meeting_folder": self.meeting_folder.as_ref()
-                .map(|f| f.to_string_lossy().to_string())
+            "meeting_folder": folder_rel
         });
 
         if let Err(e) = app.emit("recording-saved", &save_event) {

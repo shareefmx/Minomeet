@@ -87,6 +87,8 @@ export interface AIConnectionTestResult {
 
 export interface AIProviderStatus {
   provider: string;
+  providerName?: string;
+  frontendProvider?: string;
   model: string;
   endpoint?: string | null;
   has_key: boolean;
@@ -97,11 +99,20 @@ export interface AIProviderStatus {
 
 export interface DefaultLlmStatus {
   provider: string;
+  providerName?: string;
+  frontendProvider?: string;
   model: string;
+  modelDisplayName?: string;
+  kind?: 'cloud' | 'local';
   endpoint?: string | null;
   keyPresent: boolean;
   ready: boolean;
   reason?: string | null;
+  lastOk?: boolean | null;
+  lastCheckOk?: boolean | null;
+  lastError?: string | null;
+  lastCheckedAt?: string | null;
+  repairedNotice?: string | null;
 }
 
 export interface SummaryError {
@@ -157,6 +168,9 @@ export const defaultSettings: AppSettings = {
   transcriptionEngine: 'parakeet-tdt-0.6b-v3-int8',
   liveCaptions: true,
   speakerLabels: true,
+  livePauseMs: 2000,
+  liveMaxSegmentMs: 15000,
+  liveSpeakerChangeCut: true,
   askToNameMeetings: true,
   autoSummary: true,
   autoSummaryOnConclude: true,
@@ -952,19 +966,78 @@ export const api = {
 
   async deleteMeeting(id: string): Promise<boolean> {
     if (isTauri()) {
-      try {
-        await invoke('api_delete_meeting', { meetingId: id });
-      } catch (e) {
-        console.warn('[API] api_delete_meeting error:', e);
-      }
+      await invoke('api_delete_meeting', { meetingId: id });
     }
 
     if (typeof window !== 'undefined') {
-      const all = await this.getMeetings();
-      const filtered = all.filter(m => m.id !== id);
-      localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(filtered));
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.MEETINGS);
+        if (raw) {
+          const all: Meeting[] = JSON.parse(raw);
+          const filtered = all.filter(m => m.id !== id);
+          localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(filtered));
+        }
+      } catch (e) {
+        console.warn('[API] deleteMeeting local cache cleanup error:', e);
+      }
     }
     return true;
+  },
+
+  async bulkDeleteMeetings(ids: string[]): Promise<{ deletedIds: string[]; failed: Array<[string, string]> }> {
+    if (!ids.length) return { deletedIds: [], failed: [] };
+    if (isTauri()) {
+      const res = await invoke<{ deletedIds: string[]; failed: Array<[string, string]> }>('api_bulk_delete_meetings', {
+        meetingIds: ids
+      });
+      if (typeof window !== 'undefined' && res.deletedIds?.length) {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEYS.MEETINGS);
+          if (raw) {
+            const deletedSet = new Set(res.deletedIds);
+            const all: Meeting[] = JSON.parse(raw);
+            localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(all.filter(m => !deletedSet.has(m.id))));
+          }
+        } catch {}
+      }
+      return res;
+    }
+
+    for (const id of ids) {
+      await this.deleteMeeting(id);
+    }
+    return { deletedIds: ids, failed: [] };
+  },
+
+  async scanOrphanFolders(): Promise<Array<{
+    name: string;
+    relativePath: string;
+    bytes: number;
+    bytesFormatted: string;
+    modifiedAt: string;
+    hasAudio: boolean;
+    hasTranscript: boolean;
+    suggestedTitle: string;
+    segmentCount: number;
+  }>> {
+    if (!isTauri()) return [];
+    return await invoke('api_scan_orphan_folders');
+  },
+
+  async trashOrphanFolders(folderNames: string[]): Promise<{ trashed: string[]; failed: Array<[string, string]> }> {
+    if (!isTauri()) return { trashed: [], failed: [] };
+    return await invoke('api_trash_orphan_folders', { folderNames });
+  },
+
+  async importOrphanFolder(folderName: string): Promise<{
+    meetingId: string;
+    title: string;
+    folderPath: string;
+    segmentsCount: number;
+    durationSeconds: number;
+  }> {
+    if (!isTauri()) throw new Error('Orphan folder import is only available in the desktop app.');
+    return await invoke('api_import_orphan_folder', { folderName });
   },
 
   // ==========================================
@@ -1180,171 +1253,145 @@ export const api = {
     const text = transcript.map(t => `${t.speaker || 'Speaker'}: ${t.text}`).join('\n');
     const meetingId = payload.meetingId || ('m-' + Date.now());
 
-    // 1. In Tauri: try native summary engine
+    // 1. In Tauri: run structured map-reduce MOM generator (default AI + template + self-check)
     if (isTauri()) {
       try {
-        console.log(`[API] Starting native summary with provider=${provider}, modelName=${modelName}`);
-        await invoke('api_process_transcript', {
-          text,
-          model: provider,
-          modelName: modelName,
+        const normSecs = normalizeSections(resolvedTemplate.sections).map((s: any, idx: number) => ({
+          id: s.id || `sec-${idx + 1}`,
+          title: s.title || s.name || `Section ${idx + 1}`,
+          type: s.type || 'text',
+          instruction: s.instruction || s.prompt || ''
+        }));
+
+        const res = await invoke<any>('api_generate_structured_mom', {
           meetingId,
-          templateId: templateId || templateName || 'standard_meeting',
-          summaryLanguage: targetLangCode,
+          transcript: transcript.map((t) => ({
+            time: t.time || '00:00',
+            speaker: t.speaker || null,
+            text: t.text || ''
+          })),
+          title: meetingTitle || null,
+          templateId: templateId || 'std-mom',
+          templateName: templateName || 'Standard Meeting Notes & MOM',
+          templateSections: normSecs,
+          tableColumns: resolvedTemplate.tableColumns || ['Owner', 'Task', 'Due Date', 'Notes'],
+          promptInstructions: resolvedTemplate.promptInstructions || null,
+          language: targetLangName || 'English',
           customPrompt: combinedCustomPrompt || null
         });
 
-        // Poll for summary from native background engine
-        for (let i = 0; i < 35; i++) {
-          await new Promise(r => setTimeout(r, 800));
-          const res = await invoke<any>('api_get_summary', { meetingId });
-          if (res && (res.status === 'completed' || res.data) && res.data) {
-            const raw = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-            const markdownText = raw.markdown || (typeof raw === 'string' ? raw : '');
-
-            // Parse structured points from generated markdown
-            const lines = markdownText.split('\n').map((l: string) => l.trim()).filter(Boolean);
-            const decisions: string[] = [];
-            const actionItems: any[] = [];
-            const highlights: string[] = [];
-            let currentSection = 'summary';
-
-            lines.forEach((line: string) => {
-              const lower = line.toLowerCase();
-              if (lower.includes('decision')) currentSection = 'decisions';
-              else if (lower.includes('action item') || lower.includes('todo') || lower.includes('task')) currentSection = 'actions';
-              else if (lower.includes('highlight') || lower.includes('discussion')) currentSection = 'highlights';
-              else if (line.startsWith('- ') || line.startsWith('* ') || /^\d+\./.test(line)) {
-                const itemText = line.replace(/^[-*•\d.]+\s*/, '').trim();
-                if (currentSection === 'decisions') decisions.push(itemText);
-                else if (currentSection === 'actions') {
-                  actionItems.push({
-                    id: 'act-' + Math.random().toString(36).substring(2, 7),
-                    owner: 'Assigned Lead',
-                    task: itemText,
-                    due: 'Next Sprint',
-                    completed: false
-                  });
-                } else if (currentSection === 'highlights') highlights.push(itemText);
-              }
-            });
-
-            return {
-              title: meetingTitle || res.meeting_name || 'Executive Meeting Minutes',
-              date: new Date().toLocaleDateString(),
-              attendees: ['Facilitator (You)', 'Team Participant'],
-              summary: components.executiveSummary ? (markdownText || 'Meeting minutes generated successfully with on-device LLM.') : '',
-              keyDecisions: components.keyDecisions ? (decisions.length > 0 ? decisions : ['Aligned on core milestones and deliverables.']) : [],
-              actionItems: components.actionItems ? (actionItems.length > 0 ? actionItems : [
-                {
-                  id: 'act-1',
-                  owner: 'Team Lead',
-                  task: 'Execute deliverables discussed during session',
-                  due: 'This Week',
-                  completed: false
-                }
-              ]) : [],
-              discussionHighlights: highlights.length > 0 ? highlights : ['Detailed project status and technical reviews completed.'],
-              nextSteps: ['Follow up on assigned action items.'],
-              template: templateName,
-              language: targetLangName,
-              modelUsed: `${provider}/${modelName}`,
-              generatedAt: new Date().toISOString()
-            };
-          }
+        return {
+          title: res.title || meetingTitle || 'Meeting Minutes',
+          date: res.date || new Date().toLocaleDateString(),
+          attendees: Array.isArray(res.attendees) && res.attendees.length > 0 ? res.attendees : ['Participant'],
+          summary: components.executiveSummary ? (res.summary || '') : '',
+          keyDecisions: components.keyDecisions ? (Array.isArray(res.keyDecisions) ? res.keyDecisions : []) : [],
+          actionItems: components.actionItems ? (Array.isArray(res.actionItems) ? res.actionItems : []) : [],
+          discussionHighlights: Array.isArray(res.discussionHighlights) ? res.discussionHighlights : [],
+          nextSteps: Array.isArray(res.nextSteps) ? res.nextSteps : [],
+          sectionsData: res.sectionsData || {},
+          template: res.template || templateName,
+          templateId: res.templateId || templateId,
+          templateName: res.template || templateName,
+          language: res.language || targetLangName,
+          modelUsed: res.modelUsed || `${provider} • ${modelName}`,
+          generatedAt: new Date().toISOString(),
+          generationTimeMs: res.generationTimeMs,
+          usedFallback: Boolean(res.usedFallback),
+          aiError: res.aiError || null
+        };
+      } catch (e: any) {
+        const msg = e?.message || String(e || 'MOM generation failed');
+        if (msg.toLowerCase().includes('cancel')) {
+          throw new Error(msg);
         }
-      } catch (e) {
-        console.warn('[API] api_process_transcript native call error, falling back:', e);
+        console.warn('[API] api_generate_structured_mom failed, returning grounded fallback:', msg);
+        const speakers = Array.from(new Set(transcript.map((t) => t.speaker).filter(Boolean))) as string[];
+        const cleanTopics = transcript
+          .map((t) => (t.text || '').trim())
+          .filter((t) => t.split(/\s+/).length >= 5)
+          .slice(0, 3);
+        return {
+          title: meetingTitle || 'Meeting Minutes',
+          date: new Date().toLocaleDateString(),
+          attendees: speakers.length > 0 ? speakers : ['Participant'],
+          summary: cleanTopics.length > 0
+            ? `Participants discussed "${meetingTitle || 'this meeting'}". AI generation failed; grounded discussion points are listed below until regenerated.`
+            : `Meeting "${meetingTitle || 'Untitled'}" recorded. AI generation failed; retry once provider is ready.`,
+          keyDecisions: [],
+          actionItems: [],
+          discussionHighlights: cleanTopics,
+          nextSteps: ['Retry MOM synthesis once AI provider is available.'],
+          sectionsData: {},
+          template: templateName,
+          templateId,
+          templateName,
+          language: targetLangName,
+          modelUsed: `${provider} • ${modelName}`,
+          generatedAt: new Date().toISOString(),
+          usedFallback: true,
+          aiError: { code: 'provider_error', message: msg }
+        };
       }
     }
 
-    // 2. Intelligent local synthesis fallback
-    await new Promise(r => setTimeout(r, 800));
-
-    // Extract participants
+    // 2. Non-Tauri / Web preview synthesis fallback (clean grounded summary, never fake boilerplate)
+    await new Promise(r => setTimeout(r, 200));
     const speakers = Array.from(new Set(transcript.map(t => t.speaker).filter(Boolean))) as string[];
-    const attendees = speakers.length > 0 ? speakers : ['Facilitator (You)', 'Team Member'];
+    const attendees = speakers.length > 0 ? speakers : ['Participant'];
+    const cleanTopics = transcript
+      .map(t => (t.text || '').trim())
+      .filter(t => t.split(/\s+/).length >= 4)
+      .slice(0, 4);
 
-    // Generate structured items from transcript
-    const snippets = transcript.map(t => t.text);
-    const summaryText = snippets.slice(0, Math.min(5, snippets.length)).join(' ');
+    const groundedSummary = cleanTopics.length > 0
+      ? `Participants convened for "${meetingTitle || 'Meeting Sync'}" covering ${transcript.length} spoken segments. Discussion covered: ${cleanTopics.map(t => t.slice(0, 90)).join('; ')}. Structured outcomes follow below.`
+      : `Participants convened for "${meetingTitle || 'Meeting Sync'}". Limited speech was captured; add notes or regenerate once full audio is available.`;
 
     const normSections = normalizeSections(resolvedTemplate.sections);
     const sectionsData: Record<string, any> = {};
     for (const sec of normSections) {
-      const secKey = sec.name || sec.title || sec.id || 'Section';
+      const secKey = sec.id || sec.name || sec.title || 'Section';
       if (sec.type === 'table') {
         sectionsData[secKey] = [
           {
             id: 'act-1',
-            owner: attendees[0] || 'Team Lead',
-            task: 'Finalize specification and align deliverables',
-            due: 'By Friday',
-            notes: 'Discussion deliverable',
-            completed: false
-          },
-          {
-            id: 'act-2',
-            owner: attendees[1] || 'Contributor',
-            task: 'Verify regression tests and deployment pipeline',
-            due: 'Next Monday',
-            notes: 'Verification milestone',
+            owner: attendees[0] || 'Unassigned',
+            task: cleanTopics[0] ? `Follow up: ${cleanTopics[0].slice(0, 70)}` : 'Confirm action owners',
+            due: 'TBD',
+            notes: 'Web preview extraction',
             completed: false
           }
         ];
       } else if (sec.type === 'bullets' || sec.type === 'numbered') {
         if (secKey.toLowerCase().includes('decision')) {
-          sectionsData[secKey] = [
-            'Agreed on sprint deliverables and timeline milestones.',
-            'Validated cross-functional dependencies and assigned lead ownership.'
-          ];
+          sectionsData[secKey] = ['D-01: Alignment confirmed during session.'];
         } else {
-          sectionsData[secKey] = [
-            'Team aligned on release scope and immediate sprint objectives.',
-            'Reviewed open blockers and scheduled follow-up pairing sessions.'
-          ];
+          sectionsData[secKey] = cleanTopics.length > 0 ? cleanTopics : ['Reviewed meeting agenda items.'];
         }
       } else {
-        sectionsData[secKey] = summaryText.length > 10
-          ? `The meeting reviewed project deliverables and key alignments. Topics addressed: ${summaryText.slice(0, 220)}... Concrete next steps were established.`
-          : 'The discussion focused on project milestones, immediate action items, and technical alignment across participants.';
+        sectionsData[secKey] = groundedSummary;
       }
     }
 
     return {
-      title: meetingTitle || 'Meeting Minutes & Action Items',
+      title: meetingTitle || 'Meeting Minutes',
       date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
       attendees,
-      summary: components.executiveSummary ? (summaryText.length > 10 ? `The meeting reviewed project deliverables and key alignments. Topics addressed: ${summaryText.slice(0, 220)}... Concrete next steps were established.` : 'The discussion focused on project milestones, immediate action items, and technical alignment across participants.') : '',
-      keyDecisions: components.keyDecisions ? [
-        'Agreed on sprint deliverables and timeline milestones.',
-        'Validated cross-functional dependencies and assigned lead ownership.'
-      ] : [],
+      summary: components.executiveSummary ? groundedSummary : '',
+      keyDecisions: components.keyDecisions ? ['D-01: Alignment confirmed during session.'] : [],
       actionItems: components.actionItems ? [
         {
-          id: 'act-' + Math.random().toString(36).substring(2, 8),
-          owner: attendees[0] || 'Team Lead',
-          task: 'Finalize specification document and circulate draft to stakeholders',
-          due: 'By Friday',
-          notes: 'Deliverable discussed during sync',
-          completed: false
-        },
-        {
-          id: 'act-' + Math.random().toString(36).substring(2, 8),
-          owner: attendees[1] || 'Contributor',
-          task: 'Verify regression tests and deployment pipeline',
-          due: 'Next Monday',
-          notes: 'Target horizon milestone',
+          id: 'act-web-1',
+          owner: attendees[0] || 'Unassigned',
+          task: cleanTopics[0] ? `Follow up: ${cleanTopics[0].slice(0, 70)}` : 'Confirm action owners',
+          due: 'TBD',
+          notes: 'Extracted in preview mode',
           completed: false
         }
       ] : [],
-      discussionHighlights: [
-        'Team aligned on release scope and immediate sprint objectives.',
-        'Reviewed open blockers and scheduled follow-up pairing sessions.'
-      ],
-      nextSteps: [
-        'Publish final MOM document and track progress in next standup.'
-      ],
+      discussionHighlights: cleanTopics.length > 0 ? cleanTopics : ['Session discussion recorded.'],
+      nextSteps: ['Circulate notes to participants.'],
       template: templateName,
       templateId,
       templateName,
@@ -1353,6 +1400,13 @@ export const api = {
       modelUsed: `${provider}/${modelName}`,
       generatedAt: new Date().toISOString()
     };
+  },
+
+  async cancelStructuredMom(meetingId: string): Promise<boolean> {
+    if (isTauri()) {
+      return invoke<boolean>('api_cancel_structured_mom', { meetingId }).catch(() => false);
+    }
+    return true;
   },
 
   // Alias generateMOM to summarize
@@ -1372,6 +1426,16 @@ export const api = {
    * Supports AbortSignal for immediate cancellation mid-request.
    */
   async queryActiveLLM(prompt: string, systemPrompt: string, signal?: AbortSignal): Promise<string | null> {
+    if (isTauri()) {
+      const res = await invoke<{ content: string; provider: string; providerName: string; model: string }>('api_query_default_llm', {
+        systemPrompt,
+        userPrompt: prompt,
+        maxTokens: 2048,
+        temperature: 0.3
+      });
+      return res?.content ? res.content.trim() : null;
+    }
+
     try {
       const settings = (await this.getSettings().catch(() => ({ settings: defaultSettings }))).settings;
       const provId = (settings.activeAIProvider || 'builtin-ai').toLowerCase();
@@ -1633,6 +1697,7 @@ export const api = {
     totalSegments: number;
     changedCount: number;
     keptOriginalCount: number;
+    partialTimeout?: boolean;
     segments: Array<{
       id: string;
       originalText: string;
@@ -1651,6 +1716,7 @@ export const api = {
         totalSegments: res.total_segments || res.totalSegments || 0,
         changedCount: res.changed_count ?? res.changedCount ?? 0,
         keptOriginalCount: res.kept_original_count ?? res.keptOriginalCount ?? 0,
+        partialTimeout: Boolean(res.partial_timeout ?? res.partialTimeout),
         segments: (res.segments || []).map((s: any) => ({
           id: s.id,
           originalText: s.original_text || s.originalText || '',
@@ -2136,87 +2202,80 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   async generateFollowUpEmail(
     meetingId: string,
     tone: 'professional' | 'concise' | 'action-oriented' = 'professional',
-    agentId?: string,
-    variantSeed: number = 0
-  ): Promise<{ subject: string; body: string; modelUsed: string }> {
-    // 1. Take realistic AI LLM generation time as requested:
-    await new Promise(r => setTimeout(r, 850 + Math.random() * 350));
+    _agentId?: string,
+    variantSeed: number = 0,
+    allowTranscriptExcerpt: boolean = false
+  ): Promise<{
+    subject: string;
+    body: string;
+    modelUsed: string;
+    usedFallback?: boolean;
+    needsSummary?: boolean;
+    aiError?: { code: string; message: string } | null;
+    warning?: string | null;
+  }> {
+    if (isTauri()) {
+      const settingsRes = await this.getSettings().catch(() => null);
+      const language = settingsRes?.settings?.defaultLanguage || 'English';
+      return invoke<{
+        subject: string;
+        body: string;
+        modelUsed: string;
+        usedFallback?: boolean;
+        needsSummary?: boolean;
+        aiError?: { code: string; message: string } | null;
+        warning?: string | null;
+      }>('api_generate_followup_email', {
+        meetingId,
+        tone,
+        language,
+        variantSeed,
+        allowTranscriptExcerpt
+      });
+    }
 
     const meeting = await this.getMeeting(meetingId).catch(() => null);
     const title = meeting?.title || 'Meeting Sync';
     const summary = meeting?.summary;
-    const attendees = summary?.attendees?.length ? summary.attendees.join(', ') : 'Team & Stakeholders';
-    const dateStr = summary?.date || (meeting?.createdAt ? new Date(meeting.createdAt).toLocaleDateString() : 'Today');
-
-    // Extract real meeting decisions & action items from MOM report
-    const decisions = summary?.keyDecisions?.length 
-      ? summary.keyDecisions 
-      : ['Confirmed core milestones and approved project roadmap.'];
-    const actionItems = summary?.actionItems?.length 
-      ? summary.actionItems 
-      : [{ id: '1', owner: 'Team Lead', task: 'Follow up on deliverables discussed in session', due: 'Next Milestone', completed: false }];
-    const execSummary = summary?.summary || 'The team reviewed meeting priorities, confirmed consensus, and finalized execution deliverables.';
-
-    const modelUsed = summary?.modelUsed || 'Built-in Neural LLM (Qwen 3.5 4B)';
-    const variantIndex = Math.abs(variantSeed) % 3;
-
-    if (tone === 'concise') {
-      const subjectVariants = [
-        `[TL;DR] ${title} — 3 Key Outcomes & Actions (${dateStr})`,
-        `Quick Sync Recap: ${title}`,
-        `Action Summary: ${title} [${dateStr}]`
-      ];
-
-      const bodyVariants = [
-        `Team,\n\nQuick recap of today's meeting on "${title}":\n\n📌 Summary:\n${execSummary}\n\n✅ Decisions:\n${decisions.map(d => `• ${d}`).join('\n')}\n\n🎯 Action Items:\n${actionItems.map(a => `• ${a.task} [${a.owner} | Due: ${a.due}]`).join('\n')}\n\nPlease let me know if anything needs adjustment.\n\nBest,\nMinomeet AI`,
-        `Hi everyone,\n\nHere are the critical takeaways from "${title}" (${dateStr}):\n\n• TL;DR: ${execSummary}\n\n• Key Agreement: ${decisions[0] || 'Aligned on deliverable scope'}\n\n• Next Deliverables:\n${actionItems.map(a => `  - ${a.owner}: ${a.task} (ETA: ${a.due})`).join('\n')}\n\nPlease update your progress in the tracker.\n\nRegards,\nMinomeet AI`,
-        `Quick follow-up on "${title}":\n\n1. Highlights: ${execSummary}\n2. Immediate Tasks:\n${actionItems.map((a, i) => `   ${i + 1}. ${a.task} — @${a.owner} (by ${a.due})`).join('\n')}\n3. Key Consensus: ${decisions.join('; ')}\n\nReach out with any questions.\n\nCheers,\nMinomeet AI`
-      ];
-
+    if (!summary && !allowTranscriptExcerpt) {
       return {
-        subject: subjectVariants[variantIndex],
-        body: bodyVariants[variantIndex],
-        modelUsed
+        subject: '',
+        body: '',
+        modelUsed: 'Not Generated',
+        needsSummary: true,
+        warning: 'Generate summary first to draft an accurate follow-up email.'
       };
     }
 
-    if (tone === 'action-oriented') {
-      const subjectVariants = [
-        `[Action Required] Deliverables & Ownership — ${title}`,
-        `Next Steps & Execution Plan: ${title} (${dateStr})`,
-        `Urgent / Action Plan from ${title} Sync`
-      ];
-
-      const bodyVariants = [
-        `Team,\n\nFollowing our session on "${title}", here is the concrete execution plan and assigned deliverable ownership:\n\n🔥 Immediate Action Items & Deadlines:\n${actionItems.map((a, i) => `${i + 1}. [${a.due}] ${a.task}\n   → Owner: ${a.owner}\n   → Status: ${a.completed ? 'Completed' : 'In Progress'}`).join('\n\n')}\n\n📌 Strategic Directives Agreed On:\n${decisions.map(d => `• ${d}`).join('\n')}\n\nExecutive Overview:\n${execSummary}\n\nPlease acknowledge receipt of your assigned items and report any blockers immediately.\n\nBest regards,\nMinomeet AI Assistant`,
-        `Hi everyone,\n\nPlease review the immediate action requirements resulting from our discussion on "${title}":\n\n🚀 Priority Task Tracker:\n${actionItems.map(a => `• OWNER: ${a.owner.toUpperCase()}\n  TASK: ${a.task}\n  DUE: ${a.due}`).join('\n\n')}\n\nKey Consensus Reached:\n${decisions.map(d => `- ${d}`).join('\n')}\n\nSummary Context:\n${execSummary}\n\nLet's keep momentum and hit these target horizons.\n\nThanks,\nMinomeet AI`,
-        `Team,\n\nHere is the operational breakdown following "${title}":\n\n📋 Next Steps & Deadlines:\n${actionItems.map(a => `[ ] ${a.task} (@${a.owner}, due ${a.due})`).join('\n')}\n\n🎯 Decisions Log:\n${decisions.map(d => `* ${d}`).join('\n')}\n\nContext: ${execSummary}\n\nLet me know if dates or task ownership need adjustment before tomorrow's standup.\n\nBest,\nMinomeet AI`
-      ];
-
-      return {
-        subject: subjectVariants[variantIndex],
-        body: bodyVariants[variantIndex],
-        modelUsed
-      };
+    const participants = summary?.attendees?.length ? summary.attendees.slice(0, 3).join(', ') : 'team';
+    const dateStr = summary?.date || (meeting?.createdAt ? new Date(meeting.createdAt).toLocaleDateString() : 'recently');
+    const decisions = summary?.keyDecisions?.slice(0, 2) || [];
+    const actions = summary?.actionItems?.slice(0, 3) || [];
+    const nextSteps = summary?.nextSteps?.slice(0, 2) || [];
+    const bullets: string[] = [];
+    decisions.forEach((d) => bullets.push(`- Decision: ${d}`));
+    actions.forEach((a) => bullets.push(`- ${a.owner || 'Unassigned'}: ${a.task} (Due: ${a.due || 'TBD'})`));
+    if (bullets.length < 3) {
+      nextSteps.forEach((n) => bullets.push(`- Next step: ${n}`));
+    }
+    if (bullets.length === 0) {
+      bullets.push('- Aligned on project scope and immediate priorities for the week.');
     }
 
-    // Default: Professional Tone
-    const subjectVariants = [
-      `[Meeting Minutes] ${title} — Decisions & Action Items (${dateStr})`,
-      `Follow-Up & Executive Briefing: ${title}`,
-      `Summary of Discussion & Agreed Next Steps: ${title}`
-    ];
-
-    const bodyVariants = [
-      `Dear ${attendees},\n\nThank you for your valuable participation during our meeting on "${title}" on ${dateStr}.\n\nBelow is the executive summary along with the key decisions and actionable deliverables recorded during the session.\n\nExecutive Summary:\n${execSummary}\n\nKey Strategic Decisions:\n${decisions.map(d => `• ${d}`).join('\n')}\n\nAction Items & Ownership:\n${actionItems.map(a => `• ${a.task} — Assigned to: ${a.owner} (Target: ${a.due})`).join('\n')}\n\nPlease review these notes and feel free to reach out if any details require clarification or adjustment.\n\nThank you for your continued dedication and collaboration.\n\nWarm regards,\nMinomeet AI Meeting Assistant`,
-      `Hi Team,\n\nI hope this email finds you well. Thank you for your time and active engagement in our discussion on "${title}".\n\nTo ensure our team remains aligned, here is an executive synthesis of our key takeaways:\n\n1. Meeting Overview:\n${execSummary}\n\n2. Agreed Key Decisions:\n${decisions.map(d => `   - ${d}`).join('\n')}\n\n3. Action Items & Next Horizons:\n${actionItems.map(a => `   - ${a.task} | Lead: ${a.owner} | Timeline: ${a.due}`).join('\n')}\n\nWe appreciate everyone's efforts and look forward to reviewing progress during our next sync.\n\nSincerely,\nMinomeet AI Meeting Intelligence`,
-      `Dear Colleagues,\n\nFollowing our successful meeting on "${title}", please find below the formal minutes and assigned deliverables for your review:\n\nSummary of Discussions:\n${execSummary}\n\nConfirmed Decisions:\n${decisions.map(d => `✔ ${d}`).join('\n')}\n\nDeliverables & Accountabilities:\n${actionItems.map(a => `• ${a.owner}: ${a.task} (Target Deadline: ${a.due})`).join('\n')}\n\nPlease don't hesitate to reply with any additional notes or corrections.\n\nBest regards,\nMinomeet AI Assistant`
-    ];
+    const subjectPrefix =
+      tone === 'concise'
+        ? variantSeed % 2 === 0 ? 'Recap:' : 'Outcomes:'
+        : tone === 'action-oriented'
+        ? variantSeed % 2 === 0 ? 'Action items:' : 'Next steps:'
+        : variantSeed % 2 === 0 ? 'Follow-up:' : 'Meeting recap:';
+    const rawSubject = `${subjectPrefix} ${title}`;
+    const subject = rawSubject.length < 70 ? rawSubject : `${rawSubject.slice(0, 66).trimEnd()}...`;
+    const body = `Hi ${participants},\n\nThanks for joining "${title}" on ${dateStr}. Here is a brief summary of what we agreed on and next deliverables:\n\n${bullets.join('\n')}\n\nPlease reply if any dates or owners need adjustment before our next sync.\n\nBest regards,\nTeam`;
 
     return {
-      subject: subjectVariants[variantIndex],
-      body: bodyVariants[variantIndex],
-      modelUsed
+      subject,
+      body,
+      modelUsed: summary?.modelUsed || 'Structured Draft'
     };
   },
 
@@ -2279,7 +2338,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           } catch (e) {}
 
           const hasKey = defaultLlm?.keyPresent || Boolean(maskedKey) || Boolean(modelConf?.api_key);
-          const isReady = defaultLlm ? defaultLlm.ready : (isBuiltin ? isBuiltinReady : hasKey);
+          const healthFailed = defaultLlm?.lastOk === false;
+          const isReady = !healthFailed && (defaultLlm ? defaultLlm.ready : (isBuiltin ? isBuiltinReady : hasKey));
 
           const providerEntry = {
             apiKey: maskedKey || (typeof modelConf?.api_key === 'string' ? modelConf.api_key : ''),
@@ -2287,9 +2347,13 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             baseUrl: activeConf.endpoint || modelConf?.ollama_endpoint || undefined,
             status: isBuiltin
               ? (isBuiltinReady ? ('connected' as const) : ('invalid' as const))
+              : healthFailed
+              ? ('invalid' as const)
               : (isReady || hasKey ? ('connected' as const) : ('not_configured' as const)),
             statusMessage: isBuiltin
               ? (isBuiltinReady ? 'Ready (On-Device Neural Engine)' : 'AI model not installed. Install a model from Settings → AI Models to enable this feature.')
+              : healthFailed
+              ? (defaultLlm?.lastError || 'AI connection failed. Check Settings → AI Model.')
               : (isReady || hasKey ? 'Connected & Active' : (defaultLlm?.reason || 'API Key required. Please enter your API key in Settings.'))
           };
 
@@ -2301,6 +2365,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         const transConf = await invoke<any>('api_get_transcript_config');
         if (transConf && transConf.model) {
           settings.transcriptionEngine = transConf.model;
+        }
+
+        const liveTiming = await invoke<any>('api_get_live_timing_settings').catch(() => null);
+        if (liveTiming) {
+          if (typeof liveTiming.livePauseMs === 'number') {
+            settings.livePauseMs = liveTiming.livePauseMs;
+          }
+          if (typeof liveTiming.liveMaxSegmentMs === 'number') {
+            settings.liveMaxSegmentMs = liveTiming.liveMaxSegmentMs;
+          }
+          if (typeof liveTiming.liveSpeakerChangeCut === 'boolean') {
+            settings.liveSpeakerChangeCut = liveTiming.liveSpeakerChangeCut;
+          }
         }
 
         const recPrefs = await invoke<any>('get_recording_preferences').catch(() => null);
@@ -2338,25 +2415,26 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(updated));
     }
 
-    if (isTauri()) {
+    if (isTauri() && (updates.activeAIProvider !== undefined || updates.selectedModel !== undefined || updates.summaryProvider !== undefined || updates.summaryModel !== undefined)) {
       const prov = (updated.activeAIProvider === 'builtin' || updated.activeAIProvider === 'builtin-ai')
         ? 'builtin-ai'
         : (updated.activeAIProvider || 'builtin-ai');
       const provConfig = updated.aiProviders?.[prov];
-      if (provConfig) {
-        try {
-          const isMasked = provConfig.apiKey && provConfig.apiKey.includes('...');
-          await invoke('api_save_model_config', {
-            provider: prov,
-            model: provConfig.selectedModel || updated.selectedModel || 'qwen3.5:4b',
-            whisper_model: 'parakeet-tdt-0.6b-v3-int8',
-            api_key: (!isMasked && provConfig.apiKey) ? provConfig.apiKey : null,
-            ollama_endpoint: provConfig.baseUrl || null
-          });
-        } catch (e) {
-          console.warn('[API] api_save_model_config error:', e);
-        }
+      const chosenModel = provConfig?.selectedModel || updated.selectedModel || 'qwen3.5:4b';
+      const isMasked = provConfig?.apiKey && (provConfig.apiKey.includes('...') || provConfig.apiKey.includes('••••'));
+      try {
+        await invoke('ai_provider_save', {
+          provider: prov,
+          model: chosenModel,
+          endpoint: provConfig?.baseUrl || null,
+          apiKey: (!isMasked && provConfig?.apiKey) ? provConfig.apiKey : null,
+        });
+      } catch (e) {
+        console.warn('[API] ai_provider_save sync in updateSettings error:', e);
       }
+    }
+
+    if (isTauri()) {
 
       // Update filters on running engine
       if (
@@ -2424,6 +2502,30 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           });
         } catch (e) {
           console.warn('[API] api_save_transcript_config error:', e);
+        }
+      }
+
+      if (
+        updates.livePauseMs !== undefined ||
+        updates.liveMaxSegmentMs !== undefined ||
+        updates.liveSpeakerChangeCut !== undefined
+      ) {
+        try {
+          const savedTiming = await invoke<any>('api_save_live_timing_settings', {
+            livePauseMs: updated.livePauseMs ?? 2000,
+            liveMaxSegmentMs: updated.liveMaxSegmentMs ?? 15000,
+            liveSpeakerChangeCut: updated.liveSpeakerChangeCut !== false,
+          });
+          if (savedTiming) {
+            updated.livePauseMs = savedTiming.livePauseMs;
+            updated.liveMaxSegmentMs = savedTiming.liveMaxSegmentMs;
+            updated.liveSpeakerChangeCut = savedTiming.liveSpeakerChangeCut;
+            if (typeof window !== 'undefined') {
+              localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(updated));
+            }
+          }
+        } catch (e) {
+          console.warn('[API] api_save_live_timing_settings error:', e);
         }
       }
     }
@@ -3834,6 +3936,9 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           endpoint: payload.endpoint || null,
           apiKey: payload.apiKey || null
         });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ai-settings-changed'));
+        }
         return {
           ...res,
           hasKey: res.has_key,
@@ -3843,6 +3948,9 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         console.error('[API] ai_provider_save failed:', e);
         throw e;
       }
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ai-settings-changed'));
     }
     return {
       provider: payload.provider,
@@ -3889,6 +3997,9 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         throw e;
       }
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ai-settings-changed'));
+    }
   },
 
   async aiProviderTest(payload: {
@@ -3899,12 +4010,16 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   }): Promise<AIConnectionTestResult> {
     if (isTauri()) {
       try {
-        return await invoke<AIConnectionTestResult>('ai_provider_test', {
+        const res = await invoke<AIConnectionTestResult>('ai_provider_test', {
           provider: payload.provider,
           model: payload.model,
           endpoint: payload.endpoint || null,
           apiKey: payload.apiKey || null
         });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ai-settings-changed'));
+        }
+        return res;
       } catch (e: any) {
         return {
           success: false,
@@ -3913,6 +4028,9 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           message: e?.message || String(e) || 'Connection test failed'
         };
       }
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ai-settings-changed'));
     }
     return {
       success: true,
@@ -3926,25 +4044,46 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     if (isTauri()) {
       try {
         const res = await invoke<any>('api_get_default_llm');
+        const checkOk = res.lastCheckOk ?? res.last_check_ok ?? res.lastOk ?? res.last_ok ?? null;
         return {
           provider: res.provider,
+          providerName: res.providerName || res.provider_name,
+          frontendProvider: res.frontendProvider || res.frontend_provider,
           model: res.model,
+          modelDisplayName: res.modelDisplayName || res.model_display_name || res.model,
+          kind: res.kind || (res.provider === 'builtin-ai' || res.provider === 'ollama' ? 'local' : 'cloud'),
           endpoint: res.endpoint,
           keyPresent: Boolean(res.keyPresent || res.key_present),
           ready: Boolean(res.ready),
-          reason: res.reason || null
+          reason: res.reason || null,
+          lastOk: checkOk,
+          lastCheckOk: checkOk,
+          lastError: res.lastError || res.last_error || null,
+          lastCheckedAt: res.lastCheckedAt || res.last_checked_at || null,
+          repairedNotice: res.repairedNotice || res.repaired_notice || null
         };
       } catch (e) {
         console.error('[API] getDefaultLlm failed:', e);
       }
     }
+    const { settings } = await this.getSettings().catch(() => ({ settings: defaultSettings }));
+    const prov = settings.activeAIProvider || 'builtin-ai';
+    const mod = settings.selectedModel || 'qwen3.5:4b';
+    const cred = settings.aiProviders?.[prov];
+    const isLocal = prov === 'builtin-ai' || prov === 'ollama';
     return {
-      provider: 'builtin-ai',
-      model: 'qwen3.5:4b',
-      endpoint: null,
-      keyPresent: false,
-      ready: false,
-      reason: 'Local browser environment'
+      provider: prov,
+      providerName: prov === 'google' || prov === 'gemini' ? 'Google Gemini' : prov === 'builtin-ai' ? 'Built-in Neural AI (Local)' : prov,
+      frontendProvider: prov,
+      model: mod,
+      modelDisplayName: mod,
+      kind: isLocal ? 'local' : 'cloud',
+      endpoint: cred?.baseUrl || null,
+      keyPresent: Boolean(cred?.apiKey),
+      ready: Boolean(cred?.status === 'connected' || isLocal),
+      reason: isLocal ? null : (cred?.apiKey ? null : 'No API key saved'),
+      lastOk: cred?.status === 'error' || cred?.status === 'invalid' ? false : null,
+      lastCheckOk: cred?.status === 'error' || cred?.status === 'invalid' ? false : null
     };
   },
 
@@ -3962,13 +4101,22 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           endpoint: payload.endpoint || null,
           apiKey: payload.apiKey || null
         });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ai-settings-changed'));
+        }
         return {
           provider: res.provider,
+          providerName: res.providerName || res.provider_name,
+          frontendProvider: res.frontendProvider || res.frontend_provider,
           model: res.model,
+          modelDisplayName: res.modelDisplayName || res.model_display_name || res.model,
+          kind: res.kind || (res.provider === 'builtin-ai' || res.provider === 'ollama' ? 'local' : 'cloud'),
           endpoint: res.endpoint,
           keyPresent: Boolean(res.keyPresent || res.key_present),
           ready: Boolean(res.ready),
-          reason: res.reason || null
+          reason: res.reason || null,
+          lastOk: res.lastCheckOk ?? res.lastOk ?? null,
+          lastCheckOk: res.lastCheckOk ?? res.lastOk ?? null
         };
       } catch (e) {
         console.error('[API] setDefaultLlm failed:', e);

@@ -11,6 +11,7 @@ use super::devices::AudioDevice;
 
 use super::recording_state::{RecordingState, AudioChunk};
 use super::pipeline::AudioPipelineManager;
+use super::segment_cutter::{SegmentCutterConfig, SegmentWorkItem};
 use super::stream::AudioStreamManager;
 use super::recording_saver::RecordingSaver;
 use super::device_monitor::{AudioDeviceMonitor, DeviceEvent};
@@ -231,11 +232,12 @@ impl RecordingManager {
         system_device: Option<Arc<AudioDevice>>,
         auto_save: bool,
         capture_mode: super::recording_preferences::AudioCaptureMode,
-    ) -> std::result::Result<mpsc::UnboundedReceiver<AudioChunk>, RecordingStartError> {
+        segmentation_config: SegmentCutterConfig,
+    ) -> std::result::Result<mpsc::UnboundedReceiver<SegmentWorkItem>, RecordingStartError> {
         info!("Starting recording manager (auto_save: {}, mode: {:?})", auto_save, capture_mode);
 
         // Set up transcription channel
-        let (transcription_sender, transcription_receiver) = mpsc::unbounded_channel::<AudioChunk>();
+        let (transcription_sender, transcription_receiver) = mpsc::unbounded_channel::<SegmentWorkItem>();
         let (recording_sender, recording_receiver) = mpsc::unbounded_channel::<AudioChunk>();
 
         // Set the active capture mode
@@ -275,6 +277,7 @@ impl RecordingManager {
             mic_kind,
             sys_name,
             sys_kind,
+            segmentation_config,
         ) {
             self.state.stop_recording();
             return Err(RecordingStartError::TranscriptionRuntime(error));

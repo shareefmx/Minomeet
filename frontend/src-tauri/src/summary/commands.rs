@@ -1,6 +1,5 @@
 use crate::database::repositories::{
     meeting::MeetingsRepository,
-    setting::SettingsRepository,
     summary::SummaryProcessesRepository, transcript_chunk::TranscriptChunksRepository,
 };
 use crate::state::AppState;
@@ -138,7 +137,7 @@ pub async fn api_save_meeting_summary<R: Runtime>(
 /// Gets the per-meeting summary language override from metadata.json.
 #[tauri::command]
 pub async fn api_get_meeting_summary_language<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
 ) -> Result<MeetingSummaryLanguagePreference, String> {
@@ -147,7 +146,7 @@ pub async fn api_get_meeting_summary_language<R: Runtime>(
         meeting_id
     );
 
-    match resolve_meeting_folder(state.db_manager.pool(), &meeting_id).await? {
+    match resolve_meeting_folder(&app, state.db_manager.pool(), &meeting_id).await? {
         MeetingFolderResolution::Folder(folder) => read_summary_language_from_metadata(&folder)
             .map(MeetingSummaryLanguagePreference::metadata)
             .map_err(|e| e.to_string()),
@@ -158,7 +157,7 @@ pub async fn api_get_meeting_summary_language<R: Runtime>(
 /// Saves or clears the per-meeting summary language override in metadata.json.
 #[tauri::command]
 pub async fn api_save_meeting_summary_language<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     summary_language: Option<String>,
@@ -169,7 +168,7 @@ pub async fn api_save_meeting_summary_language<R: Runtime>(
         summary_language
     );
 
-    match resolve_meeting_folder(state.db_manager.pool(), &meeting_id).await? {
+    match resolve_meeting_folder(&app, state.db_manager.pool(), &meeting_id).await? {
         MeetingFolderResolution::Folder(folder) => {
             write_summary_language_to_metadata(&folder, summary_language.as_deref())
                 .map_err(|e| e.to_string())?;
@@ -184,7 +183,7 @@ pub async fn api_save_meeting_summary_language<R: Runtime>(
 /// Gets the cached Auto-detected summary language from metadata.json.
 #[tauri::command]
 pub async fn api_get_meeting_detected_summary_language<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
 ) -> Result<MeetingSummaryLanguagePreference, String> {
@@ -193,7 +192,7 @@ pub async fn api_get_meeting_detected_summary_language<R: Runtime>(
         meeting_id
     );
 
-    match resolve_meeting_folder(state.db_manager.pool(), &meeting_id).await? {
+    match resolve_meeting_folder(&app, state.db_manager.pool(), &meeting_id).await? {
         MeetingFolderResolution::Folder(folder) => read_detected_summary_language_from_metadata(&folder)
             .map(MeetingSummaryLanguagePreference::metadata)
             .map_err(|e| e.to_string()),
@@ -204,7 +203,7 @@ pub async fn api_get_meeting_detected_summary_language<R: Runtime>(
 /// Saves or clears the cached Auto-detected summary language in metadata.json.
 #[tauri::command]
 pub async fn api_save_meeting_detected_summary_language<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     detected_summary_language: Option<String>,
@@ -215,7 +214,7 @@ pub async fn api_save_meeting_detected_summary_language<R: Runtime>(
         detected_summary_language
     );
 
-    match resolve_meeting_folder(state.db_manager.pool(), &meeting_id).await? {
+    match resolve_meeting_folder(&app, state.db_manager.pool(), &meeting_id).await? {
         MeetingFolderResolution::Folder(folder) => {
             write_detected_summary_language_to_metadata(&folder, detected_summary_language.as_deref())
                 .map_err(|e| e.to_string())?;
@@ -235,7 +234,8 @@ pub async fn api_detect_transcript_summary_language(
     Ok(detect_summary_language(&transcript_texts))
 }
 
-async fn resolve_meeting_folder(
+async fn resolve_meeting_folder<R: Runtime>(
+    app: &AppHandle<R>,
     pool: &sqlx::SqlitePool,
     meeting_id: &str,
 ) -> Result<MeetingFolderResolution, String> {
@@ -248,7 +248,11 @@ async fn resolve_meeting_folder(
         return Ok(MeetingFolderResolution::NoFolder);
     };
 
-    Ok(MeetingFolderResolution::Folder(PathBuf::from(folder_path)))
+    let root = crate::audio::storage::audio_dir(app).await;
+    match crate::audio::meeting_folders::resolve_contained_folder_abs(&root, &folder_path) {
+        Ok((abs, _)) => Ok(MeetingFolderResolution::Folder(abs)),
+        Err(_) => Ok(MeetingFolderResolution::NoFolder),
+    }
 }
 
 fn blocknote_has_visible_text(value: &serde_json::Value) -> bool {
@@ -508,6 +512,21 @@ pub async fn api_process_transcript<R: Runtime>(
     );
 
     let pool = state.db_manager.pool().clone();
+
+    // Always resolve default AI from unified ai_provider_store if caller passed empty/default or mismatch
+    let (resolved_provider, resolved_model) = match crate::summary::ai_provider_store::get_default_llm_status(&app, &pool).await {
+        Ok(def) => {
+            if model.trim().is_empty() || model.trim() == "default" {
+                (def.provider, def.model)
+            } else {
+                let norm = crate::summary::keychain::normalize_provider_name(&model);
+                let chosen_model = if model_name.trim().is_empty() { def.model } else { model_name.clone() };
+                (norm, chosen_model)
+            }
+        }
+        Err(_) => (model.clone(), model_name.clone()),
+    };
+
     let final_prompt = custom_prompt.unwrap_or_else(|| "".to_string());
     let final_template_id = template_id.unwrap_or_else(|| "daily_standup".to_string());
 
@@ -530,8 +549,8 @@ pub async fn api_process_transcript<R: Runtime>(
         &pool,
         &m_id,
         &text,
-        &model,
-        &model_name,
+        &resolved_provider,
+        &resolved_model,
         chunk_size,
         overlap,
     )
@@ -559,8 +578,8 @@ pub async fn api_process_transcript<R: Runtime>(
             started_at,
             cancellation_token,
             text,
-            model,
-            model_name,
+            resolved_provider,
+            resolved_model,
             final_prompt,
             final_template_id,
             summary_language,
@@ -646,85 +665,60 @@ pub async fn api_suggest_meeting_title<R: Runtime>(
 
     let sample: String = trimmed.chars().take(3500).collect();
     let pool = state.db_manager.pool();
-    let config = SettingsRepository::get_model_config(pool)
+    let llm_status = crate::summary::ai_provider_store::get_default_llm_status(&app, pool)
         .await
-        .ok()
-        .flatten();
+        .map_err(|e| format!("Failed to resolve default AI: {}", e))?;
+
+    if !llm_status.ready {
+        let reason = llm_status.reason.unwrap_or_else(|| "AI model not ready".to_string());
+        let mapped = crate::summary::ai_provider_store::map_summary_error(&reason);
+        return Err(serde_json::to_string(&mapped).unwrap_or(mapped.message));
+    }
 
     let system_prompt = "You are an executive meeting assistant. Analyze the meeting transcript excerpt and create a concise, professional title (3 to 6 words) that captures the core topic and purpose. Respond with ONLY the title. Do not include quotes, markdown, prefixes like 'Title:', or trailing punctuation.";
     let user_prompt = format!("Meeting transcript excerpt:\n{}\n\nConcise meeting title:", sample);
 
-    if let Some(cfg) = config {
-        if let Ok(provider) = LLMProvider::from_str(cfg.provider.trim()) {
-            let app_data_dir = app.path().app_data_dir().ok();
+    let provider = LLMProvider::from_str(llm_status.provider.trim())
+        .map_err(|e| serde_json::to_string(&crate::summary::ai_provider_store::map_summary_error(&e)).unwrap_or(e))?;
+    let app_data_dir = app.path().app_data_dir().ok();
+    let api_key = crate::summary::ai_provider_store::get_active_api_key(pool, &llm_status.provider)
+        .await
+        .unwrap_or_default();
 
-            if provider == LLMProvider::BuiltInAI {
-                let effective_model = cfg.model.trim();
-                let candidate_model = if effective_model.is_empty() {
-                    "qwen3.5:4b"
-                } else {
-                    effective_model
-                };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap_or_default();
 
-                if let Some(ref dir) = app_data_dir {
-                    if let Ok(content) = crate::summary::summary_engine::generate_with_builtin(
-                        dir,
-                        candidate_model,
-                        system_prompt,
-                        &user_prompt,
-                        None,
-                    )
-                    .await
-                    {
-                        let cleaned = clean_suggested_title(&content);
-                        if !cleaned.is_empty() && cleaned.len() >= 2 {
-                            return Ok(cleaned);
-                        }
-                    }
-                }
-            } else {
-                let key_provider = match provider {
-                    LLMProvider::Gemini => "google",
-                    _ => cfg.provider.trim(),
-                };
-                let api_key = SettingsRepository::get_api_key(pool, &key_provider.to_lowercase())
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
-
-                let client = reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(30))
-                    .build()
-                    .unwrap_or_default();
-
-                if let Ok(completion) = crate::summary::llm_client::generate_summary(
-                    &client,
-                    &provider,
-                    &cfg.model,
-                    &api_key,
-                    system_prompt,
-                    &user_prompt,
-                    cfg.ollama_endpoint.as_deref(),
-                    None,
-                    Some(60),
-                    Some(0.3),
-                    None,
-                    app_data_dir.as_ref(),
-                    None,
-                )
-                .await
-                {
-                    let cleaned = clean_suggested_title(&completion.content);
-                    if !cleaned.is_empty() && cleaned.len() >= 2 {
-                        return Ok(cleaned);
-                    }
-                }
+    match crate::summary::llm_client::generate_summary(
+        &client,
+        &provider,
+        &llm_status.model,
+        &api_key,
+        system_prompt,
+        &user_prompt,
+        llm_status.endpoint.as_deref(),
+        llm_status.endpoint.as_deref(),
+        Some(60),
+        Some(0.3),
+        None,
+        app_data_dir.as_ref(),
+        None,
+    )
+    .await
+    {
+        Ok(completion) => {
+            let cleaned = clean_suggested_title(&completion.content);
+            if !cleaned.is_empty() && cleaned.len() >= 2 {
+                return Ok(cleaned);
             }
+            Ok(semantic_title_fallback(&sample, fallback_title))
+        }
+        Err(err) => {
+            let mapped = crate::summary::ai_provider_store::map_summary_error(&err);
+            Err(serde_json::to_string(&mapped).unwrap_or(mapped.message))
         }
     }
-
-    Ok(semantic_title_fallback(&sample, fallback_title))
 }
 
 fn clean_suggested_title(raw: &str) -> String {

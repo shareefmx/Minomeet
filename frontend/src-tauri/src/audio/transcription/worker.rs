@@ -4,11 +4,12 @@
 
 use super::engine::TranscriptionEngine;
 use super::provider::TranscriptionError;
-use crate::audio::AudioChunk;
+use crate::audio::segment_cutter::{SegmentWorkItem, SegmentWorkKind};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
 
@@ -29,6 +30,7 @@ fn should_emit_transcript(text: &str) -> bool {
     !text.trim().is_empty()
 }
 
+#[allow(dead_code)]
 fn should_log_transcript_snippet(accepted_count: u64) -> bool {
     accepted_count <= 5 || accepted_count % 25 == 0
 }
@@ -160,27 +162,63 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SegmentOpenEvent {
+    pub segment_id: String,
+    pub sequence_id: u64,
+    pub start_ms: u64,
+    pub speaker_tag: String,
+    pub display_time: String,
+}
+
+#[derive(Debug, Clone)]
+struct FinalizedSegmentCache {
+    text: String,
+    start_ms: u64,
+    sequence_id: u64,
+    #[allow(dead_code)]
+    speaker_tag: String,
+    #[allow(dead_code)]
+    confidence: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct TranscriptUpdate {
     pub text: String,
-    pub timestamp: String, // Wall-clock time for reference (e.g., "14:30:05")
+    pub timestamp: String, // Display timestamp "[MM:SS]" aligned with active recording timeline
     pub source: String,
     pub sequence_id: u64,
     pub chunk_start_time: f64, // Legacy field, kept for compatibility
     pub is_partial: bool,
     pub confidence: f32,
-    // NEW: Recording-relative timestamps for playback sync
+    // Recording-relative timestamps for playback sync
     pub audio_start_time: f64, // Seconds from recording start (e.g., 125.3)
     pub audio_end_time: f64,   // Seconds from recording start (e.g., 128.6)
     pub duration: f64,          // Segment duration in seconds (e.g., 3.3)
+    #[serde(default)]
+    pub segment_id: Option<String>,
+    #[serde(default)]
+    pub speaker_tag: Option<String>,
+    #[serde(default)]
+    pub start_ms: Option<u64>,
+    #[serde(default)]
+    pub end_ms: Option<u64>,
+    #[serde(default)]
+    pub close_reason: Option<String>,
+    #[serde(default)]
+    pub latency_ms: Option<u64>,
+    #[serde(default)]
+    pub replaced: Option<bool>,
 }
 
-// NOTE: get_transcript_history and get_recording_meeting_name functions
-// have been moved to recording_commands.rs where they have access to RECORDING_MANAGER
+struct QueuedSegmentWork {
+    work_seq: u64,
+    item: SegmentWorkItem,
+}
 
 /// Optimized parallel transcription task ensuring ZERO chunk loss
 pub fn start_transcription_task<R: Runtime>(
     app: AppHandle<R>,
-    transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<AudioChunk>,
+    transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<SegmentWorkItem>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         info!("Starting transcription worker task");
@@ -200,10 +238,14 @@ pub fn start_transcription_task<R: Runtime>(
         };
 
         const NUM_WORKERS: usize = 1;
-        let (work_sender, work_receiver) = tokio::sync::mpsc::unbounded_channel::<AudioChunk>();
+        let (work_sender, work_receiver) =
+            tokio::sync::mpsc::unbounded_channel::<QueuedSegmentWork>();
         let work_receiver = Arc::new(tokio::sync::Mutex::new(work_receiver));
         let chunks_queued = Arc::new(AtomicU64::new(0));
         let chunks_completed = Arc::new(AtomicU64::new(0));
+        let latest_partial_seq = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
+        let finalized_segment_ids = Arc::new(Mutex::new(HashSet::<String>::new()));
+        let finalized_cache = Arc::new(Mutex::new(HashMap::<String, FinalizedSegmentCache>::new()));
         let mut worker_handles = Vec::new();
 
         for worker_id in 0..NUM_WORKERS {
@@ -216,15 +258,19 @@ pub fn start_transcription_task<R: Runtime>(
             let work_receiver_clone = work_receiver.clone();
             let chunks_completed_clone = chunks_completed.clone();
             let chunks_queued_clone = chunks_queued.clone();
+            let latest_partial_seq_clone = latest_partial_seq.clone();
+            let finalized_ids_clone = finalized_segment_ids.clone();
+            let finalized_cache_clone = finalized_cache.clone();
 
             worker_handles.push(tokio::spawn(async move {
                 let mut stats = WorkerLogStats::default();
                 let mut last_summary = Instant::now();
 
-                while let Some(chunk) = {
+                while let Some(queued_work) = {
                     let mut receiver = work_receiver_clone.lock().await;
                     receiver.recv().await
                 } {
+                    let item = queued_work.item;
                     stats.queued += 1;
                     let queued = chunks_queued_clone.load(Ordering::SeqCst);
                     let completed_before = chunks_completed_clone.load(Ordering::SeqCst);
@@ -232,21 +278,66 @@ pub fn start_transcription_task<R: Runtime>(
                         .max_queue_depth
                         .max(queued.saturating_sub(completed_before));
 
-                    let chunk_timestamp = chunk.timestamp;
-                    let chunk_duration = chunk.data.len() as f64 / chunk.sample_rate as f64;
+                    // Coalesce stale partials if a newer partial or Final already exists for this segment.
+                    if item.kind == SegmentWorkKind::Partial {
+                        let is_finalized = finalized_ids_clone
+                            .lock()
+                            .map(|s| s.contains(&item.segment_id))
+                            .unwrap_or(false);
+                        let is_superseded = latest_partial_seq_clone
+                            .lock()
+                            .map(|m| m.get(&item.segment_id).copied().unwrap_or(0) > queued_work.work_seq)
+                            .unwrap_or(false);
+                        if is_finalized || is_superseded {
+                            chunks_completed_clone.fetch_add(1, Ordering::SeqCst);
+                            continue;
+                        }
+                    }
+
                     let processing_started = Instant::now();
 
                     if !engine_clone.is_model_loaded().await {
                         stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
                     } else {
-                        match transcribe_chunk_with_provider(&engine_clone, chunk, &app_clone).await {
-                            Ok((transcript, confidence_opt, is_partial)) => {
+                        let segment_duration_ms = item.end_ms.saturating_sub(item.start_ms);
+                        let speaker_tag = item.source.internal_tag().to_string();
+                        let close_reason_str = item.close_reason.map(|r| r.as_str().to_string());
+                        let is_partial = item.kind == SegmentWorkKind::Partial;
+                        let item_seq = item.sequence_id;
+                        let item_seg_id = item.segment_id.clone();
+                        let item_start_ms = item.start_ms;
+                        let item_end_ms = item.end_ms;
+                        let merge_target = item.merge_with_segment_id.clone();
+                        let sample_rate = item.sample_rate;
+                        let samples = item.samples;
+
+                        match transcribe_samples_with_provider(
+                            &engine_clone,
+                            samples,
+                            sample_rate,
+                            &app_clone,
+                        )
+                        .await
+                        {
+                            Ok((transcript, confidence_opt, _provider_partial)) => {
+                                let latency_ms = processing_started.elapsed().as_millis() as u64;
                                 if let Some(confidence) = confidence_opt {
                                     stats.confidence_total += confidence as f64;
                                     stats.confidence_count += 1;
                                 }
 
-                                if should_emit_transcript(&transcript) {
+                                let trimmed = transcript.trim().to_string();
+                                info!(
+                                    "STT kind={} segment={} source={} duration_ms={} latency_ms={} reason={:?}",
+                                    if is_partial { "partial" } else { "final" },
+                                    item_seg_id,
+                                    speaker_tag,
+                                    segment_duration_ms,
+                                    latency_ms,
+                                    close_reason_str
+                                );
+
+                                if should_emit_transcript(&trimmed) {
                                     if SPEECH_DETECTED_EMITTED
                                         .compare_exchange(
                                             false,
@@ -267,31 +358,117 @@ pub fn start_transcription_task<R: Runtime>(
                                         stats.record_failure(WorkerFailureCategory::SpeechDetectedEmit);
                                     }
 
-                                    let sequence_id =
-                                        SEQUENCE_COUNTER.fetch_add(1, Ordering::SeqCst);
+                                    // If this short (<400ms) final segment merges with a previous final segment,
+                                    // anchor it onto the previous segment ID and replace in place.
+                                    let (
+                                        effective_seg_id,
+                                        effective_seq_id,
+                                        effective_start_ms,
+                                        effective_text,
+                                        replaced,
+                                    ) = if !is_partial {
+                                        if let Some(ref prev_id) = merge_target {
+                                            if let Ok(mut cache) = finalized_cache_clone.lock() {
+                                                if let Some(prev) = cache.get_mut(prev_id) {
+                                                    let merged_text = format!(
+                                                        "{} {}",
+                                                        prev.text.trim_end(),
+                                                        trimmed.trim_start()
+                                                    );
+                                                    prev.text = merged_text.clone();
+                                                    prev.speaker_tag = speaker_tag.clone();
+                                                    prev.confidence = confidence_opt.unwrap_or(0.85);
+                                                    (
+                                                        prev_id.clone(),
+                                                        prev.sequence_id,
+                                                        prev.start_ms,
+                                                        merged_text,
+                                                        true,
+                                                    )
+                                                } else {
+                                                    (
+                                                        item_seg_id.clone(),
+                                                        item_seq,
+                                                        item_start_ms,
+                                                        trimmed.clone(),
+                                                        false,
+                                                    )
+                                                }
+                                            } else {
+                                                (
+                                                    item_seg_id.clone(),
+                                                    item_seq,
+                                                    item_start_ms,
+                                                    trimmed.clone(),
+                                                    false,
+                                                )
+                                            }
+                                        } else {
+                                            (
+                                                item_seg_id.clone(),
+                                                item_seq,
+                                                item_start_ms,
+                                                trimmed.clone(),
+                                                false,
+                                            )
+                                        }
+                                    } else {
+                                        (
+                                            item_seg_id.clone(),
+                                            item_seq,
+                                            item_start_ms,
+                                            trimmed.clone(),
+                                            false,
+                                        )
+                                    };
+
+                                    if !is_partial {
+                                        SEQUENCE_COUNTER.fetch_max(effective_seq_id, Ordering::SeqCst);
+                                        if let Ok(mut cache) = finalized_cache_clone.lock() {
+                                            cache.insert(
+                                                effective_seg_id.clone(),
+                                                FinalizedSegmentCache {
+                                                    text: effective_text.clone(),
+                                                    start_ms: effective_start_ms,
+                                                    sequence_id: effective_seq_id,
+                                                    speaker_tag: speaker_tag.clone(),
+                                                    confidence: confidence_opt.unwrap_or(0.85),
+                                                },
+                                            );
+                                        }
+                                    }
+
+                                    let start_sec = effective_start_ms as f64 / 1000.0;
+                                    let end_sec = item_end_ms as f64 / 1000.0;
                                     let update = TranscriptUpdate {
-                                        text: transcript,
-                                        timestamp: format_current_timestamp(),
-                                        source: "Audio".to_string(),
-                                        sequence_id,
-                                        chunk_start_time: chunk_timestamp,
+                                        text: effective_text,
+                                        timestamp: format_recording_time(start_sec),
+                                        source: speaker_tag.clone(),
+                                        sequence_id: effective_seq_id,
+                                        chunk_start_time: start_sec,
                                         is_partial,
                                         confidence: confidence_opt.unwrap_or(0.85),
-                                        audio_start_time: chunk_timestamp,
-                                        audio_end_time: chunk_timestamp + chunk_duration,
-                                        duration: chunk_duration,
+                                        audio_start_time: start_sec,
+                                        audio_end_time: end_sec,
+                                        duration: (end_sec - start_sec).max(0.0),
+                                        segment_id: Some(effective_seg_id),
+                                        speaker_tag: Some(speaker_tag),
+                                        start_ms: Some(effective_start_ms),
+                                        end_ms: Some(item_end_ms),
+                                        close_reason: close_reason_str,
+                                        latency_ms: Some(latency_ms),
+                                        replaced: if replaced { Some(true) } else { None },
                                     };
+
+                                    let event_name = if is_partial {
+                                        "segment-partial"
+                                    } else {
+                                        "segment-final"
+                                    };
+                                    let _ = app_clone.emit(event_name, &update);
 
                                     if app_clone.emit("transcript-update", &update).is_ok() {
                                         stats.emitted += 1;
-                                        #[cfg(debug_assertions)]
-                                        if should_log_transcript_snippet(stats.emitted) {
-                                            debug!(
-                                                "accepted transcript result #{}: {}",
-                                                stats.emitted,
-                                                crate::utils::log_snippet(&update.text, 200)
-                                            );
-                                        }
                                     } else {
                                         stats.record_failure(WorkerFailureCategory::TranscriptUpdateEmit);
                                     }
@@ -346,9 +523,39 @@ pub fn start_transcription_task<R: Runtime>(
         }
 
         let mut receiver = transcription_receiver;
-        while let Some(chunk) = receiver.recv().await {
+        let mut work_seq_counter = 0u64;
+        while let Some(item) = receiver.recv().await {
+            if item.kind == SegmentWorkKind::Open {
+                let open_event = SegmentOpenEvent {
+                    segment_id: item.segment_id,
+                    sequence_id: item.sequence_id,
+                    start_ms: item.start_ms,
+                    speaker_tag: item.source.internal_tag().to_string(),
+                    display_time: format_recording_time(item.start_ms as f64 / 1000.0),
+                };
+                let _ = app.emit("segment-open", &open_event);
+                continue;
+            }
+
+            work_seq_counter += 1;
+            if item.kind == SegmentWorkKind::Final {
+                if let Ok(mut set) = finalized_segment_ids.lock() {
+                    set.insert(item.segment_id.clone());
+                }
+            } else if item.kind == SegmentWorkKind::Partial {
+                if let Ok(mut map) = latest_partial_seq.lock() {
+                    map.insert(item.segment_id.clone(), work_seq_counter);
+                }
+            }
+
             chunks_queued.fetch_add(1, Ordering::SeqCst);
-            if work_sender.send(chunk).is_err() {
+            if work_sender
+                .send(QueuedSegmentWork {
+                    work_seq: work_seq_counter,
+                    item,
+                })
+                .is_err()
+            {
                 error!("Failed to send transcription chunk to worker");
                 break;
             }
@@ -402,15 +609,16 @@ pub fn start_transcription_task<R: Runtime>(
 
 /// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based)
 /// Returns: (text, confidence Option, is_partial)
-async fn transcribe_chunk_with_provider<R: Runtime>(
+async fn transcribe_samples_with_provider<R: Runtime>(
     engine: &TranscriptionEngine,
-    chunk: AudioChunk,
+    samples: Vec<f32>,
+    sample_rate: u32,
     app: &AppHandle<R>,
 ) -> std::result::Result<(String, Option<f32>, bool), TranscriptionError> {
-    let speech_samples = if chunk.sample_rate != 16000 {
-        crate::audio::audio_processing::resample_audio(&chunk.data, chunk.sample_rate, 16000)
+    let speech_samples = if sample_rate != 16000 {
+        crate::audio::audio_processing::resample_audio(&samples, sample_rate, 16000)
     } else {
-        chunk.data
+        samples
     };
 
     if speech_samples.is_empty() {
@@ -489,6 +697,7 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
 }
 
 /// Format current timestamp (wall-clock time)
+#[allow(dead_code)]
 fn format_current_timestamp() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -502,7 +711,6 @@ fn format_current_timestamp() -> String {
 }
 
 /// Format recording-relative time as [MM:SS]
-#[allow(dead_code)]
 fn format_recording_time(seconds: f64) -> String {
     let total_seconds = seconds.floor() as u64;
     let minutes = total_seconds / 60;

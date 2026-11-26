@@ -182,14 +182,14 @@ describe('Settings > Summary Tab - Desktop Frontend Suite', () => {
       };
 
       const md = exportService.toMarkdown(meetingOnlyActions);
-      // Under Step 3 template format, empty sections render with empty placeholder notes rather than silently disappearing
-      expect(md).toContain('### Executive Summary');
-      expect(md).toContain('_No notes recorded._');
+      // Empty/deleted sections are omitted cleanly from exported Markdown
+      expect(md).not.toContain('### Executive Summary');
+      expect(md).not.toContain('_No notes recorded._');
       expect(md).toContain('### Action Items');
       expect(md).toContain('Deploy engine');
     });
 
-    test('export omission: toWordDoc renders empty sections with clear placeholder notes', () => {
+    test('export omission: toWordDoc omits empty sections cleanly without placeholder noise', () => {
       // Meeting with ONLY executive summary (actionItems and keyDecisions empty)
       const meetingOnlyExec: Meeting = {
         id: 'm2',
@@ -217,8 +217,8 @@ describe('Settings > Summary Tab - Desktop Frontend Suite', () => {
       const docHtml = exportService.toWordDoc(meetingOnlyExec);
       expect(docHtml).toContain('Executive Summary');
       expect(docHtml).toContain('High level strategic alignment');
-      expect(docHtml).toContain('Key Decisions');
-      expect(docHtml).toContain('No notes recorded for this section.');
+      expect(docHtml).not.toContain('Key Decisions');
+      expect(docHtml).not.toContain('No notes recorded for this section.');
     });
   });
 

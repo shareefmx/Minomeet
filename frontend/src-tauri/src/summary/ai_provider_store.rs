@@ -1,14 +1,164 @@
-use log::{error, info};
+use log::{error, info, warn};
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Manager, Runtime, State};
+use std::sync::RwLock;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::state::AppState;
 use crate::summary::keychain;
+use crate::summary::llm_client::{generate_summary, LLMProvider};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiHealthState {
+    pub last_ok: Option<bool>,
+    pub last_error: Option<String>,
+    pub last_checked_at: Option<String>,
+}
+
+static AI_HEALTH_STATE: Lazy<RwLock<AiHealthState>> =
+    Lazy::new(|| RwLock::new(AiHealthState::default()));
+
+static REPAIR_NOTICE_ONCE: Lazy<RwLock<Option<String>>> =
+    Lazy::new(|| RwLock::new(None));
+
+pub fn get_cached_health_state() -> AiHealthState {
+    AI_HEALTH_STATE
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+fn set_cached_health_state(ok: bool, err: Option<String>) -> AiHealthState {
+    let state = AiHealthState {
+        last_ok: Some(ok),
+        last_error: err,
+        last_checked_at: Some(chrono::Utc::now().to_rfc3339()),
+    };
+    if let Ok(mut guard) = AI_HEALTH_STATE.write() {
+        *guard = state.clone();
+    }
+    state
+}
+
+pub fn clear_cached_health_state() {
+    if let Ok(mut guard) = AI_HEALTH_STATE.write() {
+        *guard = AiHealthState::default();
+    }
+}
+
+/// Human-readable display name for any provider ID (backend or frontend alias).
+pub fn provider_display_name(provider: &str) -> &'static str {
+    match keychain::normalize_provider_name(provider).as_str() {
+        "builtin-ai" => "Built-in Neural AI (Local)",
+        "ollama" => "Ollama (Local)",
+        "openai" => "OpenAI",
+        "claude" => "Anthropic Claude",
+        "gemini" => "Google Gemini",
+        "groq" => "Groq",
+        "openrouter" => "OpenRouter",
+        "custom-openai" => "Custom OpenAI-Compatible Server",
+        _ => "AI Provider",
+    }
+}
+
+/// Canonical frontend provider ID matching `AI_PROVIDERS_CONFIG`.
+pub fn frontend_provider_id(provider: &str) -> &'static str {
+    match keychain::normalize_provider_name(provider).as_str() {
+        "gemini" => "google",
+        "claude" => "anthropic",
+        "custom-openai" => "custom",
+        "builtin-ai" => "builtin-ai",
+        "openai" => "openai",
+        "groq" => "groq",
+        "openrouter" => "openrouter",
+        "ollama" => "ollama",
+        _ => "builtin-ai",
+    }
+}
+
+/// Infers the owning cloud provider when a model ID unambiguously belongs to a single provider family.
+pub fn infer_provider_from_model(model: &str) -> Option<&'static str> {
+    let lower = model.trim().to_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    // OpenRouter uses org/model paths like "anthropic/claude-3.5-sonnet" or "google/gemini-2.5-flash"
+    if lower.contains('/') {
+        return Some("openrouter");
+    }
+    if lower.starts_with("gemini-") || lower.starts_with("models/gemini-") {
+        return Some("gemini");
+    }
+    if lower.starts_with("claude-") {
+        return Some("claude");
+    }
+    if lower.starts_with("gpt-4")
+        || lower.starts_with("gpt-3.5")
+        || lower.starts_with("o1-")
+        || lower == "o1"
+        || lower.starts_with("o3-")
+        || lower == "o3"
+        || lower.starts_with("o4-")
+    {
+        return Some("openai");
+    }
+    None
+}
+
+/// Validates that the given model is compatible with the selected provider.
+pub fn validate_provider_model_match(norm_provider: &str, model: &str) -> Result<(), String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    // Custom OpenAI & OpenRouter can route any model name
+    if norm_provider == "custom-openai" || norm_provider == "openrouter" {
+        return Ok(());
+    }
+
+    if let Some(inferred) = infer_provider_from_model(trimmed) {
+        if norm_provider == "builtin-ai" {
+            return Err(format!(
+                "Model '{}' belongs to {} and cannot be saved under Built-in Neural AI (Local).",
+                trimmed,
+                provider_display_name(inferred)
+            ));
+        }
+        if inferred != norm_provider && inferred != "openrouter" {
+            return Err(format!(
+                "Model '{}' belongs to {}, not {}. Please select a compatible model.",
+                trimmed,
+                provider_display_name(inferred),
+                provider_display_name(norm_provider)
+            ));
+        }
+    }
+
+    // Also block saving builtin local tags like "qwen3.5:4b" accidentally under cloud API providers
+    if matches!(norm_provider, "openai" | "claude" | "gemini" | "groq") {
+        let lower = trimmed.to_lowercase();
+        if lower.starts_with("qwen3.5:") || lower.starts_with("gemma3:") {
+            return Err(format!(
+                "Local on-device model '{}' cannot be saved under {}.",
+                trimmed,
+                provider_display_name(norm_provider)
+            ));
+        }
+    }
+
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderStatus {
     pub provider: String,
+    #[serde(rename = "providerName")]
+    pub provider_name: String,
+    #[serde(rename = "frontendProvider")]
+    pub frontend_provider: String,
     pub model: String,
     pub endpoint: Option<String>,
     #[serde(rename = "has_key", alias = "hasKey")]
@@ -20,12 +170,55 @@ pub struct ProviderStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DefaultLlmStatus {
     pub provider: String,
+    #[serde(rename = "providerName")]
+    pub provider_name: String,
+    #[serde(rename = "frontendProvider")]
+    pub frontend_provider: String,
     pub model: String,
+    #[serde(rename = "modelDisplayName")]
+    pub model_display_name: String,
+    pub kind: String,
     pub endpoint: Option<String>,
     #[serde(rename = "keyPresent", alias = "key_present")]
     pub key_present: bool,
     pub ready: bool,
     pub reason: Option<String>,
+    #[serde(rename = "lastOk", default)]
+    pub last_ok: Option<bool>,
+    #[serde(rename = "lastCheckOk", default)]
+    pub last_check_ok: Option<bool>,
+    #[serde(rename = "lastError", default)]
+    pub last_error: Option<String>,
+    #[serde(rename = "lastCheckedAt", default)]
+    pub last_checked_at: Option<String>,
+    #[serde(rename = "repairedNotice", default)]
+    pub repaired_notice: Option<String>,
+}
+
+pub fn provider_kind(norm_provider: &str) -> &'static str {
+    match keychain::normalize_provider_name(norm_provider).as_str() {
+        "builtin-ai" | "ollama" => "local",
+        _ => "cloud",
+    }
+}
+
+pub fn format_model_display_name(model: &str) -> String {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return "Not selected".to_string();
+    }
+    match trimmed {
+        "qwen3.5:4b" => "Qwen 3.5 4B".to_string(),
+        "gemma3:4b" => "Gemma 3 4B".to_string(),
+        "gemini-2.5-flash" => "Gemini 2.5 Flash".to_string(),
+        "gemini-2.5-flash-lite" => "Gemini 2.5 Flash-Lite".to_string(),
+        "gemini-2.5-pro" => "Gemini 2.5 Pro".to_string(),
+        "gpt-4o" => "GPT-4o".to_string(),
+        "gpt-4o-mini" => "GPT-4o mini".to_string(),
+        "claude-3-5-haiku-latest" => "Claude 3.5 Haiku".to_string(),
+        "claude-3-7-sonnet-latest" => "Claude 3.7 Sonnet".to_string(),
+        _ => trimmed.to_string(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -37,20 +230,12 @@ pub struct SummaryError {
 
 /// Strictly maps any summary or LLM error into a normalized { code, message } object.
 /// Guaranteed to never produce an empty message or empty code.
-/// Supported codes:
-/// - "invalid_key"
-/// - "quota"
-/// - "offline"
-/// - "timeout"
-/// - "model_not_loaded"
-/// - "context_too_long"
-/// - "provider_error"
 pub fn map_summary_error(err_str: &str) -> SummaryError {
     let trimmed = err_str.trim();
     if trimmed.is_empty() {
         return SummaryError {
             code: "provider_error".to_string(),
-            message: "An unknown error occurred during summary generation".to_string(),
+            message: "An unknown error occurred during AI processing".to_string(),
         };
     }
 
@@ -58,11 +243,14 @@ pub fn map_summary_error(err_str: &str) -> SummaryError {
     if lower.contains("invalid_api_key")
         || lower.contains("incorrect api key")
         || lower.contains("invalid api key")
+        || lower.contains("api key not valid")
+        || lower.contains("api_key_invalid")
         || lower.contains("unauthorized")
         || lower.contains("authentication")
         || lower.contains("no api key")
         || lower.contains("api key is required")
         || lower.contains("401")
+        || lower.contains("403")
     {
         SummaryError {
             code: "invalid_key".to_string(),
@@ -87,6 +275,7 @@ pub fn map_summary_error(err_str: &str) -> SummaryError {
         || lower.contains("failed to connect")
         || lower.contains("no route to host")
         || lower.contains("connection reset")
+        || lower.contains("error sending request")
     {
         SummaryError {
             code: "offline".to_string(),
@@ -95,7 +284,7 @@ pub fn map_summary_error(err_str: &str) -> SummaryError {
     } else if lower.contains("timeout") || lower.contains("timed out") || lower.contains("deadline has elapsed") {
         SummaryError {
             code: "timeout".to_string(),
-            message: "Summary request timed out while waiting for a response from the AI model.".to_string(),
+            message: "AI request timed out while waiting for a response from the model.".to_string(),
         }
     } else if lower.contains("model not loaded")
         || lower.contains("model not found")
@@ -103,6 +292,7 @@ pub fn map_summary_error(err_str: &str) -> SummaryError {
         || lower.contains("failed to load model")
         || lower.contains("gguf")
         || lower.contains("cannot find model")
+        || lower.contains("not installed")
     {
         SummaryError {
             code: "model_not_loaded".to_string(),
@@ -159,7 +349,7 @@ pub fn get_default_model_for_provider(provider: &str) -> &'static str {
     match keychain::normalize_provider_name(provider).as_str() {
         "openai" => "gpt-4o",
         "claude" => "claude-3-5-sonnet-20241022",
-        "gemini" => "gemini-1.5-pro",
+        "gemini" => "gemini-2.5-flash",
         "groq" => "llama-3.3-70b-versatile",
         "openrouter" => "anthropic/claude-3.5-sonnet",
         "ollama" => "llama3.2",
@@ -198,9 +388,7 @@ pub async fn migrate_legacy_keys_if_needed(pool: &SqlitePool, norm_provider: &st
         return;
     }
 
-    // Check if new keychain location already has a key
     if keychain::get_key(norm_provider).is_some() {
-        // If already in keychain, ensure SQLite column is cleaned up
         if let Some(col) = get_legacy_db_column_name(norm_provider) {
             let wipe_query = format!("UPDATE settings SET \"{}\" = NULL WHERE id = '1'", col);
             let _ = sqlx::query(&wipe_query).execute(pool).await;
@@ -208,13 +396,12 @@ pub async fn migrate_legacy_keys_if_needed(pool: &SqlitePool, norm_provider: &st
         return;
     }
 
-    // If not in keychain, inspect SQLite settings column
     if let Some(col) = get_legacy_db_column_name(norm_provider) {
         let select_query = format!("SELECT \"{}\" FROM settings WHERE id = '1' LIMIT 1", col);
         if let Ok(Some(legacy_key)) = sqlx::query_scalar::<_, Option<String>>(&select_query).fetch_optional(pool).await {
             if let Some(key) = legacy_key {
                 let trimmed = key.trim();
-                if !trimmed.is_empty() {
+                if !trimmed.is_empty() && !trimmed.contains("...") && !trimmed.contains("••••") {
                     info!("Migrating legacy SQLite API key for '{}' into secure keychain", norm_provider);
                     let _ = keychain::set_key(norm_provider, trimmed);
                     let wipe_query = format!("UPDATE settings SET \"{}\" = NULL WHERE id = '1'", col);
@@ -225,11 +412,71 @@ pub async fn migrate_legacy_keys_if_needed(pool: &SqlitePool, norm_provider: &st
     }
 }
 
+/// One-time repair on load:
+/// If `settings.model` belongs to a known cloud provider (e.g. `gemini-2.5-flash`) while `settings.provider`
+/// is `builtin-ai` (or mismatched) AND a key exists for that inferred provider, repair `settings.provider`.
+pub async fn repair_provider_mismatch_if_needed(pool: &SqlitePool) -> Option<String> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT provider, model FROM settings WHERE id = '1' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    let (raw_prov, raw_model) = row?;
+    let norm_prov = keychain::normalize_provider_name(&raw_prov);
+    let clean_model = raw_model.trim();
+
+    let inferred = infer_provider_from_model(clean_model)?;
+    if norm_prov == inferred {
+        return None;
+    }
+    if norm_prov == "openrouter" || norm_prov == "custom-openai" {
+        return None;
+    }
+
+    migrate_legacy_keys_if_needed(pool, inferred).await;
+    let has_key = keychain::get_key(inferred)
+        .map(|k| !k.trim().is_empty())
+        .unwrap_or(false);
+
+    if has_key {
+        let _ = sqlx::query("UPDATE settings SET provider = ? WHERE id = '1'")
+            .bind(inferred)
+            .execute(pool)
+            .await;
+
+        let msg = format!(
+            "Repaired AI configuration: switched default provider from {} to {} to match your saved key and model '{}'.",
+            provider_display_name(&norm_prov),
+            provider_display_name(inferred),
+            clean_model
+        );
+        warn!("{}", msg);
+        if let Ok(mut guard) = REPAIR_NOTICE_ONCE.write() {
+            *guard = Some(msg.clone());
+        }
+        return Some(msg);
+    }
+
+    None
+}
+
+/// Helper to load the active API key directly from the unified keychain store (with legacy SQLite fallback).
+pub async fn get_active_api_key(pool: &SqlitePool, norm_provider: &str) -> Option<String> {
+    if norm_provider == "builtin-ai" {
+        return None;
+    }
+    migrate_legacy_keys_if_needed(pool, norm_provider).await;
+    keychain::get_key(norm_provider).filter(|k| !k.trim().is_empty())
+}
+
 /// Saves provider, model, endpoint to SQLite settings table, and API key to secure Keychain.
-/// Returns the masked ProviderStatus.
+/// Validates that provider and model belong together (rejects incompatible states).
 #[tauri::command]
 pub async fn ai_provider_save<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     provider: String,
     model: String,
@@ -243,6 +490,10 @@ pub async fn ai_provider_save<R: Runtime>(
     } else {
         model.trim().to_string()
     };
+
+    // Enforce provider-model consistency
+    validate_provider_model_match(&norm, &clean_model)?;
+
     let clean_endpoint = endpoint.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
 
     info!(
@@ -291,13 +542,26 @@ pub async fn ai_provider_save<R: Runtime>(
         let _ = sqlx::query(&wipe_query).execute(pool).await;
     }
 
-    // 4. Resolve current key status from Keychain
+    // 4. Clear stale health state, notify UI listeners, and run non-blocking post-save health check
+    clear_cached_health_state();
+    let _ = app.emit("ai-settings-changed", ());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(st) = app_clone.try_state::<AppState>() {
+            let _ = run_ai_health_check_inner(&app_clone, st.db_manager.pool()).await;
+            let _ = app_clone.emit("ai-settings-changed", ());
+        }
+    });
+
+    // 5. Resolve current key status from Keychain
     let saved_key = keychain::get_key(&norm);
     let has_key = saved_key.is_some();
     let masked_key = saved_key.as_deref().map(mask_api_key);
 
     Ok(ProviderStatus {
-        provider: norm,
+        provider: norm.clone(),
+        provider_name: provider_display_name(&norm).to_string(),
+        frontend_provider: frontend_provider_id(&norm).to_string(),
         model: clean_model,
         endpoint: clean_endpoint.map(|s| s.to_string()),
         has_key,
@@ -316,24 +580,30 @@ pub async fn ai_provider_load_status<R: Runtime>(
     let norm = keychain::normalize_provider_name(&provider);
     let pool = state.db_manager.pool();
 
-    // 1. Run legacy migration if needed
     migrate_legacy_keys_if_needed(pool, &norm).await;
 
-    // 2. Query current SQLite settings
     let row: Option<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT provider, model, ollamaEndpoint FROM settings WHERE id = '1' LIMIT 1"
+        "SELECT provider, model, ollamaEndpoint FROM settings WHERE id = '1' LIMIT 1",
     )
     .fetch_optional(pool)
     .await
     .map_err(|e| e.to_string())?;
 
     let (active_prov, active_model, active_endpoint) = match row {
-        Some((p, m, ep)) => (p, m, ep),
-        None => (norm.clone(), get_default_model_for_provider(&norm).to_string(), None),
+        Some((p, m, ep)) => (keychain::normalize_provider_name(&p), m, ep),
+        None => (
+            norm.clone(),
+            get_default_model_for_provider(&norm).to_string(),
+            None,
+        ),
     };
 
     let model = if active_prov == norm {
-        active_model
+        if validate_provider_model_match(&norm, &active_model).is_ok() {
+            active_model
+        } else {
+            get_default_model_for_provider(&norm).to_string()
+        }
     } else {
         get_default_model_for_provider(&norm).to_string()
     };
@@ -344,13 +614,14 @@ pub async fn ai_provider_load_status<R: Runtime>(
         get_default_endpoint_for_provider(&norm).map(|s| s.to_string())
     };
 
-    // 3. Retrieve key securely from Keychain
     let saved_key = keychain::get_key(&norm);
     let has_key = saved_key.is_some();
     let masked_key = saved_key.as_deref().map(mask_api_key);
 
     Ok(ProviderStatus {
-        provider: norm,
+        provider: norm.clone(),
+        provider_name: provider_display_name(&norm).to_string(),
+        frontend_provider: frontend_provider_id(&norm).to_string(),
         model,
         endpoint,
         has_key,
@@ -370,15 +641,15 @@ pub async fn ai_provider_clear<R: Runtime>(
 
     info!("ai_provider_clear for provider '{}'", norm);
 
-    // 1. Remove from Keychain
     let _ = keychain::delete_key(&norm);
 
-    // 2. Clear any legacy column in SQLite
     if let Some(col) = get_legacy_db_column_name(&norm) {
         let wipe_query = format!("UPDATE settings SET \"{}\" = NULL WHERE id = '1'", col);
         let _ = sqlx::query(&wipe_query).execute(pool).await;
     }
 
+    clear_cached_health_state();
+    let _ = _app.emit("ai-settings-changed", ());
     Ok(())
 }
 
@@ -394,31 +665,35 @@ pub async fn ai_provider_test<R: Runtime>(
 ) -> Result<serde_json::Value, String> {
     let norm = keychain::normalize_provider_name(&provider);
 
-    // Determine the key to use: passed in, or read securely from keychain
-    let effective_key = if let Some(k) = api_key.filter(|k| !k.trim().is_empty()) {
+    let effective_key = if let Some(k) = api_key.filter(|k| {
+        let t = k.trim();
+        !t.is_empty() && !t.contains("...") && !t.contains("••••")
+    }) {
         Some(k)
     } else {
         keychain::get_key(&norm)
     };
 
-    // Validate key presence if provider requires one
-    if norm != "builtin-ai" && norm != "custom-openai" {
+    if norm != "builtin-ai" && norm != "ollama" && norm != "custom-openai" {
         let is_empty = match &effective_key {
             Some(k) => k.trim().is_empty(),
             None => true,
         };
         if is_empty {
+            let msg = format!("API Key is required for {}. Please enter a valid key.", provider_display_name(&norm));
+            set_cached_health_state(false, Some(msg.clone()));
+            let _ = app.emit("ai-settings-changed", ());
             return Ok(serde_json::json!({
                 "success": false,
                 "status": "invalid",
                 "latencyMs": 0,
-                "message": format!("API Key is required for {}. Please enter a valid key.", provider)
+                "message": msg
             }));
         }
     }
 
-    // Call unified tester
-    crate::api::api::api_test_ai_connection(
+    let app_for_emit = app.clone();
+    let res = crate::api::api::api_test_ai_connection(
         app,
         state,
         norm,
@@ -426,12 +701,18 @@ pub async fn ai_provider_test<R: Runtime>(
         effective_key,
         endpoint,
     )
-    .await
+    .await?;
+
+    let ok = res.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
+    let msg = res.get("message").and_then(|v| v.as_str()).map(|s| s.to_string());
+    set_cached_health_state(ok, if ok { None } else { msg });
+    let _ = app_for_emit.emit("ai-settings-changed", ());
+
+    Ok(res)
 }
 
 /// Helper to check if a built-in AI model exists on disk and is ready
 pub async fn check_builtin_model_ready<R: Runtime>(app: &AppHandle<R>, model: &str) -> bool {
-    // 1. Try from ModelManagerState if registered
     if let Some(state) = app.try_state::<crate::summary::summary_engine::commands::ModelManagerState>() {
         let manager_lock = state.0.lock().await;
         if let Some(ref manager) = *manager_lock {
@@ -439,7 +720,6 @@ pub async fn check_builtin_model_ready<R: Runtime>(app: &AppHandle<R>, model: &s
         }
     }
 
-    // 2. Direct filesystem fallback check in app data dir
     if let Ok(app_dir) = app.path().app_data_dir() {
         for dir in &[app_dir.join("models").join("summary"), app_dir.join("models")] {
             if dir.is_dir() {
@@ -465,12 +745,11 @@ pub async fn check_builtin_model_ready<R: Runtime>(app: &AppHandle<R>, model: &s
     false
 }
 
-/// Resolves DefaultLlmStatus purely from pool settings and explicit builtin readiness flag
+/// Resolves DefaultLlmStatus purely from pool settings and explicit builtin readiness flag.
 pub async fn get_default_llm_status_from_pool(
     pool: &SqlitePool,
     is_builtin_ready: bool,
 ) -> Result<DefaultLlmStatus, String> {
-    // Query current SQLite settings
     let row: Option<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT provider, model, ollamaEndpoint FROM settings WHERE id = '1' LIMIT 1",
     )
@@ -490,10 +769,14 @@ pub async fn get_default_llm_status_from_pool(
         raw_model.trim().to_string()
     };
 
-    let saved_key = keychain::get_key(&norm);
+    let saved_key = if norm == "builtin-ai" {
+        None
+    } else {
+        keychain::get_key(&norm)
+    };
     let key_present = saved_key.is_some() && !saved_key.as_deref().unwrap_or("").trim().is_empty();
 
-    let (ready, reason) = if norm == "builtin-ai" {
+    let (mut ready, mut reason) = if norm == "builtin-ai" {
         if is_builtin_ready {
             (true, None)
         } else {
@@ -506,15 +789,11 @@ pub async fn get_default_llm_status_from_pool(
         (true, None)
     } else if norm == "custom-openai" {
         if endpoint.as_deref().unwrap_or("").trim().is_empty() {
-            (
-                false,
-                Some("Endpoint URL not set".to_string()),
-            )
+            (false, Some("Endpoint URL not set".to_string()))
         } else {
             (true, None)
         }
     } else {
-        // Cloud API providers (openai, claude, gemini, groq, openrouter)
         if !key_present {
             (false, Some("No API key saved".to_string()))
         } else if model.is_empty() {
@@ -524,21 +803,47 @@ pub async fn get_default_llm_status_from_pool(
         }
     };
 
+    let health = get_cached_health_state();
+    if ready && health.last_ok == Some(false) {
+        if let Some(ref herr) = health.last_error {
+            if !herr.trim().is_empty() {
+                ready = false;
+                reason = Some(herr.clone());
+            }
+        }
+    }
+
+    let repaired_notice = REPAIR_NOTICE_ONCE
+        .write()
+        .ok()
+        .and_then(|mut g| g.take());
+
     Ok(DefaultLlmStatus {
-        provider: norm,
+        provider: norm.clone(),
+        provider_name: provider_display_name(&norm).to_string(),
+        frontend_provider: frontend_provider_id(&norm).to_string(),
+        model_display_name: format_model_display_name(&model),
+        kind: provider_kind(&norm).to_string(),
         model,
         endpoint,
         key_present,
         ready,
         reason,
+        last_ok: health.last_ok,
+        last_check_ok: health.last_ok,
+        last_error: health.last_error,
+        last_checked_at: health.last_checked_at,
+        repaired_notice,
     })
 }
 
-/// Resolves DefaultLlmStatus using AppHandle to check builtin model disk readiness
+/// Resolves DefaultLlmStatus using AppHandle (running one-time repair if needed)
 pub async fn get_default_llm_status<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Result<DefaultLlmStatus, String> {
+    let _ = repair_provider_mismatch_if_needed(pool).await;
+
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT provider, model FROM settings WHERE id = '1' LIMIT 1",
     )
@@ -559,6 +864,151 @@ pub async fn get_default_llm_status<R: Runtime>(
     };
 
     get_default_llm_status_from_pool(pool, is_builtin_ready).await
+}
+
+/// Performs a lightweight, non-blocking health check on the currently configured default LLM.
+pub async fn run_ai_health_check_inner<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+) -> Result<AiHealthState, String> {
+    let _ = repair_provider_mismatch_if_needed(pool).await;
+    let status = get_default_llm_status(app, pool).await?;
+
+    if status.provider == "builtin-ai" {
+        let ready = check_builtin_model_ready(app, &status.model).await;
+        let state = set_cached_health_state(
+            ready,
+            if ready { None } else { Some("Built-in model not installed".to_string()) },
+        );
+        let _ = app.emit("ai-health-updated", &state);
+        return Ok(state);
+    }
+
+    if status.provider != "ollama" && status.provider != "custom-openai" && !status.key_present {
+        let state = set_cached_health_state(false, Some("No API key saved".to_string()));
+        let _ = app.emit("ai-health-updated", &state);
+        return Ok(state);
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap_or_default();
+
+    let api_key = keychain::get_key(&status.provider).unwrap_or_default();
+    let check_res: Result<(), String> = match status.provider.as_str() {
+        "gemini" => {
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models?key={}",
+                api_key.trim()
+            );
+            match client.get(&url).send().await {
+                Ok(r) if r.status().is_success() => Ok(()),
+                Ok(r) => {
+                    let code = r.status().as_u16();
+                    let body = r.text().await.unwrap_or_default();
+                    Err(map_summary_error(&format!("{} {}", code, body)).message)
+                }
+                Err(e) => Err(map_summary_error(&e.to_string()).message),
+            }
+        }
+        "openai" => {
+            match client
+                .get("https://api.openai.com/v1/models")
+                .bearer_auth(api_key.trim())
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => Ok(()),
+                Ok(r) => Err(map_summary_error(&format!("{} {}", r.status(), r.text().await.unwrap_or_default())).message),
+                Err(e) => Err(map_summary_error(&e.to_string()).message),
+            }
+        }
+        "claude" => {
+            // Minimal Anthropic ping using tiny completion
+            match LLMProvider::from_str("claude") {
+                Ok(prov) => {
+                    match generate_summary(
+                        &client,
+                        &prov,
+                        &status.model,
+                        &api_key,
+                        "Ping",
+                        "Reply OK",
+                        None,
+                        None,
+                        Some(4),
+                        Some(0.0),
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    {
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(map_summary_error(&e).message),
+                    }
+                }
+                Err(e) => Err(e),
+            }
+        }
+        "groq" => {
+            match client
+                .get("https://api.groq.com/openai/v1/models")
+                .bearer_auth(api_key.trim())
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => Ok(()),
+                Ok(r) => Err(map_summary_error(&format!("{} {}", r.status(), r.text().await.unwrap_or_default())).message),
+                Err(e) => Err(map_summary_error(&e.to_string()).message),
+            }
+        }
+        "openrouter" => {
+            match client
+                .get("https://openrouter.ai/api/v1/auth/key")
+                .bearer_auth(api_key.trim())
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => Ok(()),
+                Ok(r) => Err(map_summary_error(&format!("{} {}", r.status(), r.text().await.unwrap_or_default())).message),
+                Err(e) => Err(map_summary_error(&e.to_string()).message),
+            }
+        }
+        "ollama" => {
+            let ep = status
+                .endpoint
+                .as_deref()
+                .unwrap_or("http://127.0.0.1:11434")
+                .trim_end_matches('/');
+            match client.get(format!("{}/api/tags", ep)).send().await {
+                Ok(r) if r.status().is_success() => Ok(()),
+                Ok(r) => Err(format!("Ollama returned status {}", r.status())),
+                Err(e) => Err(map_summary_error(&e.to_string()).message),
+            }
+        }
+        "custom-openai" => {
+            let ep = status
+                .endpoint
+                .as_deref()
+                .unwrap_or("http://localhost:8000/v1")
+                .trim_end_matches('/');
+            match client.get(format!("{}/models", ep)).send().await {
+                Ok(r) if r.status().is_success() || r.status().as_u16() == 401 => Ok(()),
+                Ok(r) => Err(format!("Endpoint returned status {}", r.status())),
+                Err(e) => Err(map_summary_error(&e.to_string()).message),
+            }
+        }
+        _ => Ok(()),
+    };
+
+    let state = match check_res {
+        Ok(()) => set_cached_health_state(true, None),
+        Err(msg) => set_cached_health_state(false, Some(msg)),
+    };
+    let _ = app.emit("ai-health-updated", &state);
+    Ok(state)
 }
 
 /// Tauri command to get the global default LLM status across the app
@@ -595,6 +1045,74 @@ pub async fn api_set_default_llm<R: Runtime>(
     get_default_llm_status(&app, pool).await
 }
 
+/// Tauri command to run a lightweight health check on the default AI configuration.
+#[tauri::command]
+pub async fn api_run_ai_health_check<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<AiHealthState, String> {
+    run_ai_health_check_inner(&app, state.db_manager.pool()).await
+}
+
+/// Unified LLM query command for any frontend AI caller (uses default LLM + Keychain key securely).
+#[tauri::command]
+pub async fn api_query_default_llm<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    system_prompt: String,
+    user_prompt: String,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+) -> Result<serde_json::Value, String> {
+    let pool = state.db_manager.pool();
+    let status = get_default_llm_status(&app, pool).await?;
+    if !status.ready {
+        let reason = status.reason.unwrap_or_else(|| "AI model not ready".to_string());
+        return Err(serde_json::to_string(&map_summary_error(&reason)).unwrap_or(reason));
+    }
+
+    let provider = LLMProvider::from_str(&status.provider)?;
+    let api_key = keychain::get_key(&status.provider).unwrap_or_default();
+    let app_data_dir = app.path().app_data_dir().ok();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    match generate_summary(
+        &client,
+        &provider,
+        &status.model,
+        &api_key,
+        &system_prompt,
+        &user_prompt,
+        status.endpoint.as_deref(),
+        status.endpoint.as_deref(),
+        max_tokens.or(Some(2048)),
+        temperature.or(Some(0.3)),
+        None,
+        app_data_dir.as_ref(),
+        None,
+    )
+    .await
+    {
+        Ok(completion) => {
+            set_cached_health_state(true, None);
+            Ok(serde_json::json!({
+                "content": completion.content,
+                "provider": status.provider,
+                "providerName": status.provider_name,
+                "model": status.model
+            }))
+        }
+        Err(err) => {
+            let mapped = map_summary_error(&err);
+            set_cached_health_state(false, Some(mapped.message.clone()));
+            Err(serde_json::to_string(&mapped).unwrap_or(mapped.message))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,22 +1141,42 @@ mod tests {
     fn test_default_models() {
         assert_eq!(get_default_model_for_provider("openai"), "gpt-4o");
         assert_eq!(get_default_model_for_provider("Claude"), "claude-3-5-sonnet-20241022");
-        assert_eq!(get_default_model_for_provider("google"), "gemini-1.5-pro");
+        assert_eq!(get_default_model_for_provider("google"), "gemini-2.5-flash");
         assert_eq!(get_default_model_for_provider("builtin"), "qwen3.5:4b");
+    }
+
+    #[test]
+    fn test_provider_model_validation_blocks_mismatch() {
+        assert!(validate_provider_model_match("builtin-ai", "gemini-2.5-flash").is_err());
+        assert!(validate_provider_model_match("builtin-ai", "gpt-4o").is_err());
+        assert!(validate_provider_model_match("gemini", "qwen3.5:4b").is_err());
+        assert!(validate_provider_model_match("gemini", "gemini-2.5-flash").is_ok());
+        assert!(validate_provider_model_match("openai", "gpt-4o").is_ok());
+        assert!(validate_provider_model_match("builtin-ai", "qwen3.5:4b").is_ok());
     }
 
     #[test]
     fn test_default_llm_status_serialization() {
         let status = DefaultLlmStatus {
             provider: "openai".to_string(),
+            provider_name: "OpenAI".to_string(),
+            frontend_provider: "openai".to_string(),
             model: "gpt-4o-mini".to_string(),
+            model_display_name: "GPT-4o mini".to_string(),
+            kind: "cloud".to_string(),
             endpoint: None,
             key_present: true,
             ready: true,
             reason: None,
+            last_ok: Some(true),
+            last_check_ok: Some(true),
+            last_error: None,
+            last_checked_at: None,
+            repaired_notice: None,
         };
         let json = serde_json::to_string(&status).unwrap();
         assert!(json.contains("\"keyPresent\":true") || json.contains("\"key_present\":true"));
+        assert!(json.contains("\"providerName\":\"OpenAI\""));
         assert!(json.contains("\"ready\":true"));
     }
 
@@ -676,6 +1214,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_default_llm_status_truthful_readiness() {
+        clear_cached_health_state();
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
             "CREATE TABLE settings (
@@ -684,26 +1223,56 @@ mod tests {
                 model TEXT,
                 whisperModel TEXT,
                 ollamaEndpoint TEXT
-            );"
-        ).execute(&pool).await.unwrap();
+            );",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
 
-        // 1. Built-in AI without downloaded model on disk -> ready = false, reason = "Built-in model not installed"
         sqlx::query("INSERT INTO settings (id, provider, model) VALUES ('1', 'builtin-ai', 'qwen3.5:4b')")
-            .execute(&pool).await.unwrap();
+            .execute(&pool)
+            .await
+            .unwrap();
         let status = get_default_llm_status_from_pool(&pool, false).await.unwrap();
         assert_eq!(status.ready, false);
+        assert_eq!(status.provider_name, "Built-in Neural AI (Local)");
         assert_eq!(status.reason, Some("Built-in model not installed".to_string()));
 
-        // 2. Built-in AI with ready model on disk -> ready = true, reason = None
         let status_ready = get_default_llm_status_from_pool(&pool, true).await.unwrap();
         assert_eq!(status_ready.ready, true);
         assert_eq!(status_ready.reason, None);
 
-        // 3. Cloud API without key in keychain -> ready = false, reason = "No API key saved"
         sqlx::query("UPDATE settings SET provider = 'openai', model = 'gpt-4o' WHERE id = '1'")
-            .execute(&pool).await.unwrap();
+            .execute(&pool)
+            .await
+            .unwrap();
         let status_api = get_default_llm_status_from_pool(&pool, false).await.unwrap();
         assert_eq!(status_api.ready, false);
+        assert_eq!(status_api.provider_name, "OpenAI");
+        assert_eq!(status_api.kind, "cloud");
+        assert_eq!(status_api.model_display_name, "GPT-4o");
         assert_eq!(status_api.reason, Some("No API key saved".to_string()));
+
+        for (prov, mod_id, exp_name, exp_kind) in [
+            ("gemini", "gemini-2.5-flash", "Google Gemini", "cloud"),
+            ("claude", "claude-3-5-haiku-latest", "Anthropic Claude", "cloud"),
+            ("groq", "llama-3.1-8b-instant", "Groq", "cloud"),
+            ("openrouter", "openai/gpt-4o", "OpenRouter", "cloud"),
+            ("ollama", "llama3", "Ollama (Local)", "local"),
+            ("custom-openai", "my-model", "Custom OpenAI-Compatible Server", "cloud"),
+        ] {
+            sqlx::query("UPDATE settings SET provider = ?, model = ? WHERE id = '1'")
+                .bind(prov)
+                .bind(mod_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let st = get_default_llm_status_from_pool(&pool, false).await.unwrap();
+            assert_eq!(st.provider_name, exp_name);
+            assert_eq!(st.kind, exp_kind);
+            let serialized = serde_json::to_string(&st).unwrap();
+            assert!(!serialized.contains("AIza"));
+            assert!(!serialized.contains("sk-"));
+        }
     }
 }

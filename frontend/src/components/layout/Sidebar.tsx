@@ -376,19 +376,19 @@ export const Sidebar: React.FC = () => {
           }}
           className={`w-full flex items-center ${
             isDrawer ? 'justify-start' : 'justify-center lg:justify-start'
-          } gap-2.5 px-2 lg:px-2.5 py-2 rounded-xl text-[13px] font-semibold transition text-left cursor-pointer text-[#4f46e5] hover:bg-[#eef2ff] group relative`}
+          } gap-2.5 px-2 lg:px-2.5 py-2 rounded-xl text-[13px] font-semibold transition text-left cursor-pointer text-[#1d4ed8] hover:bg-[#eff6ff] group relative`}
           title="Ask Your Meetings AI"
           aria-label="Ask Your Meetings AI"
         >
           <div className="relative flex-none">
-            <MessageSquare className="w-4 h-4 text-[#4f46e5] group-hover:scale-110 transition" />
-            <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#7c3aed] ring-2 ring-white" />
+            <MessageSquare className="w-4 h-4 text-[#2563eb] group-hover:scale-110 transition" />
+            <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#3b82f6] ring-2 ring-white" />
           </div>
           <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
             Ask Your Meetings
           </span>
           <span
-            className={`ml-auto text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#f2e9ff] text-[#7c3aed] flex-none ${
+            className={`ml-auto text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#dbeafe] text-[#1d4ed8] flex-none ${
               isDrawer ? 'inline' : 'hidden lg:inline'
             }`}
           >

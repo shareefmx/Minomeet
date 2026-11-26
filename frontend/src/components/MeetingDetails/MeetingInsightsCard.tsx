@@ -141,7 +141,7 @@ export function MeetingInsightsCard({
         {/* Estimated Duration */}
         <div className="bg-gray-50/70 dark:bg-slate-900/40 p-2 rounded-lg border border-gray-100 dark:border-slate-800">
           <div className="flex items-center gap-1 text-[10px] text-gray-500 mb-0.5">
-            <Clock className="w-3 h-3 text-indigo-500" />
+            <Clock className="w-3 h-3 text-[#2563eb]" />
             <span>Active Duration</span>
           </div>
           <div className="flex items-baseline gap-1.5">

@@ -18,6 +18,7 @@ import { NameMeetingModal } from './components/modals/NameMeetingModal';
 import { ConnectCalendarModal } from './components/modals/ConnectCalendarModal';
 import { CalendarSignOutModal } from './components/modals/CalendarSignOutModal';
 import { UpdateNoticeToast } from './components/UpdateNoticeToast';
+import { AiErrorToastHost } from './components/AiErrorToastHost';
 import { X, AlertCircle, RotateCw } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -81,6 +82,9 @@ export const App: React.FC = () => {
 
       {/* Update Notice Toast */}
       <UpdateNoticeToast />
+
+      {/* AI Error Notification Cards */}
+      <AiErrorToastHost />
 
       {/* Toast Notification Container */}
       <ToastHost />

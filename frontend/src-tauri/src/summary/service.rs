@@ -15,7 +15,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -266,7 +265,8 @@ impl SummaryService {
         }
     }
 
-    async fn read_detected_summary_language(
+    async fn read_detected_summary_language<R: tauri::Runtime>(
+        app: &AppHandle<R>,
         pool: &SqlitePool,
         meeting_id: &str,
     ) -> Option<String> {
@@ -289,7 +289,12 @@ impl SummaryService {
             return None;
         };
 
-        match read_detected_summary_language_from_metadata(Path::new(&folder_path)) {
+        let root = crate::audio::storage::audio_dir(app).await;
+        let Ok((abs_folder, _)) = crate::audio::meeting_folders::resolve_contained_folder_abs(&root, &folder_path) else {
+            return None;
+        };
+
+        match read_detected_summary_language_from_metadata(&abs_folder) {
             Ok(language) => language,
             Err(e) => {
                 warn!(
@@ -360,20 +365,14 @@ impl SummaryService {
             }
         };
 
-        // Validate and setup api_key, Flexible for Ollama, BuiltInAI, and CustomOpenAI
+        // Validate and setup api_key via unified ai_provider_store / keychain
         let api_key = if provider == LLMProvider::Ollama || provider == LLMProvider::BuiltInAI || provider == LLMProvider::CustomOpenAI {
-            // These providers don't require API keys from the standard database column
             String::new()
         } else {
-            match SettingsRepository::get_api_key(&pool, &model_provider).await {
-                Ok(Some(key)) if !key.is_empty() => key,
-                Ok(None) | Ok(Some(_)) => {
-                    let err_msg = format!("API key not found for {}", &model_provider);
-                    Self::fail_and_cleanup(&pool, &meeting_id, started_at, &err_msg).await;
-                    return;
-                }
-                Err(e) => {
-                    let err_msg = format!("Failed to retrieve API key for {}: {}", &model_provider, e);
+            match crate::summary::ai_provider_store::get_active_api_key(&pool, &model_provider).await {
+                Some(key) if !key.is_empty() => key,
+                _ => {
+                    let err_msg = format!("API key not found for {}", crate::summary::ai_provider_store::provider_display_name(&model_provider));
                     Self::fail_and_cleanup(&pool, &meeting_id, started_at, &err_msg).await;
                     return;
                 }
@@ -491,7 +490,7 @@ impl SummaryService {
         }
 
         let detected_summary_language =
-            Self::read_detected_summary_language(&pool, &meeting_id)
+            Self::read_detected_summary_language(&_app, &pool, &meeting_id)
                 .await
                 .or_else(|| Self::detect_summary_language_from_text(&text));
 

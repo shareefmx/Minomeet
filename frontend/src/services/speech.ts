@@ -16,6 +16,14 @@ export interface CaptureOptions {
   sampleRate?: number;
 }
 
+export interface TauriSegmentOpen {
+  segment_id: string;
+  sequence_id: number;
+  start_ms: number;
+  speaker_tag?: string;
+  display_time?: string;
+}
+
 export interface TauriTranscriptUpdate {
   text: string;
   timestamp: string;
@@ -27,6 +35,13 @@ export interface TauriTranscriptUpdate {
   audio_start_time?: number;
   audio_end_time?: number;
   duration?: number;
+  segment_id?: string;
+  speaker_tag?: string;
+  start_ms?: number;
+  end_ms?: number;
+  close_reason?: string;
+  latency_ms?: number;
+  replaced?: boolean;
 }
 
 function isTauriEnvironment(): boolean {
@@ -50,6 +65,9 @@ export class SpeechCaptureService {
   private analyser: AnalyserNode | null = null;
   private animFrameId: number | null = null;
   private unlistenTranscript: UnlistenFn | null = null;
+  private unlistenSegmentOpen: UnlistenFn | null = null;
+  private unlistenSegmentPartial: UnlistenFn | null = null;
+  private unlistenSegmentFinal: UnlistenFn | null = null;
   private unlistenLevels: UnlistenFn | null = null;
   private unlistenStopped: UnlistenFn | null = null;
   private activeSourceType: AudioSourceType = 'mixed';
@@ -104,10 +122,10 @@ export class SpeechCaptureService {
    * Starts live audio capture (Native Tauri engine with Parakeet/Whisper STT or WebAudio fallback)
    */
   public async startCapture(
-    onTranscriptLine: (line: TranscriptLine) => void,
+    onTranscriptLine: (line: TranscriptLine, meta?: { replaced?: boolean }) => void,
     sourceType: AudioSourceType = 'mixed',
     onVolumeChange?: (volume: number) => void,
-    onInterimText?: (interim: string) => void,
+    onInterimText?: (interim: string, meta?: { segmentId?: string; sequenceId?: number; time?: string; opened?: boolean }) => void,
     options?: CaptureOptions
   ): Promise<{ success: boolean; hasSystemAudio: boolean }> {
     this.activeSourceType = options?.sourceType || sourceType;
@@ -120,24 +138,87 @@ export class SpeechCaptureService {
       try {
         console.log('[SpeechService] Launching native desktop recording pipeline...');
 
-        // Listen for real-time transcript updates from Rust worker
-        if (this.unlistenTranscript) this.unlistenTranscript();
+        if (this.unlistenTranscript) { this.unlistenTranscript(); this.unlistenTranscript = null; }
+        if (this.unlistenSegmentOpen) { this.unlistenSegmentOpen(); this.unlistenSegmentOpen = null; }
+        if (this.unlistenSegmentPartial) { this.unlistenSegmentPartial(); this.unlistenSegmentPartial = null; }
+        if (this.unlistenSegmentFinal) { this.unlistenSegmentFinal(); this.unlistenSegmentFinal = null; }
+
+        const dispatchFinal = (update: TauriTranscriptUpdate) => {
+          if (!update || !update.text || !update.text.trim()) return;
+          const seq = update.sequence_id ?? 0;
+          const segId = update.segment_id || `seg_${seq || Date.now()}`;
+          const startMs =
+            typeof update.start_ms === 'number'
+              ? update.start_ms
+              : Math.round((update.audio_start_time ?? 0) * 1000);
+          const endMs =
+            typeof update.end_ms === 'number'
+              ? update.end_ms
+              : Math.round((update.audio_end_time ?? update.audio_start_time ?? 0) * 1000);
+          const timeStr = formatAudioTime(startMs / 1000);
+
+          onTranscriptLine(
+            {
+              id: segId,
+              time: timeStr,
+              speaker: '',
+              text: update.text.trim(),
+              sequenceId: seq,
+              startMs,
+              endMs,
+            },
+            { replaced: Boolean(update.replaced) }
+          );
+          onInterimText?.('');
+        };
+
+        this.unlistenSegmentOpen = await listen<TauriSegmentOpen>('segment-open', (event) => {
+          const payload = event.payload;
+          if (!payload || !payload.segment_id) return;
+          onInterimText?.('...', {
+            segmentId: payload.segment_id,
+            sequenceId: payload.sequence_id,
+            time: formatAudioTime((payload.start_ms ?? 0) / 1000),
+            opened: true,
+          });
+        });
+
+        this.unlistenSegmentPartial = await listen<TauriTranscriptUpdate>('segment-partial', (event) => {
+          const update = event.payload;
+          if (!update || !update.text || !update.text.trim()) return;
+          const startMs =
+            typeof update.start_ms === 'number'
+              ? update.start_ms
+              : Math.round((update.audio_start_time ?? 0) * 1000);
+          onInterimText?.(update.text.trim(), {
+            segmentId: update.segment_id || `seg_${update.sequence_id ?? 0}`,
+            sequenceId: update.sequence_id ?? 0,
+            time: formatAudioTime(startMs / 1000),
+            opened: false,
+          });
+        });
+
+        this.unlistenSegmentFinal = await listen<TauriTranscriptUpdate>('segment-final', (event) => {
+          dispatchFinal(event.payload);
+        });
+
+        // Compatibility fallback listener for transcript-update events (reducer dedupes by segmentId/sequenceId)
         this.unlistenTranscript = await listen<TauriTranscriptUpdate>('transcript-update', (event) => {
           const update = event.payload;
           if (!update || !update.text || !update.text.trim()) return;
-
           if (update.is_partial) {
-            onInterimText?.(update.text.trim());
-          } else {
-            const timeStr = formatAudioTime(update.audio_start_time);
-
-            onTranscriptLine({
-              id: 'line-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
-              time: timeStr,
-              speaker: '',
-              text: update.text.trim()
+            const startMs =
+              typeof update.start_ms === 'number'
+                ? update.start_ms
+                : Math.round((update.audio_start_time ?? 0) * 1000);
+            onInterimText?.(update.text.trim(), {
+              segmentId: update.segment_id || `seg_${update.sequence_id ?? 0}`,
+              sequenceId: update.sequence_id ?? 0,
+              time: formatAudioTime(startMs / 1000),
+              opened: false,
             });
-            onInterimText?.('');
+          } else {
+            dispatchFinal(update);
           }
         });
 
@@ -347,11 +428,6 @@ export class SpeechCaptureService {
   public async stopCapture(): Promise<Blob | null> {
     this.isPaused = false;
 
-    // Cleanup listeners
-    if (this.unlistenTranscript) {
-      this.unlistenTranscript();
-      this.unlistenTranscript = null;
-    }
     if (this.unlistenLevels) {
       this.unlistenLevels();
       this.unlistenLevels = null;
@@ -368,16 +444,38 @@ export class SpeechCaptureService {
       (this as any).recognition = null;
     }
 
-    // Stop native Tauri recording
+    // Stop native Tauri recording while keeping transcript listeners active until drain completes
+    (this as any).lastRecordingFolder = null;
     if (this.isTauri) {
+      let unlistenSaved: (() => void) | null = null;
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        unlistenSaved = await listen<any>('recording-saved', (event) => {
+          const folder = event?.payload?.meeting_folder;
+          if (typeof folder === 'string' && folder.trim()) {
+            (this as any).lastRecordingFolder = folder.trim();
+          }
+        });
+      } catch {}
+
       try {
         await invoke('stop_recording', {
           args: { save_path: '' }
         });
+        // Yield briefly so trailing segment-final and recording-saved events deliver before unlisten
+        await new Promise(r => setTimeout(r, 90));
       } catch (e) {
         console.warn('[SpeechService] stop_recording error:', e);
+      } finally {
+        if (unlistenSaved) unlistenSaved();
       }
     }
+
+    // Now safe to tear down transcript listeners after backend queue drained
+    if (this.unlistenTranscript) { this.unlistenTranscript(); this.unlistenTranscript = null; }
+    if (this.unlistenSegmentOpen) { this.unlistenSegmentOpen(); this.unlistenSegmentOpen = null; }
+    if (this.unlistenSegmentPartial) { this.unlistenSegmentPartial(); this.unlistenSegmentPartial = null; }
+    if (this.unlistenSegmentFinal) { this.unlistenSegmentFinal(); this.unlistenSegmentFinal = null; }
 
     // Stop WebAudio tracks
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {

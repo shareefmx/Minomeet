@@ -32,6 +32,20 @@ import {
 } from 'lucide-react';
 import { Meeting, ActionItem } from '../../types/meeting';
 import { getEffectiveModelForAgent, AI_PROVIDERS_CONFIG, getAvailableModelsForProvider } from '../../utils/aiModelConfig';
+import { notifyAiError, parseAiError } from '../../utils/aiErrorNotifier';
+import {
+  splitParagraphs,
+  splitSentences,
+  deleteSummaryParagraph,
+  deleteSummarySentence,
+  deleteDecisionAt,
+  deleteActionItemAt,
+  deleteHighlightAt,
+  deleteNextStepAt,
+  deleteSection,
+  deleteCustomSectionItem,
+  MomDeletableSection
+} from '../../utils/momEditHelpers';
 import { ToolbarButton, ToolbarSelect } from '../common/ToolbarButton';
 import { listen } from '@tauri-apps/api/event';
 
@@ -160,6 +174,7 @@ export const NotesScreen: React.FC = () => {
     activeTranscriptionModel,
     isGeneratingSummary,
     generateSummaryForActive,
+    cancelSummaryGeneration,
     updateActiveMeeting,
     updateActiveSummary,
     openModal,
@@ -230,7 +245,14 @@ export const NotesScreen: React.FC = () => {
   const [showRegeneratePrompt, setShowRegeneratePrompt] = useState(false);
   const [enhanceError, setEnhanceError] = useState<{ code: string; message: string } | null>(null);
   const [summaryProgress, setSummaryProgress] = useState<number>(0);
-  const [summaryPhase, setSummaryPhase] = useState<string>('Reading meeting transcript…');
+  const [summaryPhase, setSummaryPhase] = useState<string>('Reading transcript');
+  const [summaryElapsedSec, setSummaryElapsedSec] = useState<number>(0);
+  const [momUndoStack, setMomUndoStack] = useState<
+    Array<{ summary: any; title?: string; label: string }>
+  >([]);
+  const [undoBannerLabel, setUndoBannerLabel] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const summaryIntervalRef = useRef<any>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const leftToolbarRef = useRef<HTMLDivElement>(null);
@@ -334,75 +356,58 @@ export const NotesScreen: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Dynamic smooth steady progressive animation when generating summary
+  // Real backend stage progress + live elapsed timer during MOM synthesis
   useEffect(() => {
     let active = true;
+    let unlisten: (() => void) | null = null;
 
     if (isGeneratingSummary) {
-      setSummaryProgress(1);
-      setSummaryPhase('Reading & parsing transcript segments…');
-      let current = 1;
+      setSummaryProgress(5);
+      setSummaryElapsedSec(0);
+      setSummaryPhase('Reading transcript');
 
-      const advanceProgress = () => {
-        if (!active) return;
-
-        // Stage-based progressive pacing based on document creation flow:
-        // 1-20%: Parsing & speech segmentation (~260ms / 1%)
-        // 20-50%: Context analysis & thematic clustering (~360ms / 1%)
-        // 50-75%: Key decisions & action items matrix extraction (~480ms / 1%)
-        // 75-92%: Formatting & drafting Minutes of Meeting document (~720ms / 1%)
-        // 92-96%: Polishing layout & markdown structure (~1500ms / 1%)
-        let delay = 260;
-        let step = 1;
-
-        if (current < 20) {
-          delay = 260;
-        } else if (current < 50) {
-          delay = 360;
-        } else if (current < 75) {
-          delay = 480;
-        } else if (current < 92) {
-          delay = 720;
-        } else if (current < 96) {
-          delay = 1500;
-        } else {
-          // Asymptotically hold at 96% with slow gentle micro-intervals
-          delay = 3500;
-          step = 0;
-        }
-
-        if (current + step <= 96) {
-          current += step;
-        }
-
-        // Synchronize phase description with percentage
-        if (current < 25) {
-          setSummaryPhase('Reading & parsing transcript segments…');
-        } else if (current < 50) {
-          setSummaryPhase('Analyzing discussion context & key topics…');
-        } else if (current < 75) {
-          setSummaryPhase('Extracting Key Decisions & Action Items matrix…');
-        } else if (current < 95) {
-          setSummaryPhase('Formatting & structuring Minutes of Meeting document…');
-        } else {
-          setSummaryPhase('Finalizing Minutes of Meeting document…');
-        }
-
-        setSummaryProgress(current);
-
+      const startedAt = Date.now();
+      const timerId = setInterval(() => {
         if (active) {
-          summaryIntervalRef.current = setTimeout(advanceProgress, delay);
+          setSummaryElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
         }
-      };
+      }, 1000);
 
-      summaryIntervalRef.current = setTimeout(advanceProgress, 260);
+      listen<any>('mom_generation_progress', (event) => {
+        if (!active || !event.payload) return;
+        const p = event.payload;
+        if (activeMeeting?.id && p.meetingId && p.meetingId !== activeMeeting.id) return;
+        if (p.stageLabel) setSummaryPhase(p.stageLabel);
+        if (p.stage === 'reading') setSummaryProgress(15);
+        else if (p.stage === 'extracting') {
+          const pct = p.total > 0 ? 20 + Math.round((p.done / p.total) * 35) : 45;
+          setSummaryProgress(pct);
+        } else if (p.stage === 'writing') setSummaryProgress(72);
+        else if (p.stage === 'checking') setSummaryProgress(92);
+      })
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch(() => {});
+
+      let current = 8;
+      const advanceFallback = () => {
+        if (!active) return;
+        if (current < 94) {
+          current = Math.min(94, current + 3);
+          setSummaryProgress((prev) => Math.max(prev, current));
+        }
+        summaryIntervalRef.current = setTimeout(advanceFallback, 900);
+      };
+      summaryIntervalRef.current = setTimeout(advanceFallback, 900);
 
       return () => {
         active = false;
+        clearInterval(timerId);
         if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
+        if (unlisten) unlisten();
       };
     } else {
-      // Smooth completion: ramp to 100% cleanly
       if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
       setSummaryProgress(prev => (prev > 0 ? 100 : 0));
       setSummaryPhase('Minutes of Meeting Document Prepared!');
@@ -411,8 +416,9 @@ export const NotesScreen: React.FC = () => {
     return () => {
       active = false;
       if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
+      if (unlisten) unlisten();
     };
-  }, [isGeneratingSummary]);
+  }, [isGeneratingSummary, activeMeeting?.id]);
 
   if (!activeMeeting) {
     return (
@@ -465,10 +471,14 @@ export const NotesScreen: React.FC = () => {
 
   const hasTranscript = (activeMeeting?.transcript?.length || 0) > 0;
   const isAiReady = defaultLlmStatus ? defaultLlmStatus.ready : activeMomModel.isUsable;
+  const rawNotReadyReason =
+    defaultLlmStatus?.reason || activeMomModel.error || 'Open Settings → AI Model to configure.';
   const notReadyReason = !hasTranscript
     ? 'No transcript lines to enhance'
     : !isAiReady
-    ? defaultLlmStatus?.reason || 'AI model not ready. Open Settings → AI Model to configure.'
+    ? rawNotReadyReason.startsWith('AI not ready')
+      ? rawNotReadyReason
+      : `AI not ready: ${rawNotReadyReason}`
     : '';
 
   const isCloudProvider =
@@ -493,6 +503,24 @@ export const NotesScreen: React.FC = () => {
             total: payload.total,
             changedCount: payload.changed_count
           });
+          if (Array.isArray(payload.partial_segments) && payload.partial_segments.length > 0) {
+            const byId = new Map<string, any>(
+              payload.partial_segments.map((s: any) => [s.id, s])
+            );
+            const updatedTranscript = (activeMeeting.transcript || []).map((line) => {
+              const hit = byId.get(line.id);
+              if (hit && hit.changed) {
+                return {
+                  ...line,
+                  originalText: line.originalText || hit.original_text,
+                  text: hit.enhanced_text,
+                  enhanced: true
+                };
+              }
+              return line;
+            });
+            updateActiveMeeting({ transcript: updatedTranscript }, true, activeMeeting.id);
+          }
         }
       });
     } catch (_) {}
@@ -501,7 +529,7 @@ export const NotesScreen: React.FC = () => {
       const result = await api.enhanceTranscript(activeMeeting.id);
       const full = await api.getMeeting(activeMeeting.id);
       if (full && full.transcript) {
-        updateActiveMeeting({ transcript: full.transcript });
+        updateActiveMeeting({ transcript: full.transcript }, true, activeMeeting.id);
       }
       setIsEnhancing(false);
       setEnhanceProgress(null);
@@ -510,14 +538,21 @@ export const NotesScreen: React.FC = () => {
         showChanges: true
       });
       setShowRegeneratePrompt(true);
-      showToast('Transcript Enhanced', `${result.changedCount} lines improved. Original text kept.`, 'success');
+      const suffix = result.partialTimeout
+        ? 'Partial chunks saved (hit 60s timeout).'
+        : 'Original text kept.';
+      showToast('Transcript Enhanced', `${result.changedCount} lines improved. ${suffix}`, 'success');
     } catch (err: any) {
       setIsEnhancing(false);
       setEnhanceProgress(null);
-      const msg = err?.message || err || 'Failed to enhance transcript';
-      const code = err?.code || 'error';
-      setEnhanceError({ code, message: msg });
-      showToast('Enhance Failed', msg, 'error');
+      const parsed = parseAiError(err);
+      setEnhanceError({ code: parsed.code, message: parsed.message });
+      notifyAiError({
+        feature: 'Transcript Enhance',
+        code: parsed.code,
+        message: parsed.message,
+        onRetry: startEnhance
+      });
     } finally {
       if (unlisten) unlisten();
     }
@@ -614,9 +649,68 @@ export const NotesScreen: React.FC = () => {
 
   const handleDeleteActionItem = (idx: number) => {
     if (!summary) return;
-    const updated = summary.actionItems.filter((_, i) => i !== idx);
-    updateActiveSummary({ actionItems: updated });
+    applyMomEditWithUndo(deleteActionItemAt(summary, idx), 'Action item');
   };
+
+  const applyMomEditWithUndo = (
+    nextSummary: any,
+    label: string,
+    nextTitle?: string
+  ) => {
+    if (!activeMeeting || !summary) return;
+    setMomUndoStack((prev) => [
+      ...prev.slice(-29),
+      {
+        summary: JSON.parse(JSON.stringify(summary)),
+        title: nextTitle !== undefined ? activeMeeting.title : undefined,
+        label
+      }
+    ]);
+    setUndoBannerLabel(`Deleted ${label}`);
+    setConfirmDeleteKey(null);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => {
+      setUndoBannerLabel(null);
+    }, 8000);
+
+    if (nextTitle !== undefined) {
+      updateActiveMeeting({ title: nextTitle, summary: nextSummary }, true);
+    } else {
+      updateActiveSummary(nextSummary);
+    }
+  };
+
+  const handleUndoMomEdit = () => {
+    if (momUndoStack.length === 0) return;
+    const last = momUndoStack[momUndoStack.length - 1];
+    setMomUndoStack((prev) => prev.slice(0, -1));
+    setUndoBannerLabel(null);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    if (last.title !== undefined) {
+      updateActiveMeeting({ title: last.title, summary: last.summary }, true);
+    } else {
+      updateActiveSummary(last.summary);
+    }
+  };
+
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        const target = e.target as HTMLElement | null;
+        const isTyping =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable ||
+            target.getAttribute('contenteditable') === 'true');
+        if (isTyping || momUndoStack.length === 0) return;
+        e.preventDefault();
+        handleUndoMomEdit();
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [momUndoStack]);
 
   const handleAddDecision = () => {
     if (!summary) return;
@@ -1181,9 +1275,9 @@ export const NotesScreen: React.FC = () => {
               <div className="w-full">
                 <ToolbarButton
                   onClick={() => openModal('email')}
-                  variant="purple"
+                  variant="primary"
                   className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
-                  icon={<Mail className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#7e22ce] dark:text-purple-300 flex-none" />}
+                  icon={<Mail className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#1d4ed8] flex-none" />}
                   title="Generate follow-up email draft"
                   tooltip="Generate follow-up email draft"
                 >
@@ -1413,7 +1507,7 @@ export const NotesScreen: React.FC = () => {
                   <AlertCircle className="w-4 h-4 text-amber-600 flex-none" />
                 )}
                 <span className="font-semibold">
-                  {activeMomModel.error || "Summary model not ready. Open Settings → AI Model to download or configure."}
+                  AI not ready: {activeMomModel.error || 'Open Settings → AI Model to download or configure.'}
                 </span>
               </div>
               {activeMomModel.status !== 'loading' && (
@@ -1436,11 +1530,11 @@ export const NotesScreen: React.FC = () => {
                   {/* Equalizer animation */}
                   <div className="flex items-center justify-center gap-1.5 h-10">
                     <span className="w-1 bg-[#2563eb] rounded-full animate-eq-1 shadow-xs" />
-                    <span className="w-1 bg-[#4f46e5] rounded-full animate-eq-2 shadow-xs" />
-                    <span className="w-1 bg-[#7c3aed] rounded-full animate-eq-3 shadow-xs" />
+                    <span className="w-1 bg-[#3b82f6] rounded-full animate-eq-2 shadow-xs" />
+                    <span className="w-1 bg-[#1d4ed8] rounded-full animate-eq-3 shadow-xs" />
                     <span className="w-1 bg-[#2563eb] rounded-full animate-eq-4 shadow-xs" />
                     <span className="w-1 bg-[#3b82f6] rounded-full animate-eq-5 shadow-xs" />
-                    <span className="w-1 bg-[#7c3aed] rounded-full animate-eq-6 shadow-xs" />
+                    <span className="w-1 bg-[#1d4ed8] rounded-full animate-eq-6 shadow-xs" />
                   </div>
 
                   {/* Progress percentage */}
@@ -1461,32 +1555,45 @@ export const NotesScreen: React.FC = () => {
                   <div className="w-full space-y-1.5">
                     <div className="w-full h-2.5 bg-[#e2e8f0] rounded-full overflow-hidden p-0.5 relative">
                       <div
-                        className="h-full bg-gradient-to-r from-[#2563eb] via-[#4f46e5] to-[#7c3aed] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
+                        className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
                         style={{ width: `${summaryProgress}%` }}
                       >
                         <div className="absolute inset-0 bg-white/30 animate-shimmer w-1/2" />
                       </div>
                     </div>
                     <div className="flex justify-between text-[10px] font-mono text-[#9aa2af]">
-                      <span>Transcript</span>
-                      <span>Key Decisions</span>
-                      <span>Action Items</span>
-                      <span>MOM</span>
+                      <span>Reading</span>
+                      <span>Extracting</span>
+                      <span>Writing</span>
+                      <span>Checking</span>
                     </div>
                   </div>
 
+                  <div className="flex items-center justify-center gap-3">
+                    <span className="text-[11px] font-mono text-[#6b7280] tabular-nums">
+                      Elapsed: {summaryElapsedSec}s
+                    </span>
+                    <button
+                      type="button"
+                      onClick={cancelSummaryGeneration}
+                      className="px-3 py-1 rounded-lg text-xs font-semibold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+
                   <p className="text-[11px] text-[#9aa2af]">
-                    On-Device Neural Synthesis &bull; Zero Cloud Upload
+                    {activeMomModel.providerName || 'AI Provider'} &bull; {activeMomModel.modelId || 'Default Model'}
                   </p>
                 </div>
               ) : (
                 <>
                   <div className="w-16 h-16 rounded-2xl bg-[#f3f4f6] flex items-center justify-center text-[#9aa2af] mb-4 shadow-sm">
-                    <Sparkles className="w-7 h-7 text-[#4f46e5]" />
+                    <Sparkles className="w-7 h-7 text-[#2563eb]" />
                   </div>
                   <h2 className="text-lg font-bold text-[#111827] mb-2">No Summary Generated Yet</h2>
                   <p className="text-xs text-[#6b7280] max-w-sm mb-6 leading-relaxed">
-                    Generate an on-device AI summary of this transcript to extract key decisions, action items and structured notes according to <b>{activeTemplate}</b>.
+                    Generate a structured AI MOM summary of this transcript using <b>{activeTemplate}</b>.
                   </p>
                   <button
                     onClick={() => generateSummaryForActive(activeTemplate, activeLang)}
@@ -1510,11 +1617,21 @@ export const NotesScreen: React.FC = () => {
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563eb]" />
                       <span>{summaryPhase}</span>
                     </span>
-                    <span className="font-mono text-[#2563eb] text-sm tabular-nums font-black">{summaryProgress}%</span>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono text-[#64748b] text-[11px] tabular-nums">{summaryElapsedSec}s</span>
+                      <span className="font-mono text-[#2563eb] text-sm tabular-nums font-black">{summaryProgress}%</span>
+                      <button
+                        type="button"
+                        onClick={cancelSummaryGeneration}
+                        className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-red-600 hover:text-red-700 bg-white border border-red-200 hover:bg-red-50 transition cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
                   <div className="w-full h-2 bg-[#dbeafe] rounded-full overflow-hidden relative">
                     <div
-                      className="h-full bg-gradient-to-r from-[#2563eb] via-[#4f46e5] to-[#7c3aed] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
+                      className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
                       style={{ width: `${summaryProgress}%` }}
                     >
                       <div className="absolute inset-0 bg-white/30 animate-shimmer w-1/2" />
@@ -1529,7 +1646,7 @@ export const NotesScreen: React.FC = () => {
                 return (
                   <div className="flex-1 overflow-y-auto no-scrollbar p-4 sm:p-6 lg:p-8 space-y-6 max-w-3xl mx-auto w-full">
                     {/* 1. Header & Title */}
-                    <div>
+                    <div className="group/title relative">
                       <div className="flex items-center gap-2 mb-2">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#f3f4f6] text-[#374151] border border-[#e5e7eb]">
                           <FileText className="w-3.5 h-3.5 text-[#64748b]" />
@@ -1537,17 +1654,53 @@ export const NotesScreen: React.FC = () => {
                         </span>
                       </div>
 
-                      <h1
-                        contentEditable
-                        suppressContentEditableWarning
-                        onBlur={(e) => {
-                          const newTitle = e.currentTarget.textContent || activeMeeting.title;
-                          updateActiveMeeting({ title: newTitle });
-                        }}
-                        className="text-2xl font-black text-[#111827] hover:bg-yellow-50/70 p-1 -ml-1 rounded transition"
-                      >
-                        {activeMeeting.title}
-                      </h1>
+                      <div className="flex items-start justify-between gap-2">
+                        <h1
+                          contentEditable
+                          suppressContentEditableWarning
+                          onBlur={(e) => {
+                            const newTitle = e.currentTarget.textContent || activeMeeting.title;
+                            updateActiveMeeting({ title: newTitle });
+                          }}
+                          className="text-2xl font-black text-[#111827] hover:bg-yellow-50/70 p-1 -ml-1 rounded transition flex-1 min-w-0"
+                        >
+                          {activeMeeting.title}
+                        </h1>
+                        {confirmDeleteKey === 'title' ? (
+                          <div className="flex items-center gap-1.5 pt-1 flex-none">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                applyMomEditWithUndo(
+                                  { ...summary, title: 'Untitled Meeting' },
+                                  'Meeting title',
+                                  'Untitled Meeting'
+                                )
+                              }
+                              className="px-2 py-0.5 text-[11px] font-bold rounded bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                            >
+                              Delete title?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(null)}
+                              className="px-2 py-0.5 text-[11px] font-semibold rounded border border-gray-200 text-gray-600 hover:bg-gray-50 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKey('title')}
+                            aria-label="Delete meeting title"
+                            title="Delete meeting title"
+                            className="opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100 p-1.5 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition cursor-pointer flex-none mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
 
                       <div className="flex items-center gap-3 text-xs text-[#9aa2af] mt-1 font-mono">
                         <span className="flex items-center gap-1">
@@ -1598,50 +1751,209 @@ export const NotesScreen: React.FC = () => {
 
                     {/* 3. Summary Block */}
                     {summary.summary && summary.summary.trim().length > 0 && (
-                      <div>
-                        <h3 className="text-xs font-black text-[#111827] mb-2 uppercase tracking-wide">
-                          {tmpl.summaryLabel}
-                        </h3>
-                        <p
-                          contentEditable
-                          suppressContentEditableWarning
-                          onBlur={(e) => updateActiveSummary({ summary: e.currentTarget.textContent || '' })}
-                          className="text-[14.5px] leading-relaxed text-[#374151] hover:bg-yellow-50/70 p-1.5 -ml-1.5 rounded transition"
-                        >
-                          {summary.summary}
-                        </p>
+                      <div className="group/sec">
+                        <div className="flex items-center justify-between mb-2">
+                          <h3 className="text-xs font-black text-[#111827] uppercase tracking-wide">
+                            {tmpl.summaryLabel}
+                          </h3>
+                          {confirmDeleteKey === 'sec-summary' ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applyMomEditWithUndo(
+                                    deleteSection(summary, 'summary'),
+                                    `${tmpl.summaryLabel} section`
+                                  )
+                                }
+                                className="px-2 py-0.5 text-[11px] font-bold rounded bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                              >
+                                Delete section?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="px-2 py-0.5 text-[11px] font-semibold rounded border border-gray-200 text-gray-600 hover:bg-gray-50 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey('sec-summary')}
+                              aria-label={`Delete ${tmpl.summaryLabel} section`}
+                              title={`Delete ${tmpl.summaryLabel} section`}
+                              className="opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-2.5">
+                          {splitParagraphs(summary.summary).map((para, pIdx) => (
+                            <div
+                              key={pIdx}
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.key === 'Delete' &&
+                                  e.target === e.currentTarget
+                                ) {
+                                  e.preventDefault();
+                                  applyMomEditWithUndo(
+                                    deleteSummaryParagraph(summary, pIdx),
+                                    'paragraph'
+                                  );
+                                }
+                              }}
+                              className="group/para flex items-start justify-between gap-2 rounded-lg p-1.5 -ml-1.5 hover:bg-[#f8fafc] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/30"
+                            >
+                              <p className="text-[14.5px] leading-relaxed text-[#374151] flex-1">
+                                {splitSentences(para).map((sentence, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className="group/sent inline-flex items-baseline gap-0.5 mr-1.5 rounded px-0.5 hover:bg-yellow-50/70 transition"
+                                  >
+                                    <span
+                                      contentEditable
+                                      suppressContentEditableWarning
+                                      onBlur={(e) => {
+                                        const edited = (e.currentTarget.textContent || '').trim();
+                                        const allParas = splitParagraphs(summary.summary);
+                                        const sents = splitSentences(allParas[pIdx] || '');
+                                        if (edited) sents[sIdx] = edited;
+                                        else sents.splice(sIdx, 1);
+                                        if (sents.length === 0) allParas.splice(pIdx, 1);
+                                        else allParas[pIdx] = sents.join(' ');
+                                        updateActiveSummary({ summary: allParas.join('\n\n') });
+                                      }}
+                                      className="outline-none"
+                                    >
+                                      {sentence}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        applyMomEditWithUndo(
+                                          deleteSummarySentence(summary, pIdx, sIdx),
+                                          'sentence'
+                                        )
+                                      }
+                                      aria-label={`Delete sentence ${sIdx + 1}`}
+                                      title="Delete sentence"
+                                      className="opacity-0 group-hover/sent:opacity-100 focus-visible:opacity-100 inline-flex items-center justify-center text-gray-400 hover:text-red-600 p-0.5 rounded cursor-pointer align-middle transition"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </span>
+                                ))}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applyMomEditWithUndo(
+                                    deleteSummaryParagraph(summary, pIdx),
+                                    'paragraph'
+                                  )
+                                }
+                                aria-label={`Delete summary paragraph ${pIdx + 1}`}
+                                title="Delete paragraph"
+                                className="opacity-0 group-hover/para:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer flex-none mt-0.5"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
 
                     {/* 4. Key Decisions */}
                     {summary.keyDecisions && summary.keyDecisions.length > 0 && (
-                      <div>
+                      <div className="group/sec">
                         <div className="flex items-center justify-between mb-2">
                           <h3 className="text-xs font-black text-[#111827] uppercase tracking-wide">
                             {tmpl.decisionsLabel}
                           </h3>
-                          <button
-                            onClick={handleAddDecision}
-                            className="text-xs text-[#2563eb] hover:underline font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" /> Add item
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={handleAddDecision}
+                              className="text-xs text-[#2563eb] hover:underline font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" /> Add item
+                            </button>
+                            {confirmDeleteKey === 'sec-decisions' ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyMomEditWithUndo(
+                                      deleteSection(summary, 'decisions'),
+                                      `${tmpl.decisionsLabel} section`
+                                    )
+                                  }
+                                  className="px-2 py-0.5 text-[11px] font-bold rounded bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                                >
+                                  Delete section?
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(null)}
+                                  className="px-2 py-0.5 text-[11px] font-semibold rounded border border-gray-200 text-gray-600 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey('sec-decisions')}
+                                aria-label={`Delete ${tmpl.decisionsLabel} section`}
+                                title={`Delete ${tmpl.decisionsLabel} section`}
+                                className="opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <ul className="list-disc pl-5 space-y-1.5 text-[14px] text-[#374151]">
                           {summary.keyDecisions.map((decision, idx) => (
-                            <li key={idx} className="leading-relaxed">
-                              <span
-                                contentEditable
-                                suppressContentEditableWarning
-                                onBlur={(e) => {
-                                  const updated = [...summary.keyDecisions];
-                                  updated[idx] = e.currentTarget.textContent || '';
-                                  updateActiveSummary({ keyDecisions: updated });
-                                }}
-                                className="hover:bg-yellow-50/70 p-0.5 rounded transition"
-                              >
-                                {decision}
-                              </span>
+                            <li
+                              key={idx}
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Delete' && e.target === e.currentTarget) {
+                                  e.preventDefault();
+                                  applyMomEditWithUndo(deleteDecisionAt(summary, idx), 'decision');
+                                }
+                              }}
+                              className="leading-relaxed group/row rounded pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/30"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span
+                                  contentEditable
+                                  suppressContentEditableWarning
+                                  onBlur={(e) => {
+                                    const updated = [...summary.keyDecisions];
+                                    updated[idx] = e.currentTarget.textContent || '';
+                                    updateActiveSummary({ keyDecisions: updated });
+                                  }}
+                                  className="hover:bg-yellow-50/70 p-0.5 rounded transition flex-1"
+                                >
+                                  {decision}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => applyMomEditWithUndo(deleteDecisionAt(summary, idx), 'decision')}
+                                  aria-label={`Delete decision ${idx + 1}`}
+                                  title="Delete decision"
+                                  className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer flex-none"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </li>
                           ))}
                         </ul>
@@ -1650,17 +1962,52 @@ export const NotesScreen: React.FC = () => {
 
                     {/* 5. Action Items Table */}
                     {summary.actionItems && summary.actionItems.length > 0 && (
-                      <div>
+                      <div className="group/sec">
                       <div className="flex items-center justify-between mb-2">
                         <h3 className="text-xs font-black text-[#111827] uppercase tracking-wide">
                           {tmpl.actionItemsLabel}
                         </h3>
-                        <button
-                          onClick={handleAddActionItem}
-                          className="inline-flex items-center gap-1 text-xs font-bold text-[#2563eb] bg-[#eff6ff] hover:bg-[#dbeafe] px-2.5 py-1 rounded-lg transition cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" /> Add row
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={handleAddActionItem}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#2563eb] bg-[#eff6ff] hover:bg-[#dbeafe] px-2.5 py-1 rounded-lg transition cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" /> Add row
+                          </button>
+                          {confirmDeleteKey === 'sec-actions' ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applyMomEditWithUndo(
+                                    deleteSection(summary, 'actions'),
+                                    `${tmpl.actionItemsLabel} section`
+                                  )
+                                }
+                                className="px-2 py-0.5 text-[11px] font-bold rounded bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                              >
+                                Delete section?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="px-2 py-0.5 text-[11px] font-semibold rounded border border-gray-200 text-gray-600 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey('sec-actions')}
+                              aria-label={`Delete ${tmpl.actionItemsLabel} section`}
+                              title={`Delete ${tmpl.actionItemsLabel} section`}
+                              className="opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="border border-[#e5e7eb] rounded-xl overflow-x-auto no-scrollbar shadow-xs w-full">
@@ -1679,7 +2026,14 @@ export const NotesScreen: React.FC = () => {
                             {summary.actionItems.map((act, idx) => (
                               <tr
                                 key={act.id || idx}
-                                className={`hover:bg-[#f9fafb] transition ${
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Delete' && e.target === e.currentTarget) {
+                                    e.preventDefault();
+                                    handleDeleteActionItem(idx);
+                                  }
+                                }}
+                                className={`group/row hover:bg-[#f9fafb] transition ${
                                   act.completed ? 'bg-green-50/40 opacity-70' : ''
                                 }`}
                               >
@@ -1751,9 +2105,11 @@ export const NotesScreen: React.FC = () => {
                                 </td>
                                 <td className="p-3 text-center">
                                   <button
+                                    type="button"
                                     onClick={() => handleDeleteActionItem(idx)}
-                                    className="text-gray-400 hover:text-red-600 transition p-1 cursor-pointer"
-                                    title="Delete task"
+                                    aria-label={`Delete action item ${idx + 1}`}
+                                    title="Delete action item"
+                                    className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 text-gray-400 hover:text-red-600 transition p-1 rounded hover:bg-red-50 cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1767,59 +2123,173 @@ export const NotesScreen: React.FC = () => {
                   )}
 
                     {/* 6. Discussion Highlights */}
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <h3 className="text-xs font-black text-[#111827] uppercase tracking-wide">
-                          {tmpl.highlightsLabel}
-                        </h3>
-                        <button
-                          onClick={handleAddHighlight}
-                          className="text-xs text-[#2563eb] hover:underline font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" /> Add highlight
-                        </button>
-                      </div>
-                      <ul className="list-disc pl-5 space-y-1.5 text-[14px] text-[#374151]">
-                        {summary.discussionHighlights.map((highlight, idx) => (
-                          <li key={idx} className="leading-relaxed">
-                            <span
-                              contentEditable
-                              suppressContentEditableWarning
-                              onBlur={(e) => {
-                                const updated = [...summary.discussionHighlights];
-                                updated[idx] = e.currentTarget.textContent || '';
-                                updateActiveSummary({ discussionHighlights: updated });
-                              }}
-                              className="hover:bg-yellow-50/70 p-0.5 rounded transition"
+                    {summary.discussionHighlights && summary.discussionHighlights.length > 0 && (
+                      <div className="group/sec">
+                        <div className="flex items-center justify-between mb-2">
+                          <h3 className="text-xs font-black text-[#111827] uppercase tracking-wide">
+                            {tmpl.highlightsLabel}
+                          </h3>
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={handleAddHighlight}
+                              className="text-xs text-[#2563eb] hover:underline font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
-                              {highlight}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                              <Plus className="w-3 h-3" /> Add highlight
+                            </button>
+                            {confirmDeleteKey === 'sec-highlights' ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyMomEditWithUndo(
+                                      deleteSection(summary, 'highlights'),
+                                      `${tmpl.highlightsLabel} section`
+                                    )
+                                  }
+                                  className="px-2 py-0.5 text-[11px] font-bold rounded bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                                >
+                                  Delete section?
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(null)}
+                                  className="px-2 py-0.5 text-[11px] font-semibold rounded border border-gray-200 text-gray-600 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey('sec-highlights')}
+                                aria-label={`Delete ${tmpl.highlightsLabel} section`}
+                                title={`Delete ${tmpl.highlightsLabel} section`}
+                                className="opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <ul className="list-disc pl-5 space-y-1.5 text-[14px] text-[#374151]">
+                          {summary.discussionHighlights.map((highlight, idx) => (
+                            <li
+                              key={idx}
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Delete' && e.target === e.currentTarget) {
+                                  e.preventDefault();
+                                  applyMomEditWithUndo(deleteHighlightAt(summary, idx), 'highlight');
+                                }
+                              }}
+                              className="leading-relaxed group/row rounded pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/30"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span
+                                  contentEditable
+                                  suppressContentEditableWarning
+                                  onBlur={(e) => {
+                                    const updated = [...summary.discussionHighlights];
+                                    updated[idx] = e.currentTarget.textContent || '';
+                                    updateActiveSummary({ discussionHighlights: updated });
+                                  }}
+                                  className="hover:bg-yellow-50/70 p-0.5 rounded transition flex-1"
+                                >
+                                  {highlight}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => applyMomEditWithUndo(deleteHighlightAt(summary, idx), 'highlight')}
+                                  aria-label={`Delete highlight ${idx + 1}`}
+                                  title="Delete highlight"
+                                  className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer flex-none"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                     {/* 7. Next Steps */}
                     {summary.nextSteps && summary.nextSteps.length > 0 && (
-                      <div>
-                        <h3 className="text-xs font-black text-[#111827] mb-2 uppercase tracking-wide">
-                          {tmpl.nextStepsLabel}
-                        </h3>
+                      <div className="group/sec">
+                        <div className="flex items-center justify-between mb-2">
+                          <h3 className="text-xs font-black text-[#111827] uppercase tracking-wide">
+                            {tmpl.nextStepsLabel}
+                          </h3>
+                          {confirmDeleteKey === 'sec-nextsteps' ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applyMomEditWithUndo(
+                                    deleteSection(summary, 'nextSteps'),
+                                    `${tmpl.nextStepsLabel} section`
+                                  )
+                                }
+                                className="px-2 py-0.5 text-[11px] font-bold rounded bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                              >
+                                Delete section?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="px-2 py-0.5 text-[11px] font-semibold rounded border border-gray-200 text-gray-600 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey('sec-nextsteps')}
+                              aria-label={`Delete ${tmpl.nextStepsLabel} section`}
+                              title={`Delete ${tmpl.nextStepsLabel} section`}
+                              className="opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                         <ul className="list-disc pl-5 space-y-1 text-[13.5px] text-[#4b5563]">
                           {summary.nextSteps.map((step, idx) => (
-                            <li key={idx}>
-                              <span
-                                contentEditable
-                                suppressContentEditableWarning
-                                onBlur={(e) => {
-                                  const updated = [...(summary.nextSteps || [])];
-                                  updated[idx] = e.currentTarget.textContent || '';
-                                  updateActiveSummary({ nextSteps: updated });
-                                }}
-                                className="hover:bg-yellow-50/70 p-0.5 rounded transition"
-                              >
-                                {step}
-                              </span>
+                            <li
+                              key={idx}
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Delete' && e.target === e.currentTarget) {
+                                  e.preventDefault();
+                                  applyMomEditWithUndo(deleteNextStepAt(summary, idx), 'next step');
+                                }
+                              }}
+                              className="group/row rounded pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/30"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span
+                                  contentEditable
+                                  suppressContentEditableWarning
+                                  onBlur={(e) => {
+                                    const updated = [...(summary.nextSteps || [])];
+                                    updated[idx] = e.currentTarget.textContent || '';
+                                    updateActiveSummary({ nextSteps: updated });
+                                  }}
+                                  className="hover:bg-yellow-50/70 p-0.5 rounded transition flex-1"
+                                >
+                                  {step}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => applyMomEditWithUndo(deleteNextStepAt(summary, idx), 'next step')}
+                                  aria-label={`Delete next step ${idx + 1}`}
+                                  title="Delete next step"
+                                  className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer flex-none"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </li>
                           ))}
                         </ul>
@@ -1834,33 +2304,129 @@ export const NotesScreen: React.FC = () => {
                         normKey.includes('decision') ||
                         normKey.includes('action') ||
                         normKey.includes('highlight') ||
-                        normKey.includes('next step')
+                        normKey.includes('next step') ||
+                        normKey.includes('next-step')
                       ) {
                         return null;
                       }
-                      if (!secVal) return null;
+                      if (!secVal || (Array.isArray(secVal) && secVal.length === 0)) return null;
                       return (
-                        <div key={sIdx} className="space-y-2">
-                          <h3 className="text-xs font-black text-[#111827] uppercase tracking-wide flex items-center gap-2">
-                            <span className="w-2 h-2 rounded-full bg-[#2563eb]" />
-                            <span>{secName}</span>
-                          </h3>
+                        <div key={sIdx} className="space-y-2 group/sec">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-black text-[#111827] uppercase tracking-wide flex items-center gap-2">
+                              <span className="w-2 h-2 rounded-full bg-[#2563eb]" />
+                              <span>{secName}</span>
+                            </h3>
+                            {confirmDeleteKey === `sec-custom-${secName}` ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyMomEditWithUndo(
+                                      deleteSection(summary, 'custom', secName),
+                                      `${secName} section`
+                                    )
+                                  }
+                                  className="px-2 py-0.5 text-[11px] font-bold rounded bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                                >
+                                  Delete section?
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(null)}
+                                  className="px-2 py-0.5 text-[11px] font-semibold rounded border border-gray-200 text-gray-600 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(`sec-custom-${secName}`)}
+                                aria-label={`Delete ${secName} section`}
+                                title={`Delete ${secName} section`}
+                                className="opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                           {Array.isArray(secVal) ? (
                             <ul className="list-disc pl-5 space-y-1.5 text-[14px] text-[#374151]">
                               {secVal.map((item: any, iIdx: number) => (
-                                <li key={iIdx} className="leading-relaxed">
-                                  {typeof item === 'object' && item !== null ? JSON.stringify(item) : String(item)}
+                                <li key={iIdx} className="leading-relaxed group/row">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <span className="flex-1">
+                                      {typeof item === 'object' && item !== null ? JSON.stringify(item) : String(item)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        applyMomEditWithUndo(
+                                          deleteCustomSectionItem(summary, secName, iIdx),
+                                          'item'
+                                        )
+                                      }
+                                      aria-label={`Delete ${secName} item ${iIdx + 1}`}
+                                      title="Delete item"
+                                      className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer flex-none"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
                                 </li>
                               ))}
                             </ul>
                           ) : (
-                            <p className="text-[14.5px] leading-relaxed text-[#374151]">
-                              {String(secVal)}
-                            </p>
+                            <div className="flex items-start justify-between gap-2 group/row">
+                              <p className="text-[14.5px] leading-relaxed text-[#374151] flex-1">
+                                {String(secVal)}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applyMomEditWithUndo(
+                                    deleteSection(summary, 'custom', secName),
+                                    'paragraph'
+                                  )
+                                }
+                                aria-label={`Delete ${secName} paragraph`}
+                                title="Delete paragraph"
+                                className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 p-1 text-gray-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer flex-none"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
                     })}
+
+                    {/* Floating 8s Undo Toast/Bar inside MOM pane */}
+                    {undoBannerLabel && momUndoStack.length > 0 && (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className="sticky bottom-3 mx-auto w-fit bg-[#0f172a] text-white px-4 py-2 rounded-xl shadow-lg border border-slate-700 flex items-center gap-3 text-xs z-30 animate-in fade-in slide-in-from-bottom-2"
+                      >
+                        <span className="font-medium">{undoBannerLabel}</span>
+                        <button
+                          type="button"
+                          onClick={handleUndoMomEdit}
+                          className="px-2.5 py-1 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-bold cursor-pointer transition"
+                        >
+                          Undo (⌘Z)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUndoBannerLabel(null)}
+                          aria-label="Dismiss undo notice"
+                          className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })()}

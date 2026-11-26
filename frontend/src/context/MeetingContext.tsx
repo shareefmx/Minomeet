@@ -18,7 +18,16 @@ import {
 } from '../types/meeting';
 import { api, toTauriModelName, toCanonicalModelId } from '../services/api';
 import { speechService } from '../services/speech';
+import {
+  createInitialLiveTranscriptState,
+  LivePartialSegment,
+  LiveTranscriptState,
+  reduceSegmentFinal,
+  reduceSegmentOpen,
+  reduceSegmentPartial,
+} from '../utils/liveTranscriptReducer';
 import { getEffectiveModelForAgent } from '../utils/aiModelConfig';
+import { notifyAiError, parseAiError, setAiNotificationsEnabled } from '../utils/aiErrorNotifier';
 
 export interface NamingMeetingTarget {
   meetingId: string;
@@ -38,6 +47,7 @@ interface MeetingContextType {
   recordingTimer: number;
   liveTranscript: TranscriptLine[];
   interimTranscript: string;
+  interimLine: LivePartialSegment | null;
   audioSource: AudioCaptureMode;
   isGeneratingSummary: boolean;
   settings: AppSettings | null;
@@ -87,6 +97,7 @@ interface MeetingContextType {
   stopRecording: () => Promise<void>;
   cancelRecording: () => void;
   generateSummaryForActive: (template?: string, language?: string, model?: string) => Promise<void>;
+  cancelSummaryGeneration: () => Promise<void>;
   updateActiveMeeting: (updates: Partial<Meeting>, silent?: boolean, targetId?: string) => Promise<void>;
   updateActiveSummary: (updates: Partial<MOMSummary>) => Promise<void>;
   deleteMeeting: (id: string) => Promise<void>;
@@ -146,6 +157,8 @@ export const MeetingProvider: React.FC<{
   const [recordingTimer, setRecordingTimer] = useState<number>(0);
   const [liveTranscript, setLiveTranscript] = useState<TranscriptLine[]>([]);
   const [interimTranscript, setInterimTranscript] = useState<string>('');
+  const [interimLine, setInterimLine] = useState<LivePartialSegment | null>(null);
+  const liveReducerRef = useRef<LiveTranscriptState>(createInitialLiveTranscriptState());
   const [audioSource, setAudioSource] = useState<AudioCaptureMode>('mixed');
   const [isGeneratingSummary, setIsGeneratingSummary] = useState<boolean>(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -316,6 +329,11 @@ export const MeetingProvider: React.FC<{
       showToast('Failed to sign out', err?.message || 'Unknown error', 'error');
     }
   };
+
+  // Sync AI error toast popup preference with user notifications setting
+  useEffect(() => {
+    setAiNotificationsEnabled(settings?.notifications !== false);
+  }, [settings?.notifications]);
 
   // Meeting reminders check
   useEffect(() => {
@@ -897,8 +915,10 @@ export const MeetingProvider: React.FC<{
     const chosenSource = sourceType || settings?.defaultAudioSource || 'mixed';
     setAudioSource(chosenSource);
     speechService.setAudioSource(chosenSource).catch(() => {});
+    liveReducerRef.current = createInitialLiveTranscriptState();
     setLiveTranscript([]);
     setInterimTranscript('');
+    setInterimLine(null);
     setRecordingTimer(0);
     setIsRecording(true);
     setCurrentScreen('recording');
@@ -912,15 +932,45 @@ export const MeetingProvider: React.FC<{
     setTimerInterval(interval);
 
     const captureRes = await speechService.startCapture(
-      (line) => {
-        setLiveTranscript(prev => [...prev, line]);
+      (line, meta) => {
+        const next = reduceSegmentFinal(liveReducerRef.current, {
+          segmentId: line.id,
+          sequenceId: line.sequenceId ?? 0,
+          text: line.text,
+          time: line.time,
+          startMs: line.startMs,
+          endMs: line.endMs,
+          replaced: meta?.replaced,
+        });
+        liveReducerRef.current = next;
+        setLiveTranscript(next.lines);
+        setInterimLine(next.partial);
+        setInterimTranscript(next.partial ? next.partial.text : '');
       },
       chosenSource,
       undefined,
-      (interim) => {
-        if (settings?.liveCaptions !== false) {
-          setInterimTranscript(interim);
+      (interim, meta) => {
+        if (settings?.liveCaptions === false) return;
+        if (!interim && !meta) {
+          return;
         }
+        const segId = meta?.segmentId || 'live-interim';
+        const seq = meta?.sequenceId ?? 0;
+        const next = meta?.opened
+          ? reduceSegmentOpen(liveReducerRef.current, {
+              segmentId: segId,
+              sequenceId: seq,
+              displayTime: meta.time,
+            })
+          : reduceSegmentPartial(liveReducerRef.current, {
+              segmentId: segId,
+              sequenceId: seq,
+              text: interim,
+              time: meta?.time,
+            });
+        liveReducerRef.current = next;
+        setInterimLine(next.partial);
+        setInterimTranscript(next.partial ? next.partial.text : interim);
       },
       {
         sourceType: chosenSource,
@@ -957,14 +1007,16 @@ export const MeetingProvider: React.FC<{
     const audioBlob = await speechService.stopCapture();
     setIsRecording(false);
     setInterimTranscript('');
+    setInterimLine(null);
 
     const m = String(Math.floor(recordingTimer / 60)).padStart(2, '0');
     const s = String(recordingTimer % 60).padStart(2, '0');
     const duration = `${m}:${s}`;
 
-    const lines = liveTranscript.length > 0 ? liveTranscript : [
+    const drainedLines = liveReducerRef.current.lines;
+    const lines = drainedLines.length > 0 ? drainedLines : (liveTranscript.length > 0 ? liveTranscript : [
       { id: 't-default-1', time: '00:04', speaker: 'Speaker', text: 'Meeting discussion session concluded.' }
-    ];
+    ]);
 
     try {
       let audioPath: string | undefined = undefined;
@@ -979,6 +1031,10 @@ export const MeetingProvider: React.FC<{
         } catch (uploadErr) {
           console.warn('Could not persist audio recording to disk:', uploadErr);
         }
+      }
+
+      if (!audioPath && (speechService as any).lastRecordingFolder) {
+        audioPath = (speechService as any).lastRecordingFolder;
       }
 
       const shouldAutoSummarize = settings?.autoSummaryOnConclude ?? settings?.autoSummary ?? true;
@@ -1060,9 +1116,11 @@ export const MeetingProvider: React.FC<{
       setTimerInterval(null);
     }
     speechService.stopCapture();
+    liveReducerRef.current = createInitialLiveTranscriptState();
     setIsRecording(false);
     setLiveTranscript([]);
     setInterimTranscript('');
+    setInterimLine(null);
     setRecordingTimer(0);
     setCurrentScreen('home');
     showToast('Recording cancelled', '', 'info');
@@ -1086,11 +1144,13 @@ export const MeetingProvider: React.FC<{
 
     const activeModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
     if (!activeModel.isUsable) {
-      showToast(
-        'AI model not installed',
-        activeModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.',
-        'error'
-      );
+      const reasonMsg = activeModel.error || 'AI model not set up. Configure a model in Settings → AI Model.';
+      notifyAiError({
+        feature: 'Meeting Summary',
+        code: activeModel.status === 'loading' ? 'model_not_loaded' : 'not_configured',
+        message: reasonMsg
+      });
+      showToast('AI not ready', reasonMsg, 'error');
       navigateToAIModelSettings();
       return;
     }
@@ -1099,6 +1159,7 @@ export const MeetingProvider: React.FC<{
 
     try {
       const summary = await api.summarize({
+        meetingId: activeMeeting.id,
         transcript: activeMeeting.transcript,
         title: activeMeeting.title,
         template: template || activeMeeting.summary?.template || settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
@@ -1110,10 +1171,41 @@ export const MeetingProvider: React.FC<{
       await api.saveMeetingSummary(activeMeeting.id, summary);
       setActiveMeeting(prev => prev && prev.id === activeMeeting.id ? { ...prev, summary, summaryStatus: 'completed' } : prev);
       setMeetings(prev => prev.map(m => m.id === activeMeeting.id ? { ...m, summary, summaryStatus: 'completed' } : m));
-      showToast('Summary generated successfully!', 'Your meeting minutes have been saved locally.', 'success');
-      sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${activeMeeting.title}"`);
+
+      if (summary.usedFallback && summary.aiError) {
+        const parsed = parseAiError(summary.aiError);
+        notifyAiError({
+          feature: 'Meeting Summary',
+          code: parsed.code,
+          message: parsed.message,
+          onRetry: () => generateSummaryForActive(template, language)
+        });
+      } else {
+        showToast('Summary generated successfully!', 'Your meeting minutes have been saved locally.', 'success');
+        sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${activeMeeting.title}"`);
+      }
     } catch (err: any) {
-      showToast('Generation failed', err.message, 'error');
+      const parsed = parseAiError(err);
+      if (parsed.message.toLowerCase().includes('cancel')) {
+        showToast('Summary Cancelled', 'MOM generation stopped.', 'info');
+      } else {
+        notifyAiError({
+          feature: 'Meeting Summary',
+          code: parsed.code,
+          message: parsed.message,
+          onRetry: () => generateSummaryForActive(template, language)
+        });
+        showToast('Generation failed', parsed.message, 'error');
+      }
+    } finally {
+      setIsGeneratingSummary(false);
+    }
+  };
+
+  const cancelSummaryGeneration = async () => {
+    if (!activeMeeting) return;
+    try {
+      await api.cancelStructuredMom(activeMeeting.id);
     } finally {
       setIsGeneratingSummary(false);
     }
@@ -1171,9 +1263,10 @@ export const MeetingProvider: React.FC<{
         setActiveMeeting(remaining.length > 0 ? remaining[0] : null);
         setCurrentScreen('home');
       }
+      refreshStorageStats(true).catch(() => {});
       showToast('Meeting deleted permanently', meetingToDelete.title, 'info');
     } catch (err: any) {
-      showToast('Delete failed', err.message, 'error');
+      showToast('Delete failed', err.message || 'Could not delete meeting and its folder.', 'error');
     } finally {
       closeDeleteModal();
     }
@@ -1274,25 +1367,35 @@ export const MeetingProvider: React.FC<{
             language: settings?.defaultLanguage || 'English',
             agentId: 'mom_synthesis'
           });
-          const summaryUpdated = await api.updateMeeting(meetingId, {
-            summary,
-            summaryStatus: 'completed',
-            title: finalTitle
-          });
+          await api.saveMeetingSummary(meetingId, summary);
           setActiveMeeting(prev =>
             prev?.id === meetingId
-              ? { ...prev, ...summaryUpdated, summary, summaryStatus: 'completed', title: finalTitle }
+              ? { ...prev, summary, summaryStatus: 'completed', title: finalTitle }
               : prev
           );
           setMeetings(prev =>
             prev.map(m =>
               m.id === meetingId
-                ? { ...m, ...summaryUpdated, summary, summaryStatus: 'completed', title: finalTitle }
+                ? { ...m, summary, summaryStatus: 'completed', title: finalTitle }
                 : m
             )
           );
-          showToast('Summary generated successfully!', 'Your meeting minutes are ready.', 'success');
-          sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${finalTitle}"`);
+          if (summary.usedFallback && summary.aiError) {
+            const parsed = parseAiError(summary.aiError);
+            notifyAiError({
+              feature: 'Auto-Summary',
+              code: parsed.code,
+              message: parsed.message,
+              onRetry: () =>
+                generateSummaryForActive(
+                  settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
+                  settings?.defaultLanguage || 'English'
+                )
+            });
+          } else {
+            showToast('Summary generated successfully!', 'Your meeting minutes are ready.', 'success');
+            sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${finalTitle}"`);
+          }
         } catch (sumErr: any) {
           console.error('Summary generation error:', sumErr);
           try {
@@ -1309,7 +1412,18 @@ export const MeetingProvider: React.FC<{
               )
             );
           } catch (e) {}
-          showToast('Summary Notice', sumErr.message || 'Could not generate summary.', 'warning');
+          const parsedSumErr = parseAiError(sumErr);
+          notifyAiError({
+            feature: 'Auto-Summary',
+            code: parsedSumErr.code,
+            message: parsedSumErr.message,
+            onRetry: () =>
+              generateSummaryForActive(
+                settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
+                settings?.defaultLanguage || 'English'
+              )
+          });
+          showToast('Summary Notice', parsedSumErr.message || 'Could not generate summary.', 'warning');
         } finally {
           setIsGeneratingSummary(false);
         }
@@ -1471,6 +1585,7 @@ export const MeetingProvider: React.FC<{
         recordingTimer,
         liveTranscript,
         interimTranscript,
+        interimLine,
         audioSource,
         isGeneratingSummary,
         settings,
@@ -1495,6 +1610,7 @@ export const MeetingProvider: React.FC<{
         stopRecording,
         cancelRecording,
         generateSummaryForActive,
+        cancelSummaryGeneration,
         updateActiveMeeting,
         updateActiveSummary,
         deleteMeeting,

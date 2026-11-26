@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
 import { validateMeetingTitle } from '../../utils/titleValidator';
+import { notifyAiError, parseAiError } from '../../utils/aiErrorNotifier';
 import { Sparkles, X, Check, Clock, FileText, Loader2, Wand2 } from 'lucide-react';
 
 export const NameMeetingModal: React.FC = () => {
@@ -62,7 +63,14 @@ export const NameMeetingModal: React.FC = () => {
         setHasAiSuggested(true);
       }
     } catch (e: any) {
-      console.warn('Could not generate AI title suggestion:', e);
+      const parsed = parseAiError(e);
+      setErrorMessage(`AI not working: ${parsed.message}`);
+      notifyAiError({
+        feature: 'Title Suggestion',
+        code: parsed.code,
+        message: parsed.message,
+        onRetry: handleSuggestWithAi
+      });
     } finally {
       setIsSuggesting(false);
     }
@@ -168,15 +176,15 @@ export const NameMeetingModal: React.FC = () => {
             )}
 
             {hasAiSuggested && (
-              <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-lg">
-                <Sparkles className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+              <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-[#1d4ed8] bg-[#eff6ff] border border-[#bfdbfe] px-2.5 py-1 rounded-lg">
+                <Sparkles className="w-3.5 h-3.5 text-[#2563eb] shrink-0" />
                 <span>Suggested by AI based on transcript topics</span>
               </div>
             )}
           </div>
 
           {/* AI Suggest Button Banner */}
-          <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50/70 via-indigo-50/60 to-purple-50/70 p-3 flex items-center justify-between gap-3">
+          <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-[#eff6ff] to-[#dbeafe] p-3 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-bold text-[#1e3a8a]">
                 Need a quick title?
@@ -189,16 +197,16 @@ export const NameMeetingModal: React.FC = () => {
               type="button"
               onClick={handleSuggestWithAi}
               disabled={isSuggesting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-purple-300 text-purple-700 hover:bg-purple-50 text-xs font-bold shadow-xs transition cursor-pointer shrink-0 disabled:opacity-50 active:scale-95"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#93c5fd] text-[#1d4ed8] hover:bg-[#eff6ff] text-xs font-bold shadow-xs transition cursor-pointer shrink-0 disabled:opacity-50 active:scale-95"
             >
               {isSuggesting ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563eb]" />
                   <span>Analyzing…</span>
                 </>
               ) : (
                 <>
-                  <Wand2 className="w-3.5 h-3.5 text-purple-600" />
+                  <Wand2 className="w-3.5 h-3.5 text-[#2563eb]" />
                   <span>Suggest with AI</span>
                 </>
               )}

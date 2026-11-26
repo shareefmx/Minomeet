@@ -39,6 +39,9 @@ impl DatabaseManager {
         let _ = sqlx::query("ALTER TABLE transcripts ADD COLUMN original_text TEXT").execute(&pool).await;
         let _ = sqlx::query("ALTER TABLE transcripts ADD COLUMN enhanced INTEGER DEFAULT 0").execute(&pool).await;
         let _ = sqlx::query("ALTER TABLE transcripts ADD COLUMN enhanced_at TEXT").execute(&pool).await;
+        let _ = sqlx::query("ALTER TABLE transcript_settings ADD COLUMN live_pause_ms INTEGER NOT NULL DEFAULT 2000").execute(&pool).await;
+        let _ = sqlx::query("ALTER TABLE transcript_settings ADD COLUMN live_max_segment_ms INTEGER NOT NULL DEFAULT 15000").execute(&pool).await;
+        let _ = sqlx::query("ALTER TABLE transcript_settings ADD COLUMN live_speaker_change_cut INTEGER NOT NULL DEFAULT 1").execute(&pool).await;
         let _ = sqlx::query("CREATE VIEW IF NOT EXISTS transcript_segments AS SELECT id, meeting_id, transcript AS text, timestamp, audio_start_time, audio_end_time, duration, speaker, original_text, enhanced, enhanced_at FROM transcripts").execute(&pool).await;
 
         Ok(DatabaseManager { pool })

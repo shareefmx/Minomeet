@@ -17,8 +17,10 @@
   --red: #e2564c;
   --red-dark: #c2453c;
   --red-bg: #fdeceb;
-  --purple: #7c3aed;
-  --purple-bg: #f2e9ff;
+  --brand-from: #3b82f6;
+  --brand-to: #1d4ed8;
+  --brand-bg: #eff6ff;
+  --brand-tint: #dbeafe;
   --green-bg: #dcfce7;
   --green-text: #15803d;
   --green-border: #86efac;

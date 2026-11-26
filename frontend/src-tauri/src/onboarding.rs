@@ -227,6 +227,7 @@ pub async fn complete_onboarding<R: Runtime>(
     if mode_str == "api" {
         let provider_name = provider.unwrap_or_else(|| "openai".to_string());
         let norm_provider = crate::summary::keychain::normalize_provider_name(&provider_name);
+        crate::summary::ai_provider_store::validate_provider_model_match(&norm_provider, &model)?;
 
         if let Err(e) = SettingsRepository::save_model_config(
             pool,
@@ -241,8 +242,8 @@ pub async fn complete_onboarding<R: Runtime>(
 
         if let Some(ref key) = api_key {
             if !key.trim().is_empty() && !key.contains("...") && !key.contains("••••") {
-                if let Err(e) = SettingsRepository::save_api_key(pool, &norm_provider, key).await {
-                    error!("Failed to save API key: {}", e);
+                if let Err(e) = crate::summary::keychain::set_key(&norm_provider, key) {
+                    error!("Failed to save API key to keychain: {}", e);
                     return Err(format!("Failed to save API key: {}", e));
                 }
             }

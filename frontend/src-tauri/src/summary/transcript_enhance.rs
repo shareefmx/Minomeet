@@ -1,22 +1,33 @@
 use crate::database::models::Transcript;
+use crate::state::AppState;
 use crate::summary::ai_provider_store::get_default_llm_status;
 use crate::summary::keychain;
 use crate::summary::llm_client::{generate_summary, LLMProvider};
-use crate::state::AppState;
+use dashmap::DashMap;
 use log::{info, warn};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 /// Map of meeting_id -> CancellationToken for running enhance jobs
 static ENHANCE_JOBS: OnceLock<Arc<Mutex<HashMap<String, CancellationToken>>>> = OnceLock::new();
 
+/// Text-hash cache mapping SHA-256(fast_model | cleaned_text) -> enhanced_text
+static ENHANCE_CACHE: OnceLock<DashMap<String, String>> = OnceLock::new();
+
 fn get_jobs_map() -> &'static Arc<Mutex<HashMap<String, CancellationToken>>> {
     ENHANCE_JOBS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+}
+
+fn get_enhance_cache() -> &'static DashMap<String, String> {
+    ENHANCE_CACHE.get_or_init(DashMap::new)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +42,8 @@ pub struct EnhanceProgressEvent {
     pub done: usize,
     pub total: usize,
     pub changed_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_segments: Option<Vec<EnhanceSegmentResult>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +68,10 @@ pub struct TranscriptEnhanceResult {
     pub changed_count: usize,
     pub kept_original_count: usize,
     pub segments: Vec<EnhanceSegmentResult>,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    #[serde(default)]
+    pub partial_timeout: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,6 +94,191 @@ impl std::fmt::Display for EnhanceError {
 
 impl std::error::Error for EnhanceError {}
 
+/// Cheap local deterministic pre-pass before calling any LLM:
+/// - collapses extra spaces/tabs
+/// - removes obvious immediate stutter duplicate words ("the the", "i i", etc.)
+/// - fixes standalone lowercase " i " -> " I "
+/// - capitalizes first alphabetic letter and post-terminal-punctuation starts
+pub fn local_cleanup_prepass(text: &str) -> String {
+    let ws_re = Regex::new(r"[ \t\r\n]+").unwrap();
+    let mut cleaned = ws_re.replace_all(text.trim(), " ").to_string();
+    if cleaned.is_empty() {
+        return cleaned;
+    }
+
+    // Deduplicate consecutive identical filler/stutter words (case-insensitive)
+    let raw_words: Vec<&str> = cleaned.split(' ').collect();
+    let mut deduped: Vec<String> = Vec::with_capacity(raw_words.len());
+    let mut prev_lower: Option<String> = None;
+    for w in raw_words {
+        let bare: String = w.chars().filter(|c| c.is_alphabetic()).collect();
+        let lower = bare.to_lowercase();
+        let is_stutter_candidate = matches!(
+            lower.as_str(),
+            "the" | "i" | "we" | "you" | "to" | "a" | "an" | "is" | "are" | "and" | "but" | "so" | "uh" | "um" | "that" | "it" | "in" | "on" | "of"
+        );
+        if is_stutter_candidate && prev_lower.as_deref() == Some(lower.as_str()) && w == bare {
+            continue;
+        }
+        prev_lower = if !lower.is_empty() && bare.len() == w.len() {
+            Some(lower)
+        } else {
+            None
+        };
+        if w == "i" {
+            deduped.push("I".to_string());
+        } else if w == "i'm" {
+            deduped.push("I'm".to_string());
+        } else if w == "i'll" {
+            deduped.push("I'll".to_string());
+        } else if w == "i've" {
+            deduped.push("I've".to_string());
+        } else {
+            deduped.push(w.to_string());
+        }
+    }
+    cleaned = deduped.join(" ");
+
+    // Capitalize first alphabetic char and char following sentence-ending punctuation
+    let mut chars: Vec<char> = cleaned.chars().collect();
+    let mut cap_next = true;
+    for ch in chars.iter_mut() {
+        if cap_next && ch.is_alphabetic() {
+            if let Some(upper) = ch.to_uppercase().next() {
+                *ch = upper;
+            }
+            cap_next = false;
+        } else if !ch.is_whitespace() && !ch.is_alphabetic() {
+            if matches!(*ch, '.' | '?' | '!') {
+                cap_next = true;
+            } else {
+                cap_next = false;
+            }
+        } else if ch.is_alphabetic() {
+            cap_next = false;
+        }
+    }
+    chars.into_iter().collect()
+}
+
+/// Returns true only if a segment still benefits from LLM cleanup (punctuation/spelling/grammar).
+/// Clean single sentences or empty strings skip the LLM call completely.
+pub fn needs_llm_enhance(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.len() <= 2 {
+        // Short filler/ack like "Yeah." or "Okay." rarely benefits from rewriting
+        return false;
+    }
+
+    let first_alpha = trimmed.chars().find(|c| c.is_alphabetic());
+    let starts_upper = first_alpha.is_some_and(|c| c.is_uppercase());
+    let ends_punct = trimmed.ends_with('.') || trimmed.ends_with('?') || trimmed.ends_with('!');
+    let lower_pad = format!(" {} ", trimmed.to_lowercase());
+    let has_filler = lower_pad.contains(" uh ") || lower_pad.contains(" um ");
+    let has_lowercase_i = trimmed.contains(" i ");
+
+    // Very long unpunctuated segment needs punctuation insertion
+    let long_run_without_punct = words.len() >= 18
+        && !trimmed[..trimmed.len().saturating_sub(1)].contains(['.', '?', '!', ',', ';']);
+
+    if starts_upper && ends_punct && !has_filler && !has_lowercase_i && !long_run_without_punct && words.len() < 18 {
+        return false;
+    }
+    true
+}
+
+/// Chooses the fastest capable model for transcript cleanup on the configured default provider.
+pub fn resolve_fast_enhance_model(provider: &str, configured_model: &str) -> String {
+    let p = provider.trim().to_lowercase();
+    let m = configured_model.trim();
+    let m_lower = m.to_lowercase();
+
+    match p.as_str() {
+        "gemini" | "google" => {
+            if m_lower.contains("pro") {
+                "gemini-2.5-flash".to_string()
+            } else if m.is_empty() {
+                "gemini-2.5-flash".to_string()
+            } else {
+                m.to_string()
+            }
+        }
+        "openai" => {
+            if m_lower.contains("mini") || m_lower.contains("nano") {
+                m.to_string()
+            } else {
+                "gpt-4o-mini".to_string()
+            }
+        }
+        "claude" | "anthropic" => {
+            if m_lower.contains("haiku") {
+                m.to_string()
+            } else {
+                "claude-3-5-haiku-latest".to_string()
+            }
+        }
+        "groq" => {
+            if m_lower.contains("8b") || m_lower.contains("instant") {
+                m.to_string()
+            } else {
+                "llama-3.1-8b-instant".to_string()
+            }
+        }
+        _ => {
+            if m.is_empty() {
+                "qwen3.5:4b".to_string()
+            } else {
+                m.to_string()
+            }
+        }
+    }
+}
+
+pub fn estimate_item_tokens(text: &str) -> usize {
+    (text.chars().count() / 4).max(4) + 12
+}
+
+/// Splits segments into chunks bounded by ~40 segments OR ~1800 estimated tokens.
+pub fn chunk_segments_for_enhance(
+    items: &[EnhanceSegmentItem],
+    max_segments: usize,
+    max_tokens: usize,
+) -> Vec<Vec<EnhanceSegmentItem>> {
+    let seg_cap = max_segments.max(1);
+    let tok_cap = max_tokens.max(100);
+    let mut chunks: Vec<Vec<EnhanceSegmentItem>> = Vec::new();
+    let mut current: Vec<EnhanceSegmentItem> = Vec::new();
+    let mut current_tokens = 0usize;
+
+    for item in items {
+        let item_tok = estimate_item_tokens(&item.text);
+        if !current.is_empty()
+            && (current.len() >= seg_cap || current_tokens + item_tok > tok_cap)
+        {
+            chunks.push(std::mem::take(&mut current));
+            current_tokens = 0;
+        }
+        current_tokens += item_tok;
+        current.push(item.clone());
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+fn cache_key(fast_model: &str, cleaned_text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(fast_model.as_bytes());
+    hasher.update(b"|");
+    hasher.update(cleaned_text.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
 /// Strict safety check between original and enhanced line
 pub fn check_safety(original: &str, enhanced: &str) -> Result<(), String> {
     let orig_trimmed = original.trim();
@@ -89,11 +291,7 @@ pub fn check_safety(original: &str, enhanced: &str) -> Result<(), String> {
     // 1. Length check: reject if differs by > 40%
     let orig_len = orig_trimmed.chars().count();
     let enh_len = enh_trimmed.chars().count();
-    let diff = if enh_len > orig_len {
-        enh_len - orig_len
-    } else {
-        orig_len - enh_len
-    };
+    let diff = orig_len.abs_diff(enh_len);
     if orig_len > 0 && (diff as f64 / orig_len as f64) > 0.40 {
         return Err(format!(
             "Length changed by > 40% ({} vs {} chars)",
@@ -110,24 +308,22 @@ pub fn check_safety(original: &str, enhanced: &str) -> Result<(), String> {
         }
     }
 
-    // 3. Proper nouns check: words starting with capital letter
+    // 3. Proper nouns check: words starting with capital letter mid-sentence
     let words: Vec<&str> = orig_trimmed.split_whitespace().collect();
     for (i, word) in words.iter().enumerate() {
         let clean_word: String = word.chars().filter(|c| c.is_alphabetic()).collect();
-        if clean_word.len() >= 3 && clean_word.chars().next().map_or(false, |c| c.is_uppercase()) {
-            if i > 0 {
-                // Non-initial proper noun should exist in enhanced (case-insensitive)
-                if !enh_trimmed.to_lowercase().contains(&clean_word.to_lowercase()) {
-                    return Err(format!(
-                        "Missing proper noun '{}' present in original",
-                        clean_word
-                    ));
-                }
+        if clean_word.len() > 2 && clean_word.chars().next().is_some_and(|c| c.is_uppercase()) {
+            let is_sentence_start = i == 0
+                || words[i - 1].ends_with('.')
+                || words[i - 1].ends_with('?')
+                || words[i - 1].ends_with('!');
+            if !is_sentence_start && !enh_trimmed.to_lowercase().contains(&clean_word.to_lowercase()) {
+                return Err(format!("Missing proper noun '{}' in enhanced output", clean_word));
             }
         }
     }
 
-    // 4. Language / script check
+    // 4. Character script preservation check
     let orig_has_cyrillic = orig_trimmed.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c));
     let orig_has_arabic = orig_trimmed.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
     let orig_has_cjk = orig_trimmed.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
@@ -153,7 +349,6 @@ pub fn parse_batch_json(
 ) -> Result<HashMap<String, String>, String> {
     let mut cleaned = raw.trim();
 
-    // Strip Markdown ```json ... ``` code fence if present
     if cleaned.starts_with("```") {
         if let Some(idx) = cleaned.find('\n') {
             cleaned = &cleaned[idx + 1..];
@@ -164,7 +359,6 @@ pub fn parse_batch_json(
         cleaned = cleaned.trim();
     }
 
-    // Find JSON array start and end
     let start = cleaned.find('[').ok_or("No JSON array start '[' found")?;
     let end = cleaned.rfind(']').ok_or("No JSON array end ']' found")?;
     let json_slice = &cleaned[start..=end];
@@ -177,7 +371,6 @@ pub fn parse_batch_json(
         map.insert(it.id, it.text);
     }
 
-    // Verify all expected IDs are present
     for id in expected_ids {
         if !map.contains_key(id) {
             return Err(format!("Missing ID '{}' in LLM response", id));
@@ -187,7 +380,153 @@ pub fn parse_batch_json(
     Ok(map)
 }
 
-/// Enhances transcript segments for a meeting using default LLM
+#[derive(Debug, Clone)]
+pub struct ChunkOutcome {
+    pub chunk_index: usize,
+    pub map: Option<HashMap<String, String>>,
+    pub error: Option<EnhanceError>,
+}
+
+/// Executes chunks concurrently using a Tokio semaphore up to `concurrency` workers,
+/// honoring per-chunk timeout, hard overall job timeout, and cancellation.
+pub async fn run_chunks_with_concurrency<F, Fut>(
+    chunks: Vec<(usize, Vec<EnhanceSegmentItem>)>,
+    concurrency: usize,
+    per_chunk_timeout: Duration,
+    hard_job_timeout: Duration,
+    cancel_token: CancellationToken,
+    worker_fn: F,
+    mut on_chunk_complete: impl FnMut(ChunkOutcome),
+) -> (bool, Option<EnhanceError>)
+where
+    F: Fn(Vec<EnhanceSegmentItem>, CancellationToken) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<HashMap<String, String>, EnhanceError>> + Send + 'static,
+{
+    let sem = Arc::new(Semaphore::new(concurrency.max(1)));
+    let worker = Arc::new(worker_fn);
+    let mut join_set: JoinSet<ChunkOutcome> = JoinSet::new();
+
+    for (idx, chunk) in chunks {
+        let sem_clone = Arc::clone(&sem);
+        let worker_clone = Arc::clone(&worker);
+        let token_clone = cancel_token.clone();
+        join_set.spawn(async move {
+            let permit = match sem_clone.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => {
+                    return ChunkOutcome {
+                        chunk_index: idx,
+                        map: None,
+                        error: Some(EnhanceError {
+                            code: "cancelled".into(),
+                            message: "Enhance semaphore closed".into(),
+                        }),
+                    };
+                }
+            };
+            if token_clone.is_cancelled() {
+                drop(permit);
+                return ChunkOutcome {
+                    chunk_index: idx,
+                    map: None,
+                    error: Some(EnhanceError {
+                        code: "cancelled".into(),
+                        message: "Enhance operation was cancelled".into(),
+                    }),
+                };
+            }
+
+            let fut = worker_clone(chunk, token_clone.clone());
+            let res = tokio::time::timeout(per_chunk_timeout, fut).await;
+            drop(permit);
+
+            match res {
+                Ok(Ok(map)) => ChunkOutcome {
+                    chunk_index: idx,
+                    map: Some(map),
+                    error: None,
+                },
+                Ok(Err(err)) => ChunkOutcome {
+                    chunk_index: idx,
+                    map: None,
+                    error: Some(err),
+                },
+                Err(_) => ChunkOutcome {
+                    chunk_index: idx,
+                    map: None,
+                    error: Some(EnhanceError {
+                        code: "timeout".into(),
+                        message: format!("Chunk timed out after {}s", per_chunk_timeout.as_secs()),
+                    }),
+                },
+            }
+        });
+    }
+
+    let deadline = tokio::time::sleep(hard_job_timeout);
+    tokio::pin!(deadline);
+
+    let mut partial_timeout = false;
+    let mut first_fatal_error: Option<EnhanceError> = None;
+
+    loop {
+        if join_set.is_empty() {
+            break;
+        }
+        tokio::select! {
+            _ = &mut deadline => {
+                partial_timeout = true;
+                cancel_token.cancel();
+                join_set.abort_all();
+                break;
+            }
+            maybe_res = join_set.join_next() => {
+                match maybe_res {
+                    Some(Ok(outcome)) => {
+                        if let Some(ref err) = outcome.error {
+                            if err.code == "invalid_key" || err.code == "quota" || err.code == "offline" {
+                                if first_fatal_error.is_none() {
+                                    first_fatal_error = Some(err.clone());
+                                }
+                                cancel_token.cancel();
+                            } else if first_fatal_error.is_none() && outcome.map.is_none() {
+                                first_fatal_error = Some(err.clone());
+                            }
+                        }
+                        on_chunk_complete(outcome);
+                    }
+                    Some(Err(_join_err)) => {}
+                    None => break,
+                }
+            }
+        }
+    }
+
+    (partial_timeout, first_fatal_error)
+}
+
+fn classify_llm_error(err_str: &str) -> EnhanceError {
+    let lower = err_str.to_lowercase();
+    let code = if lower.contains("cancel") {
+        "cancelled"
+    } else if lower.contains("401") || lower.contains("403") || lower.contains("api key") || lower.contains("unauthorized") {
+        "invalid_key"
+    } else if lower.contains("429") || lower.contains("quota") || lower.contains("rate limit") {
+        "quota"
+    } else if lower.contains("offline") || lower.contains("network") || lower.contains("connection refused") {
+        "offline"
+    } else if lower.contains("timed out") || lower.contains("timeout") {
+        "timeout"
+    } else {
+        "model_error"
+    };
+    EnhanceError {
+        code: code.into(),
+        message: err_str.to_string(),
+    }
+}
+
+/// Enhances transcript segments for a meeting in parallel using default LLM
 #[tauri::command]
 pub async fn transcript_enhance<R: Runtime>(
     app: AppHandle<R>,
@@ -195,6 +534,7 @@ pub async fn transcript_enhance<R: Runtime>(
     meeting_id: String,
     options: Option<EnhanceOptions>,
 ) -> Result<TranscriptEnhanceResult, EnhanceError> {
+    let start_instant = Instant::now();
     let pool = state.db_manager.pool();
 
     // 1. Check default LLM readiness
@@ -235,7 +575,6 @@ pub async fn transcript_enhance<R: Runtime>(
         jobs.insert(meeting_id.clone(), cancel_token.clone());
     }
 
-    // Ensure job is removed on exit
     struct JobGuard(String);
     impl Drop for JobGuard {
         fn drop(&mut self) {
@@ -265,7 +604,7 @@ pub async fn transcript_enhance<R: Runtime>(
     }
 
     let total_segments = transcripts.len();
-    let batch_size = options.and_then(|o| o.batch_size).unwrap_or(20).clamp(5, 50);
+    let max_chunk_segments = options.and_then(|o| o.batch_size).unwrap_or(40).clamp(10, 50);
 
     let provider = LLMProvider::from_str(&llm_status.provider).map_err(|e| EnhanceError {
         code: "unsupported_provider".into(),
@@ -286,8 +625,14 @@ pub async fn transcript_enhance<R: Runtime>(
         });
     }
 
+    let is_local = llm_status.provider == "builtin-ai" || llm_status.provider == "ollama";
+    let concurrency = if is_local { 2 } else { 4 };
+    let per_chunk_timeout = Duration::from_secs(if is_local { 45 } else { 20 });
+    let hard_job_timeout = Duration::from_secs(60);
+    let fast_model = resolve_fast_enhance_model(&llm_status.provider, &llm_status.model);
+
     let http_client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
+        .timeout(Duration::from_secs(60))
         .build()
         .map_err(|e| EnhanceError {
             code: "internal_error".into(),
@@ -295,180 +640,361 @@ pub async fn transcript_enhance<R: Runtime>(
         })?;
 
     let app_data_dir = app.path().app_data_dir().ok();
-
-    let is_local = llm_status.provider == "builtin-ai" || llm_status.provider == "ollama";
-    let batch_timeout_sec = if is_local { 120 } else { 60 };
-
-    let system_prompt = "You are a careful transcript editor. Correct spelling, grammar, punctuation and capitalization. Fix obvious speech-recognition errors only when the correct word is clear from context. Remove filler repetition like 'I I' only if it is a clear stutter. Do NOT change meaning, add or remove information, change names or numbers unless clearly misspelled, translate, or rewrite style. Keep each line separate. Return JSON: [{id, text}] with exactly the same ids.";
-
+    let endpoint = llm_status.endpoint.clone();
     let job_id = uuid::Uuid::new_v4().to_string();
-    let mut all_results: Vec<EnhanceSegmentResult> = Vec::with_capacity(total_segments);
-    let mut changed_count = 0;
-    let mut kept_original_count = 0;
 
-    // Process in batches
-    for chunk in transcripts.chunks(batch_size) {
-        if cancel_token.is_cancelled() {
-            return Err(EnhanceError {
-                code: "cancelled".into(),
-                message: "Enhance operation was cancelled".into(),
+    // 4. Local pre-pass + text-hash cache lookup
+    let cache = get_enhance_cache();
+    let mut final_map: HashMap<String, EnhanceSegmentResult> = HashMap::with_capacity(total_segments);
+    let mut llm_queue: Vec<EnhanceSegmentItem> = Vec::new();
+    let mut done_count = 0usize;
+    let mut changed_count = 0usize;
+    let mut kept_original_count = 0usize;
+    let mut local_updated_segments: Vec<EnhanceSegmentResult> = Vec::new();
+
+    for seg in &transcripts {
+        let orig = seg.transcript.clone();
+        let pre = local_cleanup_prepass(&orig);
+        let key = cache_key(&fast_model, &pre);
+
+        if let Some(cached) = cache.get(&key) {
+            let enh = cached.value().clone();
+            let res = if enh != orig {
+                match check_safety(&orig, &enh) {
+                    Ok(()) => {
+                        changed_count += 1;
+                        EnhanceSegmentResult {
+                            id: seg.id.clone(),
+                            original_text: orig.clone(),
+                            enhanced_text: enh,
+                            changed: true,
+                            reason_kept: None,
+                        }
+                    }
+                    Err(reason) => {
+                        kept_original_count += 1;
+                        EnhanceSegmentResult {
+                            id: seg.id.clone(),
+                            original_text: orig.clone(),
+                            enhanced_text: orig.clone(),
+                            changed: false,
+                            reason_kept: Some(reason),
+                        }
+                    }
+                }
+            } else {
+                EnhanceSegmentResult {
+                    id: seg.id.clone(),
+                    original_text: orig.clone(),
+                    enhanced_text: orig.clone(),
+                    changed: false,
+                    reason_kept: None,
+                }
+            };
+            done_count += 1;
+            if res.changed {
+                local_updated_segments.push(res.clone());
+            }
+            final_map.insert(seg.id.clone(), res);
+            continue;
+        }
+
+        if !needs_llm_enhance(&pre) {
+            let res = if pre != orig {
+                match check_safety(&orig, &pre) {
+                    Ok(()) => {
+                        changed_count += 1;
+                        EnhanceSegmentResult {
+                            id: seg.id.clone(),
+                            original_text: orig.clone(),
+                            enhanced_text: pre,
+                            changed: true,
+                            reason_kept: None,
+                        }
+                    }
+                    Err(reason) => {
+                        kept_original_count += 1;
+                        EnhanceSegmentResult {
+                            id: seg.id.clone(),
+                            original_text: orig.clone(),
+                            enhanced_text: orig.clone(),
+                            changed: false,
+                            reason_kept: Some(reason),
+                        }
+                    }
+                }
+            } else {
+                EnhanceSegmentResult {
+                    id: seg.id.clone(),
+                    original_text: orig.clone(),
+                    enhanced_text: orig.clone(),
+                    changed: false,
+                    reason_kept: None,
+                }
+            };
+            done_count += 1;
+            if res.changed {
+                local_updated_segments.push(res.clone());
+            }
+            final_map.insert(seg.id.clone(), res);
+        } else {
+            llm_queue.push(EnhanceSegmentItem {
+                id: seg.id.clone(),
+                text: pre,
             });
         }
+    }
 
-        let chunk_ids: Vec<String> = chunk.iter().map(|s| s.id.clone()).collect();
-        let chunk_items: Vec<EnhanceSegmentItem> = chunk
-            .iter()
-            .map(|s| EnhanceSegmentItem {
-                id: s.id.clone(),
-                text: s.transcript.clone(),
-            })
-            .collect();
-
-        let user_prompt = serde_json::to_string(&chunk_items).unwrap_or_default();
-
-        // Run with retry (up to 2 attempts)
-        let mut parsed_map: Option<HashMap<String, String>> = None;
-        for attempt in 0..2 {
-            if cancel_token.is_cancelled() {
-                return Err(EnhanceError {
-                    code: "cancelled".into(),
-                    message: "Enhance operation was cancelled".into(),
-                });
-            }
-
-            let call_future = generate_summary(
-                &http_client,
-                &provider,
-                &llm_status.model,
-                &api_key,
-                system_prompt,
-                &user_prompt,
-                llm_status.endpoint.as_deref(),
-                llm_status.endpoint.as_deref(),
-                Some(4096),
-                Some(0.1),
-                None,
-                app_data_dir.as_ref(),
-                Some(&cancel_token),
-            );
-
-            let res = tokio::time::timeout(Duration::from_secs(batch_timeout_sec), call_future).await;
-
-            match res {
-                Ok(Ok(completion)) => {
-                    match parse_batch_json(&completion.content, &chunk_ids) {
-                        Ok(map) => {
-                            parsed_map = Some(map);
-                            break;
-                        }
-                        Err(parse_err) => {
-                            warn!(
-                                "[Enhance] Attempt {} parse error for meeting {}: {}",
-                                attempt + 1,
-                                meeting_id,
-                                parse_err
-                            );
-                        }
-                    }
-                }
-                Ok(Err(err_str)) => {
-                    let lower = err_str.to_lowercase();
-                    let code = if lower.contains("cancel") {
-                        "cancelled"
-                    } else if lower.contains("401") || lower.contains("key") {
-                        "invalid_key"
-                    } else if lower.contains("429") || lower.contains("quota") {
-                        "quota"
-                    } else if lower.contains("offline") || lower.contains("network") {
-                        "offline"
-                    } else {
-                        "model_error"
-                    };
-                    return Err(EnhanceError {
-                        code: code.into(),
-                        message: err_str,
-                    });
-                }
-                Err(_) => {
-                    return Err(EnhanceError {
-                        code: "timeout".into(),
-                        message: format!("Batch enhance timed out after {} s", batch_timeout_sec),
-                    });
-                }
-            }
-        }
-
-        // Apply safety checks per segment
-        for segment in chunk {
-            let orig = &segment.transcript;
-            let candidate = parsed_map
-                .as_ref()
-                .and_then(|m| m.get(&segment.id))
-                .map(|s| s.as_str());
-
-            match candidate {
-                Some(enh) if enh != orig => {
-                    match check_safety(orig, enh) {
-                        Ok(()) => {
-                            changed_count += 1;
-                            all_results.push(EnhanceSegmentResult {
-                                id: segment.id.clone(),
-                                original_text: orig.clone(),
-                                enhanced_text: enh.to_string(),
-                                changed: true,
-                                reason_kept: None,
-                            });
-                        }
-                        Err(reason) => {
-                            kept_original_count += 1;
-                            all_results.push(EnhanceSegmentResult {
-                                id: segment.id.clone(),
-                                original_text: orig.clone(),
-                                enhanced_text: orig.clone(),
-                                changed: false,
-                                reason_kept: Some(reason),
-                            });
-                        }
-                    }
-                }
-                Some(_) => {
-                    // LLM returned same text
-                    all_results.push(EnhanceSegmentResult {
-                        id: segment.id.clone(),
-                        original_text: orig.clone(),
-                        enhanced_text: orig.clone(),
-                        changed: false,
-                        reason_kept: None,
-                    });
-                }
-                None => {
-                    // Parsing failed both attempts, fallback to original
-                    kept_original_count += 1;
-                    all_results.push(EnhanceSegmentResult {
-                        id: segment.id.clone(),
-                        original_text: orig.clone(),
-                        enhanced_text: orig.clone(),
-                        changed: false,
-                        reason_kept: Some("LLM response formatting error".into()),
-                    });
-                }
-            }
-        }
-
-        // Emit progress event
+    if done_count > 0 {
         let _ = app.emit(
             "transcript_enhance_progress",
             EnhanceProgressEvent {
                 job_id: job_id.clone(),
                 meeting_id: meeting_id.clone(),
-                done: all_results.len(),
+                done: done_count,
                 total: total_segments,
                 changed_count,
+                partial_segments: if local_updated_segments.is_empty() {
+                    None
+                } else {
+                    Some(local_updated_segments)
+                },
             },
         );
     }
 
-    // 4. Targeted DB update: store enhanced text in transcripts with original_text preserved
+    // 5. Parallel chunk execution for segments needing LLM cleanup
+    let raw_chunks = chunk_segments_for_enhance(&llm_queue, max_chunk_segments, 1800);
+    let indexed_chunks: Vec<(usize, Vec<EnhanceSegmentItem>)> =
+        raw_chunks.iter().cloned().enumerate().collect();
+
+    let system_prompt = "Transcript cleanup assistant. Fix punctuation, capitalization, spelling, and clear speech-to-text typos ONLY. Preserve meaning, numbers, names, and segment IDs. Output strict JSON array ONLY: [{\"id\":\"...\",\"text\":\"...\"}].";
+
+    let mut orig_by_id: HashMap<String, (String, String)> = HashMap::new();
+    for seg in &transcripts {
+        orig_by_id.insert(
+            seg.id.clone(),
+            (seg.transcript.clone(), local_cleanup_prepass(&seg.transcript)),
+        );
+    }
+
+    let mut succeeded_chunks = 0usize;
+    let total_chunks = indexed_chunks.len();
+
+    let (partial_timeout, first_fatal_err) = if total_chunks > 0 {
+        let shared_client = Arc::new(http_client);
+        let shared_provider = Arc::new(provider);
+        let shared_model = Arc::new(fast_model.clone());
+        let shared_key = Arc::new(api_key);
+        let shared_endpoint = Arc::new(endpoint);
+        let shared_app_dir = Arc::new(app_data_dir);
+        let shared_mid = Arc::new(meeting_id.clone());
+
+        run_chunks_with_concurrency(
+            indexed_chunks,
+            concurrency,
+            per_chunk_timeout,
+            hard_job_timeout,
+            cancel_token.clone(),
+            move |chunk, token| {
+                let client = Arc::clone(&shared_client);
+                let provider = Arc::clone(&shared_provider);
+                let model = Arc::clone(&shared_model);
+                let key = Arc::clone(&shared_key);
+                let ep = Arc::clone(&shared_endpoint);
+                let dir = Arc::clone(&shared_app_dir);
+                let mid = Arc::clone(&shared_mid);
+                async move {
+                    let chunk_ids: Vec<String> = chunk.iter().map(|s| s.id.clone()).collect();
+                    let est_tokens: usize = chunk.iter().map(|s| estimate_item_tokens(&s.text)).sum();
+                    let max_out_tokens = (est_tokens * 2).clamp(512, 4096) as u32;
+                    let user_prompt = serde_json::to_string(&chunk).unwrap_or_default();
+
+                    for attempt in 0..2 {
+                        if token.is_cancelled() {
+                            return Err(EnhanceError {
+                                code: "cancelled".into(),
+                                message: "Enhance operation was cancelled".into(),
+                            });
+                        }
+                        let ollama_ep = if *provider == LLMProvider::Ollama {
+                            ep.as_deref()
+                        } else {
+                            None
+                        };
+                        let custom_ep = if *provider == LLMProvider::CustomOpenAI {
+                            ep.as_deref()
+                        } else {
+                            None
+                        };
+
+                        let res = generate_summary(
+                            &client,
+                            &provider,
+                            &model,
+                            &key,
+                            system_prompt,
+                            &user_prompt,
+                            ollama_ep,
+                            custom_ep,
+                            Some(max_out_tokens),
+                            Some(0.05),
+                            None,
+                            dir.as_ref().as_ref(),
+                            Some(&token),
+                        )
+                        .await;
+
+                        match res {
+                            Ok(comp) => match parse_batch_json(&comp.content, &chunk_ids) {
+                                Ok(map) => return Ok(map),
+                                Err(parse_err) => {
+                                    warn!(
+                                        "[Enhance] Chunk attempt {} JSON parse issue for {}: {}",
+                                        attempt + 1,
+                                        mid,
+                                        parse_err
+                                    );
+                                }
+                            },
+                            Err(err_str) => return Err(classify_llm_error(&err_str)),
+                        }
+                    }
+
+                    Err(EnhanceError {
+                        code: "parse_error".into(),
+                        message: "LLM returned invalid JSON twice for chunk".into(),
+                    })
+                }
+            },
+            |outcome| {
+                if let Some(map) = outcome.map {
+                    succeeded_chunks += 1;
+                    let mut stream_updates: Vec<EnhanceSegmentResult> = Vec::new();
+                    if let Some(chunk) = raw_chunks.get(outcome.chunk_index) {
+                        for item in chunk {
+                            if final_map.contains_key(&item.id) {
+                                continue;
+                            }
+                            let Some((orig, pre)) = orig_by_id.get(&item.id) else {
+                                continue;
+                            };
+                            let seg_res = match map.get(&item.id) {
+                                Some(enh) if enh != orig => match check_safety(orig, enh) {
+                                    Ok(()) => {
+                                        cache.insert(cache_key(&fast_model, pre), enh.clone());
+                                        changed_count += 1;
+                                        EnhanceSegmentResult {
+                                            id: item.id.clone(),
+                                            original_text: orig.clone(),
+                                            enhanced_text: enh.clone(),
+                                            changed: true,
+                                            reason_kept: None,
+                                        }
+                                    }
+                                    Err(reason) => {
+                                        kept_original_count += 1;
+                                        EnhanceSegmentResult {
+                                            id: item.id.clone(),
+                                            original_text: orig.clone(),
+                                            enhanced_text: orig.clone(),
+                                            changed: false,
+                                            reason_kept: Some(reason),
+                                        }
+                                    }
+                                },
+                                Some(_) => EnhanceSegmentResult {
+                                    id: item.id.clone(),
+                                    original_text: orig.clone(),
+                                    enhanced_text: orig.clone(),
+                                    changed: false,
+                                    reason_kept: None,
+                                },
+                                None => {
+                                    kept_original_count += 1;
+                                    EnhanceSegmentResult {
+                                        id: item.id.clone(),
+                                        original_text: orig.clone(),
+                                        enhanced_text: orig.clone(),
+                                        changed: false,
+                                        reason_kept: Some("Segment omitted in response".into()),
+                                    }
+                                }
+                            };
+                            done_count += 1;
+                            if seg_res.changed {
+                                stream_updates.push(seg_res.clone());
+                            }
+                            final_map.insert(item.id.clone(), seg_res);
+                        }
+                    }
+
+                    let _ = app.emit(
+                        "transcript_enhance_progress",
+                        EnhanceProgressEvent {
+                            job_id: job_id.clone(),
+                            meeting_id: meeting_id.clone(),
+                            done: done_count.min(total_segments),
+                            total: total_segments,
+                            changed_count,
+                            partial_segments: if stream_updates.is_empty() {
+                                None
+                            } else {
+                                Some(stream_updates)
+                            },
+                        },
+                    );
+                }
+            },
+        )
+        .await
+    } else {
+        (false, None)
+    };
+
+    // If zero LLM chunks succeeded when LLM chunks were needed AND a fatal auth/offline/quota error hit -> return error
+    if total_chunks > 0 && succeeded_chunks == 0 && !partial_timeout {
+        if let Some(fatal) = first_fatal_err {
+            return Err(fatal);
+        }
+    }
+
+    // Fill any uncompleted segments (e.g. timed-out chunks) with their safe local-prepass or original
+    let mut all_results: Vec<EnhanceSegmentResult> = Vec::with_capacity(total_segments);
+    for seg in &transcripts {
+        if let Some(res) = final_map.remove(&seg.id) {
+            all_results.push(res);
+        } else {
+            let orig = seg.transcript.clone();
+            let pre = local_cleanup_prepass(&orig);
+            let fallback_res = if partial_timeout && pre != orig && check_safety(&orig, &pre).is_ok() {
+                changed_count += 1;
+                EnhanceSegmentResult {
+                    id: seg.id.clone(),
+                    original_text: orig,
+                    enhanced_text: pre,
+                    changed: true,
+                    reason_kept: None,
+                }
+            } else {
+                kept_original_count += 1;
+                EnhanceSegmentResult {
+                    id: seg.id.clone(),
+                    original_text: orig.clone(),
+                    enhanced_text: orig,
+                    changed: false,
+                    reason_kept: Some(if partial_timeout {
+                        "Kept original (partial timeout)".into()
+                    } else {
+                        "Kept original".into()
+                    }),
+                }
+            };
+            all_results.push(fallback_res);
+        }
+    }
+
+    // 6. Targeted DB update preserving original_text
     let now = chrono::Utc::now().to_rfc3339();
     let mut tx = pool.begin().await.map_err(|e| EnhanceError {
         code: "db_error".into(),
@@ -478,12 +1004,12 @@ pub async fn transcript_enhance<R: Runtime>(
     for item in &all_results {
         if item.changed {
             sqlx::query(
-                "UPDATE transcripts 
-                 SET original_text = COALESCE(original_text, transcript), 
-                     transcript = ?, 
-                     enhanced = 1, 
-                     enhanced_at = ? 
-                 WHERE id = ? AND meeting_id = ?"
+                "UPDATE transcripts
+                 SET original_text = COALESCE(original_text, transcript),
+                     transcript = ?,
+                     enhanced = 1,
+                     enhanced_at = ?
+                 WHERE id = ? AND meeting_id = ?",
             )
             .bind(&item.enhanced_text)
             .bind(&now)
@@ -503,9 +1029,10 @@ pub async fn transcript_enhance<R: Runtime>(
         message: format!("Failed to commit enhance transaction: {}", e),
     })?;
 
+    let elapsed_ms = start_instant.elapsed().as_millis() as u64;
     info!(
-        "[Enhance] Completed for meeting {}: {}/{} segments enhanced, {} kept original",
-        meeting_id, changed_count, total_segments, kept_original_count
+        "[Enhance] Completed for meeting {} in {}ms (model={}, partial_timeout={}): {}/{} enhanced",
+        meeting_id, elapsed_ms, fast_model, partial_timeout, changed_count, total_segments
     );
 
     Ok(TranscriptEnhanceResult {
@@ -514,6 +1041,8 @@ pub async fn transcript_enhance<R: Runtime>(
         changed_count,
         kept_original_count,
         segments: all_results,
+        elapsed_ms,
+        partial_timeout,
     })
 }
 
@@ -526,11 +1055,11 @@ pub async fn meeting_transcript_revert<R: Runtime>(
 ) -> Result<TranscriptRevertResult, EnhanceError> {
     let pool = state.db_manager.pool();
     let res = sqlx::query(
-        "UPDATE transcripts 
-         SET transcript = original_text, 
-             original_text = NULL, 
-             enhanced = 0, 
-             enhanced_at = NULL 
+        "UPDATE transcripts
+         SET transcript = original_text,
+             original_text = NULL,
+             enhanced = 0,
+             enhanced_at = NULL
          WHERE meeting_id = ? AND original_text IS NOT NULL",
     )
     .bind(&meeting_id)
@@ -563,11 +1092,11 @@ pub async fn transcript_segment_revert<R: Runtime>(
 ) -> Result<bool, EnhanceError> {
     let pool = state.db_manager.pool();
     let res = sqlx::query(
-        "UPDATE transcripts 
-         SET transcript = original_text, 
-             original_text = NULL, 
-             enhanced = 0, 
-             enhanced_at = NULL 
+        "UPDATE transcripts
+         SET transcript = original_text,
+             original_text = NULL,
+             enhanced = 0,
+             enhanced_at = NULL
          WHERE meeting_id = ? AND id = ? AND original_text IS NOT NULL",
     )
     .bind(&meeting_id)
@@ -597,6 +1126,157 @@ pub async fn cancel_transcript_enhance(meeting_id: String) -> Result<bool, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_local_cleanup_prepass_normalizes_spaces_stutters_and_caps() {
+        let raw = "  the  the deployment went went live at   3pm today  i will monitor it. next step is docs ";
+        let cleaned = local_cleanup_prepass(raw);
+        assert_eq!(
+            cleaned,
+            "The deployment went went live at 3pm today I will monitor it. Next step is docs"
+        );
+    }
+
+    #[test]
+    fn test_needs_llm_enhance_skips_already_clean_sentences() {
+        assert!(!needs_llm_enhance("We agreed to launch on Friday."));
+        assert!(needs_llm_enhance("we agreed to launch on friday"));
+        assert!(needs_llm_enhance("Okay uh let us review this."));
+    }
+
+    #[test]
+    fn test_resolve_fast_enhance_model_prefers_fast_variants() {
+        assert_eq!(
+            resolve_fast_enhance_model("gemini", "gemini-2.5-pro"),
+            "gemini-2.5-flash"
+        );
+        assert_eq!(
+            resolve_fast_enhance_model("gemini", "gemini-2.5-flash"),
+            "gemini-2.5-flash"
+        );
+        assert_eq!(
+            resolve_fast_enhance_model("openai", "gpt-4o"),
+            "gpt-4o-mini"
+        );
+        assert_eq!(
+            resolve_fast_enhance_model("claude", "claude-3-7-sonnet"),
+            "claude-3-5-haiku-latest"
+        );
+    }
+
+    #[test]
+    fn test_chunk_segments_bounds_40_segments_or_1800_tokens() {
+        let items: Vec<EnhanceSegmentItem> = (0..105)
+            .map(|i| EnhanceSegmentItem {
+                id: format!("id-{}", i),
+                text: "short spoken segment line without punctuation".to_string(),
+            })
+            .collect();
+        let chunks = chunk_segments_for_enhance(&items, 40, 1800);
+        assert!(chunks.len() >= 3);
+        for c in &chunks {
+            assert!(c.len() <= 40);
+        }
+        let flat_len: usize = chunks.iter().map(|c| c.len()).sum();
+        assert_eq!(flat_len, 105);
+    }
+
+    #[tokio::test]
+    async fn test_parallel_enhance_stub_benchmark_10_50_200_segments() {
+        async fn run_stub_for(n: usize) -> u128 {
+            let items: Vec<EnhanceSegmentItem> = (0..n)
+                .map(|i| EnhanceSegmentItem {
+                    id: format!("s-{}", i),
+                    text: "raw transcript line needing punctuation cleanup".to_string(),
+                })
+                .collect();
+            let raw_chunks = chunk_segments_for_enhance(&items, 40, 1800);
+            let indexed: Vec<(usize, Vec<EnhanceSegmentItem>)> =
+                raw_chunks.into_iter().enumerate().collect();
+            let t0 = Instant::now();
+            let mut completed = 0usize;
+            let (partial_timeout, fatal) = run_chunks_with_concurrency(
+                indexed,
+                4,
+                Duration::from_secs(20),
+                Duration::from_secs(60),
+                CancellationToken::new(),
+                |chunk, _tok| async move {
+                    // Simulated 350ms network/LLM latency per chunk
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    let mut m = HashMap::new();
+                    for item in chunk {
+                        m.insert(item.id, format!("{}.", item.text));
+                    }
+                    Ok(m)
+                },
+                |outcome| {
+                    if outcome.map.is_some() {
+                        completed += 1;
+                    }
+                },
+            )
+            .await;
+            assert!(!partial_timeout);
+            assert!(fatal.is_none());
+            assert!(completed >= 1);
+            t0.elapsed().as_millis()
+        }
+
+        let ms_10 = run_stub_for(10).await;   // 1 chunk -> ~350ms
+        let ms_50 = run_stub_for(50).await;   // 2 chunks parallel -> ~350ms (not 700ms!)
+        let ms_200 = run_stub_for(200).await; // 5 chunks @ conc 4 -> 2 waves ~700ms (not 1750ms!)
+
+        println!(
+            "[Benchmark Stub 350ms/chunk] 10 segs={}ms, 50 segs={}ms, 200 segs={}ms",
+            ms_10, ms_50, ms_200
+        );
+        assert!(ms_50 < 650, "50 segments should execute 2 chunks in parallel (<650ms, got {}ms)", ms_50);
+        assert!(ms_200 < 1200, "200 segments should finish in 2 parallel waves (<1200ms, got {}ms)", ms_200);
+    }
+
+    #[tokio::test]
+    async fn test_hard_timeout_keeps_partial_completed_chunks() {
+        let items: Vec<EnhanceSegmentItem> = (0..80)
+            .map(|i| EnhanceSegmentItem {
+                id: format!("p-{}", i),
+                text: "segment text needing enhancement".to_string(),
+            })
+            .collect();
+        let raw_chunks = chunk_segments_for_enhance(&items, 40, 1800);
+        assert_eq!(raw_chunks.len(), 2);
+        let indexed: Vec<(usize, Vec<EnhanceSegmentItem>)> =
+            raw_chunks.into_iter().enumerate().collect();
+        let mut completed = 0usize;
+        let (partial_timeout, _) = run_chunks_with_concurrency(
+            indexed,
+            2,
+            Duration::from_secs(5),
+            Duration::from_millis(250),
+            CancellationToken::new(),
+            |chunk, _tok| async move {
+                if chunk[0].id == "p-0" {
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                } else {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                let mut m = HashMap::new();
+                for item in chunk {
+                    m.insert(item.id, "Enhanced line.".to_string());
+                }
+                Ok(m)
+            },
+            |outcome| {
+                if outcome.map.is_some() {
+                    completed += 1;
+                }
+            },
+        )
+        .await;
+
+        assert!(partial_timeout);
+        assert_eq!(completed, 1);
+    }
 
     #[test]
     fn test_safety_check_pass() {
@@ -670,19 +1350,6 @@ mod tests {
         let expected = vec!["1".to_string()];
         let map = parse_batch_json(raw, &expected).unwrap();
         assert_eq!(map.get("1").unwrap(), "Cleaned text.");
-    }
-
-    #[test]
-    fn test_batching_preserves_order_and_ids() {
-        let items: Vec<String> = (0..45).map(|i| format!("id-{}", i)).collect();
-        let chunks: Vec<_> = items.chunks(20).collect();
-        assert_eq!(chunks.len(), 3);
-        assert_eq!(chunks[0].len(), 20);
-        assert_eq!(chunks[1].len(), 20);
-        assert_eq!(chunks[2].len(), 5);
-
-        let reconstructed: Vec<String> = chunks.into_iter().flatten().cloned().collect();
-        assert_eq!(reconstructed, items);
     }
 
     #[test]

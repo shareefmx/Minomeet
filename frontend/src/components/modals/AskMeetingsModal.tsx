@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
 import { getEffectiveModelForAgent } from '../../utils/aiModelConfig';
+import { notifyAiError, parseAiError } from '../../utils/aiErrorNotifier';
 import { ChatMessage } from '../../types/meeting';
 import {
   X,
@@ -79,11 +80,13 @@ export const AskMeetingsModal: React.FC = () => {
 
   const handleSendMessage = async (questionText?: string) => {
     if (!activeModel.isUsable) {
-      showToast(
-        'AI model not installed',
-        activeModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.',
-        'error'
-      );
+      const reasonMsg = activeModel.error || 'AI model not configured in Settings → AI Model.';
+      notifyAiError({
+        feature: 'Ask AI',
+        code: activeModel.status === 'loading' ? 'model_not_loaded' : 'not_configured',
+        message: reasonMsg
+      });
+      showToast('AI not ready', reasonMsg, 'error');
       navigateToAIModelSettings();
       return;
     }
@@ -130,11 +133,17 @@ export const AskMeetingsModal: React.FC = () => {
 
       setMessages(prev => [...prev, assistantMessage]);
     } catch (err: any) {
-      showToast('Assistant Error', err.message, 'error');
+      const parsed = parseAiError(err);
+      notifyAiError({
+        feature: 'Ask AI',
+        code: parsed.code,
+        message: parsed.message,
+        onRetry: () => handleSendMessage(textToSend)
+      });
       const errorMessage: ChatMessage = {
         id: `err-${Date.now()}`,
         role: 'assistant',
-        content: `⚠️ Could not generate answer: ${err.message}. Please check connection or AI model settings.`,
+        content: `AI not working (${parsed.message}). Check connection or AI Model settings.`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setMessages(prev => [...prev, errorMessage]);
@@ -180,15 +189,15 @@ export const AskMeetingsModal: React.FC = () => {
       <div className="bg-white rounded-2xl shadow-2xl border border-[#e5e7eb] w-[calc(100vw-2rem)] max-w-3xl h-[min(680px,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-150">
         
         {/* TOP HEADER */}
-        <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b border-[#e5e7eb] bg-gradient-to-r from-[#eef2ff] via-[#f8fafc] to-[#ffffff] flex-none">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b border-[#e5e7eb] bg-gradient-to-r from-[#eff6ff] via-[#f8fafc] to-[#ffffff] flex-none">
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#4f46e5] to-[#7c3aed] text-white flex items-center justify-center shadow-xs">
+            <div className="w-7 h-7 rounded-xl bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] text-white flex items-center justify-center shadow-xs">
               <Bot className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-sm text-[#111827]">Ask Your Meetings AI</span>
-                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-[#f2e9ff] text-[#7c3aed] border border-[#e9d5ff]">
+                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-[#dbeafe] text-[#1d4ed8] border border-[#bfdbfe]">
                   Chatbot
                 </span>
               </div>
@@ -220,7 +229,7 @@ export const AskMeetingsModal: React.FC = () => {
           <div className="mx-4 sm:mx-6 my-2 p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-900 flex-none">
             <div className="flex items-center gap-2">
               <span className="font-medium">
-                {activeModel.error || 'AI model not installed. Install a model from Settings → AI Models to enable this feature.'}
+                AI not ready: {activeModel.error || 'Configure a model in Settings → AI Model to enable this feature.'}
               </span>
             </div>
             <button
@@ -237,7 +246,7 @@ export const AskMeetingsModal: React.FC = () => {
         <div className="px-4 sm:px-6 py-2 bg-[#fbfcfd] border-b border-[#e5e7eb] flex items-center justify-between gap-3 flex-none flex-wrap">
           {/* Meeting Scope Selector */}
           <div className="flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-[#6366f1]" />
+            <Layers className="w-3.5 h-3.5 text-[#2563eb]" />
             <span className="text-[11px] font-bold text-[#475569]">Scope:</span>
             <select
               value={selectedMeetingScope}
@@ -300,7 +309,7 @@ export const AskMeetingsModal: React.FC = () => {
                 ) : (
                   /* ASSISTANT MESSAGE */
                   <div className="flex items-start gap-3">
-                    <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#4f46e5] to-[#7c3aed] text-white flex items-center justify-center flex-none shadow-xs mt-1">
+                    <div className="w-7 h-7 rounded-xl bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] text-white flex items-center justify-center flex-none shadow-xs mt-1">
                       <Sparkles className="w-3.5 h-3.5" />
                     </div>
                     <div className="flex-1 max-w-2xl bg-white border border-[#e5e7eb] rounded-2xl rounded-tl-xs p-4 sm:p-5 text-xs text-[#1e293b] shadow-xs space-y-3">
@@ -377,11 +386,11 @@ export const AskMeetingsModal: React.FC = () => {
           {/* THINKING / LOADING INDICATOR */}
           {loading && (
             <div className="flex items-start gap-3 animate-pulse">
-              <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#4f46e5] to-[#7c3aed] text-white flex items-center justify-center flex-none shadow-xs mt-1">
+              <div className="w-7 h-7 rounded-xl bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] text-white flex items-center justify-center flex-none shadow-xs mt-1">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               </div>
               <div className="bg-white border border-[#e5e7eb] rounded-2xl rounded-tl-xs p-4 text-xs text-[#64748b] font-medium shadow-xs inline-flex items-center gap-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4f46e5]" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563eb]" />
                 <span>Synthesizing answer with {activeModel.modelId.split(' ')[0]}…</span>
               </div>
             </div>
@@ -450,7 +459,7 @@ export const AskMeetingsModal: React.FC = () => {
             <button
               type="submit"
               disabled={!query.trim() || loading || !activeModel.isUsable}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#4f46e5] hover:bg-[#4338ca] text-white text-xs font-bold rounded-xl transition disabled:opacity-40 shadow-xs cursor-pointer flex-none"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] hover:opacity-95 text-white text-xs font-bold rounded-xl transition disabled:opacity-40 shadow-xs cursor-pointer flex-none"
             >
               {loading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

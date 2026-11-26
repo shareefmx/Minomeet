@@ -86,10 +86,10 @@ export const Titlebar: React.FC = () => {
         {/* Ask Your Meetings AI Quick Button */}
         <button
           onClick={() => openModal('ask')}
-          className="hidden sm:inline-flex items-center gap-2 text-xs font-bold text-[#4f46e5] bg-[#eff4ff] border border-[#c9dcff] hover:bg-[#dbeafe] px-3.5 py-2 rounded-xl shadow-2xs transition cursor-pointer"
+          className="hidden sm:inline-flex items-center gap-2 text-xs font-bold text-[#1d4ed8] bg-[#eff6ff] border border-[#bfdbfe] hover:bg-[#dbeafe] px-3.5 py-2 rounded-xl shadow-2xs transition cursor-pointer"
           title="Search & query past meetings with AI"
         >
-          <MessageSquare className="w-4 h-4 text-[#4f46e5]" />
+          <MessageSquare className="w-4 h-4 text-[#2563eb]" />
           <span>Ask AI</span>
         </button>
 

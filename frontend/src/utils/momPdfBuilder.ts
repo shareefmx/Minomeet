@@ -256,6 +256,13 @@ export async function buildMomPdfDocument(
       }
     }
 
+    const hasTable = Array.isArray(rawVal) && rawVal.length > 0 && typeof rawVal[0] === 'object' && rawVal[0] !== null;
+    const hasList = Array.isArray(rawVal) && rawVal.length > 0 && !hasTable;
+    const hasPara = typeof rawVal === 'string' && rawVal.trim().length > 0;
+    if (!hasTable && !hasList && !hasPara) {
+      continue;
+    }
+
     // Prevent orphan header: ensure at least 25mm space remains
     ensureSpace(25);
 
@@ -269,7 +276,7 @@ export async function buildMomPdfDocument(
     currentY += 6.5;
 
     // A. Table Section (e.g. Action Items)
-    if (Array.isArray(rawVal) && rawVal.length > 0 && typeof rawVal[0] === 'object' && rawVal[0] !== null) {
+    if (hasTable) {
       const cols = sec.columns && sec.columns.length > 0
         ? sec.columns
         : ['Owner', 'Task / Deliverable', 'Due Date', 'Status'];
@@ -349,15 +356,6 @@ export async function buildMomPdfDocument(
         currentY += lines.length * 4.5 + 2.5;
       });
       currentY += 4;
-    }
-    // D. Empty State Note
-    else {
-      ensureSpace(7);
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(8.5);
-      doc.setTextColor(148, 163, 184); // #94a3b8
-      doc.text('No notes recorded for this section.', MARGIN_LEFT, currentY);
-      currentY += 7;
     }
   }
 

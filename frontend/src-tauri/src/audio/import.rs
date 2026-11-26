@@ -20,10 +20,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-use super::audio_processing::create_meeting_folder;
 use super::common::{create_transcript_segments, split_segment_at_silence, write_transcripts_json};
 use super::constants::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
-use super::recording_preferences::get_default_recordings_folder;
 
 /// VAD redemption time in milliseconds - bridges natural pauses in speech
 const VAD_REDEMPTION_TIME_MS: u32 = 2000;
@@ -784,8 +782,9 @@ async fn run_import_pipeline<R: Runtime>(
         return Err(anyhow!("Import cancelled"));
     }
 
-    let base_folder = get_default_recordings_folder();
-    let meeting_folder = create_meeting_folder(&base_folder, &title, false)?;
+    let base_folder = crate::audio::storage::audio_dir(&app).await;
+    let (meeting_folder, meeting_folder_rel) =
+        crate::audio::meeting_folders::create_meeting_folder_for_title(&base_folder, &title, false)?;
     if let Ok(mut lock) = job_handle.meeting_folder.lock() {
         *lock = Some(meeting_folder.clone());
     }
@@ -1167,7 +1166,7 @@ async fn run_import_pipeline<R: Runtime>(
         app_state.db_manager.pool(),
         &title,
         &segments,
-        meeting_folder.to_string_lossy().to_string(),
+        meeting_folder_rel,
         has_speech,
     )
     .await?;
@@ -1931,6 +1930,7 @@ mod tests {
                 audio_start_time: Some(0.0),
                 audio_end_time: Some(1.5),
                 duration: Some(1.5),
+                speaker: None,
             },
         ];
 
@@ -2149,6 +2149,7 @@ mod tests {
                 audio_start_time: Some(0.5),
                 audio_end_time: Some(4.0),
                 duration: Some(3.5),
+                speaker: None,
             },
             TranscriptSegment {
                 id: "t-2".to_string(),
@@ -2157,6 +2158,7 @@ mod tests {
                 audio_start_time: Some(4.2),
                 audio_end_time: Some(8.0),
                 duration: Some(3.8),
+                speaker: None,
             },
         ];
 
@@ -2335,6 +2337,7 @@ mod tests {
                 audio_start_time: Some(0.0),
                 audio_end_time: Some(5.0),
                 duration: Some(5.0),
+                speaker: None,
             },
         ];
 

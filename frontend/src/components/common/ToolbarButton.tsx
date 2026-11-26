@@ -1,7 +1,7 @@
 import React, { forwardRef } from 'react';
 import { ChevronDown } from 'lucide-react';
 
-export type ToolbarButtonVariant = 'default' | 'primary' | 'active' | 'danger' | 'purple' | 'navy';
+export type ToolbarButtonVariant = 'default' | 'primary' | 'active' | 'danger' | 'navy';
 
 export interface ToolbarButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ToolbarButtonVariant;
@@ -32,7 +32,6 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
   ) => {
     const isPrimary = variant === 'primary' || variant === 'active';
     const isDanger = variant === 'danger';
-    const isPurple = variant === 'purple';
     const isNavy = variant === 'navy';
 
     // Base spec: height 40px (h-10), rounded-xl, border 1px #e5e7eb, shadow-xs, text-sm font-semibold text-[#374151]
@@ -46,8 +45,6 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
       ? 'bg-white dark:bg-neutral-800 border border-red-200 dark:border-red-900/50 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30'
       : isPrimary
       ? 'bg-[#eff6ff] dark:bg-blue-950/40 border border-[#bfdbfe] dark:border-blue-800 text-[#1d4ed8] dark:text-blue-300 hover:bg-[#dbeafe] hover:border-[#93c5fd]'
-      : isPurple
-      ? 'bg-[#faf5ff] dark:bg-purple-950/40 border border-[#e9d5ff] dark:border-purple-800 text-[#7e22ce] dark:text-purple-300 hover:bg-[#f3e8ff] hover:border-[#d8b4fe]'
       : isNavy
       ? 'bg-[#0f172a] dark:bg-slate-900 border border-[#0f172a] dark:border-slate-800 text-white hover:bg-[#1e293b] hover:border-[#1e293b]'
       : 'bg-white dark:bg-neutral-800 border border-[#e5e7eb] dark:border-neutral-700 text-[#374151] dark:text-neutral-200 hover:bg-[#f9fafb] dark:hover:bg-neutral-700 hover:border-[#cbd5e1]';

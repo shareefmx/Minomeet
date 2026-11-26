@@ -823,6 +823,36 @@ pub async fn api_save_transcript_config<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn api_get_live_timing_settings<R: Runtime>(
+    _app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+) -> Result<crate::database::models::LiveSegmentationConfig, String> {
+    let pool = state.db_manager.pool();
+    SettingsRepository::get_live_timing_settings(pool)
+        .await
+        .map_err(|e| format!("Failed to read live timing settings: {}", e))
+}
+
+#[tauri::command]
+pub async fn api_save_live_timing_settings<R: Runtime>(
+    _app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    live_pause_ms: u32,
+    live_max_segment_ms: u32,
+    live_speaker_change_cut: bool,
+) -> Result<crate::database::models::LiveSegmentationConfig, String> {
+    let pool = state.db_manager.pool();
+    let cfg = crate::database::models::LiveSegmentationConfig {
+        pause_ms: live_pause_ms,
+        max_seg_ms: live_max_segment_ms,
+        speaker_change_cut: live_speaker_change_cut,
+    };
+    SettingsRepository::save_live_timing_settings(pool, cfg)
+        .await
+        .map_err(|e| format!("Failed to save live timing settings: {}", e))
+}
+
+#[tauri::command]
 pub async fn api_get_transcript_api_key<R: Runtime>(
     _app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
@@ -881,7 +911,7 @@ pub async fn api_delete_api_key<R: Runtime>(
 
 #[tauri::command]
 pub async fn api_delete_meeting<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     auth_token: Option<String>,
@@ -893,13 +923,15 @@ pub async fn api_delete_meeting<R: Runtime>(
     );
 
     let pool = state.db_manager.pool();
+    let root = crate::audio::storage::audio_dir(&app).await;
 
-    match MeetingsRepository::delete_meeting(pool, &meeting_id).await {
+    match crate::audio::meeting_folders::delete_meeting_and_folder(pool, &root, &meeting_id).await {
         Ok(true) => {
-            log_info!("Successfully deleted meeting {}", meeting_id);
+            crate::audio::storage::invalidate_storage_cache().await;
+            log_info!("Successfully deleted meeting and folder for {}", meeting_id);
             Ok(serde_json::json!({
                 "status": "success",
-                "message": "Meeting deleted successfully"
+                "message": "Meeting and recording folder deleted successfully"
             }))
         }
         Ok(false) => {
@@ -1041,7 +1073,7 @@ pub async fn api_get_meeting_transcripts<R: Runtime>(
 
 #[tauri::command]
 pub async fn api_save_meeting_title<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     title: String,
@@ -1063,31 +1095,19 @@ pub async fn api_save_meeting_title<R: Runtime>(
     };
 
     let pool = state.db_manager.pool();
-    match MeetingsRepository::update_meeting_title(pool, &meeting_id, &final_title).await {
-        Ok(true) => {
-            log_info!("Successfully saved meeting title");
+    let root = crate::audio::storage::audio_dir(&app).await;
 
-            // Also keep metadata.json on disk synchronized with SQLite if folder exists
-            if let Ok(Some(meta)) = MeetingsRepository::get_meeting_metadata(pool, &meeting_id).await {
-                if let Some(ref folder) = meta.folder_path {
-                    let meta_file = std::path::Path::new(folder).join("metadata.json");
-                    if meta_file.exists() {
-                        if let Ok(content) = std::fs::read_to_string(&meta_file) {
-                            if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&content) {
-                                if let Some(obj) = json.as_object_mut() {
-                                    obj.insert("title".to_string(), serde_json::Value::String(final_title.clone()));
-                                    obj.insert("meeting_name".to_string(), serde_json::Value::String(final_title.clone()));
-                                    let _ = std::fs::write(&meta_file, serde_json::to_string_pretty(&json).unwrap_or_default());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Ok(serde_json::json!({"message": "Meeting title saved successfully", "title": final_title}))
+    match crate::audio::meeting_folders::rename_meeting_and_folder(pool, &root, &meeting_id, &final_title).await {
+        Ok((true, new_folder)) => {
+            crate::audio::storage::invalidate_storage_cache().await;
+            log_info!("Successfully saved meeting title and synced folder");
+            Ok(serde_json::json!({
+                "message": "Meeting title saved successfully",
+                "title": final_title,
+                "folderPath": new_folder
+            }))
         }
-        Ok(false) => {
+        Ok((false, _)) => {
             // Meeting might have been created client-side; defensively create it in meetings table so title is persisted!
             let now = chrono::Utc::now();
             let ins_res = sqlx::query(
@@ -1111,14 +1131,14 @@ pub async fn api_save_meeting_title<R: Runtime>(
         }
         Err(e) => {
             log_error!("Failed to update meeting {}", e);
-            Err(format!("Failed to update meeting: {}", e))
+            Err(e)
         }
     }
 }
 
 #[tauri::command]
 pub async fn api_save_transcript<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_title: String,
     transcripts: Vec<serde_json::Value>,
@@ -1147,19 +1167,42 @@ pub async fn api_save_transcript<R: Runtime>(
         })?;
 
     let pool = state.db_manager.pool();
+    let root = crate::audio::storage::audio_dir(&app).await;
+
+    // Normalize provided folder path inside recordings root; if present, rename to match title
+    let normalized_folder = if let Some(ref fp) = folder_path {
+        if let Ok((old_abs, old_rel)) = crate::audio::meeting_folders::resolve_contained_folder_abs(&root, fp) {
+            let target_rel = crate::audio::meeting_folders::resolve_unique_folder_name(&root, &meeting_title, Some(&old_rel));
+            if old_abs.exists() && target_rel != old_rel {
+                let target_abs = root.join(&target_rel);
+                if std::fs::rename(&old_abs, &target_abs).is_ok() {
+                    Some(target_rel)
+                } else {
+                    Some(old_rel)
+                }
+            } else {
+                Some(old_rel)
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     // Now, call the repository with the correctly typed data.
     match TranscriptsRepository::save_transcript(
         pool,
         &meeting_title,
         &transcripts_to_save,
-        folder_path,
+        normalized_folder.clone(),
         id.as_deref(),
         duration,
     )
     .await
     {
         Ok(meeting_id) => {
+            crate::audio::storage::invalidate_storage_cache().await;
             log_info!(
                 "Successfully saved transcript and created meeting with id: {}",
                 meeting_id
@@ -1167,7 +1210,8 @@ pub async fn api_save_transcript<R: Runtime>(
             Ok(serde_json::json!({
                 "status": "success",
                 "message": "Transcript saved successfully",
-                "meeting_id": meeting_id
+                "meeting_id": meeting_id,
+                "folder_path": normalized_folder
             }))
         }
         Err(e) => {
@@ -1180,7 +1224,7 @@ pub async fn api_save_transcript<R: Runtime>(
 /// Opens the meeting's recording folder in the system file explorer
 #[tauri::command]
 pub async fn open_meeting_folder<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
 ) -> Result<(), String> {
@@ -1190,7 +1234,7 @@ pub async fn open_meeting_folder<R: Runtime>(
 
     // Get meeting with folder_path
     let meeting: Option<MeetingModel> = sqlx::query_as(
-        "SELECT id, title, created_at, updated_at, folder_path FROM meetings WHERE id = ?",
+        "SELECT id, title, created_at, updated_at, folder_path, duration FROM meetings WHERE id = ?",
     )
     .bind(&meeting_id)
     .fetch_optional(pool)
@@ -1202,18 +1246,18 @@ pub async fn open_meeting_folder<R: Runtime>(
             if let Some(folder_path) = m.folder_path {
                 log_info!("Opening meeting folder; meeting_id={}", meeting_id);
 
-                // Verify folder exists
-                let path = std::path::Path::new(&folder_path);
+                let root = crate::audio::storage::audio_dir(&app).await;
+                let (path, rel_name) = crate::audio::meeting_folders::resolve_contained_folder_abs(&root, &folder_path)?;
                 if !path.exists() {
-                    log_warn!("Meeting folder path does not exist; meeting_id={}", meeting_id);
-                    return Err(format!("Recording folder not found: {}", folder_path));
+                    log_warn!("Meeting folder does not exist; meeting_id={}", meeting_id);
+                    return Err(format!("Recording folder not found: {}", rel_name));
                 }
 
                 // Open folder based on OS
                 #[cfg(target_os = "macos")]
                 {
                     std::process::Command::new("open")
-                        .arg(&folder_path)
+                        .arg(&path)
                         .spawn()
                         .map_err(|e| format!("Failed to open folder: {}", e))?;
                 }
@@ -1221,7 +1265,7 @@ pub async fn open_meeting_folder<R: Runtime>(
                 #[cfg(target_os = "windows")]
                 {
                     std::process::Command::new("explorer")
-                        .arg(&folder_path)
+                        .arg(&path)
                         .spawn()
                         .map_err(|e| format!("Failed to open folder: {}", e))?;
                 }
@@ -1229,7 +1273,7 @@ pub async fn open_meeting_folder<R: Runtime>(
                 #[cfg(target_os = "linux")]
                 {
                     std::process::Command::new("xdg-open")
-                        .arg(&folder_path)
+                        .arg(&path)
                         .spawn()
                         .map_err(|e| format!("Failed to open folder: {}", e))?;
                 }

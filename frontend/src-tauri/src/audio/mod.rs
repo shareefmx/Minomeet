@@ -18,6 +18,7 @@ pub mod ffmpeg_mixer;  // NEW: FFmpeg-style adaptive audio mixer
 // New simplified audio system
 pub mod recording_state;
 pub mod pipeline;
+pub mod segment_cutter;
 pub mod stream;
 pub mod recording_manager;
 pub mod recording_commands;
@@ -49,7 +50,8 @@ pub mod retranscription;
 // Import module (import external audio files as new meetings)
 pub mod import;
 
-// Storage scanner and native shell commands
+// Storage scanner, meeting folders, and native shell commands
+pub mod meeting_folders;
 pub mod storage;
 
 pub use devices::{

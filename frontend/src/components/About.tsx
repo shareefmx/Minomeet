@@ -103,7 +103,7 @@ export function About() {
                     </div>
                     <div className="bg-gray-50 dark:bg-slate-800/60 rounded-lg p-3 hover:bg-gray-100 transition-colors">
                         <div className="flex items-center gap-1.5 mb-1">
-                            <Cpu className="w-3.5 h-3.5 text-purple-600" />
+                            <Cpu className="w-3.5 h-3.5 text-[#2563eb]" />
                             <h3 className="font-bold text-xs text-gray-900 dark:text-white">Whisper Acceleration</h3>
                         </div>
                         <p className="text-[11px] text-gray-600 dark:text-gray-400 leading-relaxed">Neural speech-to-text powered by Metal GPU, CUDA, and CPU OpenBLAS runtimes.</p>

@@ -309,6 +309,120 @@ impl ContinuousVadProcessor {
     }
 }
 
+/// Resample arbitrary mono `f32` audio cleanly to 16 kHz with anti-aliasing.
+pub fn resample_mono_to_16k(samples: &[f32], input_sample_rate: u32) -> Vec<f32> {
+    if input_sample_rate == VAD_SAMPLE_RATE || samples.is_empty() {
+        return samples.to_vec();
+    }
+
+    let ratio = input_sample_rate as f64 / VAD_SAMPLE_RATE as f64;
+    let output_len = (samples.len() as f64 / ratio) as usize;
+    let mut resampled = Vec::with_capacity(output_len);
+
+    let cutoff_freq = 0.4;
+    let filter_size = (input_sample_rate as f64 / (cutoff_freq * input_sample_rate as f64)) as usize;
+    let filter_size = std::cmp::max(1, std::cmp::min(filter_size, 5));
+
+    let mut filtered_samples = Vec::with_capacity(samples.len());
+    for i in 0..samples.len() {
+        let start = i.saturating_sub(filter_size);
+        let end = std::cmp::min(i + filter_size + 1, samples.len());
+        let sum: f32 = samples[start..end].iter().sum();
+        filtered_samples.push(sum / (end - start) as f32);
+    }
+
+    for i in 0..output_len {
+        let source_pos = i as f64 * ratio;
+        let source_index = source_pos as usize;
+        let fraction = source_pos - source_index as f64;
+
+        if source_index + 1 < filtered_samples.len() {
+            let s1 = filtered_samples[source_index];
+            let s2 = filtered_samples[source_index + 1];
+            resampled.push(s1 + (s2 - s1) * fraction as f32);
+        } else if source_index < filtered_samples.len() {
+            resampled.push(filtered_samples[source_index]);
+        }
+    }
+
+    resampled
+}
+
+/// Frame-by-frame Silero VAD speech detector emitting 30 ms (480 samples @ 16 kHz)
+/// frames paired with Silero neural speech activity booleans.
+pub struct SileroFrameDetector {
+    session: VadSession,
+    sample_rate: u32,
+    chunk_size: usize,
+    buffer: Vec<f32>,
+    in_speech: bool,
+}
+
+impl SileroFrameDetector {
+    pub fn new(input_sample_rate: u32) -> Result<Self> {
+        crate::ensure_onnx_runtime_available()?;
+
+        let mut config = VadConfig::default();
+        config.sample_rate = VAD_SAMPLE_RATE as usize;
+        config.positive_speech_threshold = 0.50;
+        config.negative_speech_threshold = 0.35;
+        // Single-frame reporting; SegmentCutter handles pause, pre/post roll, and max duration.
+        config.redemption_time = Duration::from_millis(30);
+        config.pre_speech_pad = Duration::ZERO;
+        config.post_speech_pad = Duration::ZERO;
+        config.min_speech_time = Duration::from_millis(30);
+
+        let session = VadSession::new(config)
+            .map_err(|e| anyhow!("Failed to create frame VAD session: {:?}", e))?;
+        let chunk_size = (VAD_SAMPLE_RATE as f32 * 0.03) as usize; // 480
+
+        Ok(Self {
+            session,
+            sample_rate: input_sample_rate,
+            chunk_size,
+            buffer: Vec::with_capacity(chunk_size * 2),
+            in_speech: false,
+        })
+    }
+
+    pub fn process_audio_frames(&mut self, samples: &[f32]) -> Result<Vec<(Vec<f32>, bool)>> {
+        let resampled = resample_mono_to_16k(samples, self.sample_rate);
+        self.buffer.extend_from_slice(&resampled);
+
+        let mut frames = Vec::new();
+        while self.buffer.len() >= self.chunk_size {
+            let chunk: Vec<f32> = self.buffer.drain(..self.chunk_size).collect();
+            let is_speech = self.eval_frame(&chunk)?;
+            frames.push((chunk, is_speech));
+        }
+
+        Ok(frames)
+    }
+
+    pub fn flush_remaining_frames(&mut self) -> Result<Vec<(Vec<f32>, bool)>> {
+        if self.buffer.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut remaining = std::mem::take(&mut self.buffer);
+        if remaining.len() < self.chunk_size {
+            remaining.resize(self.chunk_size, 0.0);
+        }
+        let is_speech = self.eval_frame(&remaining)?;
+        Ok(vec![(remaining, is_speech)])
+    }
+
+    fn eval_frame(&mut self, chunk: &[f32]) -> Result<bool> {
+        let transitions = self.session.process(chunk).context("Frame VAD processing failed")?;
+        for transition in transitions {
+            match transition {
+                VadTransition::SpeechStart { .. } => self.in_speech = true,
+                VadTransition::SpeechEnd { .. } => self.in_speech = false,
+            }
+        }
+        Ok(self.in_speech)
+    }
+}
+
 /// Legacy function for backward compatibility - now uses the optimized approach
 pub fn extract_speech_16k(samples_mono_16k: &[f32]) -> Result<Vec<f32>> {
     let mut processor = ContinuousVadProcessor::new(16000, 400)?;

@@ -48,7 +48,7 @@ export function SummaryModelFloatingPill() {
         {/* Thin progress bar */}
         <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden my-1">
           <div
-            className="h-full bg-gradient-to-r from-[#4f46e5] to-[#312e81] rounded-full transition-all duration-300"
+            className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-all duration-300"
             style={{ width: `${Math.min(100, Math.max(0, summaryModelProgress))}%` }}
           />
         </div>

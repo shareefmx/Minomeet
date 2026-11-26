@@ -98,7 +98,7 @@ export const BUILT_IN_TEMPLATES: MOMTemplate[] = [
     category: 'Leadership',
     description: 'High-level strategic briefing designed for executives, board directors, and C-suite leadership focusing on organizational directives, governance, and capital priorities.',
     icon: 'shield',
-    accentColor: '#7c3aed',
+    accentColor: '#1d4ed8',
     sections: [
       { id: 'exec-briefing', title: 'Strategic Executive Briefing', type: 'text' },
       { id: 'board-decisions', title: 'Board Decisions & Directives', type: 'bullets' },

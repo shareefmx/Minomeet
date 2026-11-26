@@ -142,7 +142,7 @@ export function OnboardingContainer({
       {/* Sticky Bottom Action Bar inside max-640px container - Always fully visible at 800x560 */}
       {!hideFooter && (
         <footer className="sticky bottom-0 w-full max-w-[640px] px-6 py-4 bg-[#f9fafb]/95 backdrop-blur-xs flex-shrink-0 flex flex-col items-center z-10">
-          {/* Primary button: full width of the card (max 640px), rounded-2xl, h ~56px, gradient #4f46e5 to #312e81 */}
+          {/* Primary button: full width of the card (max 640px), rounded-2xl, h ~56px, blue brand gradient */}
           {onNext && (
             <button
               type="button"

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
-import { getActiveAIModel } from '../../utils/aiModelConfig';
+import { resolveDefaultLlmCardState } from '../../utils/defaultLlmCard';
 import { api, DefaultLlmStatus } from '../../services/api';
 import {
   Mic,
@@ -13,6 +13,7 @@ import {
   Sparkles,
   ArrowRight,
   Cpu,
+  Cloud,
   MoreVertical,
   Edit3,
   Trash2,
@@ -28,7 +29,8 @@ export const HomeScreen: React.FC = () => {
     openDeleteModal,
     openRenameModal,
     selectMeeting,
-    navigateToAIModelSettings
+    navigateToAIModelSettings,
+    showToast
   } = useMeeting();
 
   const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
@@ -123,17 +125,63 @@ export const HomeScreen: React.FC = () => {
   ).length;
   const momConversionRate = totalMeetings > 0 ? Math.round((momConvertedMeetings / totalMeetings) * 100) : 0;
 
-  // Active Default AI Model Resolution
-  const activeAI = getActiveAIModel(settings);
+  // Active Default AI Model Resolution via unified ai_provider_store::get_default_llm
   const [defaultLlm, setDefaultLlm] = useState<DefaultLlmStatus | null>(null);
+  const [loadingDefaultLlm, setLoadingDefaultLlm] = useState<boolean>(true);
+  const repairNotifiedRef = useRef<string | null>(null);
+
+  const refreshDefaultLlm = useCallback(async () => {
+    try {
+      const res = await api.getDefaultLlm();
+      setDefaultLlm(res);
+      if (res.repairedNotice && repairNotifiedRef.current !== res.repairedNotice) {
+        repairNotifiedRef.current = res.repairedNotice;
+        showToast('AI Configuration Repaired', res.repairedNotice, 'info');
+      }
+    } catch {
+      // Keep previous value on transient read error
+    } finally {
+      setLoadingDefaultLlm(false);
+    }
+  }, [showToast]);
 
   useEffect(() => {
-    api.getDefaultLlm().then((res: DefaultLlmStatus) => setDefaultLlm(res)).catch(() => {});
-  }, [settings]);
+    refreshDefaultLlm();
+  }, [refreshDefaultLlm, settings]);
 
-  const isLlmReady = defaultLlm ? defaultLlm.ready : (activeAI.isUsable && activeAI.status === 'connected');
-  const llmProvider = defaultLlm?.provider ? (defaultLlm.provider === 'builtin-ai' ? 'Built-in AI' : defaultLlm.provider) : activeAI.providerName;
-  const llmModel = defaultLlm?.model || activeAI.modelId;
+  useEffect(() => {
+    const handleFocus = () => {
+      refreshDefaultLlm();
+    };
+    const handleChanged = () => {
+      refreshDefaultLlm();
+    };
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('ai-settings-changed', handleChanged);
+
+    let unmounted = false;
+    let unlistenTauri: (() => void) | undefined;
+    import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen('ai-settings-changed', () => {
+          if (!unmounted) refreshDefaultLlm();
+        })
+      )
+      .then((fn) => {
+        if (unmounted) fn();
+        else unlistenTauri = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      unmounted = true;
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('ai-settings-changed', handleChanged);
+      if (unlistenTauri) unlistenTauri();
+    };
+  }, [refreshDefaultLlm]);
+
+  const llmCard = resolveDefaultLlmCardState(defaultLlm, loadingDefaultLlm);
 
   return (
     <div className="flex-1 overflow-y-auto no-scrollbar p-4 sm:p-6 lg:p-8 bg-gradient-to-b from-white via-[#fcfdff] to-[#f8fafd]">
@@ -141,7 +189,7 @@ export const HomeScreen: React.FC = () => {
 
         {/* Hero Section */}
         {showWelcomeHero && (
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#4f46e5] via-[#4338ca] to-[#3730a3] p-5 sm:p-7 md:p-8 pr-12 text-white shadow-xl animate-in fade-in slide-in-from-top-2 duration-300">
+          <div className="relative overflow-hidden rounded-2xl bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] p-5 sm:p-7 md:p-8 pr-12 text-white shadow-xl animate-in fade-in slide-in-from-top-2 duration-300">
             {/* Close Button in Box Right Top (stays inside box at any width) */}
             <div className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-20">
               <button
@@ -161,14 +209,14 @@ export const HomeScreen: React.FC = () => {
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
                 Welcome to Minomeet
               </h1>
-              <p className="text-xs sm:text-sm text-indigo-100 leading-relaxed mb-6">
+              <p className="text-xs sm:text-sm text-blue-100 leading-relaxed mb-6">
                 Record system and microphone audio, capture live transcripts, and generate structured Minutes of Meeting (MOM) with actionable tasks, key decisions, and multi-model AI synthesis that stays private.
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                 <button
                   onClick={() => startRecording()}
-                  className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-white text-[#312e81] font-bold text-xs sm:text-sm shadow-md hover:bg-indigo-50 transition active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-white text-[#1e3a8a] font-bold text-xs sm:text-sm shadow-md hover:bg-blue-50 transition active:scale-95 cursor-pointer"
                 >
                   <Mic className="w-4 h-4 text-[#e2564c]" />
                   <span>Start Live Recording</span>
@@ -182,9 +230,9 @@ export const HomeScreen: React.FC = () => {
                 </button>
                 <button
                   onClick={() => openModal('ask')}
-                  className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl bg-indigo-900/60 hover:bg-indigo-900/80 text-white font-semibold text-xs sm:text-sm border border-indigo-400/30 transition cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#1e40af]/70 hover:bg-[#1e3a8a]/80 text-white font-semibold text-xs sm:text-sm border border-blue-300/30 transition cursor-pointer"
                 >
-                  <MessageSquare className="w-4 h-4 text-indigo-200" />
+                  <MessageSquare className="w-4 h-4 text-blue-200" />
                   <span>Ask Your Meetings</span>
                 </button>
               </div>
@@ -196,15 +244,15 @@ export const HomeScreen: React.FC = () => {
             </div>
 
             {/* Animated 10-Second Timeline Progress Bar matching banner palette */}
-            <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-gradient-to-r from-[#818cf8] via-[#a5b4fc] to-[#60a5fa] animate-banner-timeline" />
+            <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-gradient-to-r from-[#60a5fa] via-[#93c5fd] to-[#3b82f6] animate-banner-timeline" />
           </div>
         )}
 
         {/* Background Summary Download Card */}
         {summaryDownload && (
-          <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-4 animate-in fade-in">
+          <div className="bg-[#eff6ff] border border-[#bfdbfe] rounded-2xl p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-4 animate-in fade-in">
             <div className="flex items-start gap-3.5 w-full sm:w-auto min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 mt-0.5">
+              <div className="w-9 h-9 rounded-xl bg-[#2563eb] text-white flex items-center justify-center flex-shrink-0 mt-0.5">
                 <Sparkles className="w-5 h-5 stroke-[2]" />
               </div>
               <div className="space-y-1 min-w-0">
@@ -212,7 +260,7 @@ export const HomeScreen: React.FC = () => {
                   <h3 className="text-sm font-bold text-gray-900 tracking-tight">
                     {isSummaryPaused ? 'Summary Engine Download Paused' : 'Downloading Summary Engine'}
                   </h3>
-                  <span className="text-xs font-semibold text-indigo-700 font-mono">
+                  <span className="text-xs font-semibold text-[#1d4ed8] font-mono">
                     {summaryDownload.progress}%
                   </span>
                   <span className="text-xs text-gray-500 font-mono">
@@ -226,16 +274,16 @@ export const HomeScreen: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-3 w-full sm:w-auto flex-shrink-0">
-              <div className="w-full sm:w-36 h-2 bg-indigo-200 rounded-full overflow-hidden">
+              <div className="w-full sm:w-36 h-2 bg-[#dbeafe] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-indigo-600 rounded-full transition-all duration-300"
+                  className="h-full bg-[#2563eb] rounded-full transition-all duration-300"
                   style={{ width: `${summaryDownload.progress}%` }}
                 />
               </div>
               <button
                 type="button"
                 onClick={handleToggleSummaryDownload}
-                className="px-3 py-1.5 text-xs font-semibold rounded-xl border border-indigo-300 text-indigo-800 hover:bg-indigo-100 transition cursor-pointer flex-shrink-0"
+                className="px-3 py-1.5 text-xs font-semibold rounded-xl border border-[#93c5fd] text-[#1d4ed8] hover:bg-[#dbeafe] transition cursor-pointer flex-shrink-0"
               >
                 {isSummaryPaused ? 'Resume' : 'Pause'}
               </button>
@@ -250,7 +298,7 @@ export const HomeScreen: React.FC = () => {
             <div>
               <div className="flex items-center justify-between text-[#6b7280] mb-2">
                 <span className="text-xs font-bold uppercase tracking-wider">Total Meetings</span>
-                <FileText className="w-4 h-4 text-[#4f46e5]" />
+                <FileText className="w-4 h-4 text-[#2563eb]" />
               </div>
               <div className="text-2xl sm:text-3xl font-black text-[#111827]">{totalMeetings}</div>
               <p className="text-xs text-[#9aa2af] mt-1">Transcribed and archived</p>
@@ -294,19 +342,36 @@ export const HomeScreen: React.FC = () => {
             <div>
               <div className="flex items-center justify-between text-[#6b7280] mb-2">
                 <span className="text-xs font-bold uppercase tracking-wider">Default AI Model</span>
-                <Cpu className="w-4 h-4 text-[#7c3aed] group-hover:scale-110 transition-transform" />
+                {llmCard.kind === 'cloud' ? (
+                  <Cloud className="w-4 h-4 text-[#2563eb] group-hover:scale-110 transition-transform" />
+                ) : (
+                  <Cpu className="w-4 h-4 text-[#2563eb] group-hover:scale-110 transition-transform" />
+                )}
               </div>
 
-              {isLlmReady ? (
+              {llmCard.loading ? (
+                <div className="space-y-2 mt-1 animate-pulse" aria-label="Loading default AI model">
+                  <div className="h-5 w-24 rounded-md bg-[#eff6ff]" />
+                  <div className="h-5 w-36 rounded-md bg-gray-100" />
+                </div>
+              ) : llmCard.configured ? (
                 <>
                   <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                    <span className="text-[10px] uppercase font-extrabold tracking-wider px-2 py-0.5 rounded-md bg-[#eff6ff] text-[#2563eb] border border-[#bfdbfe]">
-                      {llmProvider}
+                    <span className="inline-flex items-center gap-1 text-[10px] uppercase font-extrabold tracking-wider px-2 py-0.5 rounded-md bg-[#eff6ff] text-[#1d4ed8] border border-[#bfdbfe]">
+                      {llmCard.kind === 'cloud' ? (
+                        <Cloud className="w-3 h-3 flex-none" />
+                      ) : (
+                        <Cpu className="w-3 h-3 flex-none" />
+                      )}
+                      <span>{llmCard.providerName}</span>
                     </span>
                   </div>
 
-                  <div className="text-sm font-extrabold text-[#111827] mt-1.5 truncate" title={llmModel}>
-                    {llmModel}
+                  <div
+                    className="text-sm font-extrabold text-[#111827] mt-1.5 truncate"
+                    title={llmCard.tooltipReason ? `${llmCard.model} — ${llmCard.tooltipReason}` : llmCard.model}
+                  >
+                    {llmCard.model}
                   </div>
                 </>
               ) : (
@@ -317,24 +382,37 @@ export const HomeScreen: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-[#f3f4f6] text-[11px]">
-              {isLlmReady ? (
-                <>
-                  <div className="flex items-center gap-1.5 font-semibold text-[#15803d]">
-                    <span className="w-2 h-2 rounded-full bg-[#22c55e] animate-pulse" />
-                    <span>Ready &amp; Active</span>
-                  </div>
-                  <span className="text-[#2563eb] group-hover:underline flex items-center gap-0.5 font-bold">
-                    Change <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
-                  </span>
-                </>
+              {llmCard.loading ? (
+                <div className="h-3.5 w-20 rounded bg-gray-100 animate-pulse" />
               ) : (
                 <>
-                  <div className="flex items-center gap-1.5 text-gray-400 font-medium">
-                    <span className="w-2 h-2 rounded-full bg-gray-300" />
-                    <span>Not set up</span>
+                  <div
+                    className={`flex items-center gap-1.5 font-semibold min-w-0 pr-2 ${
+                      llmCard.statusTone === 'ready'
+                        ? 'text-[#15803d]'
+                        : llmCard.statusTone === 'error'
+                        ? 'text-[#dc2626]'
+                        : llmCard.statusTone === 'warning'
+                        ? 'text-[#b45309]'
+                        : 'text-gray-400 font-medium'
+                    }`}
+                    title={llmCard.tooltipReason}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full flex-none ${
+                        llmCard.statusTone === 'ready'
+                          ? 'bg-[#22c55e] animate-pulse'
+                          : llmCard.statusTone === 'error'
+                          ? 'bg-[#ef4444]'
+                          : llmCard.statusTone === 'warning'
+                          ? 'bg-[#f59e0b]'
+                          : 'bg-gray-300'
+                      }`}
+                    />
+                    <span className="truncate">{llmCard.statusLabel}</span>
                   </div>
-                  <span className="text-[#2563eb] group-hover:underline flex items-center gap-0.5 font-bold">
-                    Set up <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                  <span className="text-[#2563eb] group-hover:underline flex items-center gap-0.5 font-bold flex-none">
+                    {llmCard.actionLabel} <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
                   </span>
                 </>
               )}
@@ -346,17 +424,17 @@ export const HomeScreen: React.FC = () => {
         <div>
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-extrabold text-[#111827] flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-[#4f46e5]" />
+              <Calendar className="w-4 h-4 text-[#2563eb]" />
               <span>Recent Meeting Minutes</span>
             </h2>
             <div className="flex items-center gap-3">
               {!showWelcomeHero && (
                 <button
                   onClick={() => setShowWelcomeHero(true)}
-                  className="text-xs font-semibold text-[#4f46e5] hover:text-[#4338ca] flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-indigo-50 hover:bg-indigo-100/70 border border-indigo-100 transition cursor-pointer"
+                  className="text-xs font-semibold text-[#1d4ed8] hover:text-[#1e40af] flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-[#eff6ff] hover:bg-[#dbeafe] border border-[#bfdbfe] transition cursor-pointer"
                   title="Show welcome banner again"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#4f46e5]" />
+                  <Sparkles className="w-3.5 h-3.5 text-[#2563eb]" />
                   <span>Welcome Overview</span>
                 </button>
               )}
@@ -387,7 +465,7 @@ export const HomeScreen: React.FC = () => {
                   onClick={() => openModal('import')}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-[#d6dbe2] hover:bg-[#f8fafc] text-[#374151] text-xs font-bold rounded-xl shadow-2xs transition cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[#4f46e5]" />
+                  <Upload className="w-3.5 h-3.5 text-[#2563eb]" />
                   <span>Import Recording (Audio/Video)</span>
                 </button>
               </div>
