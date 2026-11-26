@@ -60,6 +60,14 @@ export class SpeechCaptureService {
 
   constructor() {
     this.isTauri = isTauriEnvironment();
+    if (this.isTauri) {
+      listen('recording-paused', () => { this.isPaused = true; }).catch(() => {});
+      listen('recording-resumed', () => { this.isPaused = false; }).catch(() => {});
+    }
+  }
+
+  public getIsPaused(): boolean {
+    return this.isPaused;
   }
 
   public getIsSimulationActive(): boolean {

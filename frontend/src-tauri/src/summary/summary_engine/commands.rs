@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::sync::Mutex;
 
 use super::model_manager::{DownloadProgress, ModelInfo, ModelManager};
+use super::models::get_model_by_name;
 
 const QWEN35_4B_RECOMMENDED_RAM_GB: u64 = 14;
 
@@ -174,15 +175,18 @@ pub async fn builtin_ai_download_model<R: Runtime>(
         .await
     {
         Ok(_) => {
+            let model_size_mb = get_model_by_name(&model_name)
+                .map(|m| m.size_mb as f64)
+                .unwrap_or(2614.0);
             // Download task completed successfully (validation passed, status set to Available)
             let _ = app.emit(
                 "builtin-ai-download-progress",
                 serde_json::json!({
                     "model": model_name,
                     "progress": 100,
-                    "downloaded_mb": 0,  // Not used by completion handler
-                    "total_mb": 0,       // Not used by completion handler
-                    "speed_mbps": 0,     // Not used by completion handler
+                    "downloaded_mb": model_size_mb,
+                    "total_mb": model_size_mb,
+                    "speed_mbps": 0,
                     "status": "completed"
                 }),
             );

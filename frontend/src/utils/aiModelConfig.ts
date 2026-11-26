@@ -33,6 +33,7 @@ export interface ResolvedAIModel {
   providerId: string;
   providerName: string;
   modelId: string;
+  modelName?: string;
   apiKey?: string;
   baseUrl?: string;
   status: AIConnectionStatus;
@@ -289,8 +290,23 @@ export function getAvailableModelsForProvider(
 
 export function resolveModel(settings: AppSettings | null | undefined, agentId: string): ResolvedAIModel {
   let globalProviderId = (settings?.activeAIProvider === 'builtin' || settings?.activeAIProvider === 'builtin-ai')
-    ? 'builtin-ai'
-    : (settings?.activeAIProvider || 'builtin-ai');
+    ? (settings?.summaryProvider && settings.summaryProvider !== 'builtin-ai' && settings.summaryProvider !== 'builtin' ? settings.summaryProvider : 'builtin-ai')
+    : (settings?.activeAIProvider || (settings?.summaryProvider && settings.summaryProvider !== 'builtin-ai' && settings.summaryProvider !== 'builtin' ? settings.summaryProvider : 'builtin-ai'));
+
+  // If active is still builtin-ai but not connected, check if an API provider is configured
+  if (globalProviderId === 'builtin-ai') {
+    const builtinCred = settings?.aiProviders?.['builtin-ai'];
+    if (!builtinCred || builtinCred.status !== 'connected') {
+      const configuredApiProv = Object.keys(settings?.aiProviders || {}).find(p => {
+        if (p === 'builtin-ai' || p === 'builtin') return false;
+        const c = settings?.aiProviders?.[p];
+        return c && (c.status === 'connected' || Boolean(c.apiKey));
+      });
+      if (configuredApiProv) {
+        globalProviderId = configuredApiProv;
+      }
+    }
+  }
 
   // Alias normalization for backend provider names
   if (globalProviderId === 'gemini') globalProviderId = 'google';
@@ -311,11 +327,18 @@ export function resolveModel(settings: AppSettings | null | undefined, agentId: 
 
   if (globalProviderId === 'builtin-ai') {
     status = globalCred?.status || 'connected';
-    if (status === 'invalid' || status === 'error' || status === 'not_configured' || status !== 'connected') {
+    if (status === 'connected') {
+      isUsable = true;
+      error = undefined;
+    } else if (status === 'loading' || status === 'testing') {
+      isUsable = false;
+      error = 'Local AI model initializing...';
+    } else if (status === 'error') {
+      isUsable = false;
+      error = 'Local AI service connection error. Please verify engine status in Settings → AI Models.';
+    } else {
       isUsable = false;
       error = 'AI model not installed. Install a model from Settings → AI Models to enable this feature.';
-    } else {
-      isUsable = true;
     }
   } else if (globalProviderId === 'ollama') {
     const fetched = globalCred?.fetchedModels || [];
@@ -339,10 +362,24 @@ export function resolveModel(settings: AppSettings | null | undefined, agentId: 
       isUsable = false;
       error = 'API Endpoint URL required for Custom OpenAI-Compatible Server.';
     }
-  } else if (globalProvDef.requiresKey && (!globalCred?.apiKey || !globalCred.apiKey.trim())) {
-    status = 'not_configured';
-    isUsable = false;
-    error = `API Key required for ${globalProvDef.name}. Please enter your API key in Settings.`;
+  } else if (globalProvDef.requiresKey) {
+    if (globalCred?.status === 'connected' || (globalCred?.apiKey && globalCred.apiKey.trim().length > 0)) {
+      status = 'connected';
+      isUsable = true;
+      error = undefined;
+    } else if (globalCred?.status === 'invalid') {
+      status = 'invalid';
+      isUsable = false;
+      error = `Invalid API key for ${globalProvDef.name}. Please update your API key in Settings → AI Models.`;
+    } else if (globalCred?.status === 'error') {
+      status = 'error';
+      isUsable = false;
+      error = `${globalProvDef.name} service unavailable or connection error. Check connection in Settings → AI Models.`;
+    } else {
+      status = 'not_configured';
+      isUsable = false;
+      error = `API Key required for ${globalProvDef.name}. Please enter your API key in Settings.`;
+    }
   }
 
   return {
@@ -350,6 +387,7 @@ export function resolveModel(settings: AppSettings | null | undefined, agentId: 
     providerId: globalProviderId,
     providerName: globalProvDef.name,
     modelId: globalModelId,
+    modelName: globalProvDef.models.find(m => m.id === globalModelId)?.name || globalModelId,
     apiKey: globalCred?.apiKey,
     baseUrl: globalCred?.baseUrl || globalProvDef.defaultEndpoint,
     status,

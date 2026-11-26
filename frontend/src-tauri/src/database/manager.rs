@@ -34,6 +34,13 @@ impl DatabaseManager {
 
         sqlx::migrate!("./migrations").run(&pool).await?;
 
+        // Defensive column addition for backward compatibility
+        let _ = sqlx::query("ALTER TABLE meetings ADD COLUMN duration REAL").execute(&pool).await;
+        let _ = sqlx::query("ALTER TABLE transcripts ADD COLUMN original_text TEXT").execute(&pool).await;
+        let _ = sqlx::query("ALTER TABLE transcripts ADD COLUMN enhanced INTEGER DEFAULT 0").execute(&pool).await;
+        let _ = sqlx::query("ALTER TABLE transcripts ADD COLUMN enhanced_at TEXT").execute(&pool).await;
+        let _ = sqlx::query("CREATE VIEW IF NOT EXISTS transcript_segments AS SELECT id, meeting_id, transcript AS text, timestamp, audio_start_time, audio_end_time, duration, speaker, original_text, enhanced, enhanced_at FROM transcripts").execute(&pool).await;
+
         Ok(DatabaseManager { pool })
     }
 

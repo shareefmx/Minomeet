@@ -614,11 +614,27 @@ impl SummaryService {
                             extract_meeting_name_from_markdown(&generated.final_markdown)
                                 .filter(|name| !name.is_empty())
                         {
-                            if let Err(error) =
-                                MeetingsRepository::update_meeting_name(&pool, &meeting_id, &name)
-                                    .await
-                            {
-                                error!("Failed to update meeting name for {}: {}", meeting_id, error);
+                            // Only update meeting name if meeting has no title or has a generic default title
+                            let existing_meta = MeetingsRepository::get_meeting_metadata(&pool, &meeting_id)
+                                .await
+                                .ok()
+                                .flatten();
+                            let should_update = match existing_meta {
+                                Some(m) => {
+                                    let t = m.title.trim().to_lowercase();
+                                    t.is_empty() || t == "meeting" || t == "untitled meeting" || t.starts_with("meeting ")
+                                }
+                                None => true,
+                            };
+                            if should_update {
+                                if let Err(error) =
+                                    MeetingsRepository::update_meeting_name(&pool, &meeting_id, &name)
+                                        .await
+                                {
+                                    error!("Failed to update meeting name for {}: {}", meeting_id, error);
+                                }
+                            } else {
+                                info!("Preserving existing user title for meeting_id: {}", meeting_id);
                             }
                         }
                         info!("Summary saved successfully for meeting_id: {}", meeting_id);

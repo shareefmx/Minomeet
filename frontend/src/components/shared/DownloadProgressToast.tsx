@@ -314,12 +314,12 @@ export function useDownloadProgressToast() {
         totalMb: getDownloadTotalMb(total_mb, model),
         speedMbps: speed_mbps ?? 0,
         unitLabel: 'MiB',
-        status: status === 'completed' || progress >= 100
-          ? 'completed'
+        status: status === 'error'
+          ? 'error'
           : status === 'cancelled'
             ? 'cancelled'
-            : status === 'error'
-              ? 'error'
+            : status === 'completed'
+              ? 'completed'
               : 'downloading',
         error: status === 'error' ? categorizeError(error || 'Download failed') : undefined,
       };

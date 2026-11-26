@@ -417,7 +417,7 @@ pub async fn parakeet_download_model<R: Runtime>(
                     "downloaded_mb": progress.downloaded_mb,
                     "total_mb": progress.total_mb,
                     "speed_mbps": progress.speed_mbps,
-                    "status": if progress.percent == 100 { "completed" } else { "downloading" }
+                    "status": "downloading"
                 }),
             ) {
                 log::error!("Failed to emit parakeet download progress event: {}", e);
@@ -437,6 +437,19 @@ pub async fn parakeet_download_model<R: Runtime>(
 
         match result {
             Ok(()) => {
+                // Emit final completion progress event
+                let _ = app_handle.emit(
+                    "parakeet-model-download-progress",
+                    serde_json::json!({
+                        "modelName": model_name,
+                        "progress": 100,
+                        "downloaded_mb": 670.0,
+                        "total_mb": 670.0,
+                        "speed_mbps": 0.0,
+                        "status": "completed"
+                    }),
+                );
+
                 // Emit completion event
                 if let Err(e) = app_handle.emit(
                     "parakeet-model-download-complete",

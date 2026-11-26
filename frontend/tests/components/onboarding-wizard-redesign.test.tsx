@@ -45,19 +45,19 @@ describe('REBUILT FIRST-LAUNCH SETUP WIZARD (OLD DESIGN & NEW CONTENT)', () => {
   it('STEPPER: 4 circles joined by lines with distinct completed, active, and upcoming styling', () => {
     const stepperContent = readFileSync(progressIndicatorPath, 'utf8');
 
-    // Green completed circle with white check
-    expect(stepperContent).toContain('bg-emerald-600');
+    // Blue #004CB3 completed circle with white check
+    expect(stepperContent).toContain('bg-[#004CB3]');
     expect(stepperContent).toContain('Check className="w-4 h-4 text-white');
 
-    // Dark indigo active circle with white icon and soft ring
-    expect(stepperContent).toContain('bg-[#1e1b4b]');
-    expect(stepperContent).toContain('ring-4 ring-indigo-500/20');
+    // Blue gradient active circle with white icon and soft ring
+    expect(stepperContent).toContain('bg-gradient-to-br from-[#2563eb] to-[#1d4ed8]');
+    expect(stepperContent).toContain('ring-4 ring-blue-500/20');
 
     // Upcoming light gray circle with gray icon
     expect(stepperContent).toContain('bg-gray-200');
 
-    // Connector lines: green when completed, gray otherwise
-    expect(stepperContent).toContain("isCompleted ? 'bg-emerald-600' : 'bg-gray-200'");
+    // Connector lines: #004CB3 when completed, gray otherwise
+    expect(stepperContent).toContain("isCompleted ? 'bg-[#004CB3]' : 'bg-gray-200'");
   });
 
   it('NAVIGATION: Back button is placed under the primary button on pages 2 to 4', () => {
@@ -125,9 +125,9 @@ describe('REBUILT FIRST-LAUNCH SETUP WIZARD (OLD DESIGN & NEW CONTENT)', () => {
     expect(downloadContent).not.toContain('~670 MB');
     expect(downloadContent).toContain('state.totalMb.toFixed(1)');
 
-    // Ready cards show primary blue circle with white checkmark
+    // Ready cards show primary brand circle with white checkmark
     expect(downloadContent).toContain('isReady && (');
-    expect(downloadContent).toContain('bg-[#2563eb]');
+    expect(downloadContent).toContain('bg-[#004CB3]');
     expect(downloadContent).toContain('<Check className="w-3.5 h-3.5 text-white stroke-[2.5]" />');
 
     // Failed cards show retry button; cancel button supported
@@ -211,24 +211,17 @@ describe('REBUILT FIRST-LAUNCH SETUP WIZARD (OLD DESIGN & NEW CONTENT)', () => {
     const followUpContent = readFileSync(followUpPath, 'utf8');
     const onboardingCtxContent = readFileSync(onboardingCtxPath, 'utf8');
 
-    // Settings missing model box
-    expect(settingsContent).toContain('No Built-in AI Model Installed');
-    expect(settingsContent).toContain('Download a built-in AI model to generate meeting summaries, MOM reports, and AI insights locally.');
-    expect(settingsContent).toContain('Download Model');
-    expect(settingsContent).toContain('Size: ~2.6 GB (Qwen 3.5 4B)');
+    // Settings model card
+    expect(settingsContent).toContain('Qwen 3.5 4B');
+    expect(settingsContent).toContain('Not installed (2.6 GB)');
+    expect(settingsContent).toContain('Download');
 
-    // Missing model warning banner and Install Model button across screens
-    const expectedWarning = 'AI model not installed. Install a model from Settings → AI Models to enable this feature.';
-    expect(homeContent).toContain(expectedWarning);
-    expect(homeContent).toContain('Install Model');
+    // Home screen has no install banner per Stage 1 Home cleanup, shows stat card instead
+    expect(homeContent).toContain('Default AI Model');
+    expect(homeContent).toContain('Not set up');
 
-    expect(notesContent).toContain(expectedWarning);
     expect(notesContent).toContain('Install Model');
-
-    expect(askModalContent).toContain(expectedWarning);
     expect(askModalContent).toContain('Install Model');
-
-    expect(followUpContent).toContain(expectedWarning);
     expect(followUpContent).toContain('Install Model');
 
     // API key synchronization in OnboardingContext

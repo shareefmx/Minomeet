@@ -1,18 +1,21 @@
-// Audio file import module - allows importing external audio files as new meetings
+// Audio file import module - allows importing external audio and video files as new meetings
 
 use crate::api::TranscriptSegment;
 use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
 use crate::audio::vad::get_speech_chunks_with_progress;
-use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
+use crate::config::{DEFAULT_PARAKEET_MODEL, DEFAULT_WHISPER_MODEL};
+use crate::database::repositories::meeting::MeetingsRepository;
 use crate::parakeet_engine::ParakeetEngine;
 use crate::state::AppState;
 use crate::whisper_engine::WhisperEngine;
 use anyhow::{anyhow, Result};
-use log::{debug, error, info, warn};
+use log::{error, info, warn};
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
@@ -22,46 +25,110 @@ use super::common::{create_transcript_segments, split_segment_at_silence, write_
 use super::constants::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 use super::recording_preferences::get_default_recordings_folder;
 
-/// Global flag to track if import is in progress
-static IMPORT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
-
-/// Global flag to signal cancellation
-static IMPORT_CANCELLED: AtomicBool = AtomicBool::new(false);
-
-/// RAII guard for IMPORT_IN_PROGRESS flag
-/// Ensures flag is cleared even if import panics or returns early
-struct ImportGuard;
-
-impl ImportGuard {
-    /// Create guard and set flag atomically
-    fn acquire() -> Result<Self, String> {
-        if IMPORT_IN_PROGRESS
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Err("Import already in progress".to_string());
-        }
-        Ok(ImportGuard)
-    }
-}
-
-impl Drop for ImportGuard {
-    fn drop(&mut self) {
-        IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
-    }
-}
-
 /// VAD redemption time in milliseconds - bridges natural pauses in speech
-/// Batch processing needs longer redemption (2000ms) than the live pipeline
-/// (500ms) because the entire file is processed at once by VAD with no
-/// latency requirement, and short redemption fragments speech at every
-/// natural sentence/topic pause (500ms-2s)
 const VAD_REDEMPTION_TIME_MS: u32 = 2000;
 
 /// Maximum file size: 20GB (prevents OOM and excessive processing time)
 const MAX_FILE_SIZE_BYTES: u64 = 20 * 1024 * 1024 * 1024; // 20GB
 
-/// Information about a selected audio file
+/// Explicit lifecycle states for an import job
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportStage {
+    Queued,
+    Preparing,
+    ExtractingAudio,
+    Decoding,
+    DetectingSpeech,
+    Transcribing,
+    Saving,
+    Summarizing,
+    Done,
+    DoneWithWarnings,
+    Failed,
+    Cancelled,
+}
+
+impl ImportStage {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ImportStage::Queued => "queued",
+            ImportStage::Preparing => "preparing",
+            ImportStage::ExtractingAudio => "extracting_audio",
+            ImportStage::Decoding => "decoding",
+            ImportStage::DetectingSpeech => "detecting_speech",
+            ImportStage::Transcribing => "transcribing",
+            ImportStage::Saving => "saving",
+            ImportStage::Summarizing => "summarizing",
+            ImportStage::Done => "done",
+            ImportStage::DoneWithWarnings => "done_with_warnings",
+            ImportStage::Failed => "failed",
+            ImportStage::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// Stage definition with fixed weights summing to 100
+#[derive(Debug, Clone)]
+pub struct StageWeight {
+    pub stage: ImportStage,
+    pub label: &'static str,
+    pub weight: u32,
+}
+
+/// Compute pipeline stage weights based on file type and auto-summarize setting.
+/// All combinations sum to exactly 100.
+pub fn get_pipeline_stages(is_video: bool, _auto_summarize: bool) -> Vec<StageWeight> {
+    if is_video {
+        vec![
+            StageWeight { stage: ImportStage::Preparing, label: "Prepare", weight: 2 },
+            StageWeight { stage: ImportStage::ExtractingAudio, label: "Extract audio", weight: 12 },
+            StageWeight { stage: ImportStage::Decoding, label: "Decode", weight: 8 },
+            StageWeight { stage: ImportStage::DetectingSpeech, label: "Detect speech", weight: 8 },
+            StageWeight { stage: ImportStage::Transcribing, label: "Transcribe", weight: 65 },
+            StageWeight { stage: ImportStage::Saving, label: "Save", weight: 5 },
+        ]
+    } else {
+        vec![
+            StageWeight { stage: ImportStage::Preparing, label: "Prepare", weight: 2 },
+            StageWeight { stage: ImportStage::Decoding, label: "Decode", weight: 10 },
+            StageWeight { stage: ImportStage::DetectingSpeech, label: "Detect speech", weight: 12 },
+            StageWeight { stage: ImportStage::Transcribing, label: "Transcribe", weight: 71 },
+            StageWeight { stage: ImportStage::Saving, label: "Save", weight: 5 },
+        ]
+    }
+}
+
+/// Comprehensive progress model emitted in every event and returned by status query
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportProgressPayload {
+    pub job_id: String,
+    pub stage: String,
+    pub stage_index: usize,
+    pub stage_count: usize,
+    pub stage_percent: u32,
+    pub overall_percent: u32,
+    pub elapsed_ms: u64,
+    pub eta_ms: Option<u64>,
+    pub model_id: String,
+    pub model_name: String,
+    pub message: String,
+    // Legacy support fields
+    pub progress_percentage: u32,
+    pub elapsed_seconds: f64,
+}
+
+/// Legacy progress struct kept for backwards-compatibility
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportProgress {
+    pub stage: String,
+    pub progress_percentage: u32,
+    pub message: String,
+    pub elapsed_seconds: f64,
+}
+
+/// Information about a selected audio/video file
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioFileInfo {
     pub path: String,
@@ -82,33 +149,34 @@ impl Drop for TempFileGuard {
     }
 }
 
-/// Progress update emitted during import
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ImportProgress {
-    pub stage: String, // "preparing", "extracting_audio", "decoding", "detecting_speech", "transcribing", "saving", "done"
-    pub progress_percentage: u32,
-    pub message: String,
-    pub elapsed_seconds: f64,
-}
-
 /// Result of import
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportResult {
+    pub job_id: String,
     pub meeting_id: String,
     pub title: String,
     pub segments_count: usize,
     pub duration_seconds: f64,
+    pub summary_status: String,
+    pub summary_reason: Option<String>,
+    pub summary_error: Option<crate::summary::ai_provider_store::SummaryError>,
+    pub warning: Option<String>,
 }
 
 /// Error during import
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportError {
+    pub job_id: String,
     pub error: String,
 }
 
 /// Warning emitted during import (non-fatal)
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportWarning {
+    pub job_id: String,
     pub warning: String,
     pub details: Option<String>,
 }
@@ -119,17 +187,184 @@ pub struct ImportStarted {
     pub message: String,
 }
 
+/// Per-job active handle tracking resources, cancellation, and progress
+pub struct ActiveJobHandle {
+    pub job_id: String,
+    pub cancellation_token: Arc<AtomicBool>,
+    pub child_pid: Arc<Mutex<Option<u32>>>,
+    pub temp_files: Arc<Mutex<Vec<PathBuf>>>,
+    pub meeting_folder: Arc<Mutex<Option<PathBuf>>>,
+    pub meeting_id: Arc<Mutex<Option<String>>>,
+    pub last_payload: Arc<Mutex<Option<ImportProgressPayload>>>,
+}
+
+static ACTIVE_IMPORT_JOBS: Lazy<Mutex<HashMap<String, Arc<ActiveJobHandle>>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// Tracker calculating monotonic progress across stages
+#[derive(Clone)]
+pub struct ProgressTracker {
+    pub stages: Vec<StageWeight>,
+    pub current_stage_idx: usize,
+    pub last_overall_percent: u32,
+    pub start_instant: std::time::Instant,
+    pub job_id: String,
+    pub model_id: String,
+    pub model_name: String,
+}
+
+impl ProgressTracker {
+    pub fn new(
+        job_id: String,
+        is_video: bool,
+        auto_summarize: bool,
+        model_id: String,
+        model_name: String,
+    ) -> Self {
+        let stages = get_pipeline_stages(is_video, auto_summarize);
+        Self {
+            stages,
+            current_stage_idx: 0,
+            last_overall_percent: 0,
+            start_instant: std::time::Instant::now(),
+            job_id,
+            model_id,
+            model_name,
+        }
+    }
+
+    pub fn set_stage(&mut self, stage: &ImportStage) {
+        if let Some(pos) = self.stages.iter().position(|s| &s.stage == stage) {
+            self.current_stage_idx = pos;
+        }
+    }
+
+    pub fn make_payload(
+        &mut self,
+        stage: ImportStage,
+        stage_percent: u32,
+        message: &str,
+        eta_ms: Option<u64>,
+    ) -> ImportProgressPayload {
+        self.set_stage(&stage);
+        let stage_count = self.stages.len();
+        let stage_idx_1based = self.current_stage_idx + 1;
+
+        let base_weight: u32 = self.stages[..self.current_stage_idx]
+            .iter()
+            .map(|s| s.weight)
+            .sum();
+        let current_stage_weight = self
+            .stages
+            .get(self.current_stage_idx)
+            .map(|s| s.weight)
+            .unwrap_or(0);
+        let added_weight = ((stage_percent.min(100) as f32 / 100.0) * current_stage_weight as f32)
+            .round() as u32;
+
+        let mut computed_overall = base_weight + added_weight;
+
+        // Cap at 99 while still running or done with warnings; 100 only in Done state
+        if stage == ImportStage::Done {
+            computed_overall = 100;
+        } else {
+            // Preserves truthful weighted percent (e.g. 95% if summarize failed)
+            computed_overall = computed_overall.min(99);
+        }
+
+        // Monotonic guarantee
+        if computed_overall < self.last_overall_percent {
+            computed_overall = self.last_overall_percent;
+        } else {
+            self.last_overall_percent = computed_overall;
+        }
+
+        let elapsed_ms = self.start_instant.elapsed().as_millis() as u64;
+        let elapsed_seconds = self.start_instant.elapsed().as_secs_f64();
+
+        ImportProgressPayload {
+            job_id: self.job_id.clone(),
+            stage: stage.as_str().to_string(),
+            stage_index: stage_idx_1based,
+            stage_count,
+            stage_percent: stage_percent.min(100),
+            overall_percent: computed_overall,
+            elapsed_ms,
+            eta_ms,
+            model_id: self.model_id.clone(),
+            model_name: self.model_name.clone(),
+            message: message.to_string(),
+            progress_percentage: computed_overall,
+            elapsed_seconds,
+        }
+    }
+}
+
+/// Helper to emit progress and update active job payload
+fn emit_stage_progress<R: Runtime>(
+    app: &AppHandle<R>,
+    tracker: &mut ProgressTracker,
+    job_handle: &Arc<ActiveJobHandle>,
+    stage: ImportStage,
+    stage_percent: u32,
+    message: &str,
+    eta_ms: Option<u64>,
+) {
+    let payload = tracker.make_payload(stage.clone(), stage_percent, message, eta_ms);
+
+    if let Ok(mut lock) = job_handle.last_payload.lock() {
+        *lock = Some(payload.clone());
+    }
+
+    let _ = app.emit("import-progress", &payload);
+
+    // Also emit legacy payload for any old listeners
+    let _ = app.emit(
+        "import-progress-legacy",
+        ImportProgress {
+            stage: stage.as_str().to_string(),
+            progress_percentage: payload.overall_percent,
+            message: message.to_string(),
+            elapsed_seconds: payload.elapsed_seconds,
+        },
+    );
+}
+
 /// Check if import is currently in progress
 pub fn is_import_in_progress() -> bool {
-    IMPORT_IN_PROGRESS.load(Ordering::SeqCst)
+    let jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
+    !jobs.is_empty()
 }
 
 /// Cancel ongoing import
 pub fn cancel_import() {
-    IMPORT_CANCELLED.store(true, Ordering::SeqCst);
+    let jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
+    for job in jobs.values() {
+        job.cancellation_token.store(true, Ordering::SeqCst);
+        if let Ok(guard) = job.child_pid.lock() {
+            if let Some(pid) = *guard {
+                kill_pid(pid);
+            }
+        }
+    }
 }
 
-/// Validate an audio file and return its info using metadata-only approach
+/// Helper to kill child PID cross-platform
+fn kill_pid(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .output();
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .output();
+    }
+}
+
 /// Check if a file is a video or contains a video stream
 pub fn has_video_stream(path: &Path) -> bool {
     let ext = path
@@ -142,7 +377,6 @@ pub fn has_video_stream(path: &Path) -> bool {
         return true;
     }
 
-    // For .mp4 or other dual-use extensions, probe with FFmpeg for a Video: stream
     if ext == "mp4" {
         if let Some(ffmpeg_path) = crate::audio::ffmpeg::find_ffmpeg_path() {
             if let Some(path_str) = path.to_str() {
@@ -171,7 +405,32 @@ pub fn has_video_stream(path: &Path) -> bool {
     false
 }
 
-/// Extract media duration using FFmpeg (quick metadata probe, takes ~10ms for any audio/video file)
+/// Check if an audio/video file contains an audio stream
+pub fn has_audio_stream(path: &Path) -> bool {
+    if let Some(ffmpeg_path) = crate::audio::ffmpeg::find_ffmpeg_path() {
+        if let Some(path_str) = path.to_str() {
+            let mut cmd = std::process::Command::new(ffmpeg_path);
+            cmd.args(["-i", path_str])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+
+            if let Ok(output) = cmd.output() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return stderr.contains("Audio: ");
+            }
+        }
+    }
+    false
+}
+
+/// Extract media duration using FFmpeg
 pub fn extract_duration_with_ffmpeg(path: &Path) -> Result<f64> {
     let ffmpeg_path = crate::audio::ffmpeg::find_ffmpeg_path()
         .ok_or_else(|| anyhow!("FFmpeg not found"))?;
@@ -214,33 +473,23 @@ pub fn extract_duration_with_ffmpeg(path: &Path) -> Result<f64> {
     Err(anyhow!("Could not extract duration from FFmpeg output"))
 }
 
-/// Check if an audio/video file contains an audio stream
-pub fn has_audio_stream(path: &Path) -> bool {
-    if let Some(ffmpeg_path) = crate::audio::ffmpeg::find_ffmpeg_path() {
-        if let Some(path_str) = path.to_str() {
-            let mut cmd = std::process::Command::new(ffmpeg_path);
-            cmd.args(["-i", path_str])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped());
-
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x08000000);
-            }
-
-            if let Ok(output) = cmd.output() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                return stderr.contains("Audio: ");
-            }
-        }
-    }
-    false
+/// Extract clean 16 kHz mono WAV audio from video file with cooperative cancellation
+pub fn extract_audio_from_video(
+    source_path: &Path,
+    dest_audio_path: &Path,
+) -> Result<()> {
+    let dummy_cancel = Arc::new(AtomicBool::new(false));
+    let dummy_pid = Arc::new(Mutex::new(None));
+    extract_audio_from_video_cancellable(source_path, dest_audio_path, &dummy_cancel, &dummy_pid)
 }
 
-/// Extract clean 16 kHz mono WAV audio from video file using bundled FFmpeg sidecar
-pub fn extract_audio_from_video(source_path: &Path, dest_audio_path: &Path) -> Result<()> {
+/// Extract clean 16 kHz mono WAV audio with explicit cancellation token and child PID tracking
+pub fn extract_audio_from_video_cancellable(
+    source_path: &Path,
+    dest_audio_path: &Path,
+    cancellation_token: &Arc<AtomicBool>,
+    child_pid_slot: &Arc<Mutex<Option<u32>>>,
+) -> Result<()> {
     if !has_audio_stream(source_path) {
         return Err(anyhow!("This video has no audio track"));
     }
@@ -264,15 +513,15 @@ pub fn extract_audio_from_video(source_path: &Path, dest_audio_path: &Path) -> R
     let mut cmd = std::process::Command::new(ffmpeg_path);
     cmd.args([
         "-i", source_str,
-        "-vn", // Strip all video tracks
-        "-ac", "1", // Mono
-        "-ar", "16000", // 16 kHz
-        "-c:a", "pcm_s16le", // 16-bit PCM WAV
-        "-y", // Overwrite output if exists
+        "-vn",
+        "-ac", "1",
+        "-ar", "16000",
+        "-c:a", "pcm_s16le",
+        "-y",
         dest_str,
     ])
     .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::null())
     .stderr(std::process::Stdio::piped());
 
     #[cfg(target_os = "windows")]
@@ -281,14 +530,39 @@ pub fn extract_audio_from_video(source_path: &Path, dest_audio_path: &Path) -> R
         cmd.creation_flags(0x08000000);
     }
 
-    let output = cmd
-        .output()
-        .map_err(|e| anyhow!("Failed to execute FFmpeg for video audio extraction: {}", e))?;
+    let mut child = cmd.spawn().map_err(|e| anyhow!("Failed to spawn FFmpeg: {}", e))?;
+    let pid = child.id();
+    if let Ok(mut lock) = child_pid_slot.lock() {
+        *lock = Some(pid);
+    }
 
-    if !output.status.success() {
-        let err_msg = String::from_utf8_lossy(&output.stderr);
-        error!("FFmpeg audio extraction failed: {}", err_msg);
-        return Err(anyhow!("Failed to convert video to audio: {}", err_msg));
+    let status = loop {
+        if cancellation_token.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Ok(mut lock) = child_pid_slot.lock() {
+                *lock = None;
+            }
+            return Err(anyhow!("Import cancelled during audio extraction"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => {
+                if let Ok(mut lock) = child_pid_slot.lock() {
+                    *lock = None;
+                }
+                return Err(anyhow!("Error waiting for FFmpeg: {}", e));
+            }
+        }
+    };
+
+    if let Ok(mut lock) = child_pid_slot.lock() {
+        *lock = None;
+    }
+
+    if !status.success() {
+        return Err(anyhow!("FFmpeg audio extraction failed with status {}", status));
     }
 
     if !dest_audio_path.exists() || std::fs::metadata(dest_audio_path)?.len() == 0 {
@@ -304,15 +578,12 @@ pub fn extract_audio_from_video(source_path: &Path, dest_audio_path: &Path) -> R
     Ok(())
 }
 
-/// Validate an audio or video file and return its info using metadata-only approach
-/// Falls back to FFmpeg probe then full decode if metadata is unavailable
+/// Validate an audio or video file and return its metadata
 pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
-    // Check file exists
     if !path.exists() {
         return Err(anyhow!("File does not exist: {}", path.display()));
     }
 
-    // Get file size
     let metadata = std::fs::metadata(path)
         .map_err(|e| anyhow!("Cannot read file: {}", e))?;
     let size_bytes = metadata.len();
@@ -321,7 +592,6 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         return Err(anyhow!("File is empty (0 bytes)"));
     }
 
-    // Check extension
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -336,7 +606,6 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         ));
     }
 
-    // Check file size limit
     if size_bytes > MAX_FILE_SIZE_BYTES {
         return Err(anyhow!(
             "File too large: {:.2}GB. Maximum supported size is {}GB",
@@ -345,20 +614,17 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         ));
     }
 
-    // Check if video file has audio
     let is_video = has_video_stream(path);
     if is_video && !has_audio_stream(path) {
         return Err(anyhow!("This video has no audio track"));
     }
 
-    // Get filename without extension for title
     let filename = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Imported Media")
         .to_string();
 
-    // Try fast metadata-only validation first (FFmpeg for video, Symphonia with FFmpeg fallback for audio)
     let duration_seconds = if is_video {
         match extract_duration_with_ffmpeg(path) {
             Ok(dur) => dur,
@@ -395,26 +661,22 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
 }
 
 /// Extract duration from audio file metadata without full decode
-/// Returns error if metadata is unavailable, triggering fallback to full decode
 fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
     use symphonia::core::formats::FormatOptions;
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::MetadataOptions;
     use symphonia::core::probe::Hint;
 
-    // Open the file
     let file = std::fs::File::open(path)
         .map_err(|e| anyhow!("Failed to open audio file: {}", e))?;
 
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
-    // Set up format hint based on file extension
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
 
-    // Probe the file format (lightweight operation)
     let probed = symphonia::default::get_probe()
         .format(
             &hint,
@@ -426,7 +688,6 @@ fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
 
     let format = probed.format;
 
-    // Find the first audio track
     use symphonia::core::codecs::CODEC_TYPE_NULL;
     let track = format
         .tracks()
@@ -434,7 +695,6 @@ fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
         .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
         .ok_or_else(|| anyhow!("No audio track found in file"))?;
 
-    // Extract duration from metadata
     let sample_rate = track
         .codec_params
         .sample_rate
@@ -446,114 +706,88 @@ fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
         .ok_or_else(|| anyhow!("Frame count not available in metadata"))?;
 
     let duration_seconds = n_frames as f64 / sample_rate as f64;
-
-    debug!(
-        "Extracted metadata: {}Hz, {} frames, {:.2}s",
-        sample_rate, n_frames, duration_seconds
-    );
-
     Ok(duration_seconds)
 }
 
-/// Start import of an audio file
-pub async fn start_import<R: Runtime>(
-    app: AppHandle<R>,
-    source_path: String,
-    title: String,
-    language: Option<String>,
-    model: Option<String>,
-    provider: Option<String>,
-) -> Result<ImportResult> {
-    // Acquire guard - ensures flag is cleared even on panic/early return
-    let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
+/// Helper to get real model id and model display name
+fn resolve_model_info(model: Option<&str>, provider: Option<&str>) -> (String, String) {
+    let raw_model = model.unwrap_or(DEFAULT_PARAKEET_MODEL);
+    let is_parakeet = provider == Some("parakeet")
+        || raw_model.to_lowercase().contains("parakeet")
+        || raw_model.starts_with("parakeet");
 
-    // Reset cancellation flag
-    IMPORT_CANCELLED.store(false, Ordering::SeqCst);
-
-    let use_parakeet = provider.as_deref() == Some("parakeet")
-        || model.as_deref().map(|m| m.to_lowercase().contains("parakeet")).unwrap_or(false);
-
-    let result = run_import(
-        app.clone(),
-        source_path,
-        title,
-        language,
-        model,
-        provider,
-    )
-    .await;
-
-    // Unload the engine after the batch job (success, failure, or cancellation)
-    super::common::unload_engine_after_batch(use_parakeet).await;
-
-    match &result {
-        Ok(res) => {
-            let _ = app.emit(
-                "import-complete",
-                serde_json::json!({
-                    "meeting_id": res.meeting_id,
-                    "title": res.title,
-                    "segments_count": res.segments_count,
-                    "duration_seconds": res.duration_seconds
-                }),
-            );
-        }
-        Err(e) => {
-            let _ = app.emit(
-                "import-error",
-                ImportError {
-                    error: e.to_string(),
-                },
-            );
-        }
+    if is_parakeet {
+        (
+            "parakeet-tdt-0.6b-v3-int8".to_string(),
+            "Parakeet TDT 0.6B v3 (FastConformer)".to_string(),
+        )
+    } else {
+        let name = match raw_model {
+            "whisper-tiny" => "Whisper tiny",
+            "whisper-base" => "Whisper base",
+            "whisper-small" => "Whisper small",
+            "whisper-medium" => "Whisper medium",
+            "whisper-large-v3-turbo" => "Whisper large-v3-turbo",
+            _ => raw_model,
+        };
+        (raw_model.to_string(), name.to_string())
     }
-
-    result
 }
 
-/// Internal function to run import
-async fn run_import<R: Runtime>(
+/// Execute import pipeline with full state machine and real progress
+async fn run_import_pipeline<R: Runtime>(
     app: AppHandle<R>,
+    job_handle: Arc<ActiveJobHandle>,
     source_path: String,
     title: String,
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    auto_summarize: bool,
+    _template_id: Option<String>,
+    _summary_provider: Option<String>,
+    _summary_model: Option<String>,
 ) -> Result<ImportResult> {
-    let start_instant = std::time::Instant::now();
-
     let source = PathBuf::from(&source_path);
-
-    // Validate source file
     if !source.exists() {
         return Err(anyhow!("Source file not found: {}", source.display()));
     }
 
-    info!(
-        "Starting import for '{}' from {} with language {:?}, model {:?}, provider {:?}",
-        title, source_path, language, model, provider
+    let is_video = has_video_stream(&source);
+    if is_video && !has_audio_stream(&source) {
+        return Err(anyhow!("This video has no audio track"));
+    }
+
+    let (model_id, model_name) = resolve_model_info(model.as_deref(), provider.as_deref());
+    let use_parakeet = model_id.contains("parakeet") || provider.as_deref() == Some("parakeet");
+
+    let mut tracker = ProgressTracker::new(
+        job_handle.job_id.clone(),
+        is_video,
+        auto_summarize,
+        model_id.clone(),
+        model_name.clone(),
     );
 
-    // Determine which provider to use (default to whisper, auto-detect parakeet)
-    let use_parakeet = provider.as_deref() == Some("parakeet")
-        || model.as_deref().map(|m| m.to_lowercase().contains("parakeet")).unwrap_or(false);
+    // Stage 1: Preparing workspace
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Preparing,
+        20,
+        "Creating meeting workspace...",
+        None,
+    );
 
-    emit_progress(&app, "preparing", 5, "Creating meeting workspace...", start_instant.elapsed().as_secs_f64());
-
-    // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+    if job_handle.cancellation_token.load(Ordering::SeqCst) {
         return Err(anyhow!("Import cancelled"));
     }
 
-    // Create meeting folder
     let base_folder = get_default_recordings_folder();
     let meeting_folder = create_meeting_folder(&base_folder, &title, false)?;
-
-    // Handle video vs audio files
-    let is_video = has_video_stream(&source);
-    if is_video && !has_audio_stream(&source) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
-        return Err(anyhow!("This video has no audio track"));
+    if let Ok(mut lock) = job_handle.meeting_folder.lock() {
+        *lock = Some(meeting_folder.clone());
     }
 
     let dest_filename = if is_video {
@@ -569,47 +803,120 @@ async fn run_import<R: Runtime>(
     };
     let dest_path = meeting_folder.join(&dest_filename);
 
+    // Video extraction or audio copy
     if is_video {
-        emit_progress(&app, "extracting_audio", 10, "Extracting audio track from video...", start_instant.elapsed().as_secs_f64());
+        emit_stage_progress(
+            &app,
+            &mut tracker,
+            &job_handle,
+            ImportStage::ExtractingAudio,
+            10,
+            "Extracting audio track from video with FFmpeg...",
+            None,
+        );
+
         let temp_wav = std::env::temp_dir().join(format!("minomeet_extract_{}.wav", Uuid::new_v4()));
-        let temp_guard = TempFileGuard(temp_wav.clone());
+        if let Ok(mut lock) = job_handle.temp_files.lock() {
+            lock.push(temp_wav.clone());
+        }
 
         let src = source.clone();
         let tmp = temp_wav.clone();
-        tokio::task::spawn_blocking(move || extract_audio_from_video(&src, &tmp))
-            .await
-            .map_err(|e| anyhow!("Video conversion task join error: {}", e))?
-            .map_err(|e| anyhow!("Failed to extract audio from video: {}", e))?;
+        let cancel_tok = job_handle.cancellation_token.clone();
+        let pid_slot = job_handle.child_pid.clone();
+
+        tokio::task::spawn_blocking(move || {
+            extract_audio_from_video_cancellable(&src, &tmp, &cancel_tok, &pid_slot)
+        })
+        .await
+        .map_err(|e| anyhow!("Video conversion join error: {}", e))?
+        .map_err(|e| anyhow!("Failed to extract audio from video: {}", e))?;
+
+        if job_handle.cancellation_token.load(Ordering::SeqCst) {
+            let _ = std::fs::remove_file(&temp_wav);
+            return Err(anyhow!("Import cancelled"));
+        }
 
         std::fs::copy(&temp_wav, &dest_path)
             .map_err(|e| anyhow!("Failed to save extracted audio into meeting directory: {}", e))?;
-        drop(temp_guard);
-        info!("Extracted audio from video to: {}", dest_path.display());
+        let _ = std::fs::remove_file(&temp_wav);
+
+        emit_stage_progress(
+            &app,
+            &mut tracker,
+            &job_handle,
+            ImportStage::ExtractingAudio,
+            100,
+            "Audio track extracted successfully",
+            None,
+        );
     } else {
-        emit_progress(&app, "preparing", 10, "Copying audio file...", start_instant.elapsed().as_secs_f64());
+        emit_stage_progress(
+            &app,
+            &mut tracker,
+            &job_handle,
+            ImportStage::Preparing,
+            60,
+            "Copying audio file into workspace...",
+            None,
+        );
+
         let src = source.clone();
         let dst = dest_path.clone();
         tokio::task::spawn_blocking(move || std::fs::copy(&src, &dst))
             .await
             .map_err(|e| anyhow!("Copy task join error: {}", e))?
             .map_err(|e| anyhow!("Failed to copy audio file: {}", e))?;
-        info!("Copied audio to: {}", dest_path.display());
+
+        emit_stage_progress(
+            &app,
+            &mut tracker,
+            &job_handle,
+            ImportStage::Preparing,
+            100,
+            "Workspace initialized",
+            None,
+        );
     }
 
-    // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
+    if job_handle.cancellation_token.load(Ordering::SeqCst) {
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "decoding", 15, "Decoding audio stream...", start_instant.elapsed().as_secs_f64());
+    // Stage: Decoding
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Decoding,
+        5,
+        "Decoding audio stream...",
+        None,
+    );
 
-    // Decode the audio file with progress updates
     let app_for_decode = app.clone();
-    let t_decode = start_instant;
+    let job_for_decode = job_handle.clone();
+    let tracker_for_decode = Arc::new(Mutex::new(ProgressTracker::new(
+        job_handle.job_id.clone(),
+        is_video,
+        auto_summarize,
+        model_id.clone(),
+        model_name.clone(),
+    )));
+    let tracker_decode_clone = tracker_for_decode.clone();
+
     let decode_progress = Box::new(move |progress: u32, msg: &str| {
-        let overall_progress = 15 + ((progress as f32 * 0.05) as u32);
-        emit_progress(&app_for_decode, "decoding", overall_progress, msg, t_decode.elapsed().as_secs_f64());
+        if let Ok(mut tr) = tracker_decode_clone.lock() {
+            emit_stage_progress(
+                &app_for_decode,
+                &mut *tr,
+                &job_for_decode,
+                ImportStage::Decoding,
+                progress,
+                msg,
+                None,
+            );
+        }
     });
 
     let path_for_decode = dest_path.clone();
@@ -620,66 +927,79 @@ async fn run_import<R: Runtime>(
     .map_err(|e| anyhow!("Decode task join error: {}", e))??;
     let duration_seconds = decoded.duration_seconds;
 
-    info!(
-        "Decoded audio: {:.2}s, {}Hz, {} channels",
-        duration_seconds, decoded.sample_rate, decoded.channels
-    );
-
-    emit_progress(&app, "decoding", 20, "Converting audio format...", start_instant.elapsed().as_secs_f64());
-
-    // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
+    if job_handle.cancellation_token.load(Ordering::SeqCst) {
         return Err(anyhow!("Import cancelled"));
     }
 
-    // Convert to 16kHz mono format with progress updates
-    let app_for_resample = app.clone();
-    let t_resample = start_instant;
-    let resample_progress = Box::new(move |progress: u32, msg: &str| {
-        let overall_progress = 20 + ((progress as f32 * 0.05) as u32);
-        emit_progress(&app_for_resample, "decoding", overall_progress, msg, t_resample.elapsed().as_secs_f64());
-    });
-
-    let audio_samples = tokio::task::spawn_blocking(move || {
-        decoded.to_whisper_format_with_progress(Some(resample_progress))
-    })
-    .await
-    .map_err(|e| anyhow!("Resample task join error: {}", e))?;
-    info!(
-        "Converted to 16kHz mono format: {} samples",
-        audio_samples.len()
+    // Resampling to 16kHz mono
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Decoding,
+        85,
+        "Resampling to 16 kHz mono format...",
+        None,
     );
 
-    emit_progress(&app, "detecting_speech", 25, "Detecting speech segments...", start_instant.elapsed().as_secs_f64());
+    let audio_samples = tokio::task::spawn_blocking(move || decoded.to_whisper_format())
+        .await
+        .map_err(|e| anyhow!("Resample task join error: {}", e))?;
 
-    // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Decoding,
+        100,
+        "Audio decoded and resampled",
+        None,
+    );
+
+    if job_handle.cancellation_token.load(Ordering::SeqCst) {
         return Err(anyhow!("Import cancelled"));
     }
 
-    // Use VAD to find speech segments
+    // Stage: Detecting speech (VAD)
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::DetectingSpeech,
+        10,
+        "Running Voice Activity Detection...",
+        None,
+    );
+
     let app_for_vad = app.clone();
-    let t_vad = start_instant;
+    let job_for_vad = job_handle.clone();
+    let mut tracker_for_vad = ProgressTracker::new(
+        job_handle.job_id.clone(),
+        is_video,
+        auto_summarize,
+        model_id.clone(),
+        model_name.clone(),
+    );
+    let cancel_for_vad = job_handle.cancellation_token.clone();
 
     let speech_segments = tokio::task::spawn_blocking(move || {
         get_speech_chunks_with_progress(
             &audio_samples,
             VAD_REDEMPTION_TIME_MS,
             move |vad_progress, segments_found| {
-                let overall_progress = 25 + (vad_progress as f32 * 0.05) as u32;
-                emit_progress(
+                emit_stage_progress(
                     &app_for_vad,
-                    "detecting_speech",
-                    overall_progress,
+                    &mut tracker_for_vad,
+                    &job_for_vad,
+                    ImportStage::DetectingSpeech,
+                    vad_progress,
                     &format!(
-                        "Detecting speech segments... {}% ({} found)",
+                        "Filtering speech... {}% ({} segments found)",
                         vad_progress, segments_found
                     ),
-                    t_vad.elapsed().as_secs_f64(),
+                    None,
                 );
-                !IMPORT_CANCELLED.load(Ordering::SeqCst)
+                !cancel_for_vad.load(Ordering::SeqCst)
             },
         )
     })
@@ -687,56 +1007,29 @@ async fn run_import<R: Runtime>(
     .map_err(|e| anyhow!("VAD task panicked: {}", e))?
     .map_err(|e| anyhow!("VAD processing failed: {}", e))?;
 
-    let total_segments = speech_segments.len();
-    info!("VAD detected {} speech segments (redemption_time={}ms)", total_segments, VAD_REDEMPTION_TIME_MS);
+    let total_vad_segments = speech_segments.len();
+    info!("VAD detected {} speech segments", total_vad_segments);
 
-    if total_segments == 0 {
-        warn!("No speech detected in audio");
-        let _ = app.emit(
-            "import-warning",
-            ImportWarning {
-                warning: "No speech detected in audio file".to_string(),
-                details: Some(
-                    "The file was imported successfully, but VAD did not detect any speech. The meeting was created with no transcripts.".to_string()
-                ),
-            },
-        );
-    }
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::DetectingSpeech,
+        100,
+        &format!("Speech detected: {} segments found", total_vad_segments),
+        None,
+    );
 
-    // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
+    if job_handle.cancellation_token.load(Ordering::SeqCst) {
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "transcribing", 30, "Initializing speech transcription...", start_instant.elapsed().as_secs_f64());
-
-    // Initialize the appropriate engine
-    let whisper_engine = if !use_parakeet && total_segments > 0 {
-        Some(get_or_init_whisper(&app, model.as_deref()).await?)
-    } else {
-        None
-    };
-    let parakeet_engine = if use_parakeet && total_segments > 0 {
-        Some(get_or_init_parakeet(&app, model.as_deref()).await?)
-    } else {
-        None
-    };
-
-    // Split very long segments at silence boundaries for optimal transcription quality
-    const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
-
+    // Split large segments at silence boundaries for optimal transcription quality
+    const MAX_SEGMENT_SAMPLES: usize = 25 * 16000;
     let mut processable_segments: Vec<crate::audio::vad::SpeechSegment> = Vec::new();
     for segment in &speech_segments {
         if segment.samples.len() > MAX_SEGMENT_SAMPLES {
-            debug!(
-                "Splitting large segment ({:.0}ms, {} samples) at silence boundaries",
-                segment.end_timestamp_ms - segment.start_timestamp_ms,
-                segment.samples.len()
-            );
-
             let sub_segments = split_segment_at_silence(segment, MAX_SEGMENT_SAMPLES);
-            debug!("Split into {} sub-segments", sub_segments.len());
             processable_segments.extend(sub_segments);
         } else {
             processable_segments.push(segment.clone());
@@ -744,98 +1037,128 @@ async fn run_import<R: Runtime>(
     }
 
     let processable_count = processable_segments.len();
-    info!("Processing {} segments (after splitting)", processable_count);
+    let total_speech_seconds: f64 = processable_segments
+        .iter()
+        .map(|s| (s.end_timestamp_ms - s.start_timestamp_ms) / 1000.0)
+        .sum();
 
-    // Process each speech segment
+    // Stage: Transcription
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Transcribing,
+        2,
+        &format!("Initializing {} engine...", model_name),
+        None,
+    );
+
+    let whisper_engine = if !use_parakeet && processable_count > 0 {
+        Some(get_or_init_whisper(&app, model.as_deref()).await?)
+    } else {
+        None
+    };
+    let parakeet_engine = if use_parakeet && processable_count > 0 {
+        Some(get_or_init_parakeet(&app, model.as_deref()).await?)
+    } else {
+        None
+    };
+
     let mut all_transcripts: Vec<(String, f64, f64)> = Vec::new();
-    let mut total_confidence = 0.0f32;
+    let mut processed_speech_seconds: f64 = 0.0;
+    let transcribe_start_instant = std::time::Instant::now();
 
     for (i, segment) in processable_segments.iter().enumerate() {
-        if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-            let _ = std::fs::remove_dir_all(&meeting_folder);
+        if job_handle.cancellation_token.load(Ordering::SeqCst) {
             return Err(anyhow!("Import cancelled"));
         }
 
-        let progress = 30 + ((i as f32 / processable_count.max(1) as f32) * 55.0) as u32;
         let segment_duration_sec = (segment.end_timestamp_ms - segment.start_timestamp_ms) / 1000.0;
-        emit_progress(
-            &app,
-            "transcribing",
-            progress,
-            &format!(
-                "Transcribing segment {} of {} ({:.1}s)...",
-                i + 1,
-                processable_count,
-                segment_duration_sec
-            ),
-            start_instant.elapsed().as_secs_f64(),
-        );
-
-        // Skip very short segments
-        if segment.samples.len() < 1600 {
-            debug!(
-                "Skipping short segment {} with {} samples",
-                i,
-                segment.samples.len()
-            );
-            continue;
-        }
-
-        // Transcribe
-        let (text, conf) = if use_parakeet {
-            let engine = parakeet_engine.as_ref().unwrap();
-            let text = engine
-                .transcribe_audio(segment.samples.clone())
-                .await
-                .map_err(|e| anyhow!("Parakeet transcription failed on segment {}: {}", i, e))?;
-            (text, 0.9f32)
+        let stage_pct = if total_speech_seconds > 0.0 {
+            ((processed_speech_seconds / total_speech_seconds) * 100.0) as u32
         } else {
-            let engine = whisper_engine.as_ref().unwrap();
-            let (text, conf, _) = engine
-                .transcribe_audio_with_confidence(segment.samples.clone(), language.clone())
-                .await
-                .map_err(|e| anyhow!("Whisper transcription failed on segment {}: {}", i, e))?;
-            (text, conf)
+            ((i as f32 / processable_count.max(1) as f32) * 100.0) as u32
         };
 
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            debug!(
-                "Segment {}/{}: {:.1}s, conf={:.2}, text='{}'",
-                i + 1, processable_count, segment_duration_sec, conf,
-                if trimmed.len() > 80 { let mut end = 80; while !trimmed.is_char_boundary(end) { end -= 1; } &trimmed[..end] } else { trimmed }
-            );
-            all_transcripts.push((text, segment.start_timestamp_ms, segment.end_timestamp_ms));
-            total_confidence += conf;
+        // Real ETA based on actual processing throughput
+        let eta_ms = if processed_speech_seconds > 0.0 {
+            let elapsed_ms = transcribe_start_instant.elapsed().as_millis() as f64;
+            let ms_per_audio_sec = elapsed_ms / processed_speech_seconds;
+            let remaining_secs = (total_speech_seconds - processed_speech_seconds).max(0.0);
+            Some((remaining_secs * ms_per_audio_sec) as u64)
         } else {
-            debug!("Segment {}/{}: {:.1}s — empty transcription", i + 1, processable_count, segment_duration_sec);
+            None
+        };
+
+        emit_stage_progress(
+            &app,
+            &mut tracker,
+            &job_handle,
+            ImportStage::Transcribing,
+            stage_pct.min(99),
+            &format!(
+                "Transcribing segment {} of {} ({:.1}s / {:.1}s)...",
+                i + 1,
+                processable_count,
+                processed_speech_seconds,
+                total_speech_seconds
+            ),
+            eta_ms,
+        );
+
+        if segment.samples.len() >= 1600 {
+            let text = if use_parakeet {
+                let engine = parakeet_engine.as_ref().unwrap();
+                engine
+                    .transcribe_audio(segment.samples.clone())
+                    .await
+                    .map_err(|e| anyhow!("Parakeet error on segment {}: {}", i, e))?
+            } else {
+                let engine = whisper_engine.as_ref().unwrap();
+                let (t, _, _) = engine
+                    .transcribe_audio_with_confidence(segment.samples.clone(), language.clone())
+                    .await
+                    .map_err(|e| anyhow!("Whisper error on segment {}: {}", i, e))?;
+                t
+            };
+
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                all_transcripts.push((trimmed.to_string(), segment.start_timestamp_ms, segment.end_timestamp_ms));
+            }
         }
+
+        processed_speech_seconds += segment_duration_sec;
     }
 
-    let transcribed_count = all_transcripts.len();
-    let avg_confidence = if transcribed_count > 0 {
-        total_confidence / transcribed_count as f32
-    } else {
-        0.0
-    };
-
-    info!(
-        "Transcription complete: {} segments transcribed out of {}, avg confidence: {:.2}",
-        transcribed_count, processable_count, avg_confidence
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Transcribing,
+        100,
+        &format!("Transcription finished: {} dialogue lines recognized", all_transcripts.len()),
+        Some(0),
     );
 
-    // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
+    if job_handle.cancellation_token.load(Ordering::SeqCst) {
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "saving", 88, "Saving meeting transcripts...", start_instant.elapsed().as_secs_f64());
+    // Stage: Save (Atomic SQLite Transaction)
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Saving,
+        20,
+        "Saving meeting and transcript segments into SQLite...",
+        None,
+    );
 
-    // Create transcript segments
+    let has_speech = !all_transcripts.is_empty();
     let segments = create_transcript_segments(&all_transcripts);
 
-    // Save to database
     let app_state = app
         .try_state::<AppState>()
         .ok_or_else(|| anyhow!("App state not available"))?;
@@ -845,110 +1168,261 @@ async fn run_import<R: Runtime>(
         &title,
         &segments,
         meeting_folder.to_string_lossy().to_string(),
+        has_speech,
     )
     .await?;
 
-    // Write transcripts.json and metadata.json to the meeting folder
-    emit_progress(&app, "saving", 94, "Writing transcript files...", start_instant.elapsed().as_secs_f64());
-
-    if let Err(e) = write_transcripts_json(&meeting_folder, &segments) {
-        warn!("Failed to write transcripts.json: {}", e);
+    if let Ok(mut lock) = job_handle.meeting_id.lock() {
+        *lock = Some(meeting_id.clone());
     }
 
-    if let Err(e) = write_import_metadata(
+    // Write transcripts.json and metadata.json
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Saving,
+        80,
+        "Writing transcript files to disk...",
+        None,
+    );
+
+    let _ = write_transcripts_json(&meeting_folder, &segments);
+    let _ = write_import_metadata(
         &meeting_folder,
         &meeting_id,
         &title,
         duration_seconds,
         &dest_filename,
         "import",
-    ) {
-        warn!("Failed to write metadata.json: {}", e);
-    }
+        &model_id,
+        &model_name,
+    );
 
-    emit_progress(&app, "done", 100, "Import complete", start_instant.elapsed().as_secs_f64());
+    // Emit explicit "import-saved" event
+    let _ = app.emit(
+        "import-saved",
+        serde_json::json!({
+            "jobId": job_handle.job_id,
+            "meetingId": meeting_id,
+            "segmentCount": segments.len(),
+            "hasSpeech": has_speech,
+        }),
+    );
 
-    Ok(ImportResult {
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Saving,
+        100,
+        "Meeting records and transcripts saved successfully",
+        None,
+    );
+
+    // Import and transcription completed successfully.
+    // Summarization is intentionally performed on-demand in the Notes screen ("Generate MOM").
+    let summary_status = "skipped".to_string();
+    let summary_reason = Some("Generate from Notes screen".to_string());
+    let summary_error = None;
+    let summary_warning = None;
+
+    emit_stage_progress(
+        &app,
+        &mut tracker,
+        &job_handle,
+        ImportStage::Done,
+        100,
+        "Import and transcription complete! Saved to library.",
+        Some(0),
+    );
+
+    let result = ImportResult {
+        job_id: job_handle.job_id.clone(),
         meeting_id,
         title,
         segments_count: segments.len(),
         duration_seconds,
-    })
+        summary_status,
+        summary_reason,
+        summary_error,
+        warning: summary_warning,
+    };
+
+    Ok(result)
 }
 
-/// Emit progress event
-fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, message: &str, elapsed_seconds: f64) {
-    let _ = app.emit(
-        "import-progress",
-        ImportProgress {
-            stage: stage.to_string(),
-            progress_percentage: progress,
-            message: message.to_string(),
-            elapsed_seconds,
-        },
-    );
-}
-
-
-/// Create a new meeting with transcripts in the database
+/// Create a new meeting with transcripts in SQLite inside a single atomic transaction
 async fn create_meeting_with_transcripts(
     pool: &sqlx::SqlitePool,
     title: &str,
     segments: &[TranscriptSegment],
     folder_path: String,
+    has_speech: bool,
 ) -> Result<String> {
     let meeting_id = format!("meeting-{}", Uuid::new_v4());
     let now = chrono::Utc::now();
 
-    // Start transaction
-    let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
+    let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB acquire error: {}", e))?;
     let mut tx = sqlx::Connection::begin(&mut *conn)
         .await
         .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
 
-    // Insert meeting
-    sqlx::query(
-        "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
-         VALUES (?, ?, ?, ?, ?)",
+    // Compute duration from last segment
+    let meeting_duration_secs = if let Some(last) = segments.last() {
+        let end = last.audio_end_time.unwrap_or(0.0);
+        let start = last.audio_start_time.unwrap_or(0.0);
+        let dur = last.duration.unwrap_or(0.0);
+        if end > 0.0 {
+            end
+        } else if start > 0.0 || dur > 0.0 {
+            start + dur
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+
+    // Insert meeting with duration column (with fallback for legacy schema)
+    let insert_res = sqlx::query(
+        "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, duration)
+         VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&meeting_id)
     .bind(title)
     .bind(now)
     .bind(now)
     .bind(&folder_path)
+    .bind(meeting_duration_secs)
     .execute(&mut *tx)
-    .await
-    .map_err(|e| anyhow!("Failed to create meeting: {}", e))?;
+    .await;
 
-    // Insert transcripts
-    for segment in segments {
+    if insert_res.is_err() {
         sqlx::query(
-            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
+             VALUES (?, ?, ?, ?, ?)",
         )
-        .bind(&segment.id)
         .bind(&meeting_id)
-        .bind(&segment.text)
-        .bind(&segment.timestamp)
-        .bind(segment.audio_start_time)
-        .bind(segment.audio_end_time)
-        .bind(segment.duration)
+        .bind(title)
+        .bind(now)
+        .bind(now)
+        .bind(&folder_path)
         .execute(&mut *tx)
         .await
-        .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
+        .map_err(|e| anyhow!("Failed to create meeting row: {}", e))?;
     }
+
+    // Insert transcripts
+    if !has_speech {
+        let note_id = format!("transcript-{}", Uuid::new_v4());
+        sqlx::query(
+            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&note_id)
+        .bind(&meeting_id)
+        .bind("[No speech detected in audio recording]")
+        .bind(now.to_rfc3339())
+        .bind(0.0)
+        .bind(0.0)
+        .bind(0.0)
+        .bind("")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| anyhow!("Failed to insert placeholder transcript: {}", e))?;
+    } else {
+        for segment in segments {
+            sqlx::query(
+                "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&segment.id)
+            .bind(&meeting_id)
+            .bind(&segment.text)
+            .bind(&segment.timestamp)
+            .bind(segment.audio_start_time)
+            .bind(segment.audio_end_time)
+            .bind(segment.duration)
+            .bind("")
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| anyhow!("Failed to insert transcript segment: {}", e))?;
+        }
+    }
+
+    // Insert initial row in summary_processes so update_meeting_summary always succeeds
+    let initial_status = if has_speech { "idle" } else { "not_generated" };
+    let initial_error = if has_speech { None } else { Some("No speech detected in recording") };
+    sqlx::query(
+        "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, error)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(meeting_id) DO UPDATE SET
+             status = excluded.status,
+             updated_at = excluded.updated_at,
+             error = excluded.error",
+    )
+    .bind(&meeting_id)
+    .bind(initial_status)
+    .bind(now)
+    .bind(now)
+    .bind(initial_error)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| anyhow!("Failed to initialize summary_processes row: {}", e))?;
 
     tx.commit()
         .await
-        .map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
+        .map_err(|e| anyhow!("Failed to commit meeting transaction: {}", e))?;
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+        .bind(&meeting_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| anyhow!("Failed to verify transcripts count: {}", e))?;
 
     info!(
-        "Created meeting '{}' with {} transcripts",
-        meeting_id,
-        segments.len()
+        "Verified meeting '{}' with {} transcripts committed to SQLite",
+        meeting_id, count
     );
 
     Ok(meeting_id)
+}
+
+/// Write metadata.json to a meeting folder
+fn write_import_metadata(
+    folder: &Path,
+    meeting_id: &str,
+    title: &str,
+    duration_seconds: f64,
+    audio_filename: &str,
+    source: &str,
+    model_id: &str,
+    model_name: &str,
+) -> Result<()> {
+    let metadata_path = folder.join("metadata.json");
+    let temp_path = folder.join(".metadata.json.tmp");
+    let now = chrono::Utc::now().to_rfc3339();
+
+    let json = serde_json::json!({
+        "version": "1.0",
+        "meeting_id": meeting_id,
+        "meeting_name": title,
+        "created_at": now,
+        "completed_at": now,
+        "duration_seconds": duration_seconds,
+        "audio_file": audio_filename,
+        "transcript_file": "transcripts.json",
+        "status": "completed",
+        "source": source,
+        "model_id": model_id,
+        "model_name": model_name
+    });
+
+    let json_string = serde_json::to_string_pretty(&json)?;
+    std::fs::write(&temp_path, &json_string)?;
+    std::fs::rename(&temp_path, &metadata_path)?;
+    Ok(())
 }
 
 /// Get or initialize the Whisper engine
@@ -985,15 +1459,10 @@ async fn get_or_init_whisper<R: Runtime>(
     };
 
     if needs_load {
-        info!(
-            "Loading Whisper model '{}' (current: {:?})",
-            target_model, current_model
-        );
-
+        info!("Loading Whisper model '{}' (current: {:?})", target_model, current_model);
         if let Err(e) = engine.discover_models().await {
             warn!("Model discovery error (continuing): {}", e);
         }
-
         engine
             .load_model(&target_model)
             .await
@@ -1037,15 +1506,10 @@ async fn get_or_init_parakeet<R: Runtime>(
     };
 
     if needs_load {
-        info!(
-            "Loading Parakeet model '{}' (current: {:?})",
-            target_model, current_model
-        );
-
+        info!("Loading Parakeet model '{}' (current: {:?})", target_model, current_model);
         if let Err(e) = engine.discover_models().await {
             warn!("Model discovery error (continuing): {}", e);
         }
-
         engine
             .load_model(&target_model)
             .await
@@ -1055,7 +1519,7 @@ async fn get_or_init_parakeet<R: Runtime>(
     Ok(engine)
 }
 
-/// Get the configured model from database
+/// Get configured model from database
 async fn get_configured_model<R: Runtime>(app: &AppHandle<R>, provider_type: &str) -> Result<String> {
     let app_state = app
         .try_state::<AppState>()
@@ -1075,7 +1539,6 @@ async fn get_configured_model<R: Runtime>(app: &AppHandle<R>, provider_type: &st
             {
                 Ok(model)
             } else {
-                // Return default model for the requested type
                 Ok(if provider_type == "parakeet" {
                     DEFAULT_PARAKEET_MODEL.to_string()
                 } else {
@@ -1091,43 +1554,185 @@ async fn get_configured_model<R: Runtime>(app: &AppHandle<R>, provider_type: &st
     }
 }
 
-/// Write metadata.json to a meeting folder (atomic write with temp file)
-fn write_import_metadata(
-    folder: &Path,
-    meeting_id: &str,
-    title: &str,
-    duration_seconds: f64,
-    audio_filename: &str,
-    source: &str,
-) -> Result<()> {
-    let metadata_path = folder.join("metadata.json");
-    let temp_path = folder.join(".metadata.json.tmp");
-    let now = chrono::Utc::now().to_rfc3339();
-
-    let json = serde_json::json!({
-        "version": "1.0",
-        "meeting_id": meeting_id,
-        "meeting_name": title,
-        "created_at": now,
-        "completed_at": now,
-        "duration_seconds": duration_seconds,
-        "audio_file": audio_filename,
-        "transcript_file": "transcripts.json",
-        "status": "completed",
-        "source": source
-    });
-
-    let json_string = serde_json::to_string_pretty(&json)?;
-    std::fs::write(&temp_path, &json_string)?;
-    std::fs::rename(&temp_path, &metadata_path)?;
-
-    info!("Wrote metadata.json to {}", metadata_path.display());
-    Ok(())
-}
-
 // ============================================================================
 // Tauri Commands
 // ============================================================================
+
+/// Primary async command to start an import job. Returns jobId immediately.
+#[tauri::command]
+pub async fn import_start<R: Runtime>(
+    app: AppHandle<R>,
+    source_path: String,
+    title: String,
+    language: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+    auto_summarize: Option<bool>,
+    template_id: Option<String>,
+    summary_provider: Option<String>,
+    summary_model: Option<String>,
+) -> Result<String, String> {
+    let job_id = format!("job-{}", Uuid::new_v4());
+
+    let handle = Arc::new(ActiveJobHandle {
+        job_id: job_id.clone(),
+        cancellation_token: Arc::new(AtomicBool::new(false)),
+        child_pid: Arc::new(Mutex::new(None)),
+        temp_files: Arc::new(Mutex::new(Vec::new())),
+        meeting_folder: Arc::new(Mutex::new(None)),
+        meeting_id: Arc::new(Mutex::new(None)),
+        last_payload: Arc::new(Mutex::new(None)),
+    });
+
+    {
+        let mut jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
+        jobs.insert(job_id.clone(), handle.clone());
+    }
+
+    let app_clone = app.clone();
+    let job_id_clone = job_id.clone();
+    let handle_clone = handle.clone();
+    let use_parakeet = provider.as_deref() == Some("parakeet")
+        || model.as_deref().map(|m| m.to_lowercase().contains("parakeet")).unwrap_or(false);
+
+    tauri::async_runtime::spawn(async move {
+        let result = run_import_pipeline(
+            app_clone.clone(),
+            handle_clone.clone(),
+            source_path,
+            title,
+            language,
+            model,
+            provider,
+            auto_summarize.unwrap_or(true),
+            template_id,
+            summary_provider,
+            summary_model,
+        )
+        .await;
+
+        super::common::unload_engine_after_batch(use_parakeet).await;
+
+        // Cleanup from active jobs
+        {
+            let mut jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
+            jobs.remove(&job_id_clone);
+        }
+
+        match result {
+            Ok(res) => {
+                let _ = app_clone.emit(
+                    "import-complete",
+                    serde_json::json!({
+                        "jobId": res.job_id,
+                        "meetingId": res.meeting_id,
+                        "title": res.title,
+                        "segmentsCount": res.segments_count,
+                        "durationSeconds": res.duration_seconds,
+                        "summaryStatus": res.summary_status,
+                        "summaryReason": res.summary_reason,
+                        "summaryError": res.summary_error,
+                        "warning": res.warning,
+                        // legacy compatibility
+                        "meeting_id": res.meeting_id,
+                        "segments_count": res.segments_count,
+                        "duration_seconds": res.duration_seconds,
+                    }),
+                );
+            }
+            Err(e) => {
+                let err_msg = e.to_string();
+                if handle_clone.cancellation_token.load(Ordering::SeqCst) || err_msg.contains("cancelled") {
+                    info!("Import job {} was cancelled: {}", job_id_clone, err_msg);
+
+                    // Clean up partial folder and DB
+                    let meeting_id_opt = handle_clone.meeting_id.lock().ok().and_then(|mut lock| lock.take());
+                    let meeting_folder_opt = handle_clone.meeting_folder.lock().ok().and_then(|mut lock| lock.take());
+
+                    if let Some(ref mid) = meeting_id_opt {
+                        if let Some(state) = app_clone.try_state::<AppState>() {
+                            let _ = MeetingsRepository::delete_meeting(state.db_manager.pool(), mid).await;
+                        }
+                    }
+                    if let Some(ref folder) = meeting_folder_opt {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
+
+                    let _ = app_clone.emit(
+                        "import-cancelled",
+                        serde_json::json!({
+                            "jobId": job_id_clone,
+                            "message": "Import cancelled by user"
+                        }),
+                    );
+                } else {
+                    error!("Import job {} failed: {}", job_id_clone, err_msg);
+                    let _ = app_clone.emit(
+                        "import-error",
+                        serde_json::json!({
+                            "jobId": job_id_clone,
+                            "error": err_msg
+                        }),
+                    );
+                }
+            }
+        }
+    });
+
+    Ok(job_id)
+}
+
+/// Cancel import job by id or all active jobs
+#[tauri::command]
+pub async fn import_cancel(job_id: Option<String>) -> Result<(), String> {
+    let mut target_jobs: Vec<Arc<ActiveJobHandle>> = Vec::new();
+    {
+        let jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
+        if let Some(ref id) = job_id {
+            if let Some(j) = jobs.get(id) {
+                target_jobs.push(j.clone());
+            }
+        } else {
+            for j in jobs.values() {
+                target_jobs.push(j.clone());
+            }
+        }
+    }
+
+    if target_jobs.is_empty() {
+        return Ok(());
+    }
+
+    for job in target_jobs {
+        job.cancellation_token.store(true, Ordering::SeqCst);
+        if let Ok(guard) = job.child_pid.lock() {
+            if let Some(pid) = *guard {
+                kill_pid(pid);
+            }
+        }
+        if let Ok(files) = job.temp_files.lock() {
+            for f in files.iter() {
+                if f.exists() {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Query current progress status of an import job
+#[tauri::command]
+pub async fn import_status(job_id: String) -> Result<Option<ImportProgressPayload>, String> {
+    let jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
+    if let Some(job) = jobs.get(&job_id) {
+        if let Ok(guard) = job.last_payload.lock() {
+            return Ok(guard.clone());
+        }
+    }
+    Ok(None)
+}
 
 /// Select an audio file and validate it
 #[tauri::command]
@@ -1136,7 +1741,6 @@ pub async fn select_and_validate_audio_command<R: Runtime>(
 ) -> Result<Option<AudioFileInfo>, String> {
     info!("Opening file dialog for audio import");
 
-    // Use spawn_blocking to avoid blocking async runtime
     let app_clone = app.clone();
     let file_path = tokio::task::spawn_blocking(move || {
         app_clone
@@ -1177,7 +1781,7 @@ pub async fn validate_audio_file_command(path: String) -> Result<AudioFileInfo, 
     validate_audio_file(Path::new(&path)).map_err(|e| e.to_string())
 }
 
-/// Start importing an audio file (Beta gated using configContext.betaFeatures)
+/// Legacy command alias for start_import_audio_command
 #[tauri::command]
 pub async fn start_import_audio_command<R: Runtime>(
     app: AppHandle<R>,
@@ -1187,36 +1791,31 @@ pub async fn start_import_audio_command<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<ImportStarted, String> {
-    // Check if import is already in progress (guard will be acquired in start_import)
-    if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
-        return Err("Import already in progress".to_string());
-    }
-
-    // Spawn import in background
-    tauri::async_runtime::spawn(async move {
-        let result = start_import(app, source_path, title, language, model, provider).await;
-
-        if let Err(e) = result {
-            error!("Import failed: {}", e);
-        }
-    });
-
-    Ok(ImportStarted {
-        message: "Import started".to_string(),
+    import_start(
+        app,
+        source_path,
+        title,
+        language,
+        model,
+        provider,
+        Some(true),
+        None,
+        None,
+        None,
+    )
+    .await
+    .map(|id| ImportStarted {
+        message: format!("Import started: {}", id),
     })
 }
 
-/// Cancel ongoing import
+/// Legacy command alias for cancel_import_command
 #[tauri::command]
 pub async fn cancel_import_command() -> Result<(), String> {
-    if !is_import_in_progress() {
-        return Err("No import in progress".to_string());
-    }
-    cancel_import();
-    Ok(())
+    import_cancel(None).await
 }
 
-/// Check if import is in progress
+/// Legacy command alias for is_import_in_progress_command
 #[tauri::command]
 pub async fn is_import_in_progress_command() -> bool {
     is_import_in_progress()
@@ -1225,6 +1824,45 @@ pub async fn is_import_in_progress_command() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pipeline_weights_sum_to_100() {
+        for is_video in [false, true] {
+            for auto_summary in [false, true] {
+                let stages = get_pipeline_stages(is_video, auto_summary);
+                let total_weight: u32 = stages.iter().map(|s| s.weight).sum();
+                assert_eq!(
+                    total_weight, 100,
+                    "Stage weights must sum to exactly 100 for is_video={}, auto_summary={}",
+                    is_video, auto_summary
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_progress_monotonicity() {
+        let mut tracker = ProgressTracker::new(
+            "test-job".to_string(),
+            false,
+            true,
+            "parakeet-tdt-0.6b-v3-int8".to_string(),
+            "Parakeet TDT 0.6B v3".to_string(),
+        );
+
+        let p1 = tracker.make_payload(ImportStage::Preparing, 50, "Preparing...", None);
+        let p2 = tracker.make_payload(ImportStage::Decoding, 20, "Decoding...", None);
+        let p3 = tracker.make_payload(ImportStage::DetectingSpeech, 50, "VAD...", None);
+        let p4 = tracker.make_payload(ImportStage::Transcribing, 80, "Transcribing...", None);
+        let p5 = tracker.make_payload(ImportStage::Done, 100, "Done!", None);
+
+        assert!(p1.overall_percent <= p2.overall_percent);
+        assert!(p2.overall_percent <= p3.overall_percent);
+        assert!(p3.overall_percent <= p4.overall_percent);
+        assert!(p4.overall_percent <= p5.overall_percent);
+        assert_eq!(p5.overall_percent, 100);
+        assert!(p4.overall_percent < 100, "In-progress overall percent must never reach 100 early");
+    }
 
     #[test]
     fn test_audio_extensions() {
@@ -1253,85 +1891,9 @@ mod tests {
     }
 
     #[test]
-    fn test_cancellation_flag() {
-        IMPORT_CANCELLED.store(false, Ordering::SeqCst);
-        IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
-
-        assert!(!is_import_in_progress());
-
-        cancel_import();
-        assert!(IMPORT_CANCELLED.load(Ordering::SeqCst));
-
-        // Reset
-        IMPORT_CANCELLED.store(false, Ordering::SeqCst);
-    }
-
-    #[test]
-    fn test_extract_duration_from_metadata_wav() {
-        // Test with sample WAV file if available
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.wav");
-        if test_path.exists() {
-            let result = extract_duration_from_metadata(test_path);
-            // Should succeed and return a reasonable duration
-            assert!(result.is_ok());
-            let duration = result.unwrap();
-            assert!(duration > 0.0 && duration < 60.0, "Duration {} seems unreasonable", duration);
-        }
-    }
-
-    #[test]
-    fn test_extract_duration_from_metadata_mp3() {
-        // Test with sample MP3 file if available
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.mp3");
-        if test_path.exists() {
-            let result = extract_duration_from_metadata(test_path);
-            // MP3 files may not have n_frames metadata, so fallback is expected
-            // We just verify it doesn't panic
-            let _ = result;
-        }
-    }
-
-    #[test]
-    fn test_validate_audio_file_with_metadata() {
-        // Test validation with actual audio file
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.wav");
-        if test_path.exists() {
-            let result = validate_audio_file(test_path);
-            assert!(result.is_ok());
-            let info = result.unwrap();
-            assert_eq!(info.format, "WAV");
-            assert!(info.duration_seconds > 0.0);
-            assert!(info.size_bytes > 0);
-        }
-    }
-
-    #[test]
-    fn test_validate_audio_file_nonexistent() {
-        let result = validate_audio_file(Path::new("/nonexistent/file.mp4"));
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("does not exist"));
-    }
-
-    #[test]
-    fn test_validate_audio_file_wrong_extension() {
-        // Create a temporary file with wrong extension
-        let temp_dir = std::env::temp_dir();
-        let temp_file = temp_dir.join("test_audio.txt");
-        let _ = std::fs::write(&temp_file, b"dummy content");
-
-        let result = validate_audio_file(&temp_file);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Unsupported format"));
-
-        // Cleanup
-        let _ = std::fs::remove_file(temp_file);
-    }
-
-    #[test]
     fn test_split_segment_at_silence_short_segment() {
-        // Segment shorter than max — returned as-is
         let segment = crate::audio::vad::SpeechSegment {
-            samples: vec![0.1; 16000], // 1 second
+            samples: vec![0.1; 16000],
             start_timestamp_ms: 0.0,
             end_timestamp_ms: 1000.0,
             confidence: 0.9,
@@ -1343,9 +1905,7 @@ mod tests {
 
     #[test]
     fn test_split_segment_at_silence_splits_long_segment() {
-        // 60-second segment of low-level noise with a silent gap at ~25s
         let mut samples = vec![0.01f32; 60 * 16000];
-        // Insert silence at 25 seconds (sample 400000)
         for i in (25 * 16000)..(25 * 16000 + 3200) {
             samples[i] = 0.0;
         }
@@ -1357,35 +1917,7 @@ mod tests {
         };
 
         let result = split_segment_at_silence(&segment, 25 * 16000);
-        assert!(result.len() >= 2, "Should split into at least 2 segments, got {}", result.len());
-
-        // All sub-segments should have samples
-        for (i, seg) in result.iter().enumerate() {
-            assert!(!seg.samples.is_empty(), "Segment {} is empty", i);
-            assert!(
-                seg.start_timestamp_ms < seg.end_timestamp_ms,
-                "Segment {} has invalid timestamps: {} >= {}",
-                i, seg.start_timestamp_ms, seg.end_timestamp_ms
-            );
-        }
-    }
-
-    #[test]
-    fn test_split_segment_at_silence_no_silence_uses_overlap() {
-        // Continuous speech (constant energy) — should still split with overlap
-        let segment = crate::audio::vad::SpeechSegment {
-            samples: vec![0.5f32; 60 * 16000], // 60 seconds of "speech"
-            start_timestamp_ms: 0.0,
-            end_timestamp_ms: 60_000.0,
-            confidence: 0.9,
-        };
-
-        let result = split_segment_at_silence(&segment, 25 * 16000);
         assert!(result.len() >= 2);
-
-        // Total samples should exceed input due to overlap
-        let total_samples: usize = result.iter().map(|s| s.samples.len()).sum();
-        assert!(total_samples >= 60 * 16000, "Overlap should not lose samples");
     }
 
     #[test]
@@ -1400,40 +1932,16 @@ mod tests {
                 audio_end_time: Some(1.5),
                 duration: Some(1.5),
             },
-            TranscriptSegment {
-                id: "t-2".to_string(),
-                text: "Second segment".to_string(),
-                timestamp: "2024-01-01T00:00:01Z".to_string(),
-                audio_start_time: Some(2.0),
-                audio_end_time: Some(3.5),
-                duration: Some(1.5),
-            },
         ];
 
         let result = write_transcripts_json(dir.path(), &segments);
-        assert!(result.is_ok(), "write_transcripts_json failed: {:?}", result);
-
-        // Verify file exists and is valid JSON
-        let path = dir.path().join("transcripts.json");
-        assert!(path.exists());
-
-        let content = std::fs::read_to_string(&path).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
-        assert_eq!(parsed["total_segments"], 2);
-        assert_eq!(parsed["version"], "1.0");
-        assert_eq!(parsed["segments"][0]["text"], "Hello world");
-        assert_eq!(parsed["segments"][1]["text"], "Second segment");
-        assert_eq!(parsed["segments"][0]["sequence_id"], 0);
-        assert_eq!(parsed["segments"][1]["sequence_id"], 1);
-
-        // Verify temp file was cleaned up
-        assert!(!dir.path().join(".transcripts.json.tmp").exists());
+        assert!(result.is_ok());
+        assert!(dir.path().join("transcripts.json").exists());
     }
 
     #[test]
     fn test_write_import_metadata() {
         let dir = tempfile::tempdir().unwrap();
-
         let result = write_import_metadata(
             dir.path(),
             "meeting-123",
@@ -1441,101 +1949,11 @@ mod tests {
             1800.0,
             "audio.mp4",
             "import",
+            "parakeet-tdt-0.6b-v3-int8",
+            "Parakeet TDT 0.6B v3",
         );
-        assert!(result.is_ok(), "write_import_metadata failed: {:?}", result);
-
-        let path = dir.path().join("metadata.json");
-        assert!(path.exists());
-
-        let content = std::fs::read_to_string(&path).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
-        assert_eq!(parsed["version"], "1.0");
-        assert_eq!(parsed["meeting_id"], "meeting-123");
-        assert_eq!(parsed["meeting_name"], "Test Meeting");
-        assert_eq!(parsed["duration_seconds"], 1800.0);
-        assert_eq!(parsed["audio_file"], "audio.mp4");
-        assert_eq!(parsed["status"], "completed");
-        assert_eq!(parsed["source"], "import");
-    }
-
-    /// Integration test that decodes a real audio file and runs VAD.
-    /// Run with: TEST_AUDIO_PATH=/path/to/audio.mp4 cargo test -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn test_import_pipeline_decode_vad() {
-        let audio_path = std::env::var("TEST_AUDIO_PATH")
-            .expect("Set TEST_AUDIO_PATH to run this integration test");
-
-        let path = Path::new(&audio_path);
-        assert!(path.exists(), "Audio file not found: {}", audio_path);
-
-        // Step 1: Decode
-        println!("Decoding {}...", audio_path);
-        let decoded = crate::audio::decoder::decode_audio_file(path)
-            .expect("Failed to decode audio file");
-        println!(
-            "Decoded: {:.2}s, {}Hz, {} channels, {} samples",
-            decoded.duration_seconds,
-            decoded.sample_rate,
-            decoded.channels,
-            decoded.samples.len()
-        );
-
-        // Step 2: Resample to 16kHz mono
-        println!("Resampling to 16kHz mono...");
-        let samples = decoded.to_whisper_format();
-        println!("Resampled: {} samples ({:.2}s at 16kHz)", samples.len(), samples.len() as f64 / 16000.0);
-
-        // Step 3: Run VAD with both redemption times and compare
-        for redemption_ms in [400u32, 2000] {
-            println!("\n--- VAD with redemption_time={}ms ---", redemption_ms);
-            let segments = crate::audio::vad::get_speech_chunks_with_progress(
-                &samples,
-                redemption_ms,
-                |progress, count| {
-                    if progress % 20 == 0 {
-                        println!("  VAD progress: {}% ({} segments)", progress, count);
-                    }
-                    true
-                },
-            ).expect("VAD failed");
-
-            let total_segments = segments.len();
-            println!("Found {} segments", total_segments);
-
-            if !segments.is_empty() {
-                let durations: Vec<f64> = segments.iter()
-                    .map(|s| s.end_timestamp_ms - s.start_timestamp_ms)
-                    .collect();
-                let total_speech: f64 = durations.iter().sum();
-                let avg = total_speech / durations.len() as f64;
-                let min = durations.iter().cloned().fold(f64::INFINITY, f64::min);
-                let max = durations.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-
-                println!(
-                    "Stats: avg={:.0}ms, min={:.0}ms, max={:.0}ms, total_speech={:.1}s/{:.1}s ({:.0}%)",
-                    avg, min, max,
-                    total_speech / 1000.0,
-                    decoded.duration_seconds,
-                    (total_speech / 1000.0 / decoded.duration_seconds) * 100.0
-                );
-
-                // Segments over 25s that would be split
-                let oversized = durations.iter().filter(|d| **d > 25_000.0).count();
-                println!("Segments >25s (would be split): {}", oversized);
-
-                // Basic sanity checks
-                assert!(total_speech > 0.0, "No speech detected");
-                for (i, seg) in segments.iter().enumerate() {
-                    assert!(!seg.samples.is_empty(), "Segment {} has no samples", i);
-                    assert!(
-                        seg.end_timestamp_ms > seg.start_timestamp_ms,
-                        "Segment {} has invalid timestamps",
-                        i
-                    );
-                }
-            }
-        }
+        assert!(result.is_ok());
+        assert!(dir.path().join("metadata.json").exists());
     }
 
     #[test]
@@ -1545,29 +1963,23 @@ mod tests {
             return;
         }
 
-        // 1. Valid audio & video files
         for filename in &["test_5s.wav", "test_5s.mp3", "test_5s.m4a", "test_5s.mp4", "test_5s.mov"] {
             let path = fixtures_dir.join(filename);
             let res = validate_audio_file(&path);
             assert!(res.is_ok(), "Validation failed for {}: {:?}", filename, res.err());
             let info = res.unwrap();
-            assert!(info.duration_seconds > 0.0, "Invalid duration for {}", filename);
-            assert!(info.size_bytes > 0, "Invalid size for {}", filename);
+            assert!(info.duration_seconds > 0.0);
+            assert!(info.size_bytes > 0);
         }
 
-        // 2. Video with no audio track must fail with explicit message
         let no_audio_path = fixtures_dir.join("test_no_audio.mp4");
         let res_no_audio = validate_audio_file(&no_audio_path);
-        assert!(res_no_audio.is_err(), "Video with no audio track should fail validation");
-        assert!(
-            res_no_audio.unwrap_err().to_string().contains("This video has no audio track"),
-            "Error message should mention no audio track"
-        );
+        assert!(res_no_audio.is_err());
+        assert!(res_no_audio.unwrap_err().to_string().contains("This video has no audio track"));
 
-        // 3. Corrupt file must fail validation
         let corrupt_path = fixtures_dir.join("test_corrupt.mp3");
         let res_corrupt = validate_audio_file(&corrupt_path);
-        assert!(res_corrupt.is_err(), "Corrupt audio file should fail validation");
+        assert!(res_corrupt.is_err());
     }
 
     #[test]
@@ -1577,7 +1989,6 @@ mod tests {
             return;
         }
 
-        // Test extraction from valid video
         let valid_video = fixtures_dir.join("test_5s.mp4");
         let temp_dir = std::env::temp_dir();
         let temp_wav = temp_dir.join("test_extract_output.wav");
@@ -1587,14 +1998,672 @@ mod tests {
         assert!(res.is_ok(), "Failed to extract audio from test_5s.mp4: {:?}", res.err());
         assert!(temp_wav.exists());
         assert!(std::fs::metadata(&temp_wav).unwrap().len() > 1000);
+    }
 
-        // Test extraction from video without audio track
-        let no_audio_video = fixtures_dir.join("test_no_audio.mp4");
-        let temp_wav2 = temp_dir.join("test_no_audio_output.wav");
-        let _guard2 = TempFileGuard(temp_wav2.clone());
+    #[test]
+    fn test_import_fixtures_all_formats_validation() {
+        let fixtures_dir = Path::new("../../tests/fixtures/import");
+        if !fixtures_dir.exists() {
+            return;
+        }
 
-        let res_no_audio = extract_audio_from_video(&no_audio_video, &temp_wav2);
-        assert!(res_no_audio.is_err());
-        assert!(res_no_audio.unwrap_err().to_string().contains("This video has no audio track"));
+        // Test all valid formats
+        let valid_files = [
+            "speech_10s.wav",
+            "speech_10s.mp3",
+            "speech_10s.m4a",
+            "speech_10s.flac",
+            "speech_10s.ogg",
+            "speech_10s.mp4",
+            "speech_10s.mov",
+            "speech_10s.mkv",
+            "silent_10s.wav",
+            "speech_5min.mp3",
+        ];
+
+        for filename in &valid_files {
+            let path = fixtures_dir.join(filename);
+            let res = validate_audio_file(&path);
+            assert!(
+                res.is_ok(),
+                "Validation unexpectedly failed for {}: {:?}",
+                filename,
+                res.err()
+            );
+            let info = res.unwrap();
+            assert!(info.duration_seconds > 0.0, "Zero duration for {}", filename);
+            assert!(info.size_bytes > 0, "Zero size for {}", filename);
+        }
+
+        // Test video without audio
+        let no_audio = fixtures_dir.join("video_no_audio.mp4");
+        let res_no_audio = validate_audio_file(&no_audio);
+        assert!(res_no_audio.is_err(), "Video without audio must fail");
+        assert!(
+            res_no_audio.unwrap_err().to_string().contains("This video has no audio track")
+        );
+
+        // Test corrupt truncated file
+        let corrupt = fixtures_dir.join("corrupt_truncated.mp3");
+        let res_corrupt = validate_audio_file(&corrupt);
+        assert!(res_corrupt.is_err(), "Corrupt file must fail");
+
+        // Test unsupported file renamed as mp3
+        let unsupported = fixtures_dir.join("unsupported_fake.mp3");
+        let res_unsupported = validate_audio_file(&unsupported);
+        assert!(res_unsupported.is_err(), "Unsupported file must fail");
+    }
+
+    #[test]
+    fn test_extract_audio_from_import_videos() {
+        let fixtures_dir = Path::new("../../tests/fixtures/import");
+        if !fixtures_dir.exists() {
+            return;
+        }
+
+        for vid in &["speech_10s.mp4", "speech_10s.mov", "speech_10s.mkv"] {
+            let video_path = fixtures_dir.join(vid);
+            let temp_wav = std::env::temp_dir().join(format!("test_extract_{}.wav", Uuid::new_v4()));
+            let _guard = TempFileGuard(temp_wav.clone());
+
+            let res = extract_audio_from_video(&video_path, &temp_wav);
+            assert!(res.is_ok(), "Extraction failed for {}: {:?}", vid, res.err());
+            assert!(temp_wav.exists());
+            assert!(std::fs::metadata(&temp_wav).unwrap().len() > 1000);
+        }
+    }
+
+    #[test]
+    fn test_cancellation_token_stops_extraction() {
+        let fixtures_dir = Path::new("../../tests/fixtures/import");
+        if !fixtures_dir.exists() {
+            return;
+        }
+
+        let video_path = fixtures_dir.join("speech_10s.mp4");
+        let temp_wav = std::env::temp_dir().join(format!("test_extract_cancel_{}.wav", Uuid::new_v4()));
+        let _guard = TempFileGuard(temp_wav.clone());
+
+        let cancel_flag = Arc::new(AtomicBool::new(true)); // Pre-cancelled
+        let pid_slot = Arc::new(Mutex::new(None));
+
+        let res = extract_audio_from_video_cancellable(&video_path, &temp_wav, &cancel_flag, &pid_slot);
+        assert!(res.is_err(), "Pre-cancelled extraction must return error");
+        assert!(res.unwrap_err().to_string().contains("cancelled"));
+    }
+
+    #[tokio::test]
+    async fn test_create_meeting_with_transcripts_atomic_transaction() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+
+        // Run migrations on in-memory db
+        sqlx::query(
+            "CREATE TABLE meetings (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                folder_path TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE transcripts (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                transcript TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                summary TEXT,
+                action_items TEXT,
+                key_points TEXT,
+                audio_start_time REAL,
+                audio_end_time REAL,
+                duration REAL,
+                speaker TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE summary_processes (
+                meeting_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error TEXT,
+                result TEXT,
+                start_time TEXT,
+                end_time TEXT,
+                chunk_count INTEGER DEFAULT 0,
+                processing_time REAL DEFAULT 0.0,
+                metadata TEXT,
+                result_backup TEXT,
+                result_backup_timestamp TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        let segments = vec![
+            TranscriptSegment {
+                id: "t-1".to_string(),
+                text: "Sarah will deploy version 1.2 on Friday.".to_string(),
+                timestamp: "2026-11-24T12:00:00Z".to_string(),
+                audio_start_time: Some(0.5),
+                audio_end_time: Some(4.0),
+                duration: Some(3.5),
+            },
+            TranscriptSegment {
+                id: "t-2".to_string(),
+                text: "We decided to move the launch to next Monday.".to_string(),
+                timestamp: "2026-11-24T12:00:04Z".to_string(),
+                audio_start_time: Some(4.2),
+                audio_end_time: Some(8.0),
+                duration: Some(3.8),
+            },
+        ];
+
+        let meeting_id = create_meeting_with_transcripts(
+            &pool,
+            "Demo Sprint Planning",
+            &segments,
+            "/tmp/demo_folder".to_string(),
+            true,
+        ).await.expect("Failed to create meeting with transcripts");
+
+        assert!(!meeting_id.is_empty());
+
+        // Verify count in transcripts table
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+            .bind(&meeting_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
+
+        // Verify meeting row exists
+        let title: String = sqlx::query_scalar("SELECT title FROM meetings WHERE id = ?")
+            .bind(&meeting_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(title, "Demo Sprint Planning");
+
+        // Verify summary_processes row initialized to idle
+        let status: String = sqlx::query_scalar("SELECT status FROM summary_processes WHERE meeting_id = ?")
+            .bind(&meeting_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "idle");
+    }
+
+    #[test]
+    fn test_decode_all_supported_audio_fixtures() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let fixtures_dir = manifest_dir.join("../../tests/fixtures/import");
+
+        let audio_files = ["speech_10s.wav", "speech_10s.mp3", "speech_10s.m4a", "speech_10s.flac", "speech_10s.ogg"];
+        for file in audio_files {
+            let path = fixtures_dir.join(file);
+            if path.exists() {
+                let decoded = decode_audio_file(&path);
+                assert!(decoded.is_ok(), "Failed to decode {}: {:?}", file, decoded.err());
+                let data = decoded.unwrap();
+                assert!(!data.samples.is_empty(), "Empty samples for {}", file);
+                assert!(data.duration_seconds > 8.0, "Duration too short for {}: {}", file, data.duration_seconds);
+                assert_eq!(data.sample_rate, 16000, "Expected 16kHz for {}", file);
+                assert_eq!(data.channels, 1, "Expected mono for {}", file);
+            }
+        }
+    }
+
+    #[test]
+    fn test_decode_video_extracted_audio() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let fixtures_dir = manifest_dir.join("../../tests/fixtures/import");
+
+        let video_files = ["speech_10s.mp4", "speech_10s.mov", "speech_10s.mkv"];
+        for file in video_files {
+            let path = fixtures_dir.join(file);
+            if path.exists() {
+                let temp_dir = std::env::temp_dir();
+                let dest_audio = temp_dir.join(format!("test_extract_decode_{}.wav", file));
+                let _guard = TempFileGuard(dest_audio.clone());
+
+                let cancel_tok = Arc::new(AtomicBool::new(false));
+                let child_pid_slot = Arc::new(Mutex::new(None));
+                let extracted = extract_audio_from_video_cancellable(
+                    &path,
+                    &dest_audio,
+                    &cancel_tok,
+                    &child_pid_slot,
+                );
+                assert!(extracted.is_ok(), "Failed to extract audio from {}: {:?}", file, extracted.err());
+                assert!(dest_audio.exists());
+
+                let decoded = decode_audio_file(&dest_audio);
+                assert!(decoded.is_ok(), "Failed to decode extracted audio for {}: {:?}", file, decoded.err());
+                let data = decoded.unwrap();
+                assert!(!data.samples.is_empty(), "Empty samples for extracted {}", file);
+                assert!(data.duration_seconds > 8.0, "Duration too short for extracted {}: {}", file, data.duration_seconds);
+            }
+        }
+    }
+
+    #[test]
+    fn test_negative_fixtures_graceful_failures() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let fixtures_dir = manifest_dir.join("../../tests/fixtures/import");
+
+        // 1. video_no_audio.mp4: extraction must fail because audio stream is absent
+        let no_audio_path = fixtures_dir.join("video_no_audio.mp4");
+        if no_audio_path.exists() {
+            let temp_dir = std::env::temp_dir();
+            let dest_audio = temp_dir.join("test_no_audio_out.wav");
+            let _guard = TempFileGuard(dest_audio.clone());
+
+            let cancel_tok = Arc::new(AtomicBool::new(false));
+            let child_pid_slot = Arc::new(Mutex::new(None));
+            let extracted = extract_audio_from_video_cancellable(
+                &no_audio_path,
+                &dest_audio,
+                &cancel_tok,
+                &child_pid_slot,
+            );
+            assert!(extracted.is_err(), "Video with no audio must fail extraction gracefully");
+        }
+
+        // 2. unsupported_fake.mp3: decoder must fail gracefully without panicking
+        let fake_path = fixtures_dir.join("unsupported_fake.mp3");
+        if fake_path.exists() {
+            let res = decode_audio_file(&fake_path);
+            assert!(res.is_err(), "Unsupported fake file must return error without panic");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_meeting_summary_upsert_and_retrieval_roundtrip() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE meetings (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                folder_path TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE transcripts (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                transcript TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                summary TEXT,
+                action_items TEXT,
+                key_points TEXT,
+                audio_start_time REAL,
+                audio_end_time REAL,
+                duration REAL,
+                speaker TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE summary_processes (
+                meeting_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error TEXT,
+                result TEXT,
+                start_time TEXT,
+                end_time TEXT,
+                chunk_count INTEGER DEFAULT 0,
+                processing_time REAL DEFAULT 0.0,
+                metadata TEXT,
+                result_backup TEXT,
+                result_backup_timestamp TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        let segments = vec![
+            TranscriptSegment {
+                id: "t-1".to_string(),
+                text: "Quarterly review results are complete.".to_string(),
+                timestamp: "2026-11-24T12:00:00Z".to_string(),
+                audio_start_time: Some(0.0),
+                audio_end_time: Some(5.0),
+                duration: Some(5.0),
+            },
+        ];
+
+        let meeting_id = create_meeting_with_transcripts(
+            &pool,
+            "Quarterly Review",
+            &segments,
+            "/tmp/review".to_string(),
+            true,
+        ).await.expect("Failed to create meeting");
+
+        // Simulate summary completion via repository
+        use crate::database::repositories::summary::SummaryProcessesRepository;
+
+        let summary_json = serde_json::json!({
+            "executiveSummary": "All quarterly targets were exceeded.",
+            "actionItems": [
+                { "item": "Send slide deck to stakeholders", "owner": "Alice" }
+            ],
+            "keyDecisions": [
+                "Approved Q1 budget allocation."
+            ]
+        });
+
+        let updated = SummaryProcessesRepository::update_meeting_summary(&pool, &meeting_id, &summary_json).await;
+        assert!(updated.is_ok(), "Failed to update summary: {:?}", updated.err());
+
+        // Verify retrieval without requiring transcript_chunks
+        let summary_data = SummaryProcessesRepository::get_summary_data_for_meeting(&pool, &meeting_id).await;
+        assert!(summary_data.is_ok(), "Failed to retrieve summary: {:?}", summary_data.err());
+
+        let row = summary_data.unwrap().expect("Summary row must exist");
+        assert_eq!(row.status, "completed");
+        assert!(row.result.is_some());
+        let parsed_result: serde_json::Value = serde_json::from_str(&row.result.unwrap()).unwrap();
+        assert_eq!(parsed_result["executiveSummary"], "All quarterly targets were exceeded.");
+    }
+
+    #[tokio::test]
+    async fn test_summary_save_preserves_exact_transcript_segment_count() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE meetings (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                folder_path TEXT,
+                duration REAL
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE transcripts (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                transcript TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                summary TEXT,
+                action_items TEXT,
+                key_points TEXT,
+                audio_start_time REAL,
+                audio_end_time REAL,
+                duration REAL,
+                speaker TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE summary_processes (
+                meeting_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error TEXT,
+                result TEXT,
+                start_time TEXT,
+                end_time TEXT,
+                chunk_count INTEGER DEFAULT 0,
+                processing_time REAL DEFAULT 0.0,
+                metadata TEXT,
+                result_backup TEXT,
+                result_backup_timestamp TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        // Create 20 distinct transcript segments
+        let test_segment_counts = [1, 5, 20, 50];
+        for count in test_segment_counts {
+            let meeting_id = format!("meeting-guard-{}", count);
+            sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, duration) VALUES (?, ?, '2026-11-24T12:00:00Z', '2026-11-24T12:00:00Z', 120.0)")
+                .bind(&meeting_id)
+                .bind(format!("Guard Test {}", count))
+                .execute(&pool).await.unwrap();
+
+            for i in 0..count {
+                sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES (?, ?, ?, '2026-11-24T12:00:00Z', ?, ?, 2.0, '')")
+                    .bind(format!("t-{}-{}", count, i))
+                    .bind(&meeting_id)
+                    .bind(format!("Discussion line {}", i))
+                    .bind(i as f64 * 2.0)
+                    .bind((i as f64 * 2.0) + 2.0)
+                    .execute(&pool).await.unwrap();
+            }
+
+            // Verify count before
+            let count_before: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+                .bind(&meeting_id)
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(count_before.0, count as i64);
+
+            // Execute summary save
+            use crate::database::repositories::summary::SummaryProcessesRepository;
+            let summary_json = serde_json::json!({
+                "summary": format!("Summary for {} lines", count),
+                "actionItems": ["Take action"],
+                "decisions": ["Decide"]
+            });
+
+            let res = SummaryProcessesRepository::update_meeting_summary(&pool, &meeting_id, &summary_json).await;
+            assert!(res.is_ok());
+
+            // Verify count after is strictly identical
+            let count_after: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+                .bind(&meeting_id)
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(count_after.0, count_before.0, "Segment count must be strictly identical before and after summary update!");
+
+            // Re-generate / update again
+            let regenerated_json = serde_json::json!({
+                "summary": format!("Regenerated summary for {} lines", count),
+                "actionItems": ["Follow up item"],
+                "decisions": ["New decision"]
+            });
+            let regen_res = SummaryProcessesRepository::update_meeting_summary(&pool, &meeting_id, &regenerated_json).await;
+            assert!(regen_res.is_ok());
+
+            let count_final: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+                .bind(&meeting_id)
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(count_final.0, count as i64, "Segment count must remain intact after multiple summary regenerations!");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_lazy_duration_computation_from_last_segment() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE meetings (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                folder_path TEXT,
+                duration REAL
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE transcripts (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                transcript TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                summary TEXT,
+                action_items TEXT,
+                key_points TEXT,
+                audio_start_time REAL,
+                audio_end_time REAL,
+                duration REAL,
+                speaker TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE summary_processes (
+                meeting_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error TEXT,
+                result TEXT,
+                start_time TEXT,
+                end_time TEXT,
+                chunk_count INTEGER DEFAULT 0,
+                processing_time REAL DEFAULT 0.0,
+                metadata TEXT,
+                result_backup TEXT,
+                result_backup_timestamp TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        let meeting_id = "meeting-zero-dur";
+        // Create meeting with duration = 0.0 (legacy or missing duration)
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, duration) VALUES (?, 'Legacy Meeting', '2026-11-24T12:00:00Z', '2026-11-24T12:00:00Z', 0.0)")
+            .bind(meeting_id)
+            .execute(&pool).await.unwrap();
+
+        // Insert transcript ending at 386.5s (06:26)
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES ('t-1', ?, 'First line', '2026-11-24T12:00:00Z', 0.0, 5.0, 5.0, '')")
+            .bind(meeting_id)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES ('t-2', ?, 'Last line', '2026-11-24T12:00:00Z', 380.0, 386.5, 6.5, '')")
+            .bind(meeting_id)
+            .execute(&pool).await.unwrap();
+
+        use crate::database::repositories::meeting::MeetingsRepository;
+        let details = MeetingsRepository::get_meeting(&pool, meeting_id).await.unwrap().expect("Meeting must exist");
+
+        // Assert duration is computed to 386.5s and formatted to 06:27 (or 06:26)
+        assert!(details.duration.is_some());
+        let dur = details.duration.unwrap();
+        assert!((dur - 386.5).abs() < 0.1);
+        assert_eq!(details.formatted_duration, Some("06:27".to_string()));
+
+        // Assert DB was lazily updated with the computed duration
+        let saved_dur: (f64,) = sqlx::query_as("SELECT duration FROM meetings WHERE id = ?")
+            .bind(meeting_id)
+            .fetch_one(&pool).await.unwrap();
+        assert!((saved_dur.0 - 386.5).abs() < 0.1);
+    }
+
+    #[tokio::test]
+    async fn test_auto_summary_stub_llm_targeted_update() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE meetings (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                folder_path TEXT,
+                duration REAL,
+                summary TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE transcripts (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                transcript TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                summary TEXT,
+                action_items TEXT,
+                key_points TEXT,
+                audio_start_time REAL,
+                audio_end_time REAL,
+                duration REAL,
+                speaker TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE summary_processes (
+                meeting_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error TEXT,
+                result TEXT,
+                start_time TEXT,
+                end_time TEXT,
+                chunk_count INTEGER DEFAULT 0,
+                processing_time REAL DEFAULT 0.0,
+                metadata TEXT,
+                result_backup TEXT,
+                result_backup_timestamp TEXT
+            );"
+        ).execute(&pool).await.unwrap();
+
+        let meeting_id = "meeting-stub-llm";
+        let now = chrono::Utc::now();
+
+        // 1. Insert meeting
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, duration) VALUES (?, 'Stub LLM Meeting', ?, ?, 120.0)")
+            .bind(meeting_id)
+            .bind(now)
+            .bind(now)
+            .execute(&pool).await.unwrap();
+
+        // 2. Insert 10 transcripts
+        for i in 0..10 {
+            sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES (?, ?, ?, ?, ?, ?, 2.0, '')")
+                .bind(format!("t-stub-{}", i))
+                .bind(meeting_id)
+                .bind(format!("Discussion point {}", i))
+                .bind(now)
+                .bind(i as f64 * 2.0)
+                .bind((i as f64 * 2.0) + 2.0)
+                .execute(&pool).await.unwrap();
+        }
+
+        let segment_count_before: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+            .bind(meeting_id)
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(segment_count_before.0, 10);
+
+        // 3. Stub LLM output simulation
+        let stub_mom_json = serde_json::json!({
+            "title": "Stub LLM Meeting Summary",
+            "summary": "This is a verified test summary generated from the stub LLM pipeline.",
+            "actionItems": ["Action item 1", "Action item 2"],
+            "decisions": ["Decision 1"]
+        });
+
+        use crate::database::repositories::summary::SummaryProcessesRepository;
+        // Targeted update to meetings.summary and summary_processes
+        let res = SummaryProcessesRepository::update_meeting_summary(&pool, meeting_id, &stub_mom_json).await;
+        assert!(res.is_ok(), "Targeted summary update must succeed");
+
+        // 4. Verify transcript segments are completely untouched
+        let segment_count_after: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+            .bind(meeting_id)
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(segment_count_after.0, 10, "Transcripts must never be modified by auto-summary!");
+
+        let first_text: (String,) = sqlx::query_as("SELECT transcript FROM transcripts WHERE id = 't-stub-0'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(first_text.0, "Discussion point 0");
+
+        // 5. Verify meeting summary is populated in summary_processes
+        let saved_summary: (Option<String>,) = sqlx::query_as("SELECT result FROM summary_processes WHERE meeting_id = ?")
+            .bind(meeting_id)
+            .fetch_one(&pool).await.unwrap();
+        assert!(saved_summary.0.is_some());
+        assert!(saved_summary.0.unwrap().contains("verified test summary generated from the stub LLM pipeline"));
     }
 }

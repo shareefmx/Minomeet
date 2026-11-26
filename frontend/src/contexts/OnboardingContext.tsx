@@ -63,6 +63,8 @@ interface OnboardingContextType {
   setApiTestStatus: (status: 'not_tested' | 'testing' | 'connected' | 'error') => void;
   apiErrorMessage?: string;
   setApiErrorMessage: (msg?: string) => void;
+  apiFetchedModels: string[];
+  setApiFetchedModels: (models: string[]) => void;
   availableDiskSpaceGb: number | null;
   checkDiskSpace: () => Promise<number>;
   // Permissions
@@ -124,6 +126,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   const [apiModel, setApiModel] = useState<string>('gpt-4o-mini');
   const [apiTestStatus, setApiTestStatus] = useState<'not_tested' | 'testing' | 'connected' | 'error'>('not_tested');
   const [apiErrorMessage, setApiErrorMessage] = useState<string | undefined>();
+  const [apiFetchedModels, setApiFetchedModels] = useState<string[]>([]);
   const [availableDiskSpaceGb, setAvailableDiskSpaceGb] = useState<number | null>(null);
 
   const checkDiskSpace = useCallback(async (): Promise<number> => {
@@ -325,6 +328,15 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         const { modelName } = event.payload;
         if (modelName === PARAKEET_MODEL) {
           console.error('Parakeet download error:', event.payload.error);
+          setIsBackgroundDownloading(false);
+          setParakeetDownloaded(false);
+          setParakeetProgress(0);
+          setParakeetProgressInfo({
+            percent: 0,
+            downloadedMb: 0,
+            totalMb: 0,
+            speedMbps: 0,
+          });
         }
       }
     );
@@ -345,11 +357,25 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       total_mb?: number;
       speed_mbps?: number;
       status: string;
+      error?: string;
     }>(
       'builtin-ai-download-progress',
       (event) => {
         const { model, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
         if (selectedSummaryModel && model === selectedSummaryModel) {
+          if (status === 'error' || status === 'cancelled') {
+            setIsBackgroundDownloading(false);
+            setSummaryModelDownloaded(false);
+            setSummaryModelProgress(0);
+            setSummaryModelProgressInfo({
+              percent: 0,
+              downloadedMb: 0,
+              totalMb: 0,
+              speedMbps: 0,
+            });
+            return;
+          }
+
           setSummaryModelProgress(progress);
           setSummaryModelProgressInfo({
             percent: progress,
@@ -357,7 +383,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
             totalMb: total_mb ?? 0,
             speedMbps: speed_mbps ?? 0,
           });
-          if (status === 'completed' || progress >= 100) {
+          if (status === 'completed') {
             setSummaryModelDownloaded(true);
           }
         }
@@ -389,12 +415,13 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         if (status.completed) {
           setCurrentStep(status.current_step);
           setCompleted(true);
-          setParakeetDownloaded(status.model_status.parakeet === 'downloaded');
-          setSummaryModelDownloaded(status.model_status.summary === 'downloaded');
-          if (status.model_status.selected_summary_model) {
-            setSelectedSummaryModel(status.model_status.selected_summary_model);
+          const verifiedStatus = await verifyModelStatus(status);
+          setParakeetDownloaded(verifiedStatus.parakeetDownloaded);
+          setSummaryModelDownloaded(verifiedStatus.summaryModelDownloaded);
+          if (verifiedStatus.selectedSummaryModel) {
+            setSelectedSummaryModel(verifiedStatus.selectedSummaryModel);
           }
-          console.log('[OnboardingContext] Restored completed onboarding status without model verification');
+          console.log('[OnboardingContext] Restored completed onboarding status with verified models:', verifiedStatus);
           return;
         }
 
@@ -414,6 +441,13 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         // Check if any downloads are active to restore isBackgroundDownloading state
         await checkActiveDownloads();
       } else {
+        try {
+          await invoke('parakeet_init');
+          const parakeetReady = await invoke<boolean>('parakeet_has_available_models');
+          setParakeetDownloaded(parakeetReady);
+        } catch {
+          setParakeetDownloaded(false);
+        }
         await initializeSummaryModelSelection();
       }
     } catch (error) {
@@ -522,6 +556,28 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
       if (setupMode === 'api') {
         const modelToSave = apiModel || 'gpt-4o-mini';
+
+        // 1. Unified backend store: saves config to SQLite & key to Keychain, sets default LLM, returns masked status
+        const savedStatus = await api.aiProviderSave({
+          provider: apiProvider,
+          model: modelToSave,
+          endpoint: apiEndpoint.trim() || undefined,
+          apiKey: apiKey.trim() || undefined,
+        });
+
+        // Set as default LLM
+        await api.setDefaultLlm({
+          provider: apiProvider,
+          model: modelToSave,
+          endpoint: apiEndpoint.trim() || undefined,
+          apiKey: apiKey.trim() || undefined,
+        }).catch((err) => console.warn('[OnboardingContext] setDefaultLlm failed:', err));
+
+        // Verify by reading back
+        const verifiedDefault = await api.getDefaultLlm().catch(() => null);
+        console.log('[OnboardingContext] Verified default LLM:', verifiedDefault);
+
+        // 2. Mark onboarding complete in Tauri backend
         await invoke('complete_onboarding', {
           model: modelToSave,
           mode: 'api',
@@ -530,16 +586,19 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           endpoint: apiEndpoint.trim() || null,
         });
 
-        // Sync with frontend settings store immediately so activeAIProvider and API key reflect everywhere
+        // 3. Frontend store holds ONLY the masked key string; never the raw secret!
         await api.updateSettings({
           activeAIProvider: apiProvider,
           selectedModel: modelToSave,
+          summaryProvider: apiProvider,
+          summaryModel: modelToSave,
           aiProviders: {
             ...defaultSettings.aiProviders,
             [apiProvider]: {
-              apiKey: apiKey.trim(),
+              apiKey: savedStatus.masked_key || '',
               selectedModel: modelToSave,
               baseUrl: apiEndpoint.trim() || undefined,
+              fetchedModels: apiFetchedModels.length > 0 ? apiFetchedModels : [modelToSave],
               status: 'connected',
               statusMessage: 'Connected & Active',
             }
@@ -564,7 +623,21 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           requestSummaryModelDownload(modelToSave);
         }
 
-        // Onboarding with builtin-ai local model
+        // Unified backend save for builtin-ai local model
+        await api.aiProviderSave({
+          provider: 'builtin-ai',
+          model: modelToSave,
+        });
+
+        await api.setDefaultLlm({
+          provider: 'builtin-ai',
+          model: modelToSave,
+        }).catch((err) => console.warn('[OnboardingContext] setDefaultLlm failed:', err));
+
+        // Verify by reading back
+        const verifiedDefault = await api.getDefaultLlm().catch(() => null);
+        console.log('[OnboardingContext] Verified default LLM:', verifiedDefault);
+
         await invoke('complete_onboarding', {
           model: modelToSave,
           mode: 'local',
@@ -575,6 +648,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         await api.updateSettings({
           activeAIProvider: 'builtin-ai',
           selectedModel: modelToSave,
+          summaryProvider: 'builtin-ai',
+          summaryModel: modelToSave,
           aiProviders: {
             ...defaultSettings.aiProviders,
             'builtin-ai': {
@@ -727,6 +802,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         setApiTestStatus,
         apiErrorMessage,
         setApiErrorMessage,
+        apiFetchedModels,
+        setApiFetchedModels,
         availableDiskSpaceGb,
         checkDiskSpace,
         permissions,

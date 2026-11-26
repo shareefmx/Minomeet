@@ -621,8 +621,8 @@ impl AudioCapture {
     }
 
     fn process_audio_data_with_timestamp(&self, data: &[f32], timestamp: Option<f64>) {
-        // Check if still recording
-        if !self.state.is_recording() || (cfg!(target_os = "linux") && self.state.is_paused()) {
+        // Check if still recording and not paused
+        if !self.state.is_recording() || self.state.is_paused() {
             return;
         }
 
@@ -1186,16 +1186,18 @@ impl AudioPipeline {
             Err(error) => self.log_stats.record_vad_failure(VadOperation::Process, &error),
         }
 
-        // STEP 4: Send mixed audio for recording (WAV file)
-        if let Some(ref sender) = self.recording_sender_for_mixed {
-            let recording_chunk = AudioChunk {
-                data: mixed_with_gain.clone(),
-                sample_rate: self.sample_rate,
-                timestamp,
-                chunk_id: self.chunk_id_counter,
-                device_type: DeviceType::Microphone,  // Mixed audio
-            };
-            let _ = sender.send(recording_chunk);
+        // STEP 4: Send mixed audio for recording (WAV file) - only when not paused
+        if !self.state.is_paused() {
+            if let Some(ref sender) = self.recording_sender_for_mixed {
+                let recording_chunk = AudioChunk {
+                    data: mixed_with_gain.clone(),
+                    sample_rate: self.sample_rate,
+                    timestamp,
+                    chunk_id: self.chunk_id_counter,
+                    device_type: DeviceType::Microphone,  // Mixed audio
+                };
+                let _ = sender.send(recording_chunk);
+            }
         }
     }
 

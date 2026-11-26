@@ -8,6 +8,7 @@ use rubato::{
 };
 use std::path::PathBuf;
 use nnnoiseless::DenoiseState;
+use uuid::Uuid;
 
 use super::encode::encode_single_audio; // Correct path to encode module
 
@@ -25,7 +26,7 @@ pub fn sanitize_filename(name: &str) -> String {
 }
 
 /// Create a meeting folder with timestamp and return the path
-/// Creates structure: base_path/MeetingName_YYYY-MM-DD_HH-MM/
+/// Creates structure: base_path/MeetingName_YYYY-MM-DD_HH-MM-SS/
 ///                    ├── .checkpoints/  (for incremental saves, optional)
 ///
 /// # Arguments
@@ -37,10 +38,17 @@ pub fn create_meeting_folder(
     meeting_name: &str,
     create_checkpoints_dir: bool,
 ) -> Result<PathBuf> {
-    let timestamp = Utc::now().format("%Y-%m-%d_%H-%M").to_string();
+    let timestamp = Utc::now().format("%Y-%m-%d_%H-%M-%S").to_string();
     let sanitized_name = sanitize_filename(meeting_name);
-    let folder_name = format!("{}_{}", sanitized_name, timestamp);
-    let meeting_folder = base_path.join(folder_name);
+    let mut folder_name = format!("{}_{}", sanitized_name, timestamp);
+    let mut meeting_folder = base_path.join(&folder_name);
+
+    // If folder already exists, guarantee uniqueness by appending a UUID slice
+    if meeting_folder.exists() {
+        let unique_suffix = Uuid::new_v4().to_string();
+        folder_name = format!("{}_{}_{}", sanitized_name, timestamp, &unique_suffix[..8]);
+        meeting_folder = base_path.join(&folder_name);
+    }
 
     // Create main meeting folder
     std::fs::create_dir_all(&meeting_folder)?;
@@ -49,9 +57,9 @@ pub fn create_meeting_folder(
     if create_checkpoints_dir {
         let checkpoints_dir = meeting_folder.join(".checkpoints");
         std::fs::create_dir_all(&checkpoints_dir)?;
-        log::info!("Created meeting folder with checkpoints");
+        log::info!("Created meeting folder with checkpoints: {}", meeting_folder.display());
     } else {
-        log::info!("Created meeting folder without checkpoints");
+        log::info!("Created meeting folder without checkpoints: {}", meeting_folder.display());
     }
 
     Ok(meeting_folder)

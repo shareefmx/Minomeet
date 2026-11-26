@@ -28,10 +28,21 @@ pub fn get_builtin_templates() -> Vec<(&'static str, &'static str)> {
 /// # Returns
 /// The template JSON content if found, None otherwise
 pub fn get_builtin_template(id: &str) -> Option<&'static str> {
-    match id {
-        "daily_standup" => Some(DAILY_STANDUP),
-        "standard_meeting" => Some(STANDARD_MEETING),
-        _ => None,
+    let lower = id.trim().to_lowercase();
+    match lower.as_str() {
+        "daily_standup" | "standup" | "daily" => Some(DAILY_STANDUP),
+        "standard_meeting" | "standard" | "standard_meeting_notes" | "standard meeting notes"
+        | "standard meeting notes & mom" | "standard meeting notes and mom" | "template-standard"
+        | "std-mom" | "default" => Some(STANDARD_MEETING),
+        _ => {
+            if lower.contains("standard") || lower.contains("mom") {
+                Some(STANDARD_MEETING)
+            } else if lower.contains("standup") {
+                Some(DAILY_STANDUP)
+            } else {
+                None
+            }
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api, AudioFileInfo } from '../../services/api';
+import { getEffectiveModelForAgent } from '../../utils/aiModelConfig';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import {
   Upload,
@@ -8,6 +9,7 @@ import {
   FileAudio,
   FileVideo,
   Check,
+  Minus,
   Loader2,
   Cpu,
   Sparkles,
@@ -15,9 +17,19 @@ import {
   CheckCircle2,
   Lock,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  ArrowRight,
+  RotateCcw
 } from 'lucide-react';
+
+type ImportModalState = 'form' | 'running' | 'finished' | 'failed' | 'cancelled';
+
+interface PipelineStageChip {
+  id: string;
+  label: string;
+}
 
 export const ImportAudioModal: React.FC = () => {
   const {
@@ -28,26 +40,72 @@ export const ImportAudioModal: React.FC = () => {
     selectMeeting,
     refreshMeetings,
     showToast,
+    settings,
     transcriptionModels,
     activeTranscriptionModel,
-    generateSummaryForActive
+    generateSummaryForActive,
+    openNameMeetingModal
   } = useMeeting();
 
+  // Primary State Machine
+  const [modalState, setModalState] = useState<ImportModalState>('form');
   const [selectedFile, setSelectedFile] = useState<AudioFileInfo | null>(null);
   const [autoSummarize, setAutoSummarize] = useState<boolean>(true);
-  const [selectedModel, setSelectedModel] = useState<string>(activeTranscriptionModel?.id || 'parakeet-tdt-0.6b-v3-int8');
-  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [selectedModel, setSelectedModel] = useState<string>(
+    activeTranscriptionModel?.id || 'parakeet-tdt-0.6b-v3-int8'
+  );
+
+  // Active Job State
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [backendModelName, setBackendModelName] = useState<string | null>(null);
   const [progressPercent, setProgressPercent] = useState<number>(0);
+  const [stagePercent, setStagePercent] = useState<number>(0);
+  const [currentStageIndex, setCurrentStageIndex] = useState<number>(1);
   const [progressStage, setProgressStage] = useState<string>('preparing');
-  const [progressMessage, setProgressMessage] = useState<string>('Preparing media pipeline...');
+  const [progressMessage, setProgressMessage] = useState<string>('Initializing pipeline...');
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [etaSeconds, setEtaSeconds] = useState<number | null>(null);
+  const [isCancelling, setIsCancelling] = useState<boolean>(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
+  const [summaryStatus, setSummaryStatus] = useState<string | null>(null);
+  const [summaryReason, setSummaryReason] = useState<string | null>(null);
+  const [summaryWarning, setSummaryWarning] = useState<string | null>(null);
+  const [completedMeetingId, setCompletedMeetingId] = useState<string | null>(null);
+  const [completedSegmentsCount, setCompletedSegmentsCount] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
-  // Filter downloaded models strictly
-  const downloadedModels = transcriptionModels.filter(
-    (m) => m.status === 'downloaded'
-  );
+  // Keep ref to activeJobId for event listeners
+  const activeJobIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeJobIdRef.current = activeJobId;
+  }, [activeJobId]);
+
+  // Downloaded models
+  const downloadedModels = transcriptionModels.filter((m) => m.status === 'downloaded');
+
+  // Reset ALL modal state when modal is opened
+  useEffect(() => {
+    if (modals.import) {
+      setModalState('form');
+      setSelectedFile(null);
+      setProgressPercent(0);
+      setStagePercent(0);
+      setCurrentStageIndex(1);
+      setProgressStage('preparing');
+      setProgressMessage('Initializing pipeline...');
+      setElapsedSeconds(0);
+      setEtaSeconds(null);
+      setIsCancelling(false);
+      setInlineError(null);
+      setSummaryStatus(null);
+      setSummaryReason(null);
+      setSummaryWarning(null);
+      setCompletedMeetingId(null);
+      setCompletedSegmentsCount(0);
+      setActiveJobId(null);
+      setBackendModelName(null);
+    }
+  }, [modals.import]);
 
   // Sync selectedModel if active model loads or changes
   useEffect(() => {
@@ -60,82 +118,192 @@ export const ImportAudioModal: React.FC = () => {
     }
   }, [downloadedModels, activeTranscriptionModel, selectedModel]);
 
-  // Listen to Tauri import events (import-progress, import-complete, import-error)
+  // Listen to Tauri import events with strict jobId scoping
   useEffect(() => {
     const unlisteners: UnlistenFn[] = [];
     let isSubscribed = true;
 
     const setupListeners = async () => {
       try {
+        // 1. Progress updates
         const unlistenProgress = await listen<{
-          stage: string;
-          progress_percentage: number;
-          message: string;
-          elapsed_seconds: number;
+          jobId?: string;
+          stage?: string;
+          stageIndex?: number;
+          stageCount?: number;
+          stagePercent?: number;
+          overallPercent?: number;
+          elapsedMs?: number;
+          etaMs?: number | null;
+          modelId?: string;
+          modelName?: string;
+          message?: string;
+          // legacy aliases
+          progress_percentage?: number;
+          elapsed_seconds?: number;
         }>('import-progress', (event) => {
           if (!isSubscribed) return;
-          setIsUploading(true);
-          setProgressPercent(event.payload.progress_percentage || 0);
-          setProgressStage(event.payload.stage || 'processing');
-          setProgressMessage(event.payload.message || 'Processing audio...');
-          if (typeof event.payload.elapsed_seconds === 'number') {
-            setElapsedSeconds(event.payload.elapsed_seconds);
+          const p = event.payload;
+          if (activeJobIdRef.current && p.jobId && p.jobId !== activeJobIdRef.current) {
+            return;
+          }
+
+          setModalState('running');
+          if (typeof p.overallPercent === 'number') {
+            setProgressPercent(p.overallPercent);
+          } else if (typeof p.progress_percentage === 'number') {
+            setProgressPercent(p.progress_percentage);
+          }
+
+          if (typeof p.stagePercent === 'number') {
+            setStagePercent(p.stagePercent);
+          }
+
+          if (typeof p.stageIndex === 'number') {
+            setCurrentStageIndex(p.stageIndex);
+          }
+
+          if (p.stage) setProgressStage(p.stage);
+          if (p.message) setProgressMessage(p.message);
+          if (p.modelName) setBackendModelName(p.modelName);
+
+          if (typeof p.elapsedMs === 'number') {
+            setElapsedSeconds(Math.floor(p.elapsedMs / 1000));
+          } else if (typeof p.elapsed_seconds === 'number') {
+            setElapsedSeconds(Math.floor(p.elapsed_seconds));
+          }
+
+          if (typeof p.etaMs === 'number') {
+            setEtaSeconds(Math.max(0, Math.round(p.etaMs / 1000)));
+          } else {
+            setEtaSeconds(null);
           }
         });
         unlisteners.push(unlistenProgress);
 
-        const unlistenComplete = await listen<{
-          meeting_id: string;
-          title: string;
-          segments_count: number;
-          duration_seconds: number;
-        }>('import-complete', async (event) => {
+        // 2. Saved event (DB transaction committed before completion)
+        const unlistenSaved = await listen<{
+          jobId?: string;
+          meetingId?: string;
+          segmentCount?: number;
+          hasSpeech?: boolean;
+        }>('import-saved', async (event) => {
           if (!isSubscribed) return;
-          setProgressPercent(100);
-          setProgressMessage('Import complete! Opening meeting...');
-
-          await refreshMeetings();
-
-          try {
-            const meeting = await api.getMeeting(event.payload.meeting_id);
-            if (meeting) {
-              selectMeeting(meeting);
-              if (autoSummarize) {
-                setTimeout(() => {
-                  generateSummaryForActive().catch((e) =>
-                    console.warn('Auto-summary error on import:', e)
-                  );
-                }, 250);
-              }
-            }
-          } catch (e) {
-            console.error('Failed to load imported meeting:', e);
+          const p = event.payload;
+          if (activeJobIdRef.current && p.jobId && p.jobId !== activeJobIdRef.current) {
+            return;
           }
 
-          showToast(
-            'Recording imported successfully!',
-            `${event.payload.segments_count} segments transcribed`,
-            'success'
-          );
+          if (p.meetingId) {
+            setCompletedMeetingId(p.meetingId);
+          }
+          if (typeof p.segmentCount === 'number') {
+            setCompletedSegmentsCount(p.segmentCount);
+          }
 
-          setTimeout(() => {
-            if (!isSubscribed) return;
-            setIsUploading(false);
-            closeModal('import');
-            setSelectedFile(null);
-            setProgressPercent(0);
-            setInlineError(null);
-          }, 400);
+          // Immediate library refresh so meetings appear everywhere
+          refreshMeetings().catch(() => {});
+        });
+        unlisteners.push(unlistenSaved);
+
+        // 3. Complete event
+        const unlistenComplete = await listen<{
+          jobId?: string;
+          meetingId?: string;
+          meeting_id?: string;
+          title?: string;
+          segmentsCount?: number;
+          segments_count?: number;
+          durationSeconds?: number;
+          summaryStatus?: string;
+          summaryReason?: string;
+          summaryError?: { code: string; message: string };
+          warning?: string | null;
+        }>('import-complete', async (event) => {
+          if (!isSubscribed) return;
+          const p = event.payload;
+          if (activeJobIdRef.current && p.jobId && p.jobId !== activeJobIdRef.current) {
+            return;
+          }
+
+          const mid = p.meetingId || p.meeting_id;
+          const count = typeof p.segmentsCount === 'number' ? p.segmentsCount : (p.segments_count || 0);
+
+          setProgressPercent(100);
+          setStagePercent(100);
+          setProgressStage('done');
+          setModalState('finished');
+          setIsCancelling(false);
+          setProgressMessage('Import completed successfully!');
+          if (mid) setCompletedMeetingId(mid);
+          setCompletedSegmentsCount(count);
+
+          await refreshMeetings().catch(() => {});
+
+          if (settings?.notifications !== false) {
+            showToast(
+              'Recording imported successfully!',
+              `${count} segments transcribed`,
+              'success'
+            );
+          }
+
+          // Automatically prompt to name the meeting note after transcription and before summary
+          const askToName = settings?.askToNameMeetings !== false;
+          if (askToName && mid) {
+            try {
+              const meeting = await api.getMeeting(mid);
+              if (meeting && isSubscribed) {
+                closeModal('import');
+                selectMeeting(meeting, { keepNameModal: true });
+                openNameMeetingModal({
+                  meetingId: meeting.id,
+                  defaultTitle: meeting.title,
+                  transcript: meeting.transcript || [],
+                  duration: meeting.duration,
+                  shouldAutoSummarize: true
+                });
+              }
+            } catch (err) {
+              console.warn('[Import] Failed to auto-trigger name modal:', err);
+            }
+          }
         });
         unlisteners.push(unlistenComplete);
 
-        const unlistenError = await listen<{ error: string }>('import-error', (event) => {
+        // 4. Cancelled event
+        const unlistenCancelled = await listen<{
+          jobId?: string;
+          message?: string;
+        }>('import-cancelled', (event) => {
           if (!isSubscribed) return;
-          setIsUploading(false);
-          setProgressPercent(0);
-          const errMsg = event.payload?.error || 'Import failed';
+          const p = event.payload;
+          if (activeJobIdRef.current && p.jobId && p.jobId !== activeJobIdRef.current) {
+            return;
+          }
+          setModalState('cancelled');
+          setIsCancelling(false);
+          refreshMeetings().catch(() => {});
+        });
+        unlisteners.push(unlistenCancelled);
+
+        // 5. Error event
+        const unlistenError = await listen<{
+          jobId?: string;
+          error?: string;
+        }>('import-error', (event) => {
+          if (!isSubscribed) return;
+          const p = event.payload;
+          if (activeJobIdRef.current && p.jobId && p.jobId !== activeJobIdRef.current) {
+            return;
+          }
+          setModalState('failed');
+          setIsCancelling(false);
+          const errMsg = p.error || 'Import failed';
           setInlineError(errMsg);
-          showToast('Import failed', errMsg, 'error');
+          if (settings?.notifications !== false) {
+            showToast('Import failed', errMsg, 'error');
+          }
         });
         unlisteners.push(unlistenError);
       } catch (e) {
@@ -149,7 +317,7 @@ export const ImportAudioModal: React.FC = () => {
       isSubscribed = false;
       unlisteners.forEach((u) => u());
     };
-  }, [closeModal, refreshMeetings, selectMeeting, showToast, autoSummarize, generateSummaryForActive]);
+  }, [refreshMeetings, showToast, settings?.notifications]);
 
   if (!modals.import) return null;
 
@@ -158,6 +326,26 @@ export const ImportAudioModal: React.FC = () => {
     const f = format.toUpperCase();
     return ['MP4', 'MOV', 'MKV', 'WEBM', 'AVI', 'WMV', 'M4V', 'FLV', '3GP', 'TS'].includes(f);
   };
+
+  const isVideo = selectedFile ? isVideoFormat(selectedFile.format) : false;
+
+  // Build pipeline chips strictly before starting from media type & settings
+  const pipelineChips: PipelineStageChip[] = isVideo
+    ? [
+        { id: 'preparing', label: 'Prepare' },
+        { id: 'extracting_audio', label: 'Extract audio' },
+        { id: 'decoding', label: 'Decode' },
+        { id: 'detecting_speech', label: 'Detect speech' },
+        { id: 'transcribing', label: 'Transcribe' },
+        { id: 'saving', label: 'Save' }
+      ]
+    : [
+        { id: 'preparing', label: 'Prepare' },
+        { id: 'decoding', label: 'Decode' },
+        { id: 'detecting_speech', label: 'Detect speech' },
+        { id: 'transcribing', label: 'Transcribe' },
+        { id: 'saving', label: 'Save' }
+      ];
 
   const formatDuration = (totalSeconds: number): string => {
     if (!totalSeconds || isNaN(totalSeconds) || totalSeconds <= 0) return '00:00';
@@ -214,13 +402,12 @@ export const ImportAudioModal: React.FC = () => {
           showToast('Validation Error', msg, 'error');
         }
       } else {
-        // Browser File object fallback when drag path is restricted
         setInlineError('Please click the selector button to pick files with native file access.');
       }
     }
   };
 
-  const handleImport = async () => {
+  const handleStartImport = async () => {
     if (!selectedFile) {
       showToast('No file selected', 'Please select an audio or video file first', 'warning');
       return;
@@ -236,27 +423,37 @@ export const ImportAudioModal: React.FC = () => {
     }
 
     setInlineError(null);
-    setIsUploading(true);
-    setProgressPercent(2);
+    setSummaryWarning(null);
+    setModalState('running');
+    setProgressPercent(1);
+    setStagePercent(1);
+    setCurrentStageIndex(1);
     setProgressStage('preparing');
-    setProgressMessage('Initializing transcription engine...');
+    setProgressMessage('Starting import job...');
     setElapsedSeconds(0);
+    setEtaSeconds(null);
+    setIsCancelling(false);
 
     const chosenModelObj = downloadedModels.find((m) => m.id === selectedModel);
     const provider = chosenModelObj?.family === 'parakeet' || selectedModel.startsWith('parakeet')
       ? 'parakeet'
       : 'whisper';
 
+    const activeMomModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
+
     try {
-      await api.startImportAudio({
+      const jobId = await api.importStart({
         sourcePath: selectedFile.path,
         title: selectedFile.filename,
         model: selectedModel,
-        provider
+        provider,
+        autoSummarize: false,
+        summaryProvider: activeMomModel.providerId,
+        summaryModel: activeMomModel.modelId
       });
+      setActiveJobId(jobId);
     } catch (err: any) {
-      setIsUploading(false);
-      setProgressPercent(0);
+      setModalState('failed');
       const msg = typeof err === 'string' ? err : (err?.message || 'Failed to start import');
       setInlineError(msg);
       showToast('Import Error', msg, 'error');
@@ -264,80 +461,147 @@ export const ImportAudioModal: React.FC = () => {
   };
 
   const handleCancel = async () => {
+    if (isCancelling) return;
+    setIsCancelling(true);
+    setProgressMessage('Cancelling import and cleaning up resources...');
     try {
-      await api.cancelImport();
-      setIsUploading(false);
-      setProgressPercent(0);
-      showToast('Import Cancelled', 'Temporary resources cleaned up.', 'info');
+      await api.importCancel(activeJobId || undefined);
     } catch (err) {
       console.error('Failed to cancel import:', err);
     }
   };
 
-  const chosenModel = downloadedModels.find((m) => m.id === selectedModel) || downloadedModels[0];
-  const isVideo = selectedFile ? isVideoFormat(selectedFile.format) : false;
+  const handleOpenMeeting = async () => {
+    if (!completedMeetingId) {
+      closeModal('import');
+      return;
+    }
 
-  // Stages array for the progress stepper
-  const stages = isVideo
-    ? [
-        { id: 'preparing', label: '1. Ingestion', matchPct: 5 },
-        { id: 'extracting_audio', label: '2. Video Audio Extract', matchPct: 10 },
-        { id: 'decoding', label: '3. Decode & Resample', matchPct: 20 },
-        { id: 'detecting_speech', label: '4. VAD Speech Filter', matchPct: 25 },
-        { id: 'transcribing', label: '5. Neural Transcription', matchPct: 30 },
-        { id: 'saving', label: '6. MOM Storage', matchPct: 88 }
-      ]
-    : [
-        { id: 'preparing', label: '1. Ingestion', matchPct: 5 },
-        { id: 'decoding', label: '2. Decode & Resample', matchPct: 15 },
-        { id: 'detecting_speech', label: '3. VAD Speech Filter', matchPct: 25 },
-        { id: 'transcribing', label: '4. Neural Transcription', matchPct: 30 },
-        { id: 'saving', label: '5. MOM Storage', matchPct: 88 }
-      ];
+    try {
+      await refreshMeetings();
+      const meeting = await api.getMeeting(completedMeetingId);
+      closeModal('import');
+
+      if (meeting) {
+        selectMeeting(meeting, { keepNameModal: true });
+        const askToName = settings?.askToNameMeetings !== false;
+        if (askToName) {
+          openNameMeetingModal({
+            meetingId: meeting.id,
+            defaultTitle: meeting.title,
+            transcript: meeting.transcript || [],
+            duration: meeting.duration,
+            shouldAutoSummarize: true
+          });
+        } else {
+          setCurrentScreen('notes');
+        }
+      } else {
+        setCurrentScreen('notes');
+      }
+    } catch (err) {
+      console.error('Failed to load meeting:', err);
+      closeModal('import');
+      setCurrentScreen('notes');
+    }
+  };
+
+  const handleResetForm = () => {
+    setModalState('form');
+    setSelectedFile(null);
+    setProgressPercent(0);
+    setStagePercent(0);
+    setCurrentStageIndex(1);
+    setProgressStage('preparing');
+    setProgressMessage('Initializing pipeline...');
+    setElapsedSeconds(0);
+    setEtaSeconds(null);
+    setIsCancelling(false);
+    setInlineError(null);
+    setSummaryWarning(null);
+    setCompletedMeetingId(null);
+    setCompletedSegmentsCount(0);
+    setActiveJobId(null);
+    setBackendModelName(null);
+  };
+
+  const chosenModel = downloadedModels.find((m) => m.id === selectedModel) || downloadedModels[0];
+  const activeModelDisplay = backendModelName || chosenModel?.name || 'Local Speech Model';
 
   return (
     <div className="fixed inset-0 bg-[#0f1117]/65 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 select-none">
       <div className="bg-white rounded-3xl shadow-2xl border border-[#e5e7eb] w-[calc(100vw-2rem)] max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto no-scrollbar animate-in fade-in zoom-in-95 duration-200 flex flex-col">
         
-        {/* ================= STAGE 1: REAL ON-DEVICE PROGRESS UI ================= */}
-        {isUploading ? (
+        {/* ================= VIEW A: ACTIVE PROCESSING / COMPLETE / CANCELLED / FAILED ================= */}
+        {modalState !== 'form' ? (
           <div className="p-5 sm:p-8 space-y-6">
             {/* Header Status */}
             <div className="flex items-center justify-between border-b border-[#f1f3f5] pb-4">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#2563eb] flex items-center justify-center">
-                  <Activity className="w-4 h-4 animate-pulse" />
+                <div
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center ${
+                    modalState === 'finished'
+                      ? 'bg-green-50 text-green-600'
+                      : modalState === 'failed'
+                      ? 'bg-red-50 text-red-600'
+                      : modalState === 'cancelled'
+                      ? 'bg-amber-50 text-amber-600'
+                      : 'bg-blue-50 text-[#2563eb]'
+                  }`}
+                >
+                  {modalState === 'finished' ? (
+                    <CheckCircle2 className="w-4 h-4 text-green-600" />
+                  ) : modalState === 'failed' ? (
+                    <AlertCircle className="w-4 h-4 text-red-600" />
+                  ) : modalState === 'cancelled' ? (
+                    <RotateCcw className="w-4 h-4 text-amber-600" />
+                  ) : (
+                    <Activity className="w-4 h-4 animate-pulse text-[#2563eb]" />
+                  )}
                 </div>
                 <div>
                   <h3 className="font-extrabold text-sm text-[#111827]">
-                    On-Device AI Transcription
+                    {modalState === 'finished'
+                      ? 'Import & Transcription Complete'
+                      : modalState === 'failed'
+                      ? 'Import Failed'
+                      : modalState === 'cancelled'
+                      ? 'Import Cancelled'
+                      : 'On-Device AI Import & Transcription'}
                   </h3>
                   <p className="text-[11px] text-[#6b7280]">
-                    Local neural speech decoding in progress
+                    {modalState === 'finished'
+                      ? `${completedSegmentsCount} transcript segments saved & structured`
+                      : modalState === 'failed'
+                      ? 'The import encountered an issue'
+                      : modalState === 'cancelled'
+                      ? 'Temporary processing resources cleaned up'
+                      : 'Authoritative local neural processing in progress'}
                   </p>
                 </div>
               </div>
 
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#eff6ff] border border-[#bfdbfe] text-[11px] font-bold text-[#1e3a8a]">
                 <Cpu className="w-3 h-3 text-[#2563eb]" />
-                <span>{chosenModel?.name || 'Whisper'}</span>
+                <span className="truncate max-w-[140px]">{activeModelDisplay}</span>
               </div>
             </div>
 
-            {/* Giant Percentage & Soundwave Equalizer Display */}
-            <div className="flex flex-col items-center justify-center py-4 space-y-4">
-              {/* Soundwave Bouncing Bars */}
-              <div className="flex items-center justify-center gap-1.5 h-12">
-                <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#60a5fa] rounded-full animate-eq-1 shadow-xs" />
-                <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#818cf8] rounded-full animate-eq-2 shadow-xs" />
-                <span className="w-1.5 bg-gradient-to-t from-[#4f46e5] to-[#a78bfa] rounded-full animate-eq-3 shadow-xs" />
-                <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#38bdf8] rounded-full animate-eq-4 shadow-xs" />
-                <span className="w-1.5 bg-gradient-to-t from-[#7c3aed] to-[#c084fc] rounded-full animate-eq-5 shadow-xs" />
-                <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#60a5fa] rounded-full animate-eq-6 shadow-xs" />
-                <span className="w-1.5 bg-gradient-to-t from-[#4f46e5] to-[#818cf8] rounded-full animate-eq-7 shadow-xs" />
-              </div>
+            {/* Big Percentage & Equalizer Display */}
+            <div className="flex flex-col items-center justify-center py-2 space-y-3">
+              {modalState === 'running' && (
+                <div className="flex items-center justify-center gap-1.5 h-10">
+                  <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#60a5fa] rounded-full animate-eq-1 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#818cf8] rounded-full animate-eq-2 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#4f46e5] to-[#a78bfa] rounded-full animate-eq-3 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#38bdf8] rounded-full animate-eq-4 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#7c3aed] to-[#c084fc] rounded-full animate-eq-5 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#2563eb] to-[#60a5fa] rounded-full animate-eq-6 shadow-xs" />
+                  <span className="w-1.5 bg-gradient-to-t from-[#4f46e5] to-[#818cf8] rounded-full animate-eq-7 shadow-xs" />
+                </div>
+              )}
 
-              {/* Numerical Percentage & Elapsed Time */}
+              {/* Big Overall Percentage */}
               <div className="text-center">
                 <div className="flex items-baseline justify-center gap-1">
                   <span className="text-5xl sm:text-6xl font-black tracking-tight text-[#111827] tabular-nums font-sans">
@@ -348,87 +612,198 @@ export const ImportAudioModal: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-xs font-bold text-[#4b5563] mt-1 flex items-center justify-center gap-2">
-                  {progressPercent === 100 ? (
+                  {modalState === 'finished' ? (
                     <span className="text-green-600 flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Complete
+                      <CheckCircle2 className="w-3.5 h-3.5" /> 100% Complete &bull; Saved to Library
+                    </span>
+                  ) : modalState === 'cancelled' ? (
+                    <span className="text-amber-600 flex items-center gap-1">
+                      <RotateCcw className="w-3.5 h-3.5" /> Cancelled
+                    </span>
+                  ) : modalState === 'failed' ? (
+                    <span className="text-red-600 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5" /> Processing Terminated
                     </span>
                   ) : (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 text-[#2563eb] animate-spin" />
-                      <span>{progressMessage}</span>
-                      {elapsedSeconds > 0 && (
-                        <span className="font-mono text-[11px] text-[#6b7280] bg-gray-100 px-1.5 py-0.5 rounded">
-                          {formatDuration(elapsedSeconds)}
-                        </span>
-                      )}
+                      <Loader2 className="w-3.5 h-3.5 text-[#2563eb] animate-spin flex-none" />
+                      <span className="truncate max-w-sm">{progressMessage}</span>
                     </>
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Progress Bar */}
+            {/* Clean Progress Bar (smooth solid fill) */}
             <div className="space-y-2">
               <div className="w-full h-3 bg-[#e2e8f0] rounded-full overflow-hidden p-0.5 relative shadow-inner">
                 <div
-                  className="h-full bg-gradient-to-r from-[#2563eb] via-[#4f46e5] to-[#7c3aed] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
+                  className={`h-full rounded-full transition-all duration-300 ease-out relative overflow-hidden ${
+                    modalState === 'finished'
+                      ? 'bg-gradient-to-r from-green-500 to-emerald-600'
+                      : modalState === 'failed'
+                      ? 'bg-gradient-to-r from-red-500 to-rose-600'
+                      : modalState === 'cancelled'
+                      ? 'bg-gradient-to-r from-amber-500 to-orange-500'
+                      : 'bg-gradient-to-r from-[#2563eb] via-[#4f46e5] to-[#7c3aed]'
+                  }`}
                   style={{ width: `${Math.max(progressPercent, 4)}%` }}
-                >
-                  <div className="absolute inset-0 bg-white/30 animate-shimmer w-1/2" />
-                </div>
+                />
               </div>
-              <div className="flex justify-between text-[11px] font-mono text-[#9aa2af]">
-                <span>Stage: {progressStage}</span>
-                <span>Elapsed: {formatDuration(elapsedSeconds)}</span>
+
+              {/* Stage Line & Real Clocks */}
+              <div className="flex justify-between items-center text-[11px] font-mono text-[#6b7280]">
+                <span>
+                  Stage: <strong className="text-[#111827]">{progressStage}</strong> ({stagePercent}%)
+                </span>
+                <div className="flex items-center gap-2">
+                  <span>Elapsed: {formatDuration(elapsedSeconds)}</span>
+                  {etaSeconds !== null && etaSeconds > 0 && modalState === 'running' && (
+                    <>
+                      <span>&bull;</span>
+                      <span className="text-[#2563eb]">ETA: {formatDuration(etaSeconds)}</span>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Stepper Indicators */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 text-xs">
-              {stages.map((st) => {
-                const isPassed = progressPercent > st.matchPct || progressPercent === 100;
-                const isCurrent = progressStage === st.id;
+            {/* Stable Pipeline Stage Chips */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-xs">
+              {pipelineChips.map((chip, idx) => {
+                const chipIndex1 = idx + 1;
+                const isPassed =
+                  modalState === 'finished' ||
+                  (modalState === 'running' && chipIndex1 < currentStageIndex);
+                const isCurrent =
+                  modalState === 'running' && chipIndex1 === currentStageIndex;
+                const isFailed =
+                  modalState === 'failed' && chipIndex1 === currentStageIndex;
+                const isCancelled =
+                  modalState === 'cancelled' && chipIndex1 === currentStageIndex;
+                const isSkipped = false;
+
                 return (
                   <div
-                    key={st.id}
-                    className={`p-2 rounded-xl border flex items-center gap-2 transition ${
+                    key={chip.id}
+                    className={`p-2.5 rounded-xl border flex items-center gap-2 transition text-xs ${
                       isPassed
                         ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#15803d]'
+                        : isSkipped
+                        ? 'bg-gray-100 border-gray-200 text-gray-500'
                         : isCurrent
-                        ? 'bg-[#eff6ff] border-[#bfdbfe] text-[#1e3a8a] font-bold'
+                        ? 'bg-[#eff6ff] border-[#bfdbfe] text-[#1e3a8a] font-bold shadow-xs'
+                        : isFailed
+                        ? 'bg-red-50 border-red-200 text-red-700 font-bold'
+                        : isCancelled
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
                         : 'bg-[#f9fafb] border-[#e5e7eb] text-[#6b7280]'
                     }`}
                   >
                     {isPassed ? (
                       <Check className="w-3.5 h-3.5 flex-none text-[#15803d]" />
+                    ) : isSkipped ? (
+                      <Minus className="w-3.5 h-3.5 flex-none text-gray-400" />
                     ) : isCurrent ? (
                       <Loader2 className="w-3.5 h-3.5 flex-none animate-spin text-[#2563eb]" />
+                    ) : isFailed ? (
+                      <X className="w-3.5 h-3.5 flex-none text-red-600" />
+                    ) : isCancelled ? (
+                      <RotateCcw className="w-3.5 h-3.5 flex-none text-amber-600" />
                     ) : (
                       <span className="w-2 h-2 rounded-full bg-gray-300 flex-none ml-1" />
                     )}
-                    <span className="truncate">{st.label}</span>
+                    <span className="truncate">{chip.label}</span>
+                    {isSkipped && <span className="text-[10px] text-gray-400 ml-auto font-normal">(Skipped)</span>}
+                    {isFailed && <span className="text-[10px] text-red-500 ml-auto font-normal">(Failed)</span>}
                   </div>
                 );
               })}
             </div>
 
-            {/* Cancel Button & Privacy Footer */}
-            <div className="flex items-center justify-between pt-2 border-t border-[#f1f3f5]">
+            {/* Footer Actions */}
+            <div className="flex items-center justify-between pt-3 border-t border-[#f1f3f5]">
               <div className="flex items-center gap-1.5 text-[11px] text-[#6b7280]">
                 <Lock className="w-3 h-3 text-[#15803d]" />
                 <span>100% On-Device Processing</span>
               </div>
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="px-3.5 py-1.5 rounded-xl border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
-              >
-                Cancel Import
-              </button>
+
+              {/* Dynamic Buttons based on state */}
+              <div className="flex items-center gap-2">
+                {modalState === 'running' && (
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    disabled={isCancelling}
+                    className="px-3.5 py-1.5 rounded-xl border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer disabled:opacity-50"
+                  >
+                    {isCancelling ? 'Cancelling...' : 'Cancel Import'}
+                  </button>
+                )}
+
+                {modalState === 'finished' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleResetForm}
+                      className="px-3.5 py-2 rounded-xl border border-[#d6dbe2] text-xs font-semibold text-[#374151] hover:bg-gray-50 transition cursor-pointer"
+                    >
+                      Import another
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenMeeting}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2563eb] text-white text-xs font-bold hover:bg-[#1d4ed8] shadow-sm transition cursor-pointer"
+                    >
+                      <span>Open Meeting</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+
+                {modalState === 'cancelled' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => closeModal('import')}
+                      className="px-3.5 py-2 rounded-xl border border-[#d6dbe2] text-xs font-semibold text-[#374151] hover:bg-gray-50 transition cursor-pointer"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetForm}
+                      className="px-4 py-2 rounded-xl bg-[#111827] text-white text-xs font-bold hover:bg-[#1f2937] transition cursor-pointer"
+                    >
+                      Import another
+                    </button>
+                  </>
+                )}
+
+                {modalState === 'failed' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => closeModal('import')}
+                      className="px-3.5 py-2 rounded-xl border border-[#d6dbe2] text-xs font-semibold text-[#374151] hover:bg-gray-50 transition cursor-pointer"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetForm}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 transition cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Retry</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         ) : (
-          /* ================= STAGE 2: SELECTION & CONFIGURATION UI ================= */
+          /* ================= VIEW B: SELECTION & CONFIGURATION FORM ================= */
           <>
             {/* Header */}
             <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-[#e5e7eb]">
@@ -586,19 +961,6 @@ export const ImportAudioModal: React.FC = () => {
                   </div>
                 )}
               </div>
-
-              {/* Auto Summarize Checkbox */}
-              <label className="flex items-center gap-2.5 text-xs text-[#374151] cursor-pointer select-none pt-1">
-                <input
-                  type="checkbox"
-                  checked={autoSummarize}
-                  onChange={(e) => setAutoSummarize(e.target.checked)}
-                  className="w-4 h-4 text-[#2563eb] rounded border-gray-300 focus:ring-[#2563eb]"
-                />
-                <span className="font-medium">
-                  Automatically generate structured AI Minutes of Meeting (MOM) on complete
-                </span>
-              </label>
             </div>
 
             {/* Footer */}
@@ -612,7 +974,7 @@ export const ImportAudioModal: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={handleImport}
+                onClick={handleStartImport}
                 disabled={!selectedFile || downloadedModels.length === 0}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#2563eb] text-white text-xs font-bold hover:bg-[#1d4ed8] shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >

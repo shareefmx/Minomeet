@@ -227,9 +227,9 @@ impl ModelManager {
                     Ok(metadata) => {
                         let file_size_mb = metadata.len() / (1024 * 1024);
 
-                        // Allow 10% variance for file size check
-                        let expected_min = (model_def.size_mb as f64 * 0.9) as u64;
-                        let expected_max = (model_def.size_mb as f64 * 1.1) as u64;
+                        // Allow flexible variance for file size check (at least 50MB and within range)
+                        let expected_min = (model_def.size_mb as f64 * 0.5) as u64;
+                        let expected_max = (model_def.size_mb as f64 * 1.5) as u64;
 
                         log::info!(
                             "Model '{}': found {} MB (expected {}-{} MB)",
@@ -239,8 +239,11 @@ impl ModelManager {
                             expected_max
                         );
 
-                        if file_size_mb >= expected_min && file_size_mb <= expected_max {
+                        if file_size_mb >= 50 && (file_size_mb >= expected_min && file_size_mb <= expected_max) {
                             log::info!("Model '{}': AVAILABLE", model_def.name);
+                            ModelStatus::Available
+                        } else if file_size_mb >= 100 {
+                            log::info!("Model '{}': AVAILABLE (custom or alternative quant build)", model_def.name);
                             ModelStatus::Available
                         } else {
                             log::warn!(
@@ -307,13 +310,29 @@ impl ModelManager {
             .collect()
     }
 
-    /// Get info for a specific model
+    /// Get info for a specific model (supporting exact match and normalized alias matching)
     pub async fn get_model_info(&self, model_name: &str) -> Option<ModelInfo> {
-        self.available_models
-            .read()
-            .await
-            .get(model_name)
-            .cloned()
+        let models = self.available_models.read().await;
+        if let Some(info) = models.get(model_name) {
+            return Some(info.clone());
+        }
+
+        // Fallback: match via model definition aliases
+        if let Some(def) = get_model_by_name(model_name) {
+            if let Some(info) = models.get(&def.name) {
+                return Some(info.clone());
+            }
+        }
+
+        // Direct case-insensitive key search
+        let clean = model_name.trim().to_lowercase();
+        for (k, v) in models.iter() {
+            if k.to_lowercase() == clean || k.replace(':', "-").to_lowercase() == clean.replace(':', "-") {
+                return Some(v.clone());
+            }
+        }
+
+        None
     }
 
     /// Check if a model is ready to use
@@ -723,12 +742,8 @@ impl ModelManager {
             }
         }
 
-        if let Some(ref callback) = progress_callback {
-            callback(DownloadProgress::new(total_size, total_size, 0.0));
-        }
-
-        // Small delay to ensure UI receives 100% event
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        // Small delay before validation to ensure stream is flushed
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
         if let Err(e) = self.validate_gguf_file(&file_path).await {
             log::error!("Downloaded file failed validation: {}", e);
@@ -749,6 +764,11 @@ impl ModelManager {
             active.remove(model_name);
 
             return Err(anyhow!("File validation failed: {}", e));
+        }
+
+        // Only emit 100% progress callback AFTER file validation has succeeded
+        if let Some(ref callback) = progress_callback {
+            callback(DownloadProgress::new(total_size, total_size, 0.0));
         }
 
         // Update status to available

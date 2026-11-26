@@ -42,9 +42,7 @@ export function useAppVersion(): AppVersionState {
     };
   }, []);
 
-  const displayVersion = isDev
-    ? `v${version} (dev${gitCommit ? `, ${gitCommit}` : ''})`
-    : `v${version}`;
+  const displayVersion = `v${version}`;
 
   return {
     version,

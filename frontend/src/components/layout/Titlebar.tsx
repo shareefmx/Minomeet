@@ -1,5 +1,6 @@
 import React from 'react';
 import { useMeeting } from '../../context/MeetingContext';
+import { AppLogo } from '../common/AppLogo';
 import {
   Mic,
   FileText,
@@ -43,10 +44,10 @@ export const Titlebar: React.FC = () => {
           onClick={() => setCurrentScreen('home')}
           className="flex items-center gap-2.5 group cursor-pointer"
         >
-          <img
-            src="/logo-collapsed.png"
+          <AppLogo
+            size="md"
             alt="Minomeet Logo"
-            className="w-8 h-8 rounded-xl shadow-xs group-hover:scale-105 transition object-contain"
+            className="rounded-xl shadow-xs group-hover:scale-105 transition"
           />
           <div className="flex items-center gap-1.5">
             <span className="font-black text-lg tracking-tight text-[#1e3a8a]">

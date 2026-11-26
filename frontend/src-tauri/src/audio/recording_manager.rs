@@ -383,6 +383,7 @@ impl RecordingManager {
 
         // CRITICAL: Full cleanup to release all Arc references and resources
         // This ensures microphone is released even if Drop is delayed
+        self.recording_saver.stop_accumulation();
         self.state.cleanup();
 
         info!("✅ Recording streams stopped with immediate flush completed");

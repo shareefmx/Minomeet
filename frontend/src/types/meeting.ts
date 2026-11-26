@@ -3,6 +3,9 @@ export interface TranscriptLine {
   time: string;
   speaker?: string;
   text: string;
+  originalText?: string;
+  enhanced?: boolean;
+  enhancedAt?: string;
 }
 
 export interface ActionItem {
@@ -49,7 +52,7 @@ export interface Meeting {
   isPinned?: boolean;
 }
 
-export type AIConnectionStatus = 'not_configured' | 'testing' | 'connected' | 'invalid' | 'error';
+export type AIConnectionStatus = 'not_configured' | 'testing' | 'loading' | 'connected' | 'invalid' | 'error';
 
 export interface ProviderCredential {
   apiKey?: string;
@@ -98,6 +101,7 @@ export interface AppSettings {
   transcriptionEngine: string;
   liveCaptions: boolean;
   speakerLabels: boolean;
+  askToNameMeetings?: boolean;
   autoSummary: boolean;
   autoSummaryOnConclude?: boolean;
   summaryComponents?: {
@@ -112,6 +116,8 @@ export interface AppSettings {
   defaultTemplateId?: string;
   selectedModel: string;
   activeAIProvider?: string;
+  summaryProvider?: string;
+  summaryModel?: string;
   aiProviders?: Record<string, ProviderCredential>;
   agentOverrides?: Record<string, AIAgentOverride>;
   betaDiarization: boolean;
@@ -229,10 +235,64 @@ export interface TranscriptionEngineStatus {
   totalModelsDownloaded: number;
 }
 
+export interface InstalledModelInfo {
+  id: string;
+  name: string;
+  family: 'parakeet' | 'whisper' | 'summary' | string;
+  files: number;
+  bytes: number;
+  bytesFormatted: string;
+  verified: boolean;
+}
+
+export interface PartialModelInfo {
+  name: string;
+  bytes: number;
+  bytesFormatted: string;
+}
+
+export interface OtherFileInfo {
+  name: string;
+  bytes: number;
+  bytesFormatted: string;
+}
+
+export interface ModelsScanResult {
+  path: string;
+  exists: boolean;
+  installedCount: number;
+  installed: InstalledModelInfo[];
+  partial: PartialModelInfo[];
+  otherFiles: OtherFileInfo[];
+  totalBytes: number;
+  totalFormatted: string;
+  lastModified?: string;
+  issues: string[];
+}
+
+export interface DatabaseScanResult {
+  path: string;
+  exists: boolean;
+  kind: 'sqlite' | 'json' | string;
+  fileCount: number;
+  totalBytes: number;
+  totalFormatted: string;
+  lastModified?: string;
+  healthy: boolean;
+  integrity: string;
+  meetingCount?: number;
+  schemaVersion?: string;
+  lastBackup?: string;
+  issues: string[];
+}
+
 export interface StorageStats {
   audioFilesCount: number;
+  audioFoldersCount?: number;
   audioStorageBytes: number;
   audioStorageFormatted: string;
+  audioLastModified?: string;
+  audioSampleNames?: string[];
   modelsCount: number;
   modelsStorageBytes: number;
   modelsStorageFormatted: string;
@@ -241,6 +301,8 @@ export interface StorageStats {
   realUploadsPath: string;
   realModelsPath: string;
   realDataPath: string;
+  modelsDetails?: ModelsScanResult;
+  databaseDetails?: DatabaseScanResult;
 }
 
 export type MOMSectionType = 'text' | 'bullets' | 'table' | 'numbered';

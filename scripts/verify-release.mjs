@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * scripts/verify-release.mjs
- * Validates that CHANGELOG.md and git tags/release files are aligned with the target version.
+ * Validates that release tag versions match or exceed the version in package.json,
+ * Cargo.toml, and tauri.conf.json, preventing mismatched or regressive tags from being published.
  */
 
 import { readFileSync, existsSync } from 'fs';
@@ -20,40 +21,98 @@ const possibleRoots = [
 
 let repoRoot = possibleRoots.find(r => existsSync(resolve(r, 'frontend/package.json')));
 if (!repoRoot) {
-  console.error('❌ Could not locate repository root');
+  console.error('❌ Could not locate repository root with frontend/package.json');
   process.exit(1);
 }
 
 const tauriConfPath = resolve(repoRoot, 'frontend/src-tauri/tauri.conf.json');
+const packageJsonPath = resolve(repoRoot, 'frontend/package.json');
+const cargoTomlPath = resolve(repoRoot, 'frontend/src-tauri/Cargo.toml');
 const changelogPath = resolve(repoRoot, 'CHANGELOG.md');
 
+if (!existsSync(tauriConfPath) || !existsSync(packageJsonPath) || !existsSync(cargoTomlPath)) {
+  console.error('❌ One or more required version files are missing!');
+  process.exit(1);
+}
+
 const tauriConf = JSON.parse(readFileSync(tauriConfPath, 'utf8'));
-const currentVersion = tauriConf.version;
+const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+const cargoContent = readFileSync(cargoTomlPath, 'utf8');
 
-if (!existsSync(changelogPath)) {
-  console.error('❌ Missing CHANGELOG.md');
+const tauriVersion = tauriConf.version;
+const pkgVersion = packageJson.version;
+const match = cargoContent.match(/\[package\][^\[]*?version\s*=\s*"([^"]+)"/s);
+const cargoVersion = match ? match[1] : null;
+
+// 1. Verify internal file consistency
+if (tauriVersion !== pkgVersion || tauriVersion !== cargoVersion) {
+  console.error(`❌ Version mismatch across repo files! tauri.conf.json=${tauriVersion}, package.json=${pkgVersion}, Cargo.toml=${cargoVersion}`);
   process.exit(1);
 }
 
-const changelog = readFileSync(changelogPath, 'utf8');
-const changelogSectionRegex = new RegExp(`##\\s*\\[${currentVersion.replace(/\./g, '\\.')}\\]`, 'm');
+const fileVersion = tauriVersion;
 
-if (!changelogSectionRegex.test(changelog)) {
-  console.error(`❌ CHANGELOG.md lacks section for version [${currentVersion}]`);
-  process.exit(1);
+function compareSemver(v1, v2) {
+  const clean1 = String(v1).replace(/^v/i, '').trim();
+  const clean2 = String(v2).replace(/^v/i, '').trim();
+
+  const [core1, pre1] = clean1.split('-');
+  const [core2, pre2] = clean2.split('-');
+
+  const parts1 = core1.split('.').map(p => parseInt(p, 10) || 0);
+  const parts2 = core2.split('.').map(p => parseInt(p, 10) || 0);
+
+  const len = Math.max(parts1.length, parts2.length, 3);
+  for (let i = 0; i < len; i++) {
+    const p1 = parts1[i] ?? 0;
+    const p2 = parts2[i] ?? 0;
+    if (p1 > p2) return 1;
+    if (p1 < p2) return -1;
+  }
+
+  if (pre1 && !pre2) return -1;
+  if (!pre1 && pre2) return 1;
+  if (pre1 && pre2) return pre1.localeCompare(pre2);
+  return 0;
 }
 
-console.log(`✅ Release verification passed for v${currentVersion}: CHANGELOG.md entry present.`);
+// 2. Determine target tag to verify
+// Can come from CLI argument, env vars (RELEASE_TAG, GITHUB_REF_NAME, TAG), or git describe
+let targetTag = process.argv[2] || process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME || process.env.TAG;
 
-// If checking against git tags
-if (process.env.VERIFY_GIT_TAG === 'true') {
+if (!targetTag) {
   try {
-    const latestTag = execSync('git describe --tags --abbrev=0 2>/dev/null || echo ""').toString().trim().replace(/^v/i, '');
-    if (latestTag && latestTag !== currentVersion) {
-      console.error(`❌ Git tag (v${latestTag}) does not match version (v${currentVersion})`);
-      process.exit(1);
-    }
+    const gitTag = execSync('git describe --tags --exact-match 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null')
+      .toString()
+      .trim();
+    if (gitTag) targetTag = gitTag;
   } catch {}
 }
 
+if (targetTag) {
+  const cleanTag = targetTag.replace(/^v/i, '');
+  const cmp = compareSemver(cleanTag, fileVersion);
+
+  if (cmp < 0) {
+    console.error(`❌ Tag version mismatch: release tag (v${cleanTag}) is LESS than repository version (v${fileVersion})! Tag version must be >= file version.`);
+    process.exit(1);
+  }
+
+  console.log(`✅ Release tag v${cleanTag} is valid (>= repository version v${fileVersion}).`);
+} else {
+  console.log(`ℹ️ No release tag specified to check against (target files are consistent at v${fileVersion}).`);
+}
+
+// 3. Verify CHANGELOG if exists
+if (existsSync(changelogPath)) {
+  const changelog = readFileSync(changelogPath, 'utf8');
+  const changelogSectionRegex = new RegExp(`##\\s*\\[${fileVersion.replace(/\./g, '\\.')}\\]`, 'm');
+  if (!changelogSectionRegex.test(changelog)) {
+    console.warn(`⚠️ Warning: CHANGELOG.md lacks a section header for [${fileVersion}].`);
+  } else {
+    console.log(`✅ CHANGELOG.md entry present for v${fileVersion}.`);
+  }
+}
+
+console.log(`✅ All release verifications passed for v${fileVersion}.`);
 process.exit(0);

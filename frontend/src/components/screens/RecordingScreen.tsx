@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
-import { Copy, Pause, Play, Square, X, Mic, Volume2, Layers, Link2, AlertCircle } from 'lucide-react';
+import { Copy, Pause, Play, Square, X, AlertCircle } from 'lucide-react';
 import { exportService } from '../../services/export';
 import { speechService } from '../../services/speech';
 
@@ -9,18 +9,13 @@ export const RecordingScreen: React.FC = () => {
     recordingTimer,
     liveTranscript,
     interimTranscript,
-    audioSource,
-    setAudioSource,
     stopRecording,
     cancelRecording,
     showToast
   } = useMeeting();
 
   const [isPaused, setIsPaused] = useState(false);
-  const [isConnectingTab, setIsConnectingTab] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  const hasSystemAudio = speechService.getHasSystemAudio();
 
   // Auto-scroll as new transcript lines or interim speech arrive
   useEffect(() => {
@@ -41,19 +36,19 @@ export const RecordingScreen: React.FC = () => {
     showToast('Copied to clipboard', `${liveTranscript.length} transcript lines copied.`, 'success');
   };
 
-  const togglePause = () => {
-    setIsPaused(!isPaused);
-    showToast(isPaused ? 'Recording Resumed' : 'Recording Paused', '', 'info');
-  };
-
-  const handleConnectTabAudio = async () => {
-    setIsConnectingTab(true);
-    const ok = await speechService.attachSystemAudioTab();
-    setIsConnectingTab(false);
-    if (ok) {
-      showToast('Chrome Tab Audio Connected!', 'Now capturing meeting & video sound.', 'success');
-    } else {
-      showToast('Tab Audio Notice', 'Select the "Chrome Tab" tab and check "Also share tab audio".', 'info');
+  const togglePause = async () => {
+    try {
+      if (isPaused) {
+        await speechService.resumeCapture();
+        setIsPaused(false);
+        showToast('Recording Resumed', '', 'info');
+      } else {
+        await speechService.pauseCapture();
+        setIsPaused(true);
+        showToast('Recording Paused', '', 'info');
+      }
+    } catch (e: any) {
+      showToast('Pause Error', e?.message || String(e), 'error');
     }
   };
 
@@ -77,61 +72,6 @@ export const RecordingScreen: React.FC = () => {
             <span className={`w-2.5 h-2.5 rounded-full bg-[#e2564c] ${isPaused ? 'opacity-40' : 'animate-pulse'}`} />
             <span>{isPaused ? 'Paused' : 'Recording'} &bull; {formatTimer(recordingTimer)}</span>
           </div>
-
-          {/* Audio Source Switcher Badge */}
-          <div className="hidden sm:flex items-center bg-[#f3f4f6] rounded-lg p-0.5 border border-[#e5e7eb] text-xs">
-            <button
-              onClick={async () => {
-                try {
-                  await speechService.setAudioSource('mic');
-                  setAudioSource('mic');
-                  showToast('Audio Source: Microphone', 'Capturing local speech (Microphone only)', 'info');
-                } catch (err: any) {
-                  showToast('Audio Switch Failed', err?.message || String(err), 'error');
-                }
-              }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
-                audioSource === 'mic' ? 'bg-white text-[#2563eb] shadow-2xs' : 'text-[#6b7280] hover:text-[#111827]'
-              }`}
-            >
-              <Mic className="w-3 h-3" />
-              <span>Microphone</span>
-            </button>
-            <button
-              onClick={async () => {
-                try {
-                  await speechService.setAudioSource('system');
-                  setAudioSource('system');
-                  showToast('Audio Source: System Audio', 'Capturing meeting audio (System audio only)', 'info');
-                } catch (err: any) {
-                  showToast('Audio Switch Failed', err?.message || String(err), 'error');
-                }
-              }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
-                audioSource === 'system' ? 'bg-white text-[#2563eb] shadow-2xs' : 'text-[#6b7280] hover:text-[#111827]'
-              }`}
-            >
-              <Volume2 className="w-3 h-3" />
-              <span>System Audio</span>
-            </button>
-            <button
-              onClick={async () => {
-                try {
-                  await speechService.setAudioSource('mixed');
-                  setAudioSource('mixed');
-                  showToast('Audio Source: Mixed', 'Capturing microphone and system audio.', 'info');
-                } catch (err: any) {
-                  showToast('Audio Switch Failed', err?.message || String(err), 'error');
-                }
-              }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
-                audioSource === 'mixed' ? 'bg-white text-[#2563eb] shadow-2xs' : 'text-[#6b7280] hover:text-[#111827]'
-              }`}
-            >
-              <Layers className="w-3 h-3" />
-              <span>Mixed</span>
-            </button>
-          </div>
         </div>
 
         {/* Right actions */}
@@ -152,47 +92,6 @@ export const RecordingScreen: React.FC = () => {
           </button>
         </div>
       </div>
-
-      {/* System & Meeting Audio Link Bar */}
-      {(audioSource === 'mixed' || audioSource === 'system') && (
-        <div className={`px-6 py-2 flex items-center justify-between text-xs border-b flex-wrap gap-2 transition ${
-          hasSystemAudio
-            ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
-            : 'bg-[#fffbeb] border-[#fde68a] text-[#92400e]'
-        }`}>
-          <div className="flex items-center gap-2">
-            {hasSystemAudio ? (
-              <>
-                <span className="w-2.5 h-2.5 rounded-full bg-[#16a34a] animate-pulse" />
-                <span className="font-bold">Live System Audio Connected (Google Meet / Zoom / Teams audio active)</span>
-              </>
-            ) : (
-              <>
-                <AlertCircle className="w-4 h-4 text-[#d97706] flex-none" />
-                <span className="font-semibold">
-                  No system audio detected from window share. (macOS requires selecting &ldquo;Chrome Tab&rdquo; to capture audio).
-                </span>
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3">
-            {!hasSystemAudio && (
-              <button
-                onClick={handleConnectTabAudio}
-                disabled={isConnectingTab}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#d97706] hover:bg-[#b45309] text-white font-bold text-xs shadow-xs transition cursor-pointer"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                <span>{isConnectingTab ? 'Connecting…' : 'Connect Chrome Tab Audio'}</span>
-              </button>
-            )}
-            <span className="text-[11px] opacity-85 hidden md:inline">
-              Tip: Pick <strong>Chrome Tab</strong> &rarr; Check <strong>&ldquo;Also share tab audio&rdquo;</strong>
-            </span>
-          </div>
-        </div>
-      )}
 
       {/* Live Transcript Stream Container */}
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 space-y-3 pb-36 sm:pb-28 no-scrollbar">

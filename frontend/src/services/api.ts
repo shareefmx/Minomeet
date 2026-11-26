@@ -77,6 +77,50 @@ export interface EngineDiagnosticResult {
   message: string;
 }
 
+export interface AIConnectionTestResult {
+  success: boolean;
+  status: 'not_configured' | 'testing' | 'connected' | 'invalid' | 'error';
+  message: string;
+  latencyMs?: number;
+  fetchedModels?: string[];
+}
+
+export interface AIProviderStatus {
+  provider: string;
+  model: string;
+  endpoint?: string | null;
+  has_key: boolean;
+  hasKey?: boolean;
+  masked_key?: string | null;
+  maskedKey?: string | null;
+}
+
+export interface DefaultLlmStatus {
+  provider: string;
+  model: string;
+  endpoint?: string | null;
+  keyPresent: boolean;
+  ready: boolean;
+  reason?: string | null;
+}
+
+export interface SummaryError {
+  code: 'invalid_key' | 'quota' | 'offline' | 'timeout' | 'model_not_loaded' | 'context_too_long' | 'provider_error';
+  message: string;
+}
+
+export interface ImportResult {
+  jobId: string;
+  meetingId: string;
+  title: string;
+  segmentsCount: number;
+  durationSeconds: number;
+  summaryStatus: 'done' | 'skipped' | 'failed' | 'cancelled' | string;
+  summaryReason?: string | null;
+  summaryError?: SummaryError | null;
+  warning?: string | null;
+}
+
 const STORAGE_KEYS = {
   MEETINGS: 'minomeet_meetings_store',
   SETTINGS: 'minomeet_settings_store',
@@ -113,6 +157,7 @@ export const defaultSettings: AppSettings = {
   transcriptionEngine: 'parakeet-tdt-0.6b-v3-int8',
   liveCaptions: true,
   speakerLabels: true,
+  askToNameMeetings: true,
   autoSummary: true,
   autoSummaryOnConclude: true,
   summaryComponents: {
@@ -187,7 +232,7 @@ export function toTauriModelName(id: string): string {
 export const MASTER_TRANSCRIPTION_MODELS: TranscriptionModel[] = [
   {
     id: 'parakeet-tdt-0.6b-v3-int8',
-    name: 'Parakeet TDT 1.1B Lightning',
+    name: 'Parakeet TDT 0.6B v3 (FastConformer)',
     tag: 'Real-Time Streaming',
     family: 'parakeet',
     description: 'FastConformer-TDT neural architecture with sub-50ms streaming latency and studio-grade accuracy.',
@@ -497,35 +542,90 @@ export const api = {
       try {
         const res = await invoke<any[]>('api_get_meetings');
         if (Array.isArray(res) && res.length > 0) {
-          meetings = res.map((m: any) => ({
-            id: m.id || m.meeting_id || 'm-' + Date.now(),
-            title: m.title || 'Untitled Meeting',
-            createdAt: m.created_at || m.createdAt || new Date().toISOString(),
-            updatedAt: m.updated_at || m.updatedAt || new Date().toISOString(),
-            duration: m.duration || '00:00',
-            transcript: (m.transcript || []).map((t: any, idx: number) => ({
-              id: t.id || `t-${idx}`,
-              time: t.time || t.timestamp || '00:00',
-              speaker: t.speaker || 'Speaker',
-              text: t.text || ''
-            })),
-            summary: m.summary ? (typeof m.summary === 'string' ? JSON.parse(m.summary) : m.summary) : undefined,
-            audioPath: m.audio_path || m.audioPath,
-            tags: m.tags || ['Meeting'],
-            isPinned: Boolean(m.isPinned || m.is_pinned)
-          }));
+          meetings = res.map((m: any) => {
+            let dur = m.formatted_duration || (typeof m.duration === 'string' ? m.duration : '');
+            if (!dur || dur === '00:00') {
+              if (typeof m.duration === 'number' && m.duration > 0) {
+                const total = Math.round(m.duration);
+                const mins = Math.floor(total / 60);
+                const secs = total % 60;
+                dur = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+              } else {
+                dur = '00:00';
+              }
+            }
+            return {
+              id: m.id || m.meeting_id || 'm-' + Date.now(),
+              title: m.title || 'Untitled Meeting',
+              createdAt: m.created_at || m.createdAt || new Date().toISOString(),
+              updatedAt: m.updated_at || m.updatedAt || new Date().toISOString(),
+              duration: dur,
+              transcript: (m.transcript || []).map((t: any, idx: number) => ({
+                id: t.id || `t-${idx}`,
+                time: t.time || t.timestamp || '00:00',
+                speaker: typeof t.speaker === 'string' ? t.speaker.trim() : '',
+                text: t.text || ''
+              })),
+              summary: m.summary ? (typeof m.summary === 'string' ? JSON.parse(m.summary) : m.summary) : undefined,
+              summaryStatus: m.summary_status || (m.summary ? 'completed' : 'not_generated'),
+              audioPath: m.audio_path || m.audioPath,
+              tags: m.tags || ['Meeting'],
+              isPinned: Boolean(m.isPinned || m.is_pinned)
+            };
+          });
         }
       } catch (e) {
         console.warn('[API] Tauri api_get_meetings error, using local store:', e);
       }
     }
 
-    // 2. LocalStorage fallback
-    if (meetings.length === 0 && typeof window !== 'undefined') {
+    // 2. LocalStorage merge & backfill: Never drop meetings that exist in localStorage!
+    if (typeof window !== 'undefined') {
       try {
         const local = localStorage.getItem(STORAGE_KEYS.MEETINGS);
         if (local) {
-          meetings = JSON.parse(local);
+          const localList: Meeting[] = JSON.parse(local);
+          if (Array.isArray(localList)) {
+            if (meetings.length === 0) {
+              meetings = localList;
+            } else {
+              const knownIds = new Set(meetings.map(m => m.id));
+              for (const lm of localList) {
+                if (lm && lm.id && !knownIds.has(lm.id)) {
+                  meetings.push(lm);
+                  knownIds.add(lm.id);
+                  // Backfill into SQLite in background so it's permanently stored in Tauri
+                  if (isTauri()) {
+                    let durSecs = 0;
+                    if (lm.duration) {
+                      const parts = lm.duration.split(':').map(Number);
+                      if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+                        durSecs = parts[0] * 60 + parts[1];
+                      }
+                    }
+                    invoke('api_save_transcript', {
+                      meetingTitle: lm.title || 'Meeting',
+                      transcripts: (lm.transcript || []).map((t, idx) => ({
+                        id: t.id || `t-${idx}`,
+                        text: t.text || '',
+                        timestamp: t.time || '00:00',
+                        speaker: t.speaker || '',
+                      })),
+                      folderPath: lm.audioPath || null,
+                      id: lm.id,
+                      duration: durSecs > 0 ? durSecs : null
+                    }).catch(() => {});
+
+                    if (lm.summary) {
+                      invoke('api_save_meeting_summary', { meetingId: lm.id, summary: lm.summary }).catch(() => {});
+                    }
+                  }
+                }
+              }
+              // Sort newest first
+              meetings.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+            }
+          }
         }
       } catch (e) {}
     }
@@ -548,19 +648,61 @@ export const api = {
       try {
         const m: any = await invoke('api_get_meeting', { meetingId: id });
         if (m) {
+          const rawTranscripts = Array.isArray(m.transcripts)
+            ? m.transcripts
+            : (Array.isArray(m.transcript) ? m.transcript : []);
+
+          let formattedDuration = m.formatted_duration || (typeof m.duration === 'string' ? m.duration : '');
+          if (!formattedDuration || formattedDuration === '00:00') {
+            if (typeof m.duration === 'number' && m.duration > 0) {
+              const total = Math.round(m.duration);
+              const mins = Math.floor(total / 60);
+              const secs = total % 60;
+              formattedDuration = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+            } else if (rawTranscripts.length > 0) {
+              const last = rawTranscripts[rawTranscripts.length - 1];
+              const endSec = last.audio_end_time || last.audio_start_time || 0;
+              if (endSec > 0) {
+                const total = Math.round(endSec);
+                const mins = Math.floor(total / 60);
+                const secs = total % 60;
+                formattedDuration = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+              }
+            }
+          }
+          if (!formattedDuration) formattedDuration = '00:00';
+
           return {
             id: m.id || m.meeting_id || id,
             title: m.title || 'Untitled Meeting',
             createdAt: m.created_at || m.createdAt || new Date().toISOString(),
             updatedAt: m.updated_at || m.updatedAt || new Date().toISOString(),
-            duration: m.duration || '00:00',
-            transcript: (m.transcript || []).map((t: any, idx: number) => ({
-              id: t.id || `t-${idx}`,
-              time: t.time || t.timestamp || '00:00',
-              speaker: t.speaker || 'Speaker',
-              text: t.text || ''
-            })),
+            duration: formattedDuration,
+            transcript: rawTranscripts.map((t: any, idx: number) => {
+              let timeStr = '00:00';
+              if (typeof t.audio_start_time === 'number' && !isNaN(t.audio_start_time)) {
+                const s = Math.floor(t.audio_start_time);
+                const mins = Math.floor(s / 60);
+                const secs = s % 60;
+                timeStr = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+              } else if (t.time && !t.time.includes('T')) {
+                timeStr = t.time;
+              } else if (t.timestamp && !t.timestamp.includes('T')) {
+                timeStr = t.timestamp;
+              }
+              const rawSpeaker = typeof t.speaker === 'string' ? t.speaker.trim() : '';
+              return {
+                id: t.id || `t-${idx}`,
+                time: timeStr,
+                speaker: rawSpeaker,
+                text: t.text || t.transcript || '',
+                originalText: t.original_text || t.originalText || undefined,
+                enhanced: Boolean(t.enhanced),
+                enhancedAt: t.enhanced_at || t.enhancedAt || undefined
+              };
+            }),
             summary: m.summary ? (typeof m.summary === 'string' ? JSON.parse(m.summary) : m.summary) : undefined,
+            summaryStatus: m.summary ? 'completed' : 'not_generated',
             audioPath: m.audio_path || m.audioPath,
             tags: m.tags || ['Meeting'],
             isPinned: Boolean(m.isPinned || m.is_pinned)
@@ -578,6 +720,7 @@ export const api = {
   },
 
   async createMeeting(payload: {
+    id?: string;
     title?: string;
     transcript: TranscriptLine[];
     duration?: string;
@@ -588,7 +731,7 @@ export const api = {
     language?: string;
     model?: string;
   }): Promise<Meeting> {
-    const id = 'meeting-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
+    const id = payload.id || ('meeting-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7));
     const now = new Date().toISOString();
     const title = payload.title || `Meeting ${now.slice(0, 10)}`;
 
@@ -615,15 +758,66 @@ export const api = {
       duration: payload.duration || '00:00',
       transcript: payload.transcript || [],
       summary,
+      summaryStatus: summary ? 'completed' : 'not_generated',
       audioPath: payload.audioPath,
       tags: payload.tags || ['General'],
       isPinned: false
     };
 
+    // 1. In Tauri: persist synchronously into SQLite
+    if (isTauri()) {
+      try {
+        let durSecs = 0;
+        if (payload.duration) {
+          const parts = payload.duration.split(':').map(Number);
+          if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+            durSecs = parts[0] * 60 + parts[1];
+          } else if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+            durSecs = parts[0] * 3600 + parts[1] * 60 + parts[2];
+          }
+        }
+
+        const res = await invoke<any>('api_save_transcript', {
+          meetingTitle: title,
+          transcripts: (payload.transcript || []).map((t, idx) => ({
+            id: t.id || `t-${idx}`,
+            text: t.text || '',
+            timestamp: t.time || '00:00',
+            speaker: t.speaker || '',
+            audio_start_time: (t as any).audio_start_time ?? (idx * 2.0),
+            audio_end_time: (t as any).audio_end_time ?? ((idx + 1) * 2.0),
+            duration: (t as any).duration ?? 2.0,
+          })),
+          folderPath: payload.audioPath || null,
+          id: id,
+          duration: durSecs > 0 ? durSecs : null
+        });
+
+        if (res && res.meeting_id) {
+          meeting.id = res.meeting_id;
+        }
+
+        if (summary) {
+          await invoke('api_save_meeting_summary', { meetingId: meeting.id, summary }).catch(() => {});
+        }
+      } catch (tauriErr) {
+        console.warn('[API] Tauri api_save_transcript in createMeeting error:', tauriErr);
+      }
+    }
+
+    // 2. Also keep localStorage synchronized as cache
     if (typeof window !== 'undefined') {
-      const all = await this.getMeetings();
-      all.unshift(meeting);
-      localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(all));
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.MEETINGS);
+        const all: Meeting[] = raw ? JSON.parse(raw) : [];
+        const existingIdx = all.findIndex(m => m.id === meeting.id);
+        if (existingIdx !== -1) {
+          all[existingIdx] = meeting;
+        } else {
+          all.unshift(meeting);
+        }
+        localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(all));
+      } catch (e) {}
     }
 
     return meeting;
@@ -638,25 +832,122 @@ export const api = {
     };
   },
 
-  async updateMeeting(id: string, updates: Partial<Meeting>): Promise<Meeting> {
-    if (isTauri() && updates.title) {
+  async saveMeetingSummary(meetingId: string, summary: MOMSummary): Promise<MOMSummary> {
+    const enrichedSummary: any = { ...summary };
+    if (!enrichedSummary.markdown && summary.summary) {
+      const decStr = (summary.keyDecisions || []).map(d => `- ${d}`).join('\n');
+      const actStr = (summary.actionItems || []).map(a => `- **${a.task}** (${a.owner || 'Unassigned'}, due: ${a.due || 'TBD'})`).join('\n');
+      enrichedSummary.markdown = `## Executive Summary\n${summary.summary}\n\n## Key Decisions\n${decStr}\n\n## Action Items\n${actStr}`;
+    }
+
+    if (isTauri()) {
       try {
-        await invoke('api_save_meeting_title', { meetingId: id, title: updates.title });
+        await invoke('api_save_meeting_summary', { meetingId, summary: enrichedSummary });
       } catch (e) {
-        console.warn('[API] api_save_meeting_title error:', e);
+        console.warn('[API] api_save_meeting_summary error:', e);
       }
     }
 
     if (typeof window !== 'undefined') {
-      const all = await this.getMeetings();
-      const idx = all.findIndex(m => m.id === id);
-      if (idx !== -1) {
-        all[idx] = { ...all[idx], ...updates, updatedAt: new Date().toISOString() };
-        localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(all));
-        return all[idx];
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.MEETINGS);
+        if (raw) {
+          const list: Meeting[] = JSON.parse(raw);
+          const idx = list.findIndex(m => m.id === meetingId);
+          if (idx !== -1) {
+            list[idx].summary = enrichedSummary;
+            list[idx].updatedAt = new Date().toISOString();
+            localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(list));
+          }
+        }
+      } catch (e) {
+        console.warn('[API] localStorage saveMeetingSummary error:', e);
       }
     }
-    throw new Error('Meeting not found');
+    return enrichedSummary;
+  },
+
+  async updateMeeting(id: string, updates: Partial<Meeting>): Promise<Meeting> {
+    if (isTauri()) {
+      if (updates.title) {
+        try {
+          await invoke('api_save_meeting_title', { meetingId: id, title: updates.title });
+        } catch (e) {
+          console.warn('[API] api_save_meeting_title error:', e);
+        }
+      }
+      if (updates.summary) {
+        try {
+          await invoke('api_save_meeting_summary', { meetingId: id, summary: updates.summary });
+        } catch (e) {
+          console.warn('[API] api_save_meeting_summary error:', e);
+        }
+      }
+    }
+
+    // Retrieve existing meeting to preserve unmentioned fields (title, transcript, duration, etc.)
+    let existing: Meeting | null = null;
+    try {
+      existing = await this.getMeeting(id);
+    } catch (e) {
+      console.warn('[API] getMeeting fallback in updateMeeting:', e);
+    }
+
+    const mergedTitle = updates.title !== undefined ? updates.title : (existing?.title || 'Meeting');
+
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.MEETINGS);
+        let list: Meeting[] = raw ? JSON.parse(raw) : [];
+        const idx = list.findIndex(m => m.id === id);
+        if (idx !== -1) {
+          const existingTranscript = list[idx].transcript;
+          const merged: Meeting = {
+            ...list[idx],
+            ...updates,
+            title: mergedTitle,
+            duration: updates.duration !== undefined ? updates.duration : list[idx].duration,
+            transcript: updates.transcript !== undefined ? updates.transcript : existingTranscript,
+            summary: updates.summary !== undefined ? updates.summary : list[idx].summary,
+            summaryStatus: updates.summaryStatus !== undefined ? updates.summaryStatus : list[idx].summaryStatus,
+            updatedAt: new Date().toISOString()
+          };
+          list[idx] = merged;
+          localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(list));
+          return merged;
+        } else if (existing) {
+          const merged: Meeting = {
+            ...existing,
+            ...updates,
+            title: mergedTitle,
+            duration: updates.duration !== undefined ? updates.duration : existing.duration,
+            transcript: updates.transcript !== undefined ? updates.transcript : existing.transcript,
+            summary: updates.summary !== undefined ? updates.summary : existing.summary,
+            summaryStatus: updates.summaryStatus !== undefined ? updates.summaryStatus : existing.summaryStatus,
+            updatedAt: new Date().toISOString()
+          };
+          list.unshift(merged);
+          localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(list));
+          return merged;
+        }
+      } catch (e) {
+        console.warn('[API] updateMeeting localStorage error:', e);
+      }
+    }
+
+    return {
+      id,
+      title: mergedTitle,
+      createdAt: updates.createdAt || existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      duration: updates.duration !== undefined ? updates.duration : (existing?.duration || '00:00'),
+      transcript: updates.transcript !== undefined ? updates.transcript : (existing?.transcript || []),
+      summary: updates.summary !== undefined ? updates.summary : existing?.summary,
+      summaryStatus: updates.summaryStatus !== undefined ? updates.summaryStatus : existing?.summaryStatus,
+      audioPath: updates.audioPath !== undefined ? updates.audioPath : existing?.audioPath,
+      tags: updates.tags || existing?.tags || ['General'],
+      isPinned: updates.isPinned !== undefined ? Boolean(updates.isPinned) : Boolean(existing?.isPinned)
+    };
   },
 
   async deleteMeeting(id: string): Promise<boolean> {
@@ -700,28 +991,67 @@ export const api = {
     return null;
   },
 
+  async importStart(payload: {
+    sourcePath: string;
+    title: string;
+    language?: string;
+    model?: string;
+    provider?: string;
+    autoSummarize?: boolean;
+    templateId?: string;
+    summaryProvider?: string;
+    summaryModel?: string;
+  }): Promise<string> {
+    if (isTauri()) {
+      return await invoke<string>('import_start', {
+        sourcePath: payload.sourcePath,
+        title: payload.title,
+        language: payload.language,
+        model: payload.model,
+        provider: payload.provider,
+        autoSummarize: payload.autoSummarize,
+        templateId: payload.templateId,
+        summaryProvider: payload.summaryProvider,
+        summaryModel: payload.summaryModel
+      });
+    }
+    return 'mock-web-job-' + Date.now();
+  },
+
+  async importCancel(jobId?: string): Promise<void> {
+    if (isTauri()) {
+      await invoke('import_cancel', { jobId: jobId || null });
+    }
+  },
+
+  async importStatus(jobId: string): Promise<any> {
+    if (isTauri()) {
+      return await invoke('import_status', { jobId });
+    }
+    return null;
+  },
+
   async startImportAudio(payload: {
     sourcePath: string;
     title: string;
     language?: string;
     model?: string;
     provider?: string;
-  }): Promise<{ message: string }> {
+    autoSummarize?: boolean;
+    templateId?: string;
+    summaryProvider?: string;
+    summaryModel?: string;
+  }): Promise<{ message: string; jobId?: string }> {
     if (isTauri()) {
-      return await invoke<{ message: string }>('start_import_audio_command', {
-        sourcePath: payload.sourcePath,
-        title: payload.title,
-        language: payload.language,
-        model: payload.model,
-        provider: payload.provider
-      });
+      const jobId = await this.importStart(payload);
+      return { message: 'Import started', jobId };
     }
     return { message: 'Web import started' };
   },
 
-  async cancelImport(): Promise<void> {
+  async cancelImport(jobId?: string): Promise<void> {
     if (isTauri()) {
-      await invoke('cancel_import_command');
+      await this.importCancel(jobId);
     }
   },
 
@@ -766,6 +1096,7 @@ export const api = {
   // AI MOM SYNTHESIS & REASONING
   // ==========================================
   async summarize(payload: {
+    meetingId?: string;
     transcript: TranscriptLine[];
     title?: string;
     template?: string;
@@ -783,10 +1114,13 @@ export const api = {
     let modelName = payload.model || 'qwen3.5:4b';
     let appSettings: AppSettings = defaultSettings;
     try {
+      const defaultLlm = await this.getDefaultLlm();
+      if (defaultLlm && defaultLlm.provider) {
+        provider = defaultLlm.provider;
+        modelName = payload.model || defaultLlm.model || 'qwen3.5:4b';
+      }
       const { settings } = await this.getSettings();
       appSettings = settings;
-      provider = (settings.activeAIProvider === 'builtin' || settings.activeAIProvider === 'builtin-ai') ? 'builtin-ai' : (settings.activeAIProvider || 'builtin-ai');
-      modelName = payload.model || settings.selectedModel || 'qwen3.5:4b';
     } catch (e) {}
 
     const templates = await this.getTemplates().catch(() => DEFAULT_TEMPLATES);
@@ -844,7 +1178,7 @@ export const api = {
     ].filter(Boolean).join(' ');
 
     const text = transcript.map(t => `${t.speaker || 'Speaker'}: ${t.text}`).join('\n');
-    const meetingId = 'm-' + Date.now();
+    const meetingId = payload.meetingId || ('m-' + Date.now());
 
     // 1. In Tauri: try native summary engine
     if (isTauri()) {
@@ -855,7 +1189,7 @@ export const api = {
           model: provider,
           modelName: modelName,
           meetingId,
-          templateId: templateName,
+          templateId: templateId || templateName || 'standard_meeting',
           summaryLanguage: targetLangCode,
           customPrompt: combinedCustomPrompt || null
         });
@@ -1203,6 +1537,220 @@ export const api = {
       console.warn('[API] queryActiveLLM warning, using local RAG synthesis:', e);
     }
     return null;
+  },
+
+  /**
+   * Generates a concise meeting title using active AI model or smart semantic fallback.
+   * Analyzes the meeting meaning and provides a short, descriptive title (3 to 6 words).
+   */
+  async suggestMeetingTitle(transcript: TranscriptLine[] | string, fallbackTitle?: string): Promise<string> {
+    const rawText = Array.isArray(transcript)
+      ? transcript.map(t => `${t.speaker ? `${t.speaker}: ` : ''}${t.text}`).join('\n')
+      : (transcript || '');
+
+    if (isTauri()) {
+      try {
+        const title = await invoke<string>('api_suggest_meeting_title', {
+          text: rawText,
+          fallbackTitle
+        });
+        if (title && title.trim()) {
+          return title.trim();
+        }
+      } catch (err) {
+        console.warn('[API] Tauri native title suggestion failed, using frontend LLM:', err);
+      }
+    }
+
+    const sample = rawText.slice(0, 3500).trim();
+    if (!sample) {
+      return fallbackTitle || `Meeting ${new Date().toISOString().slice(0, 10)}`;
+    }
+
+    const systemPrompt = 'You are an executive meeting assistant. Analyze the meeting transcript excerpt and create a concise, professional title (3 to 6 words). Respond with ONLY the title. Do not include quotes, markdown, prefixes like "Title:", or trailing punctuation.';
+    const prompt = `Transcript excerpt:\n${sample}\n\nConcise meeting title:`;
+
+    try {
+      const llmResult = await this.queryActiveLLM(prompt, systemPrompt);
+      if (llmResult) {
+        let cleaned = llmResult
+          .replace(/^["'#*`\s]+|["'#*`\s]+$/g, '')
+          .replace(/^(meeting\s+title|title|subject):\s*/i, '')
+          .replace(/\.+$/, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleaned.length >= 2 && cleaned.length <= 120) {
+          return cleaned;
+        }
+      }
+    } catch (err) {
+      console.warn('[API] AI title suggestion failed, using semantic fallback:', err);
+    }
+
+    // Semantic heuristic fallback
+    const lower = sample.toLowerCase();
+    if (lower.includes('sprint') || lower.includes('backlog') || lower.includes('scrum') || lower.includes('standup')) {
+      return 'Sprint Planning & Standup Sync';
+    }
+    if (lower.includes('roadmap') || lower.includes('release') || lower.includes('milestone') || lower.includes('launch')) {
+      return 'Product Roadmap & Release Review';
+    }
+    if (lower.includes('architecture') || lower.includes('database') || lower.includes('api') || lower.includes('backend') || lower.includes('refactor')) {
+      return 'Technical Architecture & System Sync';
+    }
+    if (lower.includes('budget') || lower.includes('revenue') || lower.includes('financial') || lower.includes('fiscal') || lower.includes('quarterly')) {
+      return 'Quarterly Financial & Strategy Review';
+    }
+    if (lower.includes('design') || lower.includes('figma') || lower.includes('ui') || lower.includes('ux') || lower.includes('prototype')) {
+      return 'Design Review & UI/UX Alignment';
+    }
+    if (lower.includes('client') || lower.includes('customer') || lower.includes('contract') || lower.includes('feedback')) {
+      return 'Client Strategy & Project Sync';
+    }
+    if (lower.includes('hiring') || lower.includes('interview') || lower.includes('candidate') || lower.includes('recruiting')) {
+      return 'Team Operations & Hiring Sync';
+    }
+    if (lower.includes('security') || lower.includes('compliance') || lower.includes('audit')) {
+      return 'Security & Compliance Review';
+    }
+    if (lower.includes('marketing') || lower.includes('campaign') || lower.includes('social media')) {
+      return 'Marketing & Growth Campaign Review';
+    }
+
+    const firstLine = sample.split('\n').map(l => l.replace(/^(speaker\s*\d*|attendee\s*\d*):\s*/i, '').trim()).find(l => l.length > 8);
+    if (firstLine) {
+      const words = firstLine.split(/\s+/).slice(0, 5).join(' ').replace(/[.,!?;:]+$/, '');
+      if (words.length > 4) {
+        return words.charAt(0).toUpperCase() + words.slice(1);
+      }
+    }
+
+    return fallbackTitle || `Meeting ${new Date().toISOString().slice(0, 10)}`;
+  },
+
+  async enhanceTranscript(meetingId: string, options?: { batchSize?: number }): Promise<{
+    meetingId: string;
+    totalSegments: number;
+    changedCount: number;
+    keptOriginalCount: number;
+    segments: Array<{
+      id: string;
+      originalText: string;
+      enhancedText: string;
+      changed: boolean;
+      reasonKept?: string;
+    }>;
+  }> {
+    if (isTauri()) {
+      const res = await invoke<any>('transcript_enhance', {
+        meetingId,
+        options: options || null
+      });
+      return {
+        meetingId: res.meeting_id || res.meetingId,
+        totalSegments: res.total_segments || res.totalSegments || 0,
+        changedCount: res.changed_count ?? res.changedCount ?? 0,
+        keptOriginalCount: res.kept_original_count ?? res.keptOriginalCount ?? 0,
+        segments: (res.segments || []).map((s: any) => ({
+          id: s.id,
+          originalText: s.original_text || s.originalText || '',
+          enhancedText: s.enhanced_text || s.enhancedText || '',
+          changed: Boolean(s.changed),
+          reasonKept: s.reason_kept || s.reasonKept
+        }))
+      };
+    }
+    // Web companion / mock fallback
+    const meeting = await this.getMeeting(meetingId);
+    let changedCount = 0;
+    const segments = meeting.transcript.map(line => {
+      const trimmed = line.text.trim();
+      let enhanced = trimmed;
+      if (enhanced.length > 0) {
+        enhanced = enhanced.charAt(0).toUpperCase() + enhanced.slice(1);
+        enhanced = enhanced.replace(/\btheir\b/g, "they're").replace(/\btomorow\b/g, "tomorrow");
+        if (!enhanced.endsWith('.') && !enhanced.endsWith('?') && !enhanced.endsWith('!')) {
+          enhanced += '.';
+        }
+      }
+      const changed = enhanced !== line.text;
+      if (changed) changedCount++;
+      return {
+        id: line.id,
+        originalText: line.text,
+        enhancedText: enhanced,
+        changed,
+      };
+    });
+    meeting.transcript = meeting.transcript.map(l => {
+      const seg = segments.find(s => s.id === l.id);
+      if (seg && seg.changed) {
+        return {
+          ...l,
+          originalText: l.text,
+          text: seg.enhancedText,
+          enhanced: true,
+          enhancedAt: new Date().toISOString()
+        };
+      }
+      return l;
+    });
+    return {
+      meetingId,
+      totalSegments: meeting.transcript.length,
+      changedCount,
+      keptOriginalCount: meeting.transcript.length - changedCount,
+      segments
+    };
+  },
+
+  async revertTranscript(meetingId: string): Promise<{ meetingId: string; revertedCount: number }> {
+    if (isTauri()) {
+      const res = await invoke<any>('meeting_transcript_revert', { meetingId });
+      return {
+        meetingId: res.meeting_id || res.meetingId || meetingId,
+        revertedCount: res.reverted_count ?? res.revertedCount ?? 0
+      };
+    }
+    const meeting = await this.getMeeting(meetingId);
+    let count = 0;
+    meeting.transcript = meeting.transcript.map(l => {
+      if (l.originalText) {
+        count++;
+        return {
+          ...l,
+          text: l.originalText,
+          originalText: undefined,
+          enhanced: false,
+          enhancedAt: undefined
+        };
+      }
+      return l;
+    });
+    return { meetingId, revertedCount: count };
+  },
+
+  async revertTranscriptSegment(meetingId: string, segmentId: string): Promise<boolean> {
+    if (isTauri()) {
+      return await invoke<boolean>('transcript_segment_revert', { meetingId, segmentId });
+    }
+    const meeting = await this.getMeeting(meetingId);
+    const line = meeting.transcript.find(l => l.id === segmentId);
+    if (line && line.originalText) {
+      line.text = line.originalText;
+      line.originalText = undefined;
+      line.enhanced = false;
+      line.enhancedAt = undefined;
+      return true;
+    }
+    return false;
+  },
+
+  async cancelEnhanceTranscript(meetingId: string): Promise<boolean> {
+    if (isTauri()) {
+      return await invoke<boolean>('cancel_transcript_enhance', { meetingId });
+    }
+    return true;
   },
 
   async askMeetings(
@@ -1689,18 +2237,24 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     // Sync with Tauri native configuration if available
     if (isTauri()) {
       try {
-        const modelConf = await invoke<any>('api_get_model_config');
-        if (modelConf && modelConf.provider) {
+        const defaultLlm = await invoke<any>('api_get_default_llm').catch(() => null);
+        const modelConf = await invoke<any>('api_get_model_config').catch(() => null);
+
+        const activeConf = defaultLlm || modelConf;
+        if (activeConf && activeConf.provider) {
           // Normalize native provider name to frontend provider ID
-          const rawProvider = (modelConf.provider || '').toLowerCase().trim();
+          const rawProvider = (activeConf.provider || '').toLowerCase().trim();
           let frontendProvider = rawProvider;
           if (rawProvider === 'gemini') frontendProvider = 'google';
           else if (rawProvider === 'claude') frontendProvider = 'anthropic';
           else if (rawProvider === 'custom-openai') frontendProvider = 'custom';
           else if (rawProvider === 'builtin') frontendProvider = 'builtin-ai';
 
+          const activeModelName = activeConf.model || modelConf?.model || 'qwen3.5:4b';
           settings.activeAIProvider = frontendProvider;
-          settings.selectedModel = modelConf.model;
+          settings.selectedModel = activeModelName;
+          settings.summaryProvider = frontendProvider;
+          settings.summaryModel = activeModelName;
 
           if (!settings.aiProviders) {
             settings.aiProviders = { ...(defaultSettings.aiProviders || {}) };
@@ -1709,22 +2263,34 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           const isBuiltin = frontendProvider === 'builtin-ai';
           let isBuiltinReady = false;
           if (isBuiltin) {
-            isBuiltinReady = await invoke<boolean>('builtin_ai_is_model_ready', {
-              modelName: modelConf.model,
+            isBuiltinReady = defaultLlm?.ready ?? await invoke<boolean>('builtin_ai_is_model_ready', {
+              modelName: activeModelName,
               refresh: true
             }).catch(() => false);
           }
 
+          // Fetch masked key from unified keychain/backend store
+          let maskedKey = '';
+          try {
+            const statusObj = await invoke<any>('ai_provider_load_status', { provider: rawProvider });
+            if (statusObj && statusObj.masked_key) {
+              maskedKey = statusObj.masked_key;
+            }
+          } catch (e) {}
+
+          const hasKey = defaultLlm?.keyPresent || Boolean(maskedKey) || Boolean(modelConf?.api_key);
+          const isReady = defaultLlm ? defaultLlm.ready : (isBuiltin ? isBuiltinReady : hasKey);
+
           const providerEntry = {
-            apiKey: modelConf.api_key || '',
-            selectedModel: modelConf.model,
-            baseUrl: modelConf.ollama_endpoint || undefined,
+            apiKey: maskedKey || (typeof modelConf?.api_key === 'string' ? modelConf.api_key : ''),
+            selectedModel: activeModelName,
+            baseUrl: activeConf.endpoint || modelConf?.ollama_endpoint || undefined,
             status: isBuiltin
               ? (isBuiltinReady ? ('connected' as const) : ('invalid' as const))
-              : (modelConf.api_key ? ('connected' as const) : ('not_configured' as const)),
+              : (isReady || hasKey ? ('connected' as const) : ('not_configured' as const)),
             statusMessage: isBuiltin
               ? (isBuiltinReady ? 'Ready (On-Device Neural Engine)' : 'AI model not installed. Install a model from Settings → AI Models to enable this feature.')
-              : (modelConf.api_key ? 'Connected & Active' : 'API Key required. Please enter your API key in Settings.')
+              : (isReady || hasKey ? 'Connected & Active' : (defaultLlm?.reason || 'API Key required. Please enter your API key in Settings.'))
           };
 
           settings.aiProviders[frontendProvider] = { ...settings.aiProviders[frontendProvider], ...providerEntry };
@@ -1779,12 +2345,13 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       const provConfig = updated.aiProviders?.[prov];
       if (provConfig) {
         try {
+          const isMasked = provConfig.apiKey && provConfig.apiKey.includes('...');
           await invoke('api_save_model_config', {
             provider: prov,
             model: provConfig.selectedModel || updated.selectedModel || 'qwen3.5:4b',
-            whisperModel: 'parakeet-tdt-0.6b-v3-int8',
-            apiKey: provConfig.apiKey || null,
-            ollamaEndpoint: provConfig.baseUrl || null
+            whisper_model: 'parakeet-tdt-0.6b-v3-int8',
+            api_key: (!isMasked && provConfig.apiKey) ? provConfig.apiKey : null,
+            ollama_endpoint: provConfig.baseUrl || null
           });
         } catch (e) {
           console.warn('[API] api_save_model_config error:', e);
@@ -1864,20 +2431,68 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     return updated;
   },
 
-  async getStorageStats(): Promise<StorageStats> {
+  async getStorageStats(force?: boolean): Promise<StorageStats> {
+    if (isTauri()) {
+      try {
+        const stats = await invoke<any>('api_get_storage_stats', { force: !!force });
+        if (stats && typeof stats.audioFilesCount === 'number') {
+          return {
+            audioFilesCount: stats.audioFilesCount,
+            audioFoldersCount: stats.audioFoldersCount,
+            audioStorageBytes: stats.audioStorageBytes,
+            audioStorageFormatted: stats.audioStorageFormatted,
+            audioLastModified: stats.audioLastModified,
+            audioSampleNames: stats.audioSampleNames,
+            modelsCount: stats.modelsCount,
+            modelsStorageBytes: stats.modelsStorageBytes,
+            modelsStorageFormatted: stats.modelsStorageFormatted,
+            dbSizeBytes: stats.dbSizeBytes,
+            dbSizeFormatted: stats.dbSizeFormatted,
+            realUploadsPath: stats.realUploadsPath,
+            realModelsPath: stats.realModelsPath,
+            realDataPath: stats.realDataPath,
+            modelsDetails: stats.modelsDetails,
+            databaseDetails: stats.databaseDetails,
+          };
+        }
+      } catch (e) {
+        console.warn('[API] api_get_storage_stats failed, falling back:', e);
+      }
+    } else {
+      // Web companion API
+      try {
+        const res = await fetch('/api/settings/storage');
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.storageStats) {
+            return data.storageStats;
+          }
+        }
+        const statsRes = await fetch('/api/settings/stats');
+        if (statsRes.ok) {
+          const data = await statsRes.json();
+          if (data?.storageStats) {
+            return data.storageStats;
+          }
+        }
+      } catch (e) {
+        // Fall through to local fallback
+      }
+    }
+
     let audioCount = 0;
     try {
       const meetings = await this.getMeetings();
-      audioCount = meetings.filter(m => !!m.audioPath).length;
+      audioCount = meetings.filter(m => !!m.audioPath || !!(m as any).folder_path).length;
     } catch (e) {}
 
     const { models } = await this.getTranscriptionModels();
     const downloaded = models.filter(m => m.status === 'downloaded');
     const totalModelBytes = downloaded.reduce((acc, m) => acc + (m.sizeBytes || 0), 0);
 
-    let realUploadsPath = '/Users/muhammedshraeef/Movies/minomeet-recordings';
-    let realModelsPath = '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop/models';
-    let realDataPath = '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop/meeting_minutes.sqlite';
+    let realUploadsPath = '~/Movies/minomeet-recordings';
+    let realModelsPath = '~/Library/Application Support/ai.minomeet.desktop/models';
+    let realDataPath = '~/Library/Application Support/ai.minomeet.desktop/meeting_minutes.sqlite';
 
     if (isTauri()) {
       try {
@@ -1923,16 +2538,31 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       try {
         if (targetFolder === 'models') {
           await invoke('open_models_folder');
-          return { success: true, path: '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop/models' };
+          return { success: true, path: targetFolder };
         } else if (targetFolder === 'data') {
           await invoke('open_database_folder');
-          return { success: true, path: '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop' };
+          return { success: true, path: targetFolder };
         } else {
           await invoke('open_recordings_folder');
-          return { success: true, path: '/Users/muhammedshraeef/Movies/minomeet-recordings' };
+          return { success: true, path: targetFolder || 'recordings' };
         }
       } catch (e) {
         console.warn('[API] openFolder error:', e);
+      }
+    } else {
+      // Web companion
+      try {
+        const res = await fetch('/api/settings/open-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ folder: targetFolder || 'recordings' })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          return { success: true, path: data.path || targetFolder || 'recordings' };
+        }
+      } catch (e) {
+        console.warn('[API] web openFolder error:', e);
       }
     }
     return { success: true, path: targetFolder || 'Recordings' };
@@ -2498,7 +3128,26 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         }
 
         const latestTag = data.tag_name || currentVersion;
-        const hasUpdate = isNewerVersion(latestTag, currentVersion);
+        let hasUpdate = isNewerVersion(latestTag, currentVersion);
+
+        // Stage 3 Safety Net:
+        // If currentVersion is in the 0.1.x scheme and latestTag has an unexpected major/minor jump (e.g. >= 0.2.0 or >= 1.0.0),
+        // log a warning and do not show the update toast unless an explicit env var MINOMEET_ALLOW_MAJOR_UPGRADE=1 is set.
+        if (hasUpdate) {
+          const cleanCur = String(currentVersion).replace(/^v/i, '').trim();
+          const cleanLatest = String(latestTag).replace(/^v/i, '').trim();
+          const [curMaj, curMin] = cleanCur.split('.').map(p => parseInt(p, 10) || 0);
+          const [latMaj, latMin] = cleanLatest.split('.').map(p => parseInt(p, 10) || 0);
+
+          const isUnexpectedJump = (curMaj === 0 && curMin === 1) && (latMaj > 0 || latMin > 1);
+          const allowMajor = (typeof process !== 'undefined' && (process.env?.MINOMEET_ALLOW_MAJOR_UPGRADE === '1' || process.env?.NEXT_PUBLIC_MINOMEET_ALLOW_MAJOR_UPGRADE === '1')) ||
+            (typeof window !== 'undefined' && ((window as any).__MINOMEET_ALLOW_MAJOR_UPGRADE__ === '1' || (window as any).MINOMEET_ALLOW_MAJOR_UPGRADE === '1'));
+
+          if (isUnexpectedJump && !allowMajor) {
+            console.warn(`[UpdateCheck] Safety net: unexpected major/minor upgrade from ${currentVersion} to ${latestTag}. Suppressing update notice (set MINOMEET_ALLOW_MAJOR_UPGRADE=1 to override).`);
+            hasUpdate = false;
+          }
+        }
 
         const result: UpdateCheckResult = {
           status: hasUpdate ? 'update_available' : 'up_to_date',
@@ -3166,6 +3815,174 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         message: `Network error connecting to ${payload.provider}: ${err.message}`
       };
     }
+  },
+
+  // ==========================================
+  // UNIFIED AI PROVIDER STORE
+  // ==========================================
+  async aiProviderSave(payload: {
+    provider: string;
+    model: string;
+    endpoint?: string;
+    apiKey?: string;
+  }): Promise<AIProviderStatus> {
+    if (isTauri()) {
+      try {
+        const res = await invoke<AIProviderStatus>('ai_provider_save', {
+          provider: payload.provider,
+          model: payload.model,
+          endpoint: payload.endpoint || null,
+          apiKey: payload.apiKey || null
+        });
+        return {
+          ...res,
+          hasKey: res.has_key,
+          maskedKey: res.masked_key
+        };
+      } catch (e) {
+        console.error('[API] ai_provider_save failed:', e);
+        throw e;
+      }
+    }
+    return {
+      provider: payload.provider,
+      model: payload.model,
+      endpoint: payload.endpoint,
+      has_key: Boolean(payload.apiKey),
+      hasKey: Boolean(payload.apiKey),
+      masked_key: payload.apiKey ? '••••••••' : null,
+      maskedKey: payload.apiKey ? '••••••••' : null
+    };
+  },
+
+  async aiProviderLoadStatus(provider: string): Promise<AIProviderStatus> {
+    if (isTauri()) {
+      try {
+        const res = await invoke<AIProviderStatus>('ai_provider_load_status', { provider });
+        return {
+          ...res,
+          hasKey: res.has_key,
+          maskedKey: res.masked_key
+        };
+      } catch (e) {
+        console.error('[API] ai_provider_load_status failed:', e);
+        throw e;
+      }
+    }
+    return {
+      provider,
+      model: 'default',
+      endpoint: null,
+      has_key: false,
+      hasKey: false,
+      masked_key: null,
+      maskedKey: null
+    };
+  },
+
+  async aiProviderClear(provider: string): Promise<void> {
+    if (isTauri()) {
+      try {
+        await invoke('ai_provider_clear', { provider });
+      } catch (e) {
+        console.error('[API] ai_provider_clear failed:', e);
+        throw e;
+      }
+    }
+  },
+
+  async aiProviderTest(payload: {
+    provider: string;
+    model: string;
+    endpoint?: string;
+    apiKey?: string;
+  }): Promise<AIConnectionTestResult> {
+    if (isTauri()) {
+      try {
+        return await invoke<AIConnectionTestResult>('ai_provider_test', {
+          provider: payload.provider,
+          model: payload.model,
+          endpoint: payload.endpoint || null,
+          apiKey: payload.apiKey || null
+        });
+      } catch (e: any) {
+        return {
+          success: false,
+          status: 'error',
+          latencyMs: 0,
+          message: e?.message || String(e) || 'Connection test failed'
+        };
+      }
+    }
+    return {
+      success: true,
+      status: 'connected',
+      latencyMs: 50,
+      message: 'Verified'
+    };
+  },
+
+  async getDefaultLlm(): Promise<DefaultLlmStatus> {
+    if (isTauri()) {
+      try {
+        const res = await invoke<any>('api_get_default_llm');
+        return {
+          provider: res.provider,
+          model: res.model,
+          endpoint: res.endpoint,
+          keyPresent: Boolean(res.keyPresent || res.key_present),
+          ready: Boolean(res.ready),
+          reason: res.reason || null
+        };
+      } catch (e) {
+        console.error('[API] getDefaultLlm failed:', e);
+      }
+    }
+    return {
+      provider: 'builtin-ai',
+      model: 'qwen3.5:4b',
+      endpoint: null,
+      keyPresent: false,
+      ready: false,
+      reason: 'Local browser environment'
+    };
+  },
+
+  async setDefaultLlm(payload: {
+    provider: string;
+    model: string;
+    endpoint?: string;
+    apiKey?: string;
+  }): Promise<DefaultLlmStatus> {
+    if (isTauri()) {
+      try {
+        const res = await invoke<any>('api_set_default_llm', {
+          provider: payload.provider,
+          model: payload.model,
+          endpoint: payload.endpoint || null,
+          apiKey: payload.apiKey || null
+        });
+        return {
+          provider: res.provider,
+          model: res.model,
+          endpoint: res.endpoint,
+          keyPresent: Boolean(res.keyPresent || res.key_present),
+          ready: Boolean(res.ready),
+          reason: res.reason || null
+        };
+      } catch (e) {
+        console.error('[API] setDefaultLlm failed:', e);
+        throw e;
+      }
+    }
+    return {
+      provider: payload.provider,
+      model: payload.model,
+      endpoint: payload.endpoint || null,
+      keyPresent: Boolean(payload.apiKey),
+      ready: Boolean(payload.apiKey || payload.provider === 'builtin-ai'),
+      reason: null
+    };
   },
 
   async saveAIModelSettings(payload: {

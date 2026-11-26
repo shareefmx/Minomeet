@@ -18,6 +18,7 @@ export interface AIProviderConnectorProps {
   onModelChange: (model: string) => void;
   onEndpointChange?: (endpoint: string) => void;
   onTestResult: (success: boolean, error?: string) => void;
+  onModelsFetched?: (models: string[]) => void;
   testStatus: 'not_tested' | 'testing' | 'connected' | 'error';
   errorMessage?: string;
 }
@@ -41,6 +42,7 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
   onModelChange,
   onEndpointChange,
   onTestResult,
+  onModelsFetched,
   testStatus,
   errorMessage,
 }) => {
@@ -120,12 +122,15 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
 
       if (modelsRes.success && modelsRes.models && modelsRes.models.length > 0) {
         setAvailableModels(modelsRes.models);
+        onModelsFetched?.(modelsRes.models);
         if (!modelsRes.models.includes(model)) {
           onModelChange(modelsRes.models[0]);
         }
       } else {
         // Fallback default
-        setAvailableModels([selectedProviderMeta.defaultModel]);
+        const fallback = [selectedProviderMeta.defaultModel];
+        setAvailableModels(fallback);
+        onModelsFetched?.(fallback);
       }
     } catch (err: any) {
       console.warn('[AIProviderConnector] Failed to fetch models:', err);
@@ -139,7 +144,7 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
     <div className="bg-white rounded-2xl border border-[#e5e7eb] shadow-sm p-5 space-y-4 text-left">
       <div className="flex items-center justify-between pb-2 border-b border-gray-100">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#eef2ff] text-indigo-600 flex items-center justify-center flex-shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#eff6ff] text-[#2563eb] flex items-center justify-center flex-shrink-0">
             <Key className="w-5 h-5 stroke-[1.75]" />
           </div>
           <div>
@@ -313,9 +318,9 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
       )}
 
       {/* Honest Privacy Note */}
-      <div className="p-3 bg-[#eef2ff] rounded-xl border border-indigo-100 flex items-start gap-2.5">
-        <ShieldCheck className="w-4 h-4 text-indigo-600 flex-shrink-0 mt-0.5" />
-        <p className="text-[11px] text-indigo-950 leading-relaxed">
+      <div className="p-3 bg-[#eff6ff] rounded-xl border border-blue-100 flex items-start gap-2.5">
+        <ShieldCheck className="w-4 h-4 text-[#2563eb] flex-shrink-0 mt-0.5" />
+        <p className="text-[11px] text-[#1e3a8a] leading-relaxed">
           <strong>Privacy Note:</strong> Speech-to-text audio processing is 100% on-device (audio never leaves your Mac). Only the transcribed text is sent to {selectedProviderMeta.name} to generate executive minutes.
         </p>
       </div>

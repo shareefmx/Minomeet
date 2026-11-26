@@ -15,48 +15,112 @@ impl TranscriptsRepository {
         meeting_title: &str,
         transcripts: &[TranscriptSegment],
         folder_path: Option<String>,
+        custom_id: Option<&str>,
+        custom_duration: Option<f64>,
     ) -> Result<String, SqlxError> {
-        let meeting_id = format!("meeting-{}", Uuid::new_v4());
+        let meeting_id = match custom_id {
+            Some(id) if !id.trim().is_empty() => id.trim().to_string(),
+            _ => format!("meeting-{}", Uuid::new_v4()),
+        };
 
         let mut conn = pool.acquire().await?;
         let mut transaction = conn.begin().await?;
 
         let now = Utc::now();
 
-        // 1. Create the new meeting
+        // Calculate duration from segments or use provided duration
+        let computed_duration = transcripts
+            .iter()
+            .map(|s| {
+                let end = s.audio_end_time.unwrap_or(0.0);
+                let start = s.audio_start_time.unwrap_or(0.0);
+                let dur = s.duration.unwrap_or(0.0);
+                if end > 0.0 {
+                    end
+                } else if start > 0.0 || dur > 0.0 {
+                    start + dur
+                } else {
+                    0.0
+                }
+            })
+            .fold(0.0f64, f64::max);
+
+        let final_duration = custom_duration.unwrap_or(computed_duration);
+
+        // 1. Create or upsert the meeting with duration column
         let result = sqlx::query(
-            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, duration)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+                 title = excluded.title,
+                 updated_at = excluded.updated_at,
+                 folder_path = COALESCE(excluded.folder_path, meetings.folder_path),
+                 duration = COALESCE(excluded.duration, meetings.duration)",
         )
         .bind(&meeting_id)
         .bind(meeting_title)
         .bind(now)
         .bind(now)
         .bind(&folder_path)
+        .bind(final_duration)
         .execute(&mut *transaction)
         .await;
 
-        if let Err(e) = result {
-            error!("Failed to create meeting with id: {}", meeting_id);
-            transaction.rollback().await?;
-            return Err(e);
+        if result.is_err() {
+            let fallback_result = sqlx::query(
+                "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(id) DO UPDATE SET
+                     title = excluded.title,
+                     updated_at = excluded.updated_at,
+                     folder_path = COALESCE(excluded.folder_path, meetings.folder_path)",
+            )
+            .bind(&meeting_id)
+            .bind(meeting_title)
+            .bind(now)
+            .bind(now)
+            .bind(&folder_path)
+            .execute(&mut *transaction)
+            .await;
+
+            if let Err(e) = fallback_result {
+                error!("Failed to create meeting with id: {}", meeting_id);
+                transaction.rollback().await?;
+                return Err(e);
+            }
         }
 
-        info!("Successfully created meeting with id: {}", meeting_id);
+        info!("Successfully created/updated meeting with id: {}", meeting_id);
+
+        // Clear any old transcripts for this meeting ID if re-saving
+        let _ = sqlx::query("DELETE FROM transcripts WHERE meeting_id = ?")
+            .bind(&meeting_id)
+            .execute(&mut *transaction)
+            .await;
 
         // 2. Save each transcript segment with audio timing fields
-        for segment in transcripts {
-            let transcript_id = format!("transcript-{}", Uuid::new_v4());
+        for (idx, segment) in transcripts.iter().enumerate() {
+            let transcript_id = if !segment.id.trim().is_empty() {
+                segment.id.clone()
+            } else {
+                format!("transcript-{}-{}", Uuid::new_v4(), idx)
+            };
+            let seg_start = segment.audio_start_time.unwrap_or(idx as f64 * 2.0);
+            let seg_end = segment.audio_end_time.unwrap_or((idx + 1) as f64 * 2.0);
+            let seg_dur = segment.duration.unwrap_or(2.0);
+
             let result = sqlx::query(
-                "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             )
             .bind(&transcript_id)
             .bind(&meeting_id)
             .bind(&segment.text)
             .bind(&segment.timestamp)
-            .bind(segment.audio_start_time)
-            .bind(segment.audio_end_time)
-            .bind(segment.duration)
+            .bind(seg_start)
+            .bind(seg_end)
+            .bind(seg_dur)
+            .bind(&segment.speaker)
             .execute(&mut *transaction)
             .await;
 
@@ -72,6 +136,20 @@ impl TranscriptsRepository {
             transcripts.len(),
             meeting_id
         );
+
+        // Initialize summary_processes so update_meeting_summary always succeeds
+        let initial_status = if transcripts.is_empty() { "not_generated" } else { "idle" };
+        let _ = sqlx::query(
+            "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(meeting_id) DO NOTHING"
+        )
+        .bind(&meeting_id)
+        .bind(initial_status)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *transaction)
+        .await;
 
         // Commit the transaction
         transaction.commit().await?;

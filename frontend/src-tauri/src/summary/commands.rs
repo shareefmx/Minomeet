@@ -1,8 +1,10 @@
 use crate::database::repositories::{
     meeting::MeetingsRepository,
+    setting::SettingsRepository,
     summary::SummaryProcessesRepository, transcript_chunk::TranscriptChunksRepository,
 };
 use crate::state::AppState;
+use crate::summary::llm_client::LLMProvider;
 use crate::summary::metadata::{
     read_detected_summary_language_from_metadata, read_summary_language_from_metadata,
     write_detected_summary_language_to_metadata, write_summary_language_to_metadata,
@@ -17,7 +19,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 
 static SUMMARY_START_LOCK: LazyLock<tokio::sync::Mutex<()>> =
@@ -113,7 +115,10 @@ pub async fn api_save_meeting_summary<R: Runtime>(
         Ok(true) => {
             log_info!("Summary saved successfully for meeting_id: {}", meeting_id);
             Ok(serde_json::json!({
-                "message": "Meeting summary saved successfully"
+                "success": true,
+                "message": "Meeting summary saved successfully",
+                "meetingId": meeting_id,
+                "summary": summary
             }))
         }
         Ok(false) => {
@@ -308,6 +313,26 @@ fn summary_is_renderable(value: &serde_json::Value) -> bool {
     }
     if let Some(blocks) = object.get("summary_json") {
         return blocknote_has_visible_text(blocks);
+    }
+    if let Some(summary_str) = object.get("summary").and_then(|s| s.as_str()) {
+        if !summary_str.trim().is_empty() {
+            return true;
+        }
+    }
+    if let Some(arr) = object.get("keyDecisions").and_then(|a| a.as_array()) {
+        if !arr.is_empty() {
+            return true;
+        }
+    }
+    if let Some(arr) = object.get("actionItems").and_then(|a| a.as_array()) {
+        if !arr.is_empty() {
+            return true;
+        }
+    }
+    if let Some(arr) = object.get("discussionHighlights").and_then(|a| a.as_array()) {
+        if !arr.is_empty() {
+            return true;
+        }
     }
     object
         .iter()
@@ -602,6 +627,160 @@ pub async fn api_cancel_summary<R: Runtime>(
     }))
 }
 
+/// Analyzes meeting transcript content and generates a short, professional title (3 to 6 words)
+/// using the configured AI model or smart semantic analysis.
+#[tauri::command]
+pub async fn api_suggest_meeting_title<R: Runtime>(
+    app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    text: String,
+    fallback_title: Option<String>,
+) -> Result<String, String> {
+    log_info!("api_suggest_meeting_title called with {} characters", text.len());
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(fallback_title.unwrap_or_else(|| {
+            format!("Meeting {}", Utc::now().format("%Y-%m-%d"))
+        }));
+    }
+
+    let sample: String = trimmed.chars().take(3500).collect();
+    let pool = state.db_manager.pool();
+    let config = SettingsRepository::get_model_config(pool)
+        .await
+        .ok()
+        .flatten();
+
+    let system_prompt = "You are an executive meeting assistant. Analyze the meeting transcript excerpt and create a concise, professional title (3 to 6 words) that captures the core topic and purpose. Respond with ONLY the title. Do not include quotes, markdown, prefixes like 'Title:', or trailing punctuation.";
+    let user_prompt = format!("Meeting transcript excerpt:\n{}\n\nConcise meeting title:", sample);
+
+    if let Some(cfg) = config {
+        if let Ok(provider) = LLMProvider::from_str(cfg.provider.trim()) {
+            let app_data_dir = app.path().app_data_dir().ok();
+
+            if provider == LLMProvider::BuiltInAI {
+                let effective_model = cfg.model.trim();
+                let candidate_model = if effective_model.is_empty() {
+                    "qwen3.5:4b"
+                } else {
+                    effective_model
+                };
+
+                if let Some(ref dir) = app_data_dir {
+                    if let Ok(content) = crate::summary::summary_engine::generate_with_builtin(
+                        dir,
+                        candidate_model,
+                        system_prompt,
+                        &user_prompt,
+                        None,
+                    )
+                    .await
+                    {
+                        let cleaned = clean_suggested_title(&content);
+                        if !cleaned.is_empty() && cleaned.len() >= 2 {
+                            return Ok(cleaned);
+                        }
+                    }
+                }
+            } else {
+                let key_provider = match provider {
+                    LLMProvider::Gemini => "google",
+                    _ => cfg.provider.trim(),
+                };
+                let api_key = SettingsRepository::get_api_key(pool, &key_provider.to_lowercase())
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(30))
+                    .build()
+                    .unwrap_or_default();
+
+                if let Ok(completion) = crate::summary::llm_client::generate_summary(
+                    &client,
+                    &provider,
+                    &cfg.model,
+                    &api_key,
+                    system_prompt,
+                    &user_prompt,
+                    cfg.ollama_endpoint.as_deref(),
+                    None,
+                    Some(60),
+                    Some(0.3),
+                    None,
+                    app_data_dir.as_ref(),
+                    None,
+                )
+                .await
+                {
+                    let cleaned = clean_suggested_title(&completion.content);
+                    if !cleaned.is_empty() && cleaned.len() >= 2 {
+                        return Ok(cleaned);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(semantic_title_fallback(&sample, fallback_title))
+}
+
+fn clean_suggested_title(raw: &str) -> String {
+    let mut title = raw.trim();
+    title = title.trim_matches(|c| c == '"' || c == '\'' || c == '`' || c == '*' || c == '#');
+    for prefix in &["Meeting Title:", "meeting title:", "Title:", "title:", "Subject:", "subject:"] {
+        if let Some(stripped) = title.strip_prefix(prefix) {
+            title = stripped.trim();
+        }
+    }
+    title = title.trim_end_matches('.');
+    let words: Vec<&str> = title.split_whitespace().collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    let result = words.join(" ");
+    if result.len() > 120 {
+        result[..120].to_string()
+    } else {
+        result
+    }
+}
+
+fn semantic_title_fallback(sample: &str, fallback_title: Option<String>) -> String {
+    let lower = sample.to_lowercase();
+    if lower.contains("sprint") || lower.contains("backlog") || lower.contains("scrum") || lower.contains("standup") {
+        return "Sprint Planning & Standup Sync".to_string();
+    }
+    if lower.contains("roadmap") || lower.contains("release") || lower.contains("milestone") || lower.contains("launch") {
+        return "Product Roadmap & Release Review".to_string();
+    }
+    if lower.contains("architecture") || lower.contains("database") || lower.contains("api") || lower.contains("backend") || lower.contains("refactor") {
+        return "Technical Architecture & System Sync".to_string();
+    }
+    if lower.contains("budget") || lower.contains("revenue") || lower.contains("financial") || lower.contains("fiscal") || lower.contains("quarterly") {
+        return "Quarterly Financial & Strategy Review".to_string();
+    }
+    if lower.contains("design") || lower.contains("figma") || lower.contains("ui") || lower.contains("ux") || lower.contains("prototype") {
+        return "Design Review & UI/UX Alignment".to_string();
+    }
+    if lower.contains("client") || lower.contains("customer") || lower.contains("contract") || lower.contains("feedback") {
+        return "Client Strategy & Project Sync".to_string();
+    }
+    if lower.contains("hiring") || lower.contains("interview") || lower.contains("candidate") || lower.contains("recruiting") {
+        return "Team Operations & Hiring Sync".to_string();
+    }
+    if lower.contains("security") || lower.contains("compliance") || lower.contains("audit") {
+        return "Security & Compliance Review".to_string();
+    }
+    if lower.contains("marketing") || lower.contains("campaign") || lower.contains("social media") {
+        return "Marketing & Growth Campaign Review".to_string();
+    }
+
+    fallback_title.unwrap_or_else(|| format!("Meeting {}", Utc::now().format("%Y-%m-%d")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,6 +821,15 @@ mod tests {
         })));
         assert!(summary_is_renderable(&json!({
             "summary_json": [{"content": [{"type": "text", "text": "Visible"}]}]
+        })));
+        assert!(summary_is_renderable(&json!({
+            "summary": "Meeting reviewed sprint deliverables and approved roadmap."
+        })));
+        assert!(summary_is_renderable(&json!({
+            "keyDecisions": ["Approved Q4 budget"]
+        })));
+        assert!(summary_is_renderable(&json!({
+            "actionItems": [{"task": "Deploy release", "owner": "Dev"}]
         })));
     }
 

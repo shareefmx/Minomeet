@@ -119,7 +119,7 @@ interface MasterModelEntry {
 const MASTER_CATALOG: MasterModelEntry[] = [
   {
     id: 'parakeet-tdt-0.6b-v3-int8',
-    name: 'Parakeet TDT 1.1B Lightning',
+    name: 'Parakeet TDT 0.6B v3 (FastConformer)',
     family: 'parakeet',
     tag: 'Real-Time Streaming',
     sizeFormatted: '650 MB',
@@ -301,8 +301,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
   const [connectionStatus, setConnectionStatus] = useState<AIConnectionStatus>('connected');
   const [connectionStatusMessage, setConnectionStatusMessage] = useState<string>('Ready (On-Device Neural Engine)');
   const [testLatencyMs, setTestLatencyMs] = useState<number | null>(null);
-  const [builtinModelStatus, setBuiltinModelStatus] = useState<'ready' | 'download_required' | 'downloading'>('ready');
+  const [builtinModelStatus, setBuiltinModelStatus] = useState<'ready' | 'download_required' | 'downloading' | 'paused' | 'failed'>('ready');
   const [builtinDownloadProgress, setBuiltinDownloadProgress] = useState<number>(0);
+  const [builtinDownloadSpeed, setBuiltinDownloadSpeed] = useState<number>(0);
+  const [builtinDownloadEta, setBuiltinDownloadEta] = useState<string>('');
+  const [builtinErrorMessage, setBuiltinErrorMessage] = useState<string>('');
 
   // Summary Tab State
   const [isSavingAutoSummary, setIsSavingAutoSummary] = useState<boolean>(false);
@@ -509,15 +512,34 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
             total_mb?: number;
             speed_mbps?: number;
             status: string;
+            error?: string;
           }>('builtin-ai-download-progress', (event) => {
             if (event.payload.model === selectedModelId) {
-              setBuiltinDownloadProgress(event.payload.progress);
-              if (event.payload.status === 'completed' || event.payload.progress >= 100) {
+              const prog = event.payload.progress ?? 0;
+              setBuiltinDownloadProgress(prog);
+
+              const speed = event.payload.speed_mbps ?? 0;
+              setBuiltinDownloadSpeed(speed);
+
+              const totalMb = event.payload.total_mb ?? 2614;
+              const downloadedMb = event.payload.downloaded_mb ?? (totalMb * prog) / 100;
+              const remainingMb = Math.max(0, totalMb - downloadedMb);
+              if (speed > 0) {
+                const secs = Math.round(remainingMb / speed);
+                setBuiltinDownloadEta(secs > 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
+              } else {
+                setBuiltinDownloadEta('');
+              }
+
+              if (event.payload.status === 'error' || event.payload.status === 'failed') {
+                setBuiltinModelStatus('failed');
+                setBuiltinErrorMessage(event.payload.error || 'Download failed');
+              } else if (event.payload.status === 'completed') {
                 setBuiltinModelStatus('ready');
                 setConnectionStatus('connected');
                 setConnectionStatusMessage('On-Device Neural Engine Ready & Active');
-              } else if (event.payload.status === 'error') {
-                setBuiltinModelStatus('download_required');
+              } else if (event.payload.status === 'paused') {
+                setBuiltinModelStatus('paused');
               } else {
                 setBuiltinModelStatus('downloading');
               }
@@ -531,38 +553,52 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     return () => {
       if (unlisten) unlisten();
     };
-  }, [selectedProviderId, selectedModelId]);
+  }, [selectedProviderId, selectedModelId, settingsTab]);
 
   const handleDownloadBuiltinModel = async () => {
     setBuiltinModelStatus('downloading');
-    setBuiltinDownloadProgress(5);
-    showToast('Download Started', `Downloading local neural model ${selectedModelId} (~2.6 GB)…`, 'info');
+    setBuiltinDownloadProgress(builtinDownloadProgress > 0 ? builtinDownloadProgress : 1);
     try {
       if (isTauri()) {
         await invokeTauri('builtin_ai_download_model', { modelName: selectedModelId });
-        setBuiltinModelStatus('ready');
-        setConnectionStatus('connected');
-        setConnectionStatusMessage('On-Device Neural Engine Ready & Active');
-        await updateSettings({
-          activeAIProvider: 'builtin-ai',
-          selectedModel: selectedModelId,
-          aiProviders: {
-            ...settings?.aiProviders,
-            'builtin-ai': {
-              apiKey: '',
-              selectedModel: selectedModelId,
-              status: 'connected',
-              statusMessage: 'Ready (On-Device Neural Engine)',
-            }
-          }
-        });
-        showToast('Download Complete', `${selectedModelId} is ready and active.`, 'success');
+        const ready = await invokeTauri<boolean>('builtin_ai_is_model_ready', { modelName: selectedModelId, refresh: true });
+        if (ready) {
+          setBuiltinModelStatus('ready');
+          setConnectionStatus('connected');
+        }
       }
     } catch (err: any) {
-      if (!String(err).includes('Download already in progress')) {
-        setBuiltinModelStatus('download_required');
-        showToast('Download Failed', err.message || 'Failed to download model.', 'error');
+      if (!String(err).includes('already in progress')) {
+        setBuiltinModelStatus('failed');
+        setBuiltinErrorMessage(err?.message || String(err));
       }
+    }
+  };
+
+  const handlePauseBuiltinModel = async () => {
+    try {
+      if (isTauri()) {
+        await invokeTauri('builtin_ai_cancel_download', { modelName: selectedModelId });
+        setBuiltinModelStatus('paused');
+      }
+    } catch (e) {
+      console.warn('Failed to pause builtin model download:', e);
+    }
+  };
+
+  const handleResumeBuiltinModel = async () => {
+    handleDownloadBuiltinModel();
+  };
+
+  const handleCancelBuiltinModel = async () => {
+    try {
+      if (isTauri()) {
+        await invokeTauri('builtin_ai_cancel_download', { modelName: selectedModelId });
+        setBuiltinModelStatus('download_required');
+        setBuiltinDownloadProgress(0);
+      }
+    } catch (e) {
+      console.warn('Failed to cancel builtin model download:', e);
     }
   };
 
@@ -582,11 +618,41 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
 
       const savedCred = settings.aiProviders?.[activeProv];
       setApiKeyInput(savedCred?.apiKey || '');
+      // Load masked key status from unified backend store
+      api.aiProviderLoadStatus(activeProv).then(status => {
+        if (status.masked_key) {
+          setApiKeyInput(status.masked_key);
+        }
+      }).catch(() => {});
       setBaseUrlInput(savedCred?.baseUrl || (activeProv === 'ollama' ? 'http://127.0.0.1:11434' : 'http://localhost:8000/v1'));
       setCustomModelInput(savedCred?.customModelName || 'custom-model');
       const isBuiltin = activeProv === 'builtin' || activeProv === 'builtin-ai';
       setConnectionStatus(savedCred?.status || (isBuiltin ? 'connected' : (savedCred?.apiKey ? 'connected' : 'not_configured')));
       setConnectionStatusMessage(savedCred?.statusMessage || (isBuiltin ? 'Ready (On-Device Neural Engine)' : ''));
+
+      // Load default LLM from unified backend store
+      api.getDefaultLlm().then(def => {
+        if (def && def.provider) {
+          setSelectedProviderId(def.provider);
+          setSelectedModelId(def.model);
+          if (def.endpoint) setBaseUrlInput(def.endpoint);
+
+          const isDefBuiltin = def.provider === 'builtin' || def.provider === 'builtin-ai';
+          api.aiProviderLoadStatus(def.provider).then(status => {
+            if (status.masked_key) {
+              setApiKeyInput(status.masked_key);
+            }
+            if (isDefBuiltin) {
+              setConnectionStatus(def.ready ? 'connected' : 'invalid');
+              setConnectionStatusMessage(def.ready ? 'Ready (On-Device Neural Engine)' : (def.reason || 'Built-in model not ready'));
+            } else {
+              const isConn = def.ready || def.keyPresent || status.has_key;
+              setConnectionStatus(isConn ? 'connected' : 'not_configured');
+              setConnectionStatusMessage(isConn ? 'Connected & Active' : (def.reason || 'API Key required'));
+            }
+          }).catch(() => {});
+        }
+      }).catch(() => {});
 
       // Populate fetched models cache across all providers
       const fetchedMap: Record<string, string[]> = {};
@@ -620,6 +686,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     const url = savedCred?.baseUrl || (newProviderId === 'ollama' ? 'http://127.0.0.1:11434' : (provDef.defaultEndpoint || 'http://localhost:8000/v1'));
 
     setApiKeyInput(key);
+    api.aiProviderLoadStatus(newProviderId).then(status => {
+      if (status.masked_key) {
+        setApiKeyInput(status.masked_key);
+      }
+    }).catch(() => {});
     setBaseUrlInput(url);
 
     // Calculate available models with the saved credential for the new provider
@@ -721,11 +792,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       ? (customModelInput.trim() || 'custom-model')
       : selectedModelId;
 
+    const isMaskedKey = (str: string) => str.includes('••••••••') || str.startsWith('sk-...');
+    const effectiveKey = isMaskedKey(apiKeyInput) ? undefined : apiKeyInput.trim();
+
     try {
-      const res = await api.testAIConnection({
+      const res = await api.aiProviderTest({
         provider: selectedProviderId,
-        apiKey: apiKeyInput.trim(),
-        baseUrl: baseUrlInput.trim(),
+        apiKey: effectiveKey,
+        endpoint: baseUrlInput.trim() || undefined,
         model: effectiveModel
       });
 
@@ -759,7 +833,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     }
   };
 
-  // Save AI Model Configuration Handler with Hot-Reload and Persistent Keychain Sync
+  // Save AI Model Configuration Handler with Unified Store and Persistent Keychain Sync
   const handleSaveAIConfiguration = async () => {
     const provDef = AI_PROVIDERS_CONFIG.find(p => p.id === selectedProviderId) || AI_PROVIDERS_CONFIG[0];
     if (provDef.requiresKey && (!apiKeyInput || apiKeyInput.trim().length === 0)) {
@@ -776,50 +850,40 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     let finalStatus: AIConnectionStatus = connectionStatus;
     let finalMessage = connectionStatusMessage;
 
-    // If not builtin and not already verified as connected, perform live test first
-    if (selectedProviderId !== 'builtin' && selectedProviderId !== 'builtin-ai' && connectionStatus !== 'connected') {
-      setIsTestingConnection(true);
-      const testResult = await api.testAIConnection({
+    const isMaskedKey = (str: string) => str.includes('••••••••') || str.startsWith('sk-...');
+    const isMasked = isMaskedKey(apiKeyInput);
+    const keyToSave = isMasked ? undefined : apiKeyInput.trim();
+
+    // 1. Unified backend save: saves config to SQLite & key to Keychain, returns masked status
+    let savedStatus;
+    try {
+      savedStatus = await api.aiProviderSave({
         provider: selectedProviderId,
-        apiKey: apiKeyInput.trim(),
-        baseUrl: baseUrlInput.trim(),
-        model: effectiveModelId
+        model: effectiveModelId,
+        endpoint: (selectedProviderId === 'ollama' || selectedProviderId === 'custom') ? baseUrlInput.trim() : undefined,
+        apiKey: keyToSave,
       });
-      setIsTestingConnection(false);
-
-      finalStatus = testResult.status;
-      finalMessage = testResult.message;
-      setConnectionStatus(finalStatus);
-      setConnectionStatusMessage(finalMessage);
-      setTestLatencyMs(testResult.latencyMs || null);
-
-      if (!testResult.success) {
-        showToast('Validation Failed', testResult.message, 'error');
-        // Still save credentials with invalid status
-        const currentProviders = settings?.aiProviders || {};
-        await updateSettings({
-          activeAIProvider: selectedProviderId,
-          selectedModel: effectiveModelId,
-          aiProviders: {
-            ...currentProviders,
-            [selectedProviderId]: {
-              apiKey: apiKeyInput.trim(),
-              baseUrl: (selectedProviderId === 'ollama' || selectedProviderId === 'custom') ? baseUrlInput.trim() : undefined,
-              selectedModel: effectiveModelId,
-              customModelName: selectedProviderId === 'custom' ? effectiveModelId : undefined,
-              status: finalStatus,
-              statusMessage: finalMessage,
-              lastTested: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            }
-          }
-        });
-        return;
-      }
+    } catch (err: any) {
+      showToast('Save Error', err.message || 'Failed to save AI configuration.', 'error');
+      return;
     }
 
+    if (savedStatus.masked_key) {
+      setApiKeyInput(savedStatus.masked_key);
+    }
+
+    // Set default LLM in unified backend store
+    await api.setDefaultLlm({
+      provider: selectedProviderId,
+      model: effectiveModelId,
+      endpoint: (selectedProviderId === 'ollama' || selectedProviderId === 'custom') ? baseUrlInput.trim() : undefined,
+      apiKey: keyToSave,
+    }).catch(err => console.warn('[SettingsScreen] setDefaultLlm failed:', err));
+
+    // 2. Sync persistent settings in state and React context: NEVER STORE RAW KEY IN LOCALSTORAGE/SETTINGS
     const currentProviders = settings?.aiProviders || {};
     const updatedCredential: ProviderCredential = {
-      apiKey: provDef.requiresKey ? apiKeyInput.trim() : (selectedProviderId === 'custom' ? apiKeyInput.trim() : undefined),
+      apiKey: savedStatus.masked_key || (selectedProviderId === 'builtin-ai' ? '' : undefined),
       baseUrl: (selectedProviderId === 'ollama' || selectedProviderId === 'custom') ? baseUrlInput.trim() : undefined,
       selectedModel: effectiveModelId,
       customModelName: selectedProviderId === 'custom' ? effectiveModelId : undefined,
@@ -829,23 +893,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       lastTested: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    // 1. Sync persistent settings in state and React context
     await updateSettings({
       activeAIProvider: selectedProviderId,
       selectedModel: effectiveModelId,
+      summaryProvider: selectedProviderId,
+      summaryModel: effectiveModelId,
       aiProviders: {
         ...currentProviders,
         [selectedProviderId]: updatedCredential
       },
       agentOverrides: agentOverrides
-    });
-
-    // 2. Hot-reload backend SQLite DB, macOS Keychain, and summary engine
-    await api.saveAIModelSettings({
-      provider: selectedProviderId,
-      model: effectiveModelId,
-      apiKey: apiKeyInput.trim(),
-      baseUrl: baseUrlInput.trim()
     });
 
     showToast('Configuration Saved', `Active AI model set to ${effectiveModelId} (${provDef.name}).`, 'success');
@@ -894,7 +951,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
   const micTestAnimRef = useRef<number | null>(null);
 
   // Storage / Recording Folder Path State
-  const [recordingSavePath, setRecordingSavePath] = useState<string>('/Users/muhammedshraeef/Movies/meetily-recordings');
+  const [recordingSavePath, setRecordingSavePath] = useState<string>('~/Movies/minomeet-recordings');
   const [isEditingPath, setIsEditingPath] = useState(false);
   const [customPathInput, setCustomPathInput] = useState('');
 
@@ -1114,7 +1171,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
   };
 
   const handleResetDefaultPath = async () => {
-    let defPath = '/Users/muhammedshraeef/Movies/meetily-recordings';
+    let defPath = '~/Movies/minomeet-recordings';
     if (isTauri()) {
       try {
         const nativeDef = await invokeTauri<string>('get_default_recordings_folder_path');
@@ -1430,13 +1487,21 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     showToast('Model Ready', `${modelName} has been installed and is ready for offline transcription.`, 'success');
   };
 
+  useEffect(() => {
+    if (settingsTab === 'general') {
+      refreshStorageStats();
+    }
+  }, [settingsTab]);
+
   const handleVerifyStorage = async () => {
     setIsVerifyingStorage(true);
     setStorageVerifyMsg(null);
     try {
-      const stats = await api.getStorageStats();
-      setStorageVerifyMsg(`Verified ${stats.audioFilesCount} audio recordings (${stats.audioStorageFormatted}) and ${stats.modelsCount} models on disk.`);
-      showToast('Storage Verified', `Audio (${stats.audioFilesCount} files, ${stats.audioStorageFormatted}), Models (${stats.modelsCount} files), Database verified on disk.`, 'success');
+      await refreshStorageStats(true);
+      const stats = await api.getStorageStats(true);
+      const folderMsg = stats.audioFoldersCount ? ` across ${stats.audioFoldersCount} folders` : '';
+      setStorageVerifyMsg(`Verified ${stats.audioFilesCount} audio recordings${folderMsg} (${stats.audioStorageFormatted}), ${stats.modelsCount} AI model(s) (${stats.modelsStorageFormatted}), and database integrity.`);
+      showToast('Storage Verified', `Audio (${stats.audioFilesCount} files${folderMsg}, ${stats.audioStorageFormatted}), Models (${stats.modelsCount} models, ${stats.modelsStorageFormatted}), Database healthy on disk.`, 'success');
     } catch (err: any) {
       setStorageVerifyMsg('Failed to inspect storage paths.');
       showToast('Storage Verification Failed', err.message || 'Storage check failed', 'error');
@@ -1627,17 +1692,29 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     }
   }, [availableModels, selectedModelId]);
 
-if (!settings) return null;
-
-  const tabs: { id: SettingsTab; label: string; icon: any }[] = [
-    { id: 'recording', label: 'Recording', icon: Mic },
-    { id: 'transcription', label: 'Transcription', icon: FileAudio },
-    { id: 'model', label: 'AI Model', icon: Cpu },
-    { id: 'summary', label: 'Summary', icon: Sparkles },
-    { id: 'templates', label: 'Templates', icon: FileText },
-    { id: 'meetings', label: 'Meetings', icon: Calendar },
-    { id: 'general', label: 'General & Storage', icon: Sliders }
+  const tabs: { id: SettingsTab; label: string; shortLabel: string; icon: any }[] = [
+    { id: 'recording', label: 'Recording', shortLabel: 'Recording', icon: Mic },
+    { id: 'transcription', label: 'Transcription', shortLabel: 'Transcribe', icon: FileAudio },
+    { id: 'model', label: 'AI Model', shortLabel: 'AI Model', icon: Cpu },
+    { id: 'summary', label: 'Summary', shortLabel: 'Summary', icon: Sparkles },
+    { id: 'templates', label: 'Templates', shortLabel: 'Templates', icon: FileText },
+    { id: 'meetings', label: 'Meetings', shortLabel: 'Meetings', icon: Calendar },
+    { id: 'general', label: 'General', shortLabel: 'General', icon: Sliders }
   ];
+
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const activeTabButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Auto-scroll active tab into view when selected, ensuring it is never cut off on narrow screens
+  useEffect(() => {
+    if (activeTabButtonRef.current) {
+      activeTabButtonRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+        inline: 'nearest'
+      });
+    }
+  }, [settingsTab]);
 
   const handleTabKeyDown = (e: React.KeyboardEvent) => {
     const currentIndex = tabs.findIndex(t => t.id === settingsTab);
@@ -1649,17 +1726,26 @@ if (!settings) return null;
       e.preventDefault();
       const prevIndex = (currentIndex - 1 + tabs.length) % tabs.length;
       setSettingsTab(tabs[prevIndex].id);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setSettingsTab(tabs[0].id);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setSettingsTab(tabs[tabs.length - 1].id);
     }
   };
 
+if (!settings) return null;
+
   return (
-    <div className="flex-1 flex flex-col h-full bg-white dark:bg-neutral-950 overflow-hidden select-none">
-      {/* Tabs Navigation */}
+    <div className="flex-1 flex flex-col h-full bg-white overflow-hidden select-none">
+      {/* Tabs Navigation (Responsive Older Header Menu UI) */}
       <div
+        ref={tabListRef}
         role="tablist"
         aria-label="Settings Tabs"
         onKeyDown={handleTabKeyDown}
-        className="flex items-center gap-2 px-6 pt-5 border-b border-[#e5e7eb] dark:border-neutral-800 overflow-x-auto no-scrollbar focus:outline-none"
+        className="flex items-center gap-1 sm:gap-1.5 xl:gap-2 px-3 sm:px-6 pt-3 sm:pt-5 border-b border-[#e5e7eb] bg-white overflow-x-auto no-scrollbar scroll-smooth focus:outline-none flex-none"
       >
         {tabs.map((tab) => {
           const isActive = settingsTab === tab.id;
@@ -1667,25 +1753,29 @@ if (!settings) return null;
           return (
             <button
               key={tab.id}
+              ref={isActive ? activeTabButtonRef : null}
               role="tab"
               aria-selected={isActive}
               tabIndex={isActive ? 0 : -1}
               onClick={() => setSettingsTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2 text-xs font-bold border-b-2 transition whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 ${
+              title={tab.label}
+              className={`flex items-center gap-1 sm:gap-1.5 xl:gap-2 px-2.5 sm:px-3 xl:px-4 py-2 text-xs font-bold border-b-2 transition whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 ${
                 isActive
                   ? 'border-[#2563eb] text-[#2563eb]'
-                  : 'border-transparent text-[#6b7280] hover:text-[#111827] dark:hover:text-neutral-200'
+                  : 'border-transparent text-[#6b7280] hover:text-[#111827]'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="hidden xl:inline">{tab.label}</span>
+              <span className="hidden md:inline xl:hidden">{tab.shortLabel}</span>
+              <span className="md:hidden">{tab.shortLabel}</span>
             </button>
           );
         })}
       </div>
 
       {/* Tab Panels Body */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-6 py-5 max-w-3xl space-y-4">
+      <div className="flex-1 overflow-y-auto no-scrollbar px-4 sm:px-6 py-5 w-full max-w-5xl space-y-4 bg-white">
 
         {/* 1. RECORDING TAB */}
         {settingsTab === 'recording' && (
@@ -2499,11 +2589,11 @@ if (!settings) return null;
         {settingsTab === 'transcription' && (
           <div className="space-y-4">
             {/* Card 1: Active Transcription Engine */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6]">
                 <div className="flex items-center gap-2">
                   <Cpu className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Active Transcription Engine</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">Active Transcription Engine</h4>
                 </div>
                 <StatusBadge tone="info">On-Device Hardware Acceleration</StatusBadge>
               </div>
@@ -2524,10 +2614,10 @@ if (!settings) return null;
                   </div>
 
                   <div>
-                    <h3 className="text-sm font-bold text-[#111827] dark:text-neutral-100">
+                    <h3 className="text-sm font-bold text-[#111827]">
                       {activeTranscriptionModel.name.replace(/[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]/gu, '').trim()}
                     </h3>
-                    <p className="text-xs text-[#6b7280] dark:text-neutral-400 mt-0.5 leading-relaxed">
+                    <p className="text-xs text-[#6b7280] mt-0.5 leading-relaxed">
                       {activeTranscriptionModel.description}
                     </p>
                   </div>
@@ -2604,11 +2694,11 @@ if (!settings) return null;
             </div>
 
             {/* Card 2: Downloaded Models */}
-            <div id="models-library-section" className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div id="models-library-section" className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[#f3f4f6]">
                 <div className="flex items-center gap-2">
                   <HardDrive className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Downloaded Models</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">Downloaded Models</h4>
                   <StatusBadge tone="info">{downloadedModels.length} on disk</StatusBadge>
                 </div>
               </div>
@@ -2634,7 +2724,7 @@ if (!settings) return null;
                       >
                         <div className="space-y-1.5 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-bold text-[#111827] dark:text-neutral-100">{model.name}</span>
+                            <span className="text-sm font-bold text-[#111827]">{model.name}</span>
                             {model.recommended && (
                               <span className="bg-[#eff6ff] text-[#1e40af] text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#bfdbfe]">
                                 Recommended
@@ -2647,7 +2737,7 @@ if (!settings) return null;
                               {model.sizeFormatted} on Disk
                             </span>
                           </div>
-                          <p className="text-xs text-[#6b7280] dark:text-neutral-400">{model.description}</p>
+                          <p className="text-xs text-[#6b7280]">{model.description}</p>
                           <div className="flex items-center gap-3 text-[11px] text-[#6b7280] flex-wrap pt-0.5">
                             <span>Accuracy: {model.accuracy || 'High accuracy'}</span>
                             <span>&middot;</span>
@@ -2702,11 +2792,11 @@ if (!settings) return null;
             </div>
 
             {/* Card 3: Available to Download */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[#f3f4f6]">
                 <div className="flex items-center gap-2">
                   <Download className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Available to Download</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">Available to Download</h4>
                   <StatusBadge tone="info">{availableModelsToDownload.length} available</StatusBadge>
                 </div>
                 <SegmentedPills
@@ -2732,7 +2822,7 @@ if (!settings) return null;
                   </p>
                   <p className="text-[11px] text-[#6b7280]">
                     {modelFilter === 'parakeet'
-                      ? 'Parakeet TDT 1.1B Lightning is installed and ready for real-time streaming.'
+                      ? 'Parakeet TDT 0.6B v3 (FastConformer) is installed and ready for real-time streaming.'
                       : 'Check "Downloaded Models" above to manage or activate installed models.'}
                   </p>
                 </div>
@@ -2750,7 +2840,7 @@ if (!settings) return null;
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                         <div className="space-y-1 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-bold text-[#111827] dark:text-neutral-100">{model.name}</span>
+                            <span className="text-sm font-bold text-[#111827]">{model.name}</span>
                             {model.recommended && (
                               <span className="bg-[#eff6ff] text-[#1e40af] text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#bfdbfe]">
                                 Recommended
@@ -2763,7 +2853,7 @@ if (!settings) return null;
                               Size: {model.sizeFormatted}
                             </span>
                           </div>
-                          <p className="text-xs text-[#6b7280] dark:text-neutral-400">{model.description}</p>
+                          <p className="text-xs text-[#6b7280]">{model.description}</p>
                           <div className="flex items-center gap-3 text-[11px] text-[#6b7280] flex-wrap pt-0.5">
                             <span>Accuracy: {model.accuracy}</span>
                             <span>&middot;</span>
@@ -2865,11 +2955,11 @@ if (!settings) return null;
         {/* 3. AI MODEL TAB */}
         {settingsTab === 'model' && (
           <div className="space-y-4">
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[#f3f4f6]">
                 <div className="flex items-center gap-2">
                   <Cpu className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">AI Model</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">AI Model</h4>
                 </div>
               </div>
 
@@ -2978,9 +3068,25 @@ if (!settings) return null;
                       {selectedProviderId === 'custom' ? 'API Key (Optional)' : 'API Key'}
                     </label>
                     {apiKeyInput && (
-                      <span className="inline-flex items-center gap-1 text-[10px] text-[#15803d] font-bold bg-[#dcfce7] border border-[#86efac] px-2 py-0.5 rounded-full">
-                        <Lock className="w-3 h-3" /> Stored securely
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-[10px] text-[#15803d] font-bold bg-[#dcfce7] border border-[#86efac] px-2 py-0.5 rounded-full">
+                          <Lock className="w-3 h-3" /> Stored securely
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.aiProviderClear(selectedProviderId);
+                            setApiKeyInput('');
+                            setConnectionStatus('not_configured');
+                            setConnectionStatusMessage('');
+                            const name = AI_PROVIDERS_CONFIG.find(p => p.id === selectedProviderId)?.name || selectedProviderId;
+                            showToast('Key Removed', `Cleared stored key for ${name}.`, 'info');
+                          }}
+                          className="text-[10px] text-[#dc2626] hover:underline cursor-pointer font-medium"
+                        >
+                          Clear
+                        </button>
+                      </div>
                     )}
                   </div>
                   <div className="flex items-center gap-2">
@@ -3033,65 +3139,112 @@ if (!settings) return null;
 
               {/* Built-in provider status row */}
               {(selectedProviderId === 'builtin' || selectedProviderId === 'builtin-ai') && (
-                <>
-                  {builtinModelStatus === 'download_required' ? (
-                    <div className="p-4 sm:p-5 rounded-2xl border-2 border-amber-200 bg-amber-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="text-sm font-bold text-amber-900">No Built-in AI Model Installed</h4>
-                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                            Size: ~2.6 GB (Qwen 3.5 4B)
-                          </span>
-                        </div>
-                        <p className="text-xs text-amber-800/90 leading-relaxed max-w-xl">
-                          Download a built-in AI model to generate meeting summaries, MOM reports, and AI insights locally.
-                        </p>
+                <div className="p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb]">
+                  {builtinModelStatus === 'ready' ? (
+                    // Installed state: "Qwen 3.5 4B • Installed" with green check
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-[#111827]">Qwen 3.5 4B</span>
+                        <span className="text-xs text-[#6b7280]">•</span>
+                        <span className="text-xs font-semibold text-[#16a34a]">Installed</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleDownloadBuiltinModel}
-                        className="px-4 py-2.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-md transition cursor-pointer flex-none flex items-center justify-center gap-2 active:scale-95"
-                      >
-                        <Download className="w-4 h-4" />
-                        <span>Download Model</span>
-                      </button>
+                      <div className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                      </div>
                     </div>
-                  ) : builtinModelStatus === 'downloading' ? (
-                    <div className="p-4 sm:p-5 rounded-2xl border border-blue-200 bg-blue-50/60 space-y-3">
-                      <div className="flex items-center justify-between">
+                  ) : builtinModelStatus === 'downloading' || builtinModelStatus === 'paused' ? (
+                    // Downloading / Paused state: progress bar, percent, speed, ETA, and small Pause/Resume and Cancel icon buttons
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold text-[#111827]">
                         <div className="flex items-center gap-2">
-                          <Loader2 className="w-4 h-4 animate-spin text-[#2563eb]" />
-                          <span className="text-xs font-bold text-[#1e3a8a]">
-                            Downloading Built-in AI Model ({selectedModelId})…
+                          <span>Qwen 3.5 4B</span>
+                          <span className="text-[#6b7280]">•</span>
+                          <span className="text-blue-600">
+                            {builtinModelStatus === 'paused' ? 'Paused' : 'Downloading'}
                           </span>
                         </div>
-                        <span className="text-xs font-black text-[#2563eb]">
-                          {builtinDownloadProgress}%
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-blue-600 font-bold">{builtinDownloadProgress}%</span>
+                          {builtinDownloadSpeed > 0 && builtinModelStatus !== 'paused' && (
+                            <span className="text-[11px] text-gray-500 font-mono">
+                              ({builtinDownloadSpeed.toFixed(1)} MB/s{builtinDownloadEta ? ` · ETA ${builtinDownloadEta}` : ''})
+                            </span>
+                          )}
+                          <div className="flex items-center gap-1 ml-1">
+                            {builtinModelStatus === 'paused' ? (
+                              <button
+                                type="button"
+                                onClick={handleResumeBuiltinModel}
+                                className="p-1 rounded-md text-gray-600 hover:text-blue-600 hover:bg-gray-200 transition cursor-pointer"
+                                title="Resume download"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={handlePauseBuiltinModel}
+                                className="p-1 rounded-md text-gray-600 hover:text-blue-600 hover:bg-gray-200 transition cursor-pointer"
+                                title="Pause download"
+                              >
+                                <Pause className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleCancelBuiltinModel}
+                              className="p-1 rounded-md text-gray-600 hover:text-red-600 hover:bg-gray-200 transition cursor-pointer"
+                              title="Cancel download"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
                       <div className="w-full bg-blue-100 h-2 rounded-full overflow-hidden">
                         <div
                           className="bg-[#2563eb] h-full transition-all duration-300 rounded-full"
-                          style={{ width: `${Math.max(5, builtinDownloadProgress)}%` }}
+                          style={{ width: `${Math.max(3, builtinDownloadProgress)}%` }}
                         />
                       </div>
-                      <p className="text-[11px] text-[#475569]">
-                        Downloading quantized neural weights (~2.6 GB). Once finished, local AI features will be immediately active.
-                      </p>
+                    </div>
+                  ) : builtinModelStatus === 'failed' ? (
+                    // Failed state: short reason and "Retry"
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AlertCircle className="w-4 h-4 text-red-500 flex-none" />
+                        <span className="text-xs font-semibold text-red-700 truncate">
+                          {builtinErrorMessage || 'Download failed'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleDownloadBuiltinModel}
+                        className="px-3 py-1 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-xs transition cursor-pointer flex-none flex items-center gap-1 active:scale-95"
+                      >
+                        <RotateCw className="w-3 h-3" />
+                        <span>Retry</span>
+                      </button>
                     </div>
                   ) : (
-                    <div className="p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] flex flex-col sm:flex-row sm:items-center justify-between gap-3 dark:border-neutral-800 dark:bg-neutral-900">
+                    // Not installed state: "Qwen 3.5 4B • Not installed (2.6 GB)" with one primary button "Download"
+                    <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-[#111827] dark:text-neutral-100">{selectedModelId}</span>
-                        <span className="text-[10px] text-[#6b7280]">On-Device Neural Engine (GGUF)</span>
+                        <span className="text-xs font-bold text-[#111827]">Qwen 3.5 4B</span>
+                        <span className="text-xs text-[#6b7280]">•</span>
+                        <span className="text-xs font-medium text-[#6b7280]">Not installed (2.6 GB)</span>
                       </div>
-                      <StatusBadge tone="success">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#16a34a]" />
-                        <span>Ready &amp; Active</span>
-                      </StatusBadge>
+                      <button
+                        type="button"
+                        onClick={handleDownloadBuiltinModel}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-xs transition cursor-pointer flex-none flex items-center gap-1.5 active:scale-95"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </button>
                     </div>
                   )}
-                </>
+                </div>
               )}
 
               {/* Privacy Notice Banner */}
@@ -3112,7 +3265,7 @@ if (!settings) return null;
               )}
 
               {/* Test Connection Row & Status Badges */}
-              <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-[#f3f4f6] dark:border-neutral-800">
+              <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-[#f3f4f6]">
                 <div className="flex items-center gap-3 flex-wrap">
                   <button
                     type="button"
@@ -3168,7 +3321,7 @@ if (!settings) return null;
               </div>
 
               {/* Save AI Model Settings */}
-              <div className="flex items-center justify-end pt-3 border-t border-[#f3f4f6] dark:border-neutral-800">
+              <div className="flex items-center justify-end pt-3 border-t border-[#f3f4f6]">
                 <button
                   type="button"
                   onClick={handleSaveAIConfiguration}
@@ -3186,11 +3339,11 @@ if (!settings) return null;
         {settingsTab === 'summary' && (
           <div className="space-y-4">
             {/* Card 1: Summary Generation */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6]">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Summary Generation</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">Summary Generation</h4>
                 </div>
                 <StatusBadge tone="info">Instant Post-Processing</StatusBadge>
               </div>
@@ -3211,7 +3364,7 @@ if (!settings) return null;
                     ariaLabel="Auto Summary on Meeting Conclude"
                   />
                 </div>
-                <p className="text-[11px] text-[#6b7280] pt-2 border-t border-[#e5e7eb] dark:border-neutral-800">
+                <p className="text-[11px] text-[#6b7280] pt-2 border-t border-[#e5e7eb]">
                   {autoSummaryChecked
                     ? 'Auto summary is ON. A structured MOM will be generated automatically when a meeting ends.'
                     : "Auto summary is OFF. Meetings will be transcribed but no summary will be generated until you click 'Generate Summary' manually."}
@@ -3220,11 +3373,11 @@ if (!settings) return null;
             </div>
 
             {/* Card 2: Synthesized Output Components */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6]">
                 <div className="flex items-center gap-2">
                   <Layers className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Synthesized Output Components</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">Synthesized Output Components</h4>
                 </div>
                 <span className="text-xs text-[#6b7280] font-medium">{enabledComponentsCount} of 3 enabled</span>
               </div>
@@ -3317,11 +3470,11 @@ if (!settings) return null;
             </div>
 
             {/* Card 3: Localization card */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6]">
                 <div className="flex items-center gap-2">
                   <Globe className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Transcription &amp; Summary Language</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">Transcription &amp; Summary Language</h4>
                 </div>
                 <StatusBadge tone="info">High Precision</StatusBadge>
               </div>
@@ -3401,7 +3554,7 @@ if (!settings) return null;
               <div>
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">MOM Templates</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">MOM Templates</h4>
                   <StatusBadge tone="info">{templates.length} Templates Configured</StatusBadge>
                 </div>
                 <p className="text-xs text-[#6b7280] mt-0.5">
@@ -3440,7 +3593,7 @@ if (!settings) return null;
                     </span>
                   </div>
 
-                  <h3 className="text-lg font-black text-[#111827] dark:text-neutral-100">
+                  <h3 className="text-lg font-black text-[#111827]">
                     {activeTemplate.name}
                   </h3>
 
@@ -3576,7 +3729,7 @@ if (!settings) return null;
                             className="w-2.5 h-2.5 rounded-full flex-none"
                             style={{ backgroundColor: tpl.accentColor || '#2563eb' }}
                           />
-                          <h4 className="font-bold text-base text-[#111827] dark:text-neutral-100 truncate">
+                          <h4 className="font-bold text-base text-[#111827] truncate">
                             {tpl.name}
                           </h4>
                           <span className="bg-[#eff6ff] text-[#1e40af] text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#bfdbfe]">
@@ -3744,15 +3897,15 @@ if (!settings) return null;
           <MeetingsSettingsTab />
         )}
 
-        {/* 7. GENERAL & STORAGE TAB */}
+        {/* 7. GENERAL TAB */}
         {settingsTab === 'general' && (
           <div className="space-y-4">
             {/* Desktop Notifications Card */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6]">
                 <div className="flex items-center gap-2">
                   <Bell className="w-4 h-4 text-[#2563eb]" />
-                  <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Desktop Notifications</h4>
+                  <h4 className="text-sm font-bold text-[#111827]">Desktop Notifications</h4>
                 </div>
                 {settings.notifications ? (
                   <StatusBadge tone="success">
@@ -3782,15 +3935,40 @@ if (!settings) return null;
               </div>
             </div>
 
+            {/* Meeting Naming Preferences Card */}
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6]">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#2563eb]" />
+                  <h4 className="text-sm font-bold text-[#111827]">Meeting Naming &amp; AI Suggestions</h4>
+                </div>
+                <StatusBadge tone="info">Post-Transcription</StatusBadge>
+              </div>
+
+              <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] gap-4">
+                <div>
+                  <div className="text-xs font-bold text-[#111827]">Ask to Name Meetings after Transcription</div>
+                  <p className="text-[11px] text-[#6b7280] mt-0.5">
+                    Show a dialog to name your meeting and generate AI title suggestions before creating summary notes.
+                  </p>
+                </div>
+                <Toggle
+                  checked={settings.askToNameMeetings !== false}
+                  onChange={(checked) => updateSettings({ askToNameMeetings: checked })}
+                  label="Ask to Name Meetings"
+                />
+              </div>
+            </div>
+
             {/* Local Storage Card */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e5e7eb] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e5e7eb]">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 mb-0.5">
                     <HardDrive className="w-4 h-4 text-[#2563eb] shrink-0" />
-                    <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100 truncate">Local Storage &amp; Data Verification</h4>
+                    <h4 className="text-sm font-bold text-[#111827] truncate">Local Storage &amp; Data Verification</h4>
                   </div>
-                  <p className="text-xs text-[#6b7280] dark:text-neutral-400">
+                  <p className="text-xs text-[#6b7280]">
                     100% on-device data isolation. Inspect and manage local directories directly in macOS Finder.
                   </p>
                 </div>
@@ -3798,7 +3976,7 @@ if (!settings) return null;
                   type="button"
                   onClick={handleVerifyStorage}
                   disabled={isVerifyingStorage}
-                  className="w-full sm:w-auto px-3.5 py-1.5 rounded-xl border border-[#d1d5db] bg-white hover:bg-[#eff6ff] hover:text-[#2563eb] hover:border-[#bfdbfe] text-xs font-bold text-[#374151] inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 disabled:opacity-50 dark:bg-neutral-800 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-750"
+                  className="w-full sm:w-auto px-3.5 py-1.5 rounded-xl border border-[#d1d5db] bg-white hover:bg-[#eff6ff] hover:text-[#2563eb] hover:border-[#bfdbfe] text-xs font-bold text-[#374151] inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 text-[#2563eb] shrink-0 ${isVerifyingStorage ? 'animate-spin' : ''}`} />
                   <span>{isVerifyingStorage ? 'Verifying...' : 'Verify Storage Integrity'}</span>
@@ -3806,7 +3984,7 @@ if (!settings) return null;
               </div>
 
               {storageVerifyMsg && (
-                <div className="mt-4 p-2.5 rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] text-xs text-[#065f46] flex items-center gap-2 dark:bg-emerald-950/30 dark:border-emerald-800 dark:text-emerald-300">
+                <div className="mt-4 p-2.5 rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] text-xs text-[#065f46] flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#10b981] shrink-0" />
                   <span>{storageVerifyMsg}</span>
                 </div>
@@ -3815,33 +3993,34 @@ if (!settings) return null;
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
                 {/* 1. Audio Recordings Folder */}
                 {(() => {
-                  const audioPath = storageStats?.realUploadsPath || settings?.storagePath || '/Users/muhammedshraeef/Movies/minomeet-recordings';
+                  const audioPath = storageStats?.realUploadsPath || settings?.storagePath || '~/Movies/minomeet-recordings';
                   const hasPath = Boolean(audioPath && audioPath.trim());
                   const isCopied = copiedStorageKey === 'audio';
                   const filesCount = storageStats?.audioFilesCount ?? 0;
+                  const foldersCount = storageStats?.audioFoldersCount ?? 0;
                   const isEmpty = filesCount === 0;
 
                   return (
-                    <div className="flex flex-col h-full rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] p-4 gap-3 overflow-hidden min-w-0 dark:border-neutral-800 dark:bg-neutral-850">
+                    <div className="flex flex-col h-full rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] p-4 gap-3 overflow-hidden min-w-0">
                       {/* Header row */}
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <FileAudio className="w-4 h-4 text-[#2563eb] shrink-0" />
-                          <span className="text-sm font-bold text-[#111827] dark:text-neutral-100 truncate">
+                          <span className="text-sm font-bold text-[#111827] truncate">
                             Audio Files
                           </span>
                         </div>
-                        <span className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold text-[#1e3a8a] bg-[#eff6ff] border border-[#bfdbfe] dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800">
+                        <span className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold text-[#1e3a8a] bg-[#eff6ff] border border-[#bfdbfe]">
                           {storageStats?.audioStorageFormatted || '0 B'}
                         </span>
                       </div>
 
                       {/* Path box */}
                       <div
-                        className="rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 min-w-0 dark:border-neutral-800 dark:bg-neutral-900"
+                        className="rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 min-w-0"
                         title={hasPath ? audioPath : undefined}
                       >
-                        <span className="block font-mono text-[11px] text-[#4b5563] break-all line-clamp-2 dark:text-neutral-300">
+                        <span className="block font-mono text-[11px] text-[#4b5563] break-all line-clamp-2">
                           {hasPath ? (
                             audioPath
                           ) : (
@@ -3856,7 +4035,7 @@ if (!settings) return null;
                           type="button"
                           onClick={() => handleCopyStoragePath(audioPath, 'Audio files', 'audio')}
                           disabled={!hasPath}
-                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50 dark:bg-neutral-800 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-750"
+                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50"
                         >
                           {isCopied ? (
                             <Check className="w-3.5 h-3.5 text-[#15803d] shrink-0" />
@@ -3870,7 +4049,7 @@ if (!settings) return null;
                           type="button"
                           onClick={() => openStorageFolder('recordings')}
                           disabled={!hasPath}
-                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50 dark:bg-neutral-800 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-750"
+                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50"
                         >
                           <FolderOpen className="w-3.5 h-3.5 text-[#2563eb] shrink-0" />
                           <span className="truncate">Open Folder</span>
@@ -3880,7 +4059,7 @@ if (!settings) return null;
                       {/* Spacer and Verify status row */}
                       <div className="mt-auto pt-1 flex items-start gap-2 text-xs font-semibold min-w-0">
                         {isVerifyingStorage ? (
-                          <div className="h-3.5 w-3/4 rounded bg-neutral-200 dark:bg-neutral-700 animate-pulse my-0.5" />
+                          <div className="h-3.5 w-3/4 rounded bg-neutral-200 animate-pulse my-0.5" />
                         ) : !hasPath ? (
                           <>
                             <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#dc2626]" />
@@ -3889,15 +4068,15 @@ if (!settings) return null;
                         ) : isEmpty ? (
                           <>
                             <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#d97706]" />
-                            <span className="text-[#b45309] dark:text-amber-400 line-clamp-2">
+                            <span className="text-[#b45309] line-clamp-2">
                               Directory exists but is empty
                             </span>
                           </>
                         ) : (
                           <>
                             <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#16a34a]" />
-                            <span className="text-[#15803d] dark:text-emerald-400 line-clamp-2">
-                              Data verified: {filesCount} files ({storageStats?.audioStorageFormatted || '0 B'})
+                            <span className="text-[#15803d] line-clamp-2">
+                              Data verified: {filesCount} files {foldersCount > 0 ? `in ${foldersCount} folders` : ''} ({storageStats?.audioStorageFormatted || '0 B'}){storageStats?.audioLastModified ? ` • ${storageStats.audioLastModified}` : ''}
                             </span>
                           </>
                         )}
@@ -3908,33 +4087,38 @@ if (!settings) return null;
 
                 {/* 2. AI Model Weights Folder */}
                 {(() => {
-                  const modelsPath = storageStats?.realModelsPath || '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop/models';
+                  const modelsPath = storageStats?.realModelsPath || '';
                   const hasPath = Boolean(modelsPath && modelsPath.trim());
                   const isCopied = copiedStorageKey === 'models';
-                  const modelsCount = storageStats?.modelsCount ?? 0;
-                  const isEmpty = modelsCount === 0;
+                  const modelsDetails = storageStats?.modelsDetails;
+                  const installedCount = modelsDetails?.installedCount ?? storageStats?.modelsCount ?? 0;
+                  const installedModels = modelsDetails?.installed ?? [];
+                  const partialCount = modelsDetails?.partial?.length ?? 0;
+                  const damagedIssues = modelsDetails?.issues?.filter(i => i.toLowerCase().includes('damaged') || i.toLowerCase().includes('corrupted')) ?? [];
+                  const hasDamaged = damagedIssues.length > 0;
+                  const isEmpty = installedCount === 0;
 
                   return (
-                    <div className="flex flex-col h-full rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] p-4 gap-3 overflow-hidden min-w-0 dark:border-neutral-800 dark:bg-neutral-850">
+                    <div className="flex flex-col h-full rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] p-4 gap-3 overflow-hidden min-w-0">
                       {/* Header row */}
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <Cpu className="w-4 h-4 text-[#2563eb] shrink-0" />
-                          <span className="text-sm font-bold text-[#111827] dark:text-neutral-100 truncate">
+                          <span className="text-sm font-bold text-[#111827] truncate">
                             AI Models
                           </span>
                         </div>
-                        <span className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold text-[#1e3a8a] bg-[#eff6ff] border border-[#bfdbfe] dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800">
+                        <span className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold text-[#1e3a8a] bg-[#eff6ff] border border-[#bfdbfe]">
                           {storageStats?.modelsStorageFormatted || '0 B'}
                         </span>
                       </div>
 
                       {/* Path box */}
                       <div
-                        className="rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 min-w-0 dark:border-neutral-800 dark:bg-neutral-900"
+                        className="rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 min-w-0"
                         title={hasPath ? modelsPath : undefined}
                       >
-                        <span className="block font-mono text-[11px] text-[#4b5563] break-all line-clamp-2 dark:text-neutral-300">
+                        <span className="block font-mono text-[11px] text-[#4b5563] break-all line-clamp-2">
                           {hasPath ? (
                             modelsPath
                           ) : (
@@ -3949,7 +4133,7 @@ if (!settings) return null;
                           type="button"
                           onClick={() => handleCopyStoragePath(modelsPath, 'AI models', 'models')}
                           disabled={!hasPath}
-                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50 dark:bg-neutral-800 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-750"
+                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50"
                         >
                           {isCopied ? (
                             <Check className="w-3.5 h-3.5 text-[#15803d] shrink-0" />
@@ -3963,7 +4147,7 @@ if (!settings) return null;
                           type="button"
                           onClick={() => openStorageFolder('models')}
                           disabled={!hasPath}
-                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50 dark:bg-neutral-800 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-750"
+                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50"
                         >
                           <FolderOpen className="w-3.5 h-3.5 text-[#2563eb] shrink-0" />
                           <span className="truncate">Open Folder</span>
@@ -3973,24 +4157,52 @@ if (!settings) return null;
                       {/* Spacer and Verify status row */}
                       <div className="mt-auto pt-1 flex items-start gap-2 text-xs font-semibold min-w-0">
                         {isVerifyingStorage ? (
-                          <div className="h-3.5 w-3/4 rounded bg-neutral-200 dark:bg-neutral-700 animate-pulse my-0.5" />
-                        ) : !hasPath ? (
+                          <div className="h-3.5 w-3/4 rounded bg-neutral-200 animate-pulse my-0.5" />
+                        ) : !hasPath || modelsDetails?.exists === false ? (
                           <>
                             <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#dc2626]" />
-                            <span className="text-[#dc2626] line-clamp-2">Path does not exist</span>
+                            <span className="text-[#dc2626] line-clamp-2">Path not found</span>
+                          </>
+                        ) : hasDamaged ? (
+                          <>
+                            <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#dc2626]" />
+                            <div className="text-[#dc2626] line-clamp-2">
+                              <span>{damagedIssues[0]}</span>{' '}
+                              <button
+                                type="button"
+                                onClick={() => setSettingsTab('transcription')}
+                                className="underline font-bold hover:text-red-700 cursor-pointer"
+                              >
+                                Re-download
+                              </button>
+                            </div>
+                          </>
+                        ) : partialCount > 0 ? (
+                          <>
+                            <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#d97706]" />
+                            <span className="text-[#b45309] line-clamp-2">
+                              {partialCount} incomplete download(s) (resume in Settings &gt; Transcription)
+                            </span>
                           </>
                         ) : isEmpty ? (
                           <>
                             <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#d97706]" />
-                            <span className="text-[#b45309] dark:text-amber-400 line-clamp-2">
-                              Directory exists but is empty
-                            </span>
+                            <div className="text-[#b45309] line-clamp-2">
+                              <span>No models installed. </span>
+                              <button
+                                type="button"
+                                onClick={() => setSettingsTab('transcription')}
+                                className="underline font-bold hover:text-amber-800 cursor-pointer"
+                              >
+                                Download one in Settings &gt; Transcription
+                              </button>
+                            </div>
                           </>
                         ) : (
                           <>
                             <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#16a34a]" />
-                            <span className="text-[#15803d] dark:text-emerald-400 line-clamp-2">
-                              Data verified: {modelsCount} models ({storageStats?.modelsStorageFormatted || '0 B'})
+                            <span className="text-[#15803d] line-clamp-2">
+                              Verified: {installedCount} model{installedCount === 1 ? '' : 's'}, {storageStats?.modelsStorageFormatted || '0 B'}{modelsDetails?.lastModified ? `, last updated ${modelsDetails.lastModified}` : ''}
                             </span>
                           </>
                         )}
@@ -4001,31 +4213,38 @@ if (!settings) return null;
 
                 {/* 3. Database Folder */}
                 {(() => {
-                  const dataPath = storageStats?.realDataPath || '/Users/muhammedshraeef/Library/Application Support/ai.minomeet.desktop/meeting_minutes.sqlite';
+                  const dataPath = storageStats?.realDataPath || '';
                   const hasPath = Boolean(dataPath && dataPath.trim());
                   const isCopied = copiedStorageKey === 'database';
+                  const dbDetails = storageStats?.databaseDetails;
+                  const isJson = dbDetails?.kind === 'json';
+                  const meetingCount = dbDetails?.meetingCount ?? 0;
+                  const isHealthy = dbDetails?.healthy ?? true;
+                  const integrity = dbDetails?.integrity || 'ok';
+                  const issues = dbDetails?.issues || [];
+                  const lastBackup = dbDetails?.lastBackup;
 
                   return (
-                    <div className="flex flex-col h-full rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] p-4 gap-3 overflow-hidden min-w-0 dark:border-neutral-800 dark:bg-neutral-850">
+                    <div className="flex flex-col h-full rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] p-4 gap-3 overflow-hidden min-w-0">
                       {/* Header row */}
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <Database className="w-4 h-4 text-[#2563eb] shrink-0" />
-                          <span className="text-sm font-bold text-[#111827] dark:text-neutral-100 truncate">
-                            Database (JSON)
+                          <span className="text-sm font-bold text-[#111827] truncate">
+                            Database ({isJson ? 'JSON' : 'SQLite'})
                           </span>
                         </div>
-                        <span className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold text-[#15803d] bg-[#dcfce7] border border-[#86efac] dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">
-                          {storageStats?.dbSizeFormatted || '120 KB'}
+                        <span className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold text-[#15803d] bg-[#dcfce7] border border-[#86efac]">
+                          {storageStats?.dbSizeFormatted || '0 B'}
                         </span>
                       </div>
 
                       {/* Path box */}
                       <div
-                        className="rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 min-w-0 dark:border-neutral-800 dark:bg-neutral-900"
+                        className="rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 min-w-0"
                         title={hasPath ? dataPath : undefined}
                       >
-                        <span className="block font-mono text-[11px] text-[#4b5563] break-all line-clamp-2 dark:text-neutral-300">
+                        <span className="block font-mono text-[11px] text-[#4b5563] break-all line-clamp-2">
                           {hasPath ? (
                             dataPath
                           ) : (
@@ -4040,7 +4259,7 @@ if (!settings) return null;
                           type="button"
                           onClick={() => handleCopyStoragePath(dataPath, 'Database', 'database')}
                           disabled={!hasPath}
-                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50 dark:bg-neutral-800 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-750"
+                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50"
                         >
                           {isCopied ? (
                             <Check className="w-3.5 h-3.5 text-[#15803d] shrink-0" />
@@ -4054,7 +4273,7 @@ if (!settings) return null;
                           type="button"
                           onClick={() => openStorageFolder('data')}
                           disabled={!hasPath}
-                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50 dark:bg-neutral-800 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-750"
+                          className="w-full min-w-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-2 text-xs font-semibold text-[#374151] hover:bg-[#eff6ff] hover:border-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 transition cursor-pointer disabled:opacity-50"
                         >
                           <FolderOpen className="w-3.5 h-3.5 text-[#2563eb] shrink-0" />
                           <span className="truncate">Open Folder</span>
@@ -4064,17 +4283,37 @@ if (!settings) return null;
                       {/* Spacer and Verify status row */}
                       <div className="mt-auto pt-1 flex items-start gap-2 text-xs font-semibold min-w-0">
                         {isVerifyingStorage ? (
-                          <div className="h-3.5 w-3/4 rounded bg-neutral-200 dark:bg-neutral-700 animate-pulse my-0.5" />
-                        ) : !hasPath ? (
+                          <div className="h-3.5 w-3/4 rounded bg-neutral-200 animate-pulse my-0.5" />
+                        ) : !hasPath || dbDetails?.exists === false ? (
                           <>
                             <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#dc2626]" />
-                            <span className="text-[#dc2626] line-clamp-2">Path does not exist</span>
+                            <span className="text-[#dc2626] line-clamp-2">Database missing</span>
+                          </>
+                        ) : !isHealthy && integrity.toLowerCase().includes('permission') ? (
+                          <>
+                            <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#dc2626]" />
+                            <span className="text-[#dc2626] line-clamp-2">Cannot read: permission denied</span>
+                          </>
+                        ) : !isHealthy && integrity.toLowerCase().includes('busy') ? (
+                          <>
+                            <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#d97706]" />
+                            <span className="text-[#b45309] line-clamp-2">Database is busy, try again</span>
+                          </>
+                        ) : !isHealthy ? (
+                          <>
+                            <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#dc2626]" />
+                            <span className="text-[#dc2626] line-clamp-2">Integrity check failed: {integrity}</span>
+                          </>
+                        ) : issues.length > 0 ? (
+                          <>
+                            <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#d97706]" />
+                            <span className="text-[#b45309] line-clamp-2">Schema differs from app ({issues[0]})</span>
                           </>
                         ) : (
                           <>
                             <span className="w-2 h-2 rounded-full mt-1 shrink-0 bg-[#16a34a]" />
-                            <span className="text-[#15803d] dark:text-emerald-400 line-clamp-2">
-                              Data verified: 1 database ({storageStats?.dbSizeFormatted || '120 KB'})
+                            <span className="text-[#15803d] line-clamp-2">
+                              Healthy: integrity ok, schema v{dbDetails?.schemaVersion || '1'}
                             </span>
                           </>
                         )}
@@ -4084,8 +4323,13 @@ if (!settings) return null;
                 })()}
               </div>
 
+              {/* Note on managed paths */}
+              <p className="mt-3 text-[11px] text-[#6b7280]">
+                Note: AI Models and Database paths are managed automatically by the application and cannot be modified directly. Audio storage path can be customized in the Recording settings.
+              </p>
+
               {/* Privacy Notice */}
-              <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] p-3.5 text-xs text-[#1e3a8a] leading-relaxed dark:bg-blue-950/30 dark:border-blue-900 dark:text-blue-200">
+              <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] p-3.5 text-xs text-[#1e3a8a] leading-relaxed">
                 <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#2563eb]" />
                 <p>
                   <b className="font-bold">100% Privacy Guarantee:</b> Your voice recordings, transcripts, and AI models are stored strictly on this device and are never uploaded to any cloud server.
@@ -4094,12 +4338,12 @@ if (!settings) return null;
             </div>
 
             {/* Auto-Purge Raw Audio Card */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-2.5 border-b border-[#f3f4f6]">
                 <div>
                   <div className="flex items-center gap-2 mb-0.5">
                     <Trash2 className="w-4 h-4 text-[#dc2626]" />
-                    <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Auto-Purge Raw Audio Recordings</h4>
+                    <h4 className="text-sm font-bold text-[#111827]">Auto-Purge Raw Audio Recordings</h4>
                   </div>
                   <p className="text-xs text-[#6b7280]">
                     Automatically purge heavy raw audio recordings older than the selected retention period to reclaim disk space. Transcripts, summaries, and action item matrices are permanently preserved.
@@ -4135,12 +4379,12 @@ if (!settings) return null;
             </div>
 
             {/* Backup & Restore Card */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5 dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2.5 border-b border-[#f3f4f6] dark:border-neutral-800">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2.5 border-b border-[#f3f4f6]">
                 <div>
                   <div className="flex items-center gap-2 mb-0.5">
                     <Download className="w-4 h-4 text-[#2563eb]" />
-                    <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Backup &amp; Restore Meeting History</h4>
+                    <h4 className="text-sm font-bold text-[#111827]">Backup &amp; Restore Meeting History</h4>
                   </div>
                   <p className="text-xs text-[#6b7280]">
                     Export or restore a complete JSON archive of all your recorded meetings, dialogue lines, templates, and settings.
@@ -4187,12 +4431,12 @@ if (!settings) return null;
             </div>
 
             {/* Version & About Card */}
-            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs flex flex-col gap-4 dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs flex flex-col gap-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
-                    <GithubIcon className="w-4 h-4 text-[#111827] dark:text-neutral-100" />
-                    <h4 className="text-sm font-bold text-[#111827] dark:text-neutral-100">Minomeet AI Version &amp; GitHub Updates</h4>
+                    <GithubIcon className="w-4 h-4 text-[#111827]" />
+                    <h4 className="text-sm font-bold text-[#111827]">Minomeet AI Version &amp; GitHub Updates</h4>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap text-xs text-[#6b7280]">
                     <span className="font-bold text-[#2563eb] bg-[#eff6ff] px-2 py-0.5 rounded-md border border-[#bfdbfe]">
@@ -4216,7 +4460,7 @@ if (!settings) return null;
                   <button
                     type="button"
                     onClick={() => openModal('about')}
-                    className="px-3.5 py-1.5 rounded-xl bg-[#111827] hover:bg-[#1f2937] text-white text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5"
+                    className="px-3.5 py-1.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <Info className="w-3.5 h-3.5" />
                     <span>Check Updates &amp; About</span>
@@ -4225,9 +4469,9 @@ if (!settings) return null;
               </div>
 
               {/* Startup notice toggle in Settings */}
-              <div className="pt-3 border-t border-[#f3f4f6] dark:border-neutral-800 flex flex-col gap-1 text-[11px] text-[#6b7280]">
+              <div className="pt-3 border-t border-[#f3f4f6] flex flex-col gap-1 text-[11px] text-[#6b7280]">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-[#374151] dark:text-neutral-200">Notify me about new versions on startup</span>
+                  <span className="font-medium text-[#374151]">Notify me about new versions on startup</span>
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
@@ -4710,7 +4954,7 @@ if (!settings) return null;
               <button
                 type="button"
                 onClick={() => setPreviewDocTemplate(null)}
-                className="px-4 py-1.5 rounded-xl bg-[#0f172a] text-white text-xs font-bold hover:bg-[#1e293b] shadow-xs transition cursor-pointer"
+                className="px-4 py-1.5 rounded-xl bg-[#2563eb] text-white text-xs font-bold hover:bg-[#1d4ed8] shadow-xs transition cursor-pointer"
               >
                 Close Preview
               </button>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { exportService } from '../../services/export';
+import { api } from '../../services/api';
 import {
   Copy,
   FolderOpen,
@@ -25,10 +26,14 @@ import {
   Loader2,
   Bot,
   AlertCircle,
-  X
+  X,
+  Server,
+  RotateCcw
 } from 'lucide-react';
-import { ActionItem } from '../../types/meeting';
-import { getEffectiveModelForAgent } from '../../utils/aiModelConfig';
+import { Meeting, ActionItem } from '../../types/meeting';
+import { getEffectiveModelForAgent, AI_PROVIDERS_CONFIG, getAvailableModelsForProvider } from '../../utils/aiModelConfig';
+import { ToolbarButton, ToolbarSelect } from '../common/ToolbarButton';
+import { listen } from '@tauri-apps/api/event';
 
 interface TemplateConfig {
   summaryLabel: string;
@@ -138,11 +143,21 @@ const getTemplateConfig = (tmpl: string): TemplateConfig => {
   };
 };
 
+const isGenericSpeaker = (s?: string) => {
+  if (!s) return true;
+  const clean = s.trim().toLowerCase();
+  if (!clean) return true;
+  if (['speaker', 'speaker 1', 'speaker 2', 'speaker 3', 'speaker 4', 'you', 'mic', 'system', 'system audio', 'unknown'].includes(clean)) return true;
+  if (/^speaker\s*\d*$/i.test(clean)) return true;
+  return false;
+};
+
 export const NotesScreen: React.FC = () => {
   const {
     settings,
     templates,
     activeMeeting,
+    activeTranscriptionModel,
     isGeneratingSummary,
     generateSummaryForActive,
     updateActiveMeeting,
@@ -152,7 +167,8 @@ export const NotesScreen: React.FC = () => {
     openRenameModal,
     navigateToAIModelSettings,
     showToast,
-    sendDesktopNotification
+    sendDesktopNotification,
+    updateSettings
   } = useMeeting();
 
   const [activeLang, setActiveLang] = useState<string>(activeMeeting?.summary?.language || settings?.defaultLanguage || 'English');
@@ -162,13 +178,132 @@ export const NotesScreen: React.FC = () => {
 
   const activeMomModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportSubmenuOpen, setExportSubmenuOpen] = useState(false);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
+  const [modelsPopoverOpen, setModelsPopoverOpen] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [panelWidth, setPanelWidth] = useState<number>(1200);
+  const isCompact = panelWidth < 1100;
+  const isNarrow = panelWidth < 760;
+
+  // Primary toolbar selectors (Template, Models, Language) remain visible on the main toolbar at all widths.
+  // Responsive wrapping is handled cleanly by flex-wrap and responsive max-widths.
+
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  const optionsMenuRef = useRef<HTMLDivElement>(null);
+
+  const handleExportMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!exportMenuRef.current) return;
+    const items = Array.from(
+      exportMenuRef.current.querySelectorAll<HTMLButtonElement | HTMLDivElement>(
+        '[role="menuitem"]:not([disabled])'
+      )
+    );
+    if (!items.length) return;
+    const currentIndex = items.indexOf(document.activeElement as any);
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const nextIndex = currentIndex < items.length - 1 ? currentIndex + 1 : 0;
+      items[nextIndex]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prevIndex = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
+      items[prevIndex]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setExportMenuOpen(false);
+    }
+  };
+  const [defaultLlmStatus, setDefaultLlmStatus] = useState<any>(null);
+  const [isEnhanceConfirmOpen, setIsEnhanceConfirmOpen] = useState(false);
+  const [enhanceProgress, setEnhanceProgress] = useState<{ done: number; total: number; changedCount: number } | null>(null);
+  const [enhanceReview, setEnhanceReview] = useState<{ changedCount: number; showChanges: boolean } | null>(null);
+  const [showRegeneratePrompt, setShowRegeneratePrompt] = useState(false);
+  const [enhanceError, setEnhanceError] = useState<{ code: string; message: string } | null>(null);
   const [summaryProgress, setSummaryProgress] = useState<number>(0);
   const [summaryPhase, setSummaryPhase] = useState<string>('Reading meeting transcript…');
   const summaryIntervalRef = useRef<any>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const leftToolbarRef = useRef<HTMLDivElement>(null);
+
+  // ResizeObserver for toolbar responsiveness
+  useEffect(() => {
+    if (!toolbarRef.current) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect && entry.contentRect.width > 0) {
+          setPanelWidth(entry.contentRect.width);
+        }
+      }
+    });
+    observer.observe(toolbarRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  // Fetch Default LLM Status
+  useEffect(() => {
+    api.getDefaultLlm()
+      .then((status) => {
+        if (status) setDefaultLlmStatus(status);
+      })
+      .catch(() => {});
+  }, [settings]);
+
+  // Keyboard accessibility: Escape key closes menus and popovers
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLangMenuOpen(false);
+        setTemplateMenuOpen(false);
+        setModelsPopoverOpen(false);
+        setExportMenuOpen(false);
+        setOptionsMenuOpen(false);
+        setIsEnhanceConfirmOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Safety reload: if activeMeeting has no transcript lines or missing summary, reload full meeting from backend
+  useEffect(() => {
+    if (activeMeeting && (!activeMeeting.transcript || activeMeeting.transcript.length === 0 || !activeMeeting.summary)) {
+      const currentMeetingId = activeMeeting.id;
+      api.getMeeting(activeMeeting.id).then(full => {
+        if (full && activeMeeting?.id === currentMeetingId) {
+          const updates: Partial<Meeting> = {};
+          if (full.transcript && full.transcript.length > 0 && (!activeMeeting.transcript || activeMeeting.transcript.length === 0)) {
+            updates.transcript = full.transcript;
+          }
+          if (full.duration && full.duration !== '00:00' && (!activeMeeting.duration || activeMeeting.duration === '00:00')) {
+            updates.duration = full.duration;
+          }
+          if (full.summary && !activeMeeting.summary) {
+            updates.summary = full.summary;
+            updates.summaryStatus = 'completed';
+          }
+          // Preserve current active meeting title so safety reload never reverts custom title
+          if (activeMeeting.title) {
+            updates.title = activeMeeting.title;
+          }
+          if (Object.keys(updates).length > 1) {
+            updateActiveMeeting(updates, true, currentMeetingId);
+          }
+        }
+      }).catch(err => {
+        console.warn('[NotesScreen] Safety reload error:', err);
+      });
+    }
+  }, [activeMeeting?.id, activeMeeting?.transcript?.length, activeMeeting?.summary]);
 
   // Sync state when activeMeeting or settings change
   useEffect(() => {
@@ -190,6 +325,7 @@ export const NotesScreen: React.FC = () => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
         setLangMenuOpen(false);
         setTemplateMenuOpen(false);
+        setModelsPopoverOpen(false);
         setExportMenuOpen(false);
         setOptionsMenuOpen(false);
       }
@@ -291,6 +427,15 @@ export const NotesScreen: React.FC = () => {
 
   const summary = activeMeeting.summary;
 
+  const displayDuration = (() => {
+    if (activeMeeting.duration && activeMeeting.duration !== '00:00') return activeMeeting.duration;
+    if (activeMeeting.transcript && activeMeeting.transcript.length > 0) {
+      const last = activeMeeting.transcript[activeMeeting.transcript.length - 1];
+      if (last.time && last.time !== '00:00') return last.time;
+    }
+    return '00:00';
+  })();
+
   // Language & Template Options
   const languages = ['English'];
   const templateList = templates && templates.length > 0 ? templates : [
@@ -305,9 +450,7 @@ export const NotesScreen: React.FC = () => {
   // Actions
   const handleCopyTranscript = async () => {
     const text = activeMeeting.transcript.map(t => {
-      const showSpeaker = t.speaker && 
-        !t.speaker.toLowerCase().includes('you') && 
-        !t.speaker.toLowerCase().includes('mic');
+      const showSpeaker = !isGenericSpeaker(t.speaker);
       return `[${t.time}] ${showSpeaker ? `${t.speaker}: ` : ''}${t.text}`;
     }).join('\n');
     await exportService.copyToClipboard(text);
@@ -320,13 +463,132 @@ export const NotesScreen: React.FC = () => {
     showToast('Minutes of Meeting copied to clipboard', 'Markdown format', 'success');
   };
 
-  const handleEnhanceAudio = () => {
+  const hasTranscript = (activeMeeting?.transcript?.length || 0) > 0;
+  const isAiReady = defaultLlmStatus ? defaultLlmStatus.ready : activeMomModel.isUsable;
+  const notReadyReason = !hasTranscript
+    ? 'No transcript lines to enhance'
+    : !isAiReady
+    ? defaultLlmStatus?.reason || 'AI model not ready. Open Settings → AI Model to configure.'
+    : '';
+
+  const isCloudProvider =
+    defaultLlmStatus?.provider &&
+    defaultLlmStatus.provider !== 'builtin-ai' &&
+    defaultLlmStatus.provider !== 'ollama';
+
+  const startEnhance = async () => {
+    if (!activeMeeting || isEnhancing || !isAiReady || !hasTranscript) return;
+    setIsEnhanceConfirmOpen(false);
     setIsEnhancing(true);
-    showToast('Enhancing audio stream…', 'Applying on-device neural noise reduction', 'info');
-    setTimeout(() => {
+    setEnhanceError(null);
+    setEnhanceProgress({ done: 0, total: activeMeeting.transcript.length, changedCount: 0 });
+
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listen('transcript_enhance_progress', (event: any) => {
+        const payload = event.payload;
+        if (payload && payload.meeting_id === activeMeeting.id) {
+          setEnhanceProgress({
+            done: payload.done,
+            total: payload.total,
+            changedCount: payload.changed_count
+          });
+        }
+      });
+    } catch (_) {}
+
+    try {
+      const result = await api.enhanceTranscript(activeMeeting.id);
+      const full = await api.getMeeting(activeMeeting.id);
+      if (full && full.transcript) {
+        updateActiveMeeting({ transcript: full.transcript });
+      }
       setIsEnhancing(false);
-      showToast('Audio enhanced', 'Background noise filtered and volume normalized.', 'success');
-    }, 1200);
+      setEnhanceProgress(null);
+      setEnhanceReview({
+        changedCount: result.changedCount,
+        showChanges: true
+      });
+      setShowRegeneratePrompt(true);
+      showToast('Transcript Enhanced', `${result.changedCount} lines improved. Original text kept.`, 'success');
+    } catch (err: any) {
+      setIsEnhancing(false);
+      setEnhanceProgress(null);
+      const msg = err?.message || err || 'Failed to enhance transcript';
+      const code = err?.code || 'error';
+      setEnhanceError({ code, message: msg });
+      showToast('Enhance Failed', msg, 'error');
+    } finally {
+      if (unlisten) unlisten();
+    }
+  };
+
+  const handleCancelEnhance = async () => {
+    if (!activeMeeting) return;
+    try {
+      await api.cancelEnhanceTranscript(activeMeeting.id);
+      setIsEnhancing(false);
+      setEnhanceProgress(null);
+      showToast('Enhance Cancelled', 'Transcript enhancement stopped.', 'info');
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleAcceptAllEnhance = () => {
+    setEnhanceReview(null);
+    showToast('Changes Accepted', 'Transcript improvements saved.', 'success');
+  };
+
+  const handleUndoEnhance = async () => {
+    if (!activeMeeting) return;
+    try {
+      await api.revertTranscript(activeMeeting.id);
+      const full = await api.getMeeting(activeMeeting.id);
+      if (full && full.transcript) {
+        updateActiveMeeting({ transcript: full.transcript });
+      }
+      setEnhanceReview(null);
+      showToast('Enhance Reverted', 'Original transcript restored.', 'info');
+    } catch (err: any) {
+      showToast('Revert Failed', err?.message || 'Failed to revert', 'error');
+    }
+  };
+
+  const handleRevertLine = async (lineId: string, idx: number) => {
+    if (!activeMeeting) return;
+    try {
+      await api.revertTranscriptSegment(activeMeeting.id, lineId);
+      const updated = [...activeMeeting.transcript];
+      if (updated[idx].originalText) {
+        updated[idx] = {
+          ...updated[idx],
+          text: updated[idx].originalText!,
+          originalText: undefined,
+          enhanced: false
+        };
+        updateActiveMeeting({ transcript: updated });
+        showToast('Line Reverted', 'Restored original text.', 'info');
+      }
+    } catch (err: any) {
+      showToast('Revert Failed', err?.message || 'Failed to revert line', 'error');
+    }
+  };
+
+  const handleSaveMeeting = async () => {
+    try {
+      if (summary) {
+        await api.saveMeetingSummary(activeMeeting.id, summary);
+      }
+      await api.updateMeeting(activeMeeting.id, {
+        title: activeMeeting.title,
+        duration: activeMeeting.duration
+      });
+      setHasUnsavedChanges(false);
+      showToast('Saved', 'Your changes have been saved locally.', 'success');
+    } catch (err: any) {
+      showToast('Save Failed', err?.message || 'Failed to save changes.', 'error');
+    }
   };
 
   const handleAddActionItem = () => {
@@ -388,80 +650,237 @@ export const NotesScreen: React.FC = () => {
     updateActiveSummary({ attendees: updated });
   };
 
-  const handleLanguageSelect = async (lang: string) => {
+  const handleLanguageSelect = (lang: string) => {
     setActiveLang(lang);
     setLangMenuOpen(false);
-    if (summary) {
-      await generateSummaryForActive(activeTemplate, lang);
+    if (summary && lang !== activeLang) {
+      showToast('Language Selected', `Language set to ${lang}. Click "Regenerate" to apply to MOM.`, 'info');
     }
   };
 
-  const handleTemplateSelect = async (tmpl: string) => {
+  const handleTemplateSelect = (tmpl: string) => {
     setActiveTemplate(tmpl);
     setTemplateMenuOpen(false);
-    if (summary) {
-      await generateSummaryForActive(tmpl, activeLang);
+    if (summary && tmpl !== activeTemplate) {
+      showToast('Template Selected', `Switched template to "${tmpl}". Click "Regenerate" to update MOM.`, 'info');
     }
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-white overflow-hidden select-text">
+    <div className="flex-1 flex flex-col h-full bg-white dark:bg-neutral-900 overflow-hidden select-text">
       {/* Split Pane Container */}
-      <div className="flex-1 flex min-h-0 divide-x divide-[#e5e7eb]">
+      <div className="flex-1 flex min-h-0 divide-x divide-[#e5e7eb] dark:divide-neutral-800">
 
         {/* ================= LEFT PANE: TRANSCRIPT ================= */}
-        <div className="flex-1 flex flex-col min-w-0 bg-[#fafafa]/50">
+        <div className="w-[42%] lg:w-[40%] flex flex-col min-w-[280px] max-w-[460px] bg-[#fafafa]/50 dark:bg-neutral-900/50 flex-none">
           {/* Transcript Toolbar */}
-          <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 sm:py-2.5 border-b border-[#e5e7eb] bg-white min-h-[53px] flex-none flex-wrap">
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-              <button
+          <div
+            ref={leftToolbarRef}
+            className="flex items-center justify-between gap-2 flex-wrap px-3 sm:px-4 py-2 border-b border-[#e5e7eb] dark:border-neutral-800 bg-white dark:bg-neutral-900 min-h-[53px] flex-none z-20"
+          >
+            <div className="flex items-center gap-2 flex-wrap relative">
+              <ToolbarButton
+                variant="primary"
+                icon={<Bot className="text-[#2563eb]" />}
                 onClick={() => openModal('ask')}
-                className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-[#eff6ff] border border-[#bfdbfe] text-xs font-bold text-[#1d4ed8] hover:bg-[#dbeafe] shadow-2xs transition cursor-pointer"
-                title="Ask AI Chatbot about this meeting note and past records"
+                tooltip="Ask AI Chatbot about this meeting note and past records"
               >
-                <Bot className="w-3.5 h-3.5 text-[#2563eb]" />
-                <span>Ask AI</span>
-              </button>
-              <button
+                Ask AI
+              </ToolbarButton>
+
+              <ToolbarButton
+                icon={<Copy className="text-[#64748b]" />}
                 onClick={handleCopyTranscript}
-                className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-[#e2e8f0] bg-white text-xs font-semibold text-[#374151] hover:bg-[#f8fafc] hover:border-[#cbd5e1] shadow-2xs transition cursor-pointer"
+                tooltip="Copy full transcript"
               >
-                <Copy className="w-3.5 h-3.5 text-[#64748b]" />
-                <span>Copy</span>
-              </button>
-              <button
+                Copy
+              </ToolbarButton>
+
+              <ToolbarButton
+                icon={<FolderOpen className="text-[#64748b]" />}
                 onClick={() => showToast('Recordings folder', '/Users/you/Minomeet/recordings', 'info')}
-                className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-[#e2e8f0] bg-white text-xs font-semibold text-[#374151] hover:bg-[#f8fafc] hover:border-[#cbd5e1] shadow-2xs transition cursor-pointer"
+                tooltip="Show recordings folder"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-[#64748b]" />
-                <span>Recording</span>
-              </button>
-              <button
-                onClick={handleEnhanceAudio}
-                disabled={isEnhancing}
-                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border text-xs font-semibold shadow-2xs transition cursor-pointer ${
-                  isEnhancing
-                    ? 'bg-blue-50 border-blue-200 text-blue-600 animate-pulse'
-                    : 'bg-white border-[#e2e8f0] text-[#374151] hover:bg-[#f8fafc] hover:border-[#cbd5e1]'
-                }`}
-              >
-                <Wand2 className="w-3.5 h-3.5 text-[#2563eb]" />
-                <span>{isEnhancing ? 'Enhancing…' : 'Enhance'}</span>
-              </button>
+                Recording
+              </ToolbarButton>
+
+              <div className="relative">
+                <ToolbarButton
+                  variant={isEnhancing ? 'primary' : 'default'}
+                  icon={
+                    isEnhancing ? (
+                      <Loader2 className="w-4 h-4 text-[#2563eb] animate-spin" />
+                    ) : (
+                      <Wand2 className="w-4 h-4 text-[#2563eb]" />
+                    )
+                  }
+                  disabled={isEnhancing || !hasTranscript || !isAiReady}
+                  tooltip={
+                    notReadyReason
+                      ? notReadyReason
+                      : 'Fix spelling, grammar, and recognition mistakes with AI'
+                  }
+                  onClick={() => {
+                    if (notReadyReason) return;
+                    setIsEnhanceConfirmOpen(!isEnhanceConfirmOpen);
+                  }}
+                >
+                  {isEnhancing
+                    ? enhanceProgress
+                      ? `Enhancing ${enhanceProgress.done}/${enhanceProgress.total}`
+                      : 'Enhancing…'
+                    : 'Enhance'}
+                </ToolbarButton>
+
+                {/* Enhance Confirmation Popover */}
+                {isEnhanceConfirmOpen && (
+                  <div className="absolute top-full mt-2 left-0 w-80 max-w-[calc(100vw-2rem)] bg-white dark:bg-neutral-900 border border-[#e5e7eb] dark:border-neutral-700 rounded-2xl shadow-xl p-4 z-50 text-xs animate-in fade-in zoom-in-95 duration-100">
+                    <div className="font-bold text-gray-900 dark:text-neutral-100 text-sm mb-1.5 flex items-center gap-1.5">
+                      <Wand2 className="w-4 h-4 text-[#2563eb]" />
+                      <span>Enhance Transcript</span>
+                    </div>
+                    <p className="text-gray-600 dark:text-neutral-300 text-xs leading-relaxed mb-2.5">
+                      Fix spelling, grammar, and speech-recognition mistakes with{' '}
+                      <strong className="text-gray-900 dark:text-neutral-100">
+                        {defaultLlmStatus ? `${defaultLlmStatus.provider} (${defaultLlmStatus.model})` : 'AI model'}
+                      </strong>
+                      ? Your original text is kept and you can undo.
+                    </p>
+                    {isCloudProvider && (
+                      <p className="text-[11px] text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 p-2 rounded-lg mb-3">
+                        🔒 Uses your configured cloud API ({defaultLlmStatus?.provider}). Transcript text is sent securely to your provider.
+                      </p>
+                    )}
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100 dark:border-neutral-800">
+                      <button
+                        onClick={() => setIsEnhanceConfirmOpen(false)}
+                        className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-neutral-700 text-gray-700 dark:text-neutral-300 font-semibold hover:bg-gray-50 dark:hover:bg-neutral-800 transition cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={() => {
+                          setIsEnhanceConfirmOpen(false);
+                          startEnhance();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#2563eb] text-white font-semibold hover:bg-[#1d4ed8] transition cursor-pointer shadow-xs"
+                      >
+                        Enhance
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {isEnhancing && (
+                <button
+                  onClick={handleCancelEnhance}
+                  className="px-2.5 py-1 text-xs text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition cursor-pointer font-semibold"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
             <div className="text-xs text-[#94a3b8] font-mono whitespace-nowrap pl-2">
-              {activeMeeting.transcript.length} lines &bull; {activeMeeting.duration}
+              {activeMeeting.transcript.length} lines &bull; {displayDuration}
             </div>
           </div>
+
+          {/* Thin Progress Bar during Enhance */}
+          {isEnhancing && enhanceProgress && (
+            <div className="w-full bg-blue-100 dark:bg-blue-950 h-1 overflow-hidden flex-none">
+              <div
+                className="bg-[#2563eb] h-full transition-all duration-300 ease-out"
+                style={{
+                  width: `${Math.round((enhanceProgress.done / Math.max(1, enhanceProgress.total)) * 100)}%`
+                }}
+              />
+            </div>
+          )}
+
+          {/* Enhance Review State Banner */}
+          {enhanceReview && (
+            <div className="bg-blue-50 dark:bg-blue-950/40 border-b border-blue-200 dark:border-blue-800 px-4 py-2 flex items-center justify-between text-xs animate-in fade-in flex-none">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-blue-600" />
+                <span className="font-semibold text-blue-900 dark:text-blue-200">
+                  {enhanceReview.changedCount} {enhanceReview.changedCount === 1 ? 'line' : 'lines'} improved
+                </span>
+                <label className="flex items-center gap-1.5 ml-3 cursor-pointer text-blue-700 dark:text-blue-300 font-medium select-none">
+                  <input
+                    type="checkbox"
+                    checked={enhanceReview.showChanges}
+                    onChange={(e) => setEnhanceReview({ ...enhanceReview, showChanges: e.target.checked })}
+                    className="rounded text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
+                  />
+                  <span>Show changes</span>
+                </label>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleUndoEnhance}
+                  className="px-2.5 py-1 text-xs font-semibold text-gray-700 hover:text-gray-900 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 shadow-2xs cursor-pointer transition flex items-center gap-1"
+                  title="Revert all changes and restore original transcript"
+                >
+                  <RotateCcw className="w-3 h-3 text-gray-500" />
+                  <span>Undo</span>
+                </button>
+                <button
+                  onClick={handleAcceptAllEnhance}
+                  className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-100 hover:bg-blue-200 rounded-lg shadow-2xs cursor-pointer transition flex items-center gap-1"
+                  title="Accept improvements and dismiss review bar"
+                >
+                  <Check className="w-3 h-3 text-blue-700" />
+                  <span>Accept all</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Regenerate Summary prompt after enhancement */}
+          {showRegeneratePrompt && (
+            <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 px-4 py-2 flex items-center justify-between text-xs animate-in fade-in flex-none">
+              <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                <span>Regenerate summary with the improved transcript?</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setShowRegeneratePrompt(false);
+                    generateSummaryForActive(activeTemplate, activeLang);
+                  }}
+                  className="px-2.5 py-1 text-xs font-semibold text-white bg-[#2563eb] hover:bg-[#1d4ed8] rounded-lg shadow-2xs cursor-pointer transition"
+                >
+                  Regenerate
+                </button>
+                <button
+                  onClick={() => setShowRegeneratePrompt(false)}
+                  className="px-2.5 py-1 text-xs font-semibold text-gray-600 hover:text-gray-800 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer transition"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Transcript Lines Scroll View */}
           <div className="flex-1 overflow-y-auto no-scrollbar p-6 space-y-4">
             {activeMeeting.transcript.map((line, idx) => {
-              const showSpeaker = line.speaker && 
-                !line.speaker.toLowerCase().includes('you') && 
-                !line.speaker.toLowerCase().includes('mic');
+              const showSpeaker = !isGenericSpeaker(line.speaker);
+              const isChanged = Boolean(line.originalText && line.originalText !== line.text);
+              const highlightLine = enhanceReview?.showChanges && isChanged;
+
               return (
-                <div key={line.id || idx} className="text-[14px] leading-relaxed group">
+                <div
+                  key={line.id || idx}
+                  className={`text-[14px] leading-relaxed group transition-colors rounded-lg p-1.5 -mx-1.5 ${
+                    highlightLine
+                      ? 'bg-blue-50/70 dark:bg-blue-950/30 border-l-2 border-blue-400 pl-2'
+                      : ''
+                  }`}
+                  title={isChanged ? `Original: "${line.originalText}"` : undefined}
+                >
                   <div className="flex items-start gap-2.5">
                     <span className="text-xs text-[#9aa2af] font-mono select-none pt-0.5 min-w-[42px]">
                       [{line.time}]
@@ -478,12 +897,24 @@ export const NotesScreen: React.FC = () => {
                         onBlur={(e) => {
                           const updatedTranscript = [...activeMeeting.transcript];
                           updatedTranscript[idx].text = e.currentTarget.textContent || '';
+                          updatedTranscript[idx].enhanced = false;
+                          updatedTranscript[idx].originalText = undefined;
                           updateActiveMeeting({ transcript: updatedTranscript });
+                          setHasUnsavedChanges(true);
                         }}
-                        className="text-[#1f2937] hover:bg-yellow-50/60 p-0.5 rounded transition"
+                        className="text-[#1f2937] dark:text-neutral-100 hover:bg-yellow-50/60 dark:hover:bg-neutral-800 p-0.5 rounded transition"
                       >
                         {line.text}
                       </span>
+                      {isChanged && (
+                        <button
+                          onClick={() => handleRevertLine(line.id, idx)}
+                          className="opacity-0 group-hover:opacity-100 transition text-gray-400 hover:text-blue-600 p-0.5 rounded cursor-pointer ml-1.5 inline-flex items-center align-middle"
+                          title={`Revert line to: "${line.originalText}"`}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -493,78 +924,60 @@ export const NotesScreen: React.FC = () => {
         </div>
 
         {/* ================= RIGHT PANE: MOM DOCUMENT ================= */}
-        <div className="flex-1 flex flex-col min-w-0 bg-white">
-          {/* Missing Model Alert Banner */}
-          {!activeMomModel.isUsable && (
-            <div className="p-3 bg-amber-50 border-b border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-in fade-in flex-none">
-              <div className="flex items-center gap-2 text-amber-900">
-                <AlertCircle className="w-4 h-4 text-amber-600 flex-none" />
-                <span className="font-semibold">
-                  {activeMomModel.error || "AI model not installed. Install a model from Settings → AI Models to enable this feature."}
-                </span>
-              </div>
-              <button
-                onClick={navigateToAIModelSettings}
-                className="px-3 py-1.5 bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-bold rounded-lg shrink-0 transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Install Model</span>
-              </button>
-            </div>
-          )}
-
-          {/* 2-Row MOM Top Toolbar */}
+        <div className="flex-1 flex flex-col min-w-[380px] bg-white dark:bg-neutral-900">
+          {/* Compact Two-Row MOM Top Toolbar */}
+          {/* FIRST ROW: Generate MOM / Regenerate | Template | Models | Language */}
+          {/* SECOND ROW: Email | Export | Save | More Options */}
           <div
             ref={toolbarRef}
-            className="p-3 border-b border-[#e5e7eb] bg-white flex flex-col gap-2.5 flex-none z-20 shadow-2xs"
+            className="p-2 sm:p-2.5 border-b border-[#e5e7eb] dark:border-neutral-800 bg-white dark:bg-neutral-900 flex flex-col gap-2 flex-none z-20 shadow-2xs min-w-0"
           >
-            {/* ROW 1: AI Generation & Model Settings */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 w-full">
-              {/* 1. Generate / Regenerate MOM Button */}
-              <button
-                onClick={() => generateSummaryForActive(activeTemplate, activeLang)}
-                disabled={isGeneratingSummary}
-                className={`w-full h-9 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98] disabled:opacity-75 ${
-                  isGeneratingSummary
-                    ? 'bg-blue-100 text-blue-700 border border-blue-200'
-                    : summary
-                    ? 'bg-[#eff6ff] hover:bg-[#dbeafe] text-[#1d4ed8] border border-[#bfdbfe] shadow-2xs'
-                    : 'bg-[#2563eb] hover:bg-[#1d4ed8] text-white shadow-xs'
-                }`}
-                title={summary ? 'Regenerate AI Minutes of Meeting' : 'Generate AI Minutes of Meeting'}
-              >
-                {isGeneratingSummary ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin flex-none" />
-                ) : summary ? (
-                  <RefreshCw className="w-3.5 h-3.5 flex-none" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5 text-yellow-300 flex-none" />
-                )}
-                <span className="truncate">
-                  {isGeneratingSummary ? 'Generating…' : summary ? 'Regenerate MOM' : 'Generate MOM'}
-                </span>
-              </button>
+            {/* FIRST ROW: 4 buttons with equal widths */}
+            <div className="grid grid-cols-4 gap-2 w-full">
+              {/* 1. Generate MOM / Regenerate Button */}
+              <div className="w-full">
+                <ToolbarButton
+                  onClick={() => generateSummaryForActive(activeTemplate, activeLang)}
+                  disabled={isGeneratingSummary}
+                  variant="primary"
+                  className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
+                  icon={
+                    isGeneratingSummary ? (
+                      <RefreshCw className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#2563eb] animate-spin flex-none" />
+                    ) : summary ? (
+                      <RefreshCw className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#2563eb] flex-none" />
+                    ) : (
+                      <Sparkles className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#2563eb] flex-none" />
+                    )
+                  }
+                  title={summary ? 'Regenerate AI Minutes of Meeting' : 'Generate AI Minutes of Meeting'}
+                  tooltip={summary ? 'Regenerate AI Minutes of Meeting' : 'Generate AI Minutes of Meeting'}
+                >
+                  <span className="whitespace-nowrap truncate">
+                    {isGeneratingSummary ? 'Generating…' : summary ? (activeTemplate !== summary.template ? 'Regenerate MOM' : 'Regenerate') : 'Generate MOM'}
+                  </span>
+                </ToolbarButton>
+              </div>
 
               {/* 2. MOM Template Selector */}
               <div className="relative w-full">
-                <button
+                <ToolbarSelect
+                  isOpen={templateMenuOpen}
+                  variant="default"
+                  className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
+                  icon={<FileText className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#2563eb] flex-none" />}
+                  label={<span className="truncate">{activeTemplate}</span>}
+                  tooltip={`Active Template: ${activeTemplate}`}
                   onClick={() => {
                     setTemplateMenuOpen(!templateMenuOpen);
                     setLangMenuOpen(false);
+                    setModelsPopoverOpen(false);
                     setExportMenuOpen(false);
                     setOptionsMenuOpen(false);
                   }}
-                  className="w-full h-9 px-2.5 rounded-xl border border-[#e2e8f0] bg-white text-xs font-semibold text-[#374151] hover:bg-[#f8fafc] hover:border-[#cbd5e1] shadow-2xs transition cursor-pointer inline-flex items-center justify-between gap-1.5"
-                  title={`Active Template: ${activeTemplate}`}
-                >
-                  <div className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                    <FileText className="w-3.5 h-3.5 text-[#2563eb] flex-none" />
-                    <span className="truncate">{activeTemplate}</span>
-                  </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#94a3b8] flex-none" />
-                </button>
+                />
                 {templateMenuOpen && (
-                  <div className="absolute top-full mt-1.5 left-0 w-72 sm:w-80 max-w-[calc(100vw-2rem)] bg-white border border-[#e2e8f0] rounded-2xl shadow-xl py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100 max-h-80 overflow-y-auto no-scrollbar">
+                  <div className="absolute top-full mt-1.5 left-0 w-72 sm:w-80 max-w-[calc(100vw-2rem)] bg-white dark:bg-neutral-900 border border-[#e2e8f0] dark:border-neutral-700 rounded-2xl shadow-xl py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100 max-h-80 overflow-y-auto no-scrollbar">
                     <div className="px-3 py-1 text-[10px] font-bold text-[#94a3b8] uppercase tracking-wider">MOM Templates</div>
                     {templateList.map((tpl) => {
                       const isSelected = activeTemplate === tpl.name;
@@ -572,13 +985,13 @@ export const NotesScreen: React.FC = () => {
                         <div
                           key={tpl.id || tpl.name}
                           onClick={() => handleTemplateSelect(tpl.name)}
-                          className={`flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-[#f8fafc] transition ${
-                            isSelected ? 'text-[#2563eb] font-bold bg-[#eff6ff]' : 'text-[#374151]'
+                          className={`flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-[#f8fafc] dark:hover:bg-neutral-800 transition ${
+                            isSelected ? 'text-[#2563eb] font-bold bg-[#eff6ff] dark:bg-blue-950/40' : 'text-[#374151] dark:text-neutral-200'
                           }`}
                         >
                           <div className="min-w-0 pr-2">
                             <div className="font-semibold text-xs truncate">{tpl.name}</div>
-                            {tpl.category && <div className="text-[10px] text-[#6b7280]">{tpl.category}</div>}
+                            {tpl.category && <div className="text-[10px] text-[#6b7280] dark:text-neutral-400">{tpl.category}</div>}
                           </div>
                           {isSelected && <Check className="w-3.5 h-3.5 text-[#2563eb] flex-none" />}
                         </div>
@@ -588,49 +1001,169 @@ export const NotesScreen: React.FC = () => {
                 )}
               </div>
 
-              {/* 3. AI Model Selector */}
-              {(() => {
-                const activeModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
-                return (
-                  <button
-                    onClick={navigateToAIModelSettings}
-                    className="w-full h-9 px-2.5 rounded-xl border border-[#e2e8f0] bg-white text-xs font-semibold text-[#374151] hover:bg-[#f8fafc] hover:border-[#cbd5e1] shadow-2xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 truncate"
-                    title={`AI Model: ${activeModel.modelId} (${activeModel.providerName}). Click to configure in Settings.`}
-                  >
-                    <Cpu className="w-3.5 h-3.5 text-[#2563eb] flex-none" />
-                    <span className="truncate">
-                      {activeModel.modelId ? `Model: ${activeModel.modelId.split(' ')[0]}` : 'AI Model'}
-                    </span>
-                  </button>
-                );
-              })()}
-
-              {/* 4. Language Selector */}
+              {/* 3. Models Button & Compact Popover */}
               <div className="relative w-full">
-                <button
+                <ToolbarSelect
+                  isOpen={modelsPopoverOpen}
+                  variant="default"
+                  chevron={false}
+                  className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
+                  icon={<Cpu className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#2563eb] flex-none" />}
+                  label={
+                    <span className="truncate">
+                      Model: {activeMomModel.modelName || activeMomModel.modelId || 'dots-...'}
+                    </span>
+                  }
+                  title={`Summary Model: ${activeMomModel.modelName || activeMomModel.modelId || 'Built-in AI'} (${activeMomModel.providerName || 'Local'})`}
+                  tooltip={`Summary Model: ${activeMomModel.modelName || activeMomModel.modelId || 'Built-in AI'} (${activeMomModel.providerName || 'Local'})`}
                   onClick={() => {
-                    setLangMenuOpen(!langMenuOpen);
+                    setModelsPopoverOpen(!modelsPopoverOpen);
                     setTemplateMenuOpen(false);
+                    setLangMenuOpen(false);
                     setExportMenuOpen(false);
                     setOptionsMenuOpen(false);
                   }}
-                  className="w-full h-9 px-2.5 rounded-xl border border-[#e2e8f0] bg-white text-xs font-semibold text-[#374151] hover:bg-[#f8fafc] hover:border-[#cbd5e1] shadow-2xs transition cursor-pointer inline-flex items-center justify-between gap-1.5"
-                  title="Transcription and MOM language"
-                >
-                  <div className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                    <Globe className="w-3.5 h-3.5 text-[#15803d] flex-none" />
-                    <span className="truncate">{activeLang}</span>
+                />
+                {modelsPopoverOpen && (
+                  <div className="absolute top-full mt-1.5 left-0 sm:left-auto sm:right-0 w-84 sm:w-96 max-w-[calc(100vw-2rem)] bg-white dark:bg-neutral-900 border border-[#e2e8f0] dark:border-neutral-700 rounded-2xl shadow-xl p-4 z-50 text-xs animate-in fade-in zoom-in-95 duration-100 space-y-3 max-h-96 overflow-y-auto no-scrollbar">
+                    <div className="flex items-center justify-between border-b border-gray-100 dark:border-neutral-800 pb-2">
+                      <span className="font-bold text-gray-900 dark:text-neutral-100 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                        <Cpu className="w-3.5 h-3.5 text-[#2563eb]" />
+                        Meeting Model Details
+                      </span>
+                      <button
+                        onClick={() => setModelsPopoverOpen(false)}
+                        className="text-gray-400 hover:text-gray-600 dark:hover:text-neutral-300 p-0.5 rounded cursor-pointer"
+                        title="Close popover"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Available Models */}
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">
+                        Choose Summary Model
+                      </div>
+                      {AI_PROVIDERS_CONFIG.flatMap(prov => {
+                        const cred = settings?.aiProviders?.[prov.id];
+                        const isBuiltin = prov.id === 'builtin-ai' || prov.id === 'builtin';
+                        const isConnected = cred?.status === 'connected' || (isBuiltin && isAiReady) || Boolean(cred?.apiKey);
+                        if (!isBuiltin && !isConnected) return [];
+
+                        return getAvailableModelsForProvider(settings, prov.id).map(m => {
+                          const isSelected = (settings?.activeAIProvider === prov.id || (!settings?.activeAIProvider && isBuiltin)) && settings?.selectedModel === m.id;
+                          return (
+                            <div
+                              key={`${prov.id}-${m.id}`}
+                              onClick={async () => {
+                                try {
+                                  await updateSettings({
+                                    activeAIProvider: prov.id,
+                                    selectedModel: m.id,
+                                    summaryProvider: prov.id,
+                                    summaryModel: m.id,
+                                  });
+                                  showToast('AI Model Selected', `Active summary model set to ${m.name}`, 'success');
+                                  setModelsPopoverOpen(false);
+                                } catch (err: any) {
+                                  showToast('Model Selection Error', err?.message || 'Failed to select model', 'error');
+                                }
+                              }}
+                              className={`flex items-center justify-between px-3 py-2 rounded-xl cursor-pointer transition ${
+                                isSelected
+                                  ? 'bg-[#eff6ff] dark:bg-blue-950/40 text-[#2563eb] font-bold border border-blue-200 dark:border-blue-900'
+                                  : 'hover:bg-gray-50 dark:hover:bg-neutral-800 text-gray-700 dark:text-neutral-200 border border-transparent'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className={`w-2 h-2 rounded-full flex-none ${isConnected ? 'bg-emerald-500' : 'bg-gray-300'}`} />
+                                <div className="truncate">
+                                  <span className="font-medium text-xs">{m.name}</span>
+                                  <span className="text-[10px] text-gray-400 ml-1.5">({prov.name})</span>
+                                </div>
+                              </div>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-[#2563eb] flex-none ml-2" />}
+                            </div>
+                          );
+                        });
+                      })}
+                    </div>
+
+                    {/* Execution Details */}
+                    <div className="pt-2 border-t border-gray-100 dark:border-neutral-800 space-y-1.5 text-[11px] text-gray-500 dark:text-neutral-400">
+                      <div className="flex justify-between">
+                        <span>Transcription:</span>
+                        <span className="font-semibold text-gray-800 dark:text-neutral-200 text-right truncate max-w-[190px]">
+                          {activeTranscriptionModel?.name || 'Parakeet TDT 0.6B v3 INT8'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Summary Model:</span>
+                        <span className="font-semibold text-gray-800 dark:text-neutral-200 text-right truncate max-w-[190px]">
+                          {summary?.modelUsed || (activeMomModel.modelId ? (activeMomModel.modelName || activeMomModel.modelId) : 'Qwen 3.5 4B')}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Provider / Engine:</span>
+                        <span className="font-semibold text-gray-800 dark:text-neutral-200 text-right truncate max-w-[190px]">
+                          {activeMomModel.providerName || (activeMomModel.providerId === 'builtin-ai' ? 'On-Device Neural Engine (Metal)' : 'Cloud AI')}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Duration:</span>
+                        <span className="font-mono font-semibold text-gray-800 dark:text-neutral-200">
+                          {displayDuration}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Transcripts:</span>
+                        <span className="font-mono font-semibold text-gray-800 dark:text-neutral-200">
+                          {activeMeeting.transcript?.length || 0} lines
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-gray-100 dark:border-neutral-800 flex justify-end">
+                      <button
+                        onClick={() => {
+                          setModelsPopoverOpen(false);
+                          navigateToAIModelSettings();
+                        }}
+                        className="text-[11px] font-bold text-[#2563eb] hover:underline cursor-pointer flex items-center gap-1"
+                      >
+                        Configure AI Models &rarr;
+                      </button>
+                    </div>
                   </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#94a3b8] flex-none" />
-                </button>
+                )}
+              </div>
+
+              {/* 4. Language Selector */}
+              <div className="relative w-full">
+                <ToolbarSelect
+                  isOpen={langMenuOpen}
+                  variant="default"
+                  className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
+                  icon={<Globe className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#15803d] flex-none" />}
+                  label={<span className="truncate">{activeLang}</span>}
+                  tooltip={`Transcription and MOM language: ${activeLang}`}
+                  onClick={() => {
+                    setLangMenuOpen(!langMenuOpen);
+                    setTemplateMenuOpen(false);
+                    setModelsPopoverOpen(false);
+                    setExportMenuOpen(false);
+                    setOptionsMenuOpen(false);
+                  }}
+                />
                 {langMenuOpen && (
-                  <div className="absolute top-full mt-1.5 right-0 w-44 bg-white border border-[#e2e8f0] rounded-xl shadow-xl py-1 z-50 text-xs animate-in fade-in zoom-in-95 duration-100">
+                  <div className="absolute top-full mt-1.5 right-0 w-48 bg-white dark:bg-neutral-900 border border-[#e2e8f0] dark:border-neutral-700 rounded-xl shadow-xl py-1 z-50 text-xs animate-in fade-in zoom-in-95 duration-100 max-h-72 overflow-y-auto no-scrollbar">
                     {languages.map((lang) => (
                       <div
                         key={lang}
                         onClick={() => handleLanguageSelect(lang)}
-                        className={`flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-[#f8fafc] ${
-                          activeLang === lang ? 'text-[#2563eb] font-bold bg-[#eff6ff]' : 'text-[#374151]'
+                        className={`flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-[#f8fafc] dark:hover:bg-neutral-800 ${
+                          activeLang === lang ? 'text-[#2563eb] font-bold bg-[#eff6ff] dark:bg-blue-950/40' : 'text-[#374151] dark:text-neutral-200'
                         }`}
                       >
                         <span>{lang}</span>
@@ -642,100 +1175,52 @@ export const NotesScreen: React.FC = () => {
               </div>
             </div>
 
-            {/* ROW 2: Document Actions, Export & Save */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 w-full">
-              {/* 5. Follow-up Email Draft */}
-              <button
-                onClick={() => openModal('email')}
-                className="w-full h-9 px-2.5 rounded-xl border border-[#e9d5ff] bg-[#faf5ff] text-[#7e22ce] text-xs font-bold hover:bg-[#f3e8ff] shadow-2xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 truncate"
-                title="Generate follow-up email draft"
-              >
-                <Mail className="w-3.5 h-3.5 flex-none" />
-                <span className="truncate">Email Draft</span>
-              </button>
+            {/* SECOND ROW: 4 buttons with equal widths */}
+            <div className="grid grid-cols-4 gap-2 w-full">
+              {/* 5. Email Draft Button */}
+              <div className="w-full">
+                <ToolbarButton
+                  onClick={() => openModal('email')}
+                  variant="purple"
+                  className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
+                  icon={<Mail className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#7e22ce] dark:text-purple-300 flex-none" />}
+                  title="Generate follow-up email draft"
+                  tooltip="Generate follow-up email draft"
+                >
+                  <span className="truncate">Email Draft</span>
+                </ToolbarButton>
+              </div>
 
-              {/* 6. Export Menu */}
+              {/* 6. Export Dropdown */}
               <div className="relative w-full">
-                <button
+                <ToolbarSelect
+                  isOpen={exportMenuOpen}
+                  variant="default"
+                  className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
+                  icon={<Download className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#64748b] flex-none" />}
+                  label={<span className="truncate">Export MOM</span>}
+                  title="Export document (.doc, .pdf, .md)"
+                  tooltip="Export document (.doc, .pdf, .md, print)"
                   onClick={() => {
                     setExportMenuOpen(!exportMenuOpen);
-                    setLangMenuOpen(false);
                     setTemplateMenuOpen(false);
+                    setModelsPopoverOpen(false);
+                    setLangMenuOpen(false);
                     setOptionsMenuOpen(false);
                   }}
-                  className="w-full h-9 px-2.5 rounded-xl border border-[#e2e8f0] bg-white text-xs font-bold text-[#374151] hover:bg-[#f8fafc] hover:border-[#cbd5e1] shadow-2xs transition cursor-pointer inline-flex items-center justify-between gap-1.5"
-                  title="Export document"
-                >
-                  <div className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                    <Download className="w-3.5 h-3.5 text-[#64748b] flex-none" />
-                    <span className="truncate">Export MOM</span>
-                  </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#94a3b8] flex-none" />
-                </button>
+                />
                 {exportMenuOpen && (
-                  <div className="absolute top-full mt-1.5 right-0 sm:left-auto w-56 sm:w-64 max-w-[calc(100vw-2rem)] bg-white border border-[#e2e8f0] rounded-2xl shadow-xl py-2 z-50 text-xs animate-in fade-in zoom-in-95 duration-100">
-                    <div
-                      onClick={async () => {
-                        setExportMenuOpen(false);
-                        try {
-                          const savedPath = await exportService.exportToWord(activeMeeting);
-                          showToast('Word Document Downloaded', `Saved to ${savedPath}`, 'success');
-                          sendDesktopNotification('MOM Report Downloaded', `Saved Word Document (.doc) to ${savedPath}`);
-                        } catch (err: any) {
-                          showToast('Export Error', err?.message || 'Failed to export Word document', 'error');
-                        }
-                      }}
-                      className="flex items-center gap-2.5 px-3.5 py-2 cursor-pointer hover:bg-[#f8fafc] text-[#374151] font-medium"
-                    >
-                      <FileText className="w-4 h-4 text-[#2563eb] flex-none" />
-                      <div className="flex flex-col">
-                        <span className="font-semibold text-[#1e293b]">Download Word Document (.doc)</span>
-                        <span className="text-[10px] text-[#64748b]">Saves directly to system Downloads</span>
-                      </div>
-                    </div>
+                  <div
+                    ref={exportMenuRef}
+                    onKeyDown={handleExportMenuKeyDown}
+                    role="menu"
+                    aria-orientation="vertical"
+                    className="absolute top-full mt-1.5 left-0 w-60 bg-white dark:bg-neutral-900 border border-[#e2e8f0] dark:border-neutral-700 rounded-2xl shadow-xl py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100"
+                  >
+                    <div className="px-3 py-1 text-[10px] font-bold text-[#94a3b8] uppercase tracking-wider">Export Document</div>
                     <button
                       type="button"
-                      disabled={isExportingPDF}
-                      onClick={async () => {
-                        if (isExportingPDF) return;
-                        setIsExportingPDF(true);
-                        try {
-                          const result = await exportService.exportToPDF(activeMeeting);
-                          const savedPath = typeof result === 'string' ? result : result.savedPath;
-                          setExportMenuOpen(false);
-                          showToast('MOM PDF Report Ready', `Saved vector PDF to ${savedPath}`, 'success');
-                          sendDesktopNotification('MOM Report Downloaded', `Saved PDF report to ${savedPath}`);
-                          if (result && typeof result === 'object' && result.hasUnsupportedUnicode) {
-                            showToast(
-                              'Font Compatibility Note',
-                              `Document contains ${result.detectedScripts.join(', ')} text. Standard PDF viewer font may substitute glyphs.`,
-                              'info'
-                            );
-                          }
-                        } catch (err: any) {
-                          console.error('[Export] Failed to export PDF:', err);
-                          showToast('Export Error', err?.message || 'Failed to export PDF', 'error');
-                        } finally {
-                          setIsExportingPDF(false);
-                        }
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2 cursor-pointer hover:bg-[#f8fafc] text-[#374151] font-medium text-left disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {isExportingPDF ? (
-                        <Loader2 className="w-4 h-4 text-[#2563eb] animate-spin flex-none" />
-                      ) : (
-                        <Download className="w-4 h-4 text-[#e2564c] flex-none" />
-                      )}
-                      <div className="flex flex-col">
-                        <span className="font-semibold text-[#1e293b]">
-                          {isExportingPDF ? 'Generating Vector PDF…' : 'Export Full PDF (.pdf)'}
-                        </span>
-                        <span className="text-[10px] text-[#64748b]">
-                          {isExportingPDF ? 'Rendering tables and sections' : 'Vector PDF with active template layout'}
-                        </span>
-                      </div>
-                    </button>
-                    <div
+                      role="menuitem"
                       onClick={async () => {
                         setExportMenuOpen(false);
                         try {
@@ -746,104 +1231,170 @@ export const NotesScreen: React.FC = () => {
                           showToast('Export Error', err?.message || 'Failed to export Markdown', 'error');
                         }
                       }}
-                      className="flex items-center gap-2.5 px-3.5 py-2 cursor-pointer hover:bg-[#f8fafc] text-[#374151] font-medium"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
                     >
                       <Download className="w-4 h-4 text-[#0284c7] flex-none" />
                       <div className="flex flex-col">
-                        <span className="font-semibold text-[#1e293b]">Download Markdown (.md)</span>
-                        <span className="text-[10px] text-[#64748b]">Structured notes for GitHub/Obsidian</span>
+                        <span className="font-semibold text-xs">Markdown (.md)</span>
+                        <span className="text-[10px] text-gray-400">Lightweight plain text</span>
                       </div>
-                    </div>
-                    <div className="h-px bg-[#f1f5f9] my-1" />
-                    <div
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setExportMenuOpen(false);
+                        try {
+                          const savedPath = await exportService.exportToWord(activeMeeting);
+                          showToast('Word Document Downloaded', `Saved to ${savedPath}`, 'success');
+                          sendDesktopNotification('MOM Report Downloaded', `Saved Word Document (.doc) to ${savedPath}`);
+                        } catch (err: any) {
+                          showToast('Export Error', err?.message || 'Failed to export Word document', 'error');
+                        }
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4 text-[#2563eb] flex-none" />
+                      <div className="flex flex-col">
+                        <span className="font-semibold text-xs">Word Document (.doc)</span>
+                        <span className="text-[10px] text-gray-400">Formatted for Word & Docs</span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={isExportingPDF}
+                      onClick={async () => {
+                        if (isExportingPDF) return;
+                        setIsExportingPDF(true);
+                        try {
+                          const result = await exportService.exportToPDF(activeMeeting);
+                          const savedPath = typeof result === 'string' ? result : result.savedPath;
+                          setExportMenuOpen(false);
+                          showToast('MOM PDF Report Ready', `Saved vector PDF to ${savedPath}`, 'success');
+                          sendDesktopNotification('MOM Report Downloaded', `Saved PDF report to ${savedPath}`);
+                        } catch (err: any) {
+                          showToast('Export Error', err?.message || 'Failed to export PDF', 'error');
+                        } finally {
+                          setIsExportingPDF(false);
+                        }
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-4 h-4 text-[#e2564c] flex-none" />
+                      <div className="flex flex-col">
+                        <span className="font-semibold text-xs">{isExportingPDF ? 'Generating PDF…' : 'PDF Document (.pdf)'}</span>
+                        <span className="text-[10px] text-gray-400">Professional vector report</span>
+                      </div>
+                    </button>
+
+                    <div className="h-px bg-gray-100 dark:bg-neutral-800 my-1" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
                       onClick={() => {
                         setExportMenuOpen(false);
                         try {
                           exportService.printMeeting(activeMeeting);
                           showToast('Print Dialog Opened', 'Select your printer or choose Save as PDF', 'info');
                         } catch (err: any) {
-                          console.warn('[Print] Print failed or unsupported:', err);
-                          showToast('Print Unavailable', 'Printing is not available here. Use Export Full PDF.', 'info');
+                          showToast('Print Unavailable', 'Printing is not available here.', 'info');
                         }
                       }}
-                      className="flex items-center gap-2.5 px-3.5 py-2 cursor-pointer hover:bg-[#f8fafc] text-[#374151] font-medium"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
                     >
                       <Printer className="w-4 h-4 text-[#15803d] flex-none" />
-                      <span>Print Document</span>
-                    </div>
-                    <div
-                      onClick={() => {
-                        handleCopyMOM();
-                        setExportMenuOpen(false);
-                      }}
-                      className="flex items-center gap-2.5 px-3.5 py-2 cursor-pointer hover:bg-[#f8fafc] text-[#374151] font-medium"
-                    >
-                      <Copy className="w-4 h-4 text-[#7c3aed] flex-none" />
-                      <span>Copy Formatted Text</span>
-                    </div>
+                      <div className="flex flex-col">
+                        <span className="font-semibold text-xs">Print Document</span>
+                        <span className="text-[10px] text-gray-400">System print & PDF dialog</span>
+                      </div>
+                    </button>
                   </div>
                 )}
               </div>
 
-              {/* 7. Save Button */}
-              <button
-                onClick={() => showToast('Saved', 'Your changes have been saved.', 'success')}
-                className="w-full h-9 px-3 rounded-xl bg-[#0f172a] text-white text-xs font-bold hover:bg-[#1e293b] shadow-2xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 truncate"
-                title="Save meeting document"
-              >
-                <Save className="w-3.5 h-3.5 flex-none" />
-                <span className="truncate">Save Document</span>
-              </button>
+              {/* 7. Save Document Button */}
+              <div className="w-full">
+                <ToolbarButton
+                  onClick={handleSaveMeeting}
+                  variant="navy"
+                  className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
+                  hasDot={hasUnsavedChanges}
+                  icon={<Save className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-white flex-none" />}
+                  title="Save meeting document locally"
+                  tooltip="Save meeting document locally"
+                >
+                  <span className="truncate text-white">Save Document</span>
+                </ToolbarButton>
+              </div>
 
-              {/* 8. More Options Dropdown */}
+              {/* 8. More Actions Dropdown */}
               <div className="relative w-full">
-                <button
+                <ToolbarSelect
+                  isOpen={optionsMenuOpen}
+                  variant="default"
+                  className="w-full px-2 sm:px-2.5 gap-1.5 text-xs sm:text-[13px]"
+                  icon={<MoreVertical className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-[#64748b] flex-none" />}
+                  label={<span className="truncate">More Actions</span>}
+                  title="More meeting actions"
+                  tooltip="More meeting actions (Rename, Copy, Delete)"
+                  aria-haspopup="menu"
                   onClick={() => {
                     setOptionsMenuOpen(!optionsMenuOpen);
                     setLangMenuOpen(false);
                     setTemplateMenuOpen(false);
+                    setModelsPopoverOpen(false);
                     setExportMenuOpen(false);
                   }}
-                  className="w-full h-9 px-2.5 rounded-xl border border-[#e2e8f0] bg-white text-xs font-semibold text-[#64748b] hover:text-[#0f172a] hover:bg-[#f8fafc] hover:border-[#cbd5e1] shadow-2xs transition cursor-pointer inline-flex items-center justify-between gap-1.5"
-                  title="Meeting options"
-                >
-                  <div className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                    <MoreVertical className="w-3.5 h-3.5 flex-none" />
-                    <span className="truncate">More Actions</span>
-                  </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#94a3b8] flex-none" />
-                </button>
+                />
                 {optionsMenuOpen && (
-                  <div className="absolute top-full mt-1.5 right-0 w-44 sm:w-48 max-w-[calc(100vw-2rem)] bg-white border border-[#e2e8f0] rounded-xl shadow-xl py-1 z-50 text-xs animate-in fade-in zoom-in-95 duration-100">
+                  <div
+                    ref={optionsMenuRef}
+                    role="menu"
+                    aria-orientation="vertical"
+                    className="absolute top-full mt-1.5 right-0 w-56 sm:w-64 max-w-[calc(100vw-2rem)] bg-white dark:bg-neutral-900 border border-[#e2e8f0] dark:border-neutral-700 rounded-2xl shadow-xl py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100"
+                  >
+                    {/* Rename Meeting */}
                     <button
+                      role="menuitem"
                       onClick={() => {
                         setOptionsMenuOpen(false);
                         openRenameModal(activeMeeting);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 hover:text-blue-600 transition font-medium cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
                     >
-                      <Edit3 className="w-3.5 h-3.5 text-[#2563eb]" />
+                      <Edit3 className="w-4 h-4 text-[#2563eb]" />
                       <span>Rename Meeting</span>
                     </button>
+
+                    {/* Copy Full MOM */}
                     <button
+                      role="menuitem"
                       onClick={() => {
                         setOptionsMenuOpen(false);
                         handleCopyMOM();
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 transition font-medium cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 transition font-medium cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5 text-[#64748b]" />
+                      <Copy className="w-4 h-4 text-[#64748b]" />
                       <span>Copy Full MOM</span>
                     </button>
-                    <div className="h-px bg-gray-100 my-0.5" />
+
+                    <div className="h-px bg-gray-100 dark:bg-neutral-800 my-1" />
+
+                    {/* Delete Meeting */}
                     <button
+                      role="menuitem"
                       onClick={() => {
                         setOptionsMenuOpen(false);
                         openDeleteModal(activeMeeting);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-left text-red-600 hover:bg-red-50 transition font-medium cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition font-medium cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                      <Trash2 className="w-4 h-4 text-red-500" />
                       <span>Delete Meeting</span>
                     </button>
                   </div>
@@ -851,6 +1402,31 @@ export const NotesScreen: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Missing Model Alert Banner (placed below top toolbar so toolbar remains flush at y=0) */}
+          {!activeMomModel.isUsable && (
+            <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-in fade-in flex-none">
+              <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                {activeMomModel.status === 'loading' ? (
+                  <Loader2 className="w-4 h-4 text-[#2563eb] animate-spin flex-none" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-amber-600 flex-none" />
+                )}
+                <span className="font-semibold">
+                  {activeMomModel.error || "Summary model not ready. Open Settings → AI Model to download or configure."}
+                </span>
+              </div>
+              {activeMomModel.status !== 'loading' && (
+                <button
+                  onClick={navigateToAIModelSettings}
+                  className="px-3 py-1.5 bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-bold rounded-lg shrink-0 transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Install Model</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* If No Summary Generated Yet */}
           {!summary ? (

@@ -151,7 +151,7 @@ export function OnboardingContainer({
               className={cn(
                 'w-full max-w-xl h-14 rounded-2xl text-white font-bold text-base shadow-sm transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer',
                 canGoNext && !isNextLoading
-                  ? 'bg-gradient-to-r from-[#4f46e5] to-[#312e81] hover:from-[#4338ca] hover:to-[#1e1b4b] active:scale-[0.99] shadow-indigo-500/15'
+                  ? 'bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] hover:from-[#1d4ed8] hover:to-[#1e40af] active:scale-[0.99] shadow-blue-500/15'
                   : 'bg-gray-400 cursor-not-allowed opacity-60'
               )}
             >

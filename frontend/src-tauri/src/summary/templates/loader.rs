@@ -92,17 +92,41 @@ fn load_custom_template(template_id: &str) -> Option<String> {
 ///
 /// # Returns
 /// Parsed and validated Template struct
+pub fn normalize_template_id(raw: &str) -> String {
+    let lower = raw.trim().to_lowercase();
+    if lower.contains("standard") || lower.contains("mom") || lower.contains("default") || lower.is_empty() {
+        return "standard_meeting".to_string();
+    }
+    if lower.contains("standup") || lower.contains("daily") {
+        return "daily_standup".to_string();
+    }
+    if lower.contains("project") || lower.contains("sync") {
+        return "project_sync".to_string();
+    }
+    if lower.contains("retro") {
+        return "retrospective".to_string();
+    }
+    if lower.contains("sales") || lower.contains("client") {
+        return "sales_marketing_client_ca".to_string();
+    }
+    if lower.contains("1-on-1") || lower.contains("one_on_one") || lower.contains("one on one") {
+        return "1-on-1".to_string();
+    }
+    lower.replace([' ', '&', '-', '/'], "_")
+}
+
 pub fn get_template(template_id: &str) -> Result<Template, String> {
     info!("Loading template: {}", template_id);
+    let normalized = normalize_template_id(template_id);
 
     // Try custom template first, then bundled, then built-in
-    let json_content = if let Some(custom_content) = load_custom_template(template_id) {
+    let json_content = if let Some(custom_content) = load_custom_template(template_id).or_else(|| load_custom_template(&normalized)) {
         debug!("Using custom template for '{}'", template_id);
         custom_content
-    } else if let Some(bundled_content) = load_bundled_template(template_id) {
+    } else if let Some(bundled_content) = load_bundled_template(template_id).or_else(|| load_bundled_template(&normalized)) {
         debug!("Using bundled template for '{}'", template_id);
         bundled_content
-    } else if let Some(builtin_content) = defaults::get_builtin_template(template_id) {
+    } else if let Some(builtin_content) = defaults::get_builtin_template(template_id).or_else(|| defaults::get_builtin_template(&normalized)) {
         debug!("Using built-in template for '{}'", template_id);
         builtin_content.to_string()
     } else {

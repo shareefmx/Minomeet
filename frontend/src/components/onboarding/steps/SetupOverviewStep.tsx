@@ -68,12 +68,12 @@ export function SetupOverviewStep() {
             className={cn(
               'group relative flex items-start gap-3.5 p-4 rounded-xl border-2 transition-all duration-200 cursor-pointer outline-hidden',
               isLocal
-                ? 'border-indigo-600 bg-[#eef2ff]/50 shadow-xs'
+                ? 'border-[#2563eb] bg-[#eff6ff]/50 shadow-xs'
                 : 'border-transparent hover:bg-gray-50/80'
             )}
           >
-            {/* Icon tile in light indigo */}
-            <div className="w-10 h-10 rounded-xl bg-[#eef2ff] text-indigo-600 flex items-center justify-center flex-shrink-0 mt-0.5">
+            {/* Icon tile in light blue */}
+            <div className="w-10 h-10 rounded-xl bg-[#eff6ff] text-[#2563eb] flex items-center justify-center flex-shrink-0 mt-0.5">
               <Cpu className="w-5 h-5 stroke-[1.75]" />
             </div>
 
@@ -98,7 +98,7 @@ export function SetupOverviewStep() {
             {/* Radio / Check indicator */}
             <div className="flex-shrink-0 ml-1 mt-1">
               {isLocal ? (
-                <div className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                <div className="w-5 h-5 rounded-full bg-[#2563eb] text-white flex items-center justify-center shadow-xs">
                   <Check className="w-3.5 h-3.5 stroke-[3]" />
                 </div>
               ) : (
@@ -118,12 +118,12 @@ export function SetupOverviewStep() {
             className={cn(
               'group relative flex items-start gap-3.5 p-4 rounded-xl border-2 transition-all duration-200 cursor-pointer outline-hidden',
               !isLocal
-                ? 'border-indigo-600 bg-[#eef2ff]/50 shadow-xs'
+                ? 'border-[#2563eb] bg-[#eff6ff]/50 shadow-xs'
                 : 'border-transparent hover:bg-gray-50/80'
             )}
           >
-            {/* Icon tile in light indigo */}
-            <div className="w-10 h-10 rounded-xl bg-[#eef2ff] text-indigo-600 flex items-center justify-center flex-shrink-0 mt-0.5">
+            {/* Icon tile in light blue */}
+            <div className="w-10 h-10 rounded-xl bg-[#eff6ff] text-[#2563eb] flex items-center justify-center flex-shrink-0 mt-0.5">
               <Key className="w-5 h-5 stroke-[1.75]" />
             </div>
 
@@ -143,7 +143,7 @@ export function SetupOverviewStep() {
             {/* Radio / Check indicator */}
             <div className="flex-shrink-0 ml-1 mt-1">
               {!isLocal ? (
-                <div className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                <div className="w-5 h-5 rounded-full bg-[#2563eb] text-white flex items-center justify-center shadow-xs">
                   <Check className="w-3.5 h-3.5 stroke-[3]" />
                 </div>
               ) : (

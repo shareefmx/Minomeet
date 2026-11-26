@@ -6,7 +6,7 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
   const desktopRoot = resolve(__dirname, '../../');
   const webRoot = [resolve(__dirname, '../../../../Minomeet-prototype/client'), resolve(__dirname, '../../../../minomeet/client')].find(p => existsSync(p)) || resolve(__dirname, '../../../../minomeet/client');
 
-  it('STEP 1: SettingsScreen has "Meetings" tab placed after "Templates" and before "General & Storage"', () => {
+  it('STEP 1: SettingsScreen has "Meetings" tab placed after "Templates" and before "General"', () => {
     for (const root of [desktopRoot, webRoot]) {
       const settingsScreenPath = resolve(root, 'src/components/screens/SettingsScreen.tsx');
       const content = readFileSync(settingsScreenPath, 'utf8');

@@ -3,12 +3,17 @@ use log::{info, warn};
 
 const SERVICE_NAME: &str = "minomeet-ai";
 
-/// Securely stores an API key in the macOS Keychain for a specific AI provider.
-/// On non-macOS platforms or if Keychain is unavailable, returns an error to trigger DB fallback.
-pub fn set_key(provider: &str, key: &str) -> Result<(), String> {
-    let provider = normalize_provider_name(provider);
+/// Returns the standardized keychain account name for an AI provider:
+/// "minomeet.provider.<norm_provider>"
+pub fn account_for_provider(provider: &str) -> String {
+    let norm = normalize_provider_name(provider);
+    format!("minomeet.provider.{}", norm)
+}
+
+/// Securely stores an API key in the macOS Keychain under a specific account name.
+pub fn set_key_for_account(account: &str, key: &str) -> Result<(), String> {
     if key.trim().is_empty() {
-        return delete_key(&provider);
+        return delete_key_for_account(account);
     }
 
     #[cfg(target_os = "macos")]
@@ -18,7 +23,7 @@ pub fn set_key(provider: &str, key: &str) -> Result<(), String> {
             .arg("-s")
             .arg(SERVICE_NAME)
             .arg("-a")
-            .arg(&provider)
+            .arg(account)
             .arg("-w")
             .arg(key.trim())
             .arg("-U")
@@ -26,16 +31,16 @@ pub fn set_key(provider: &str, key: &str) -> Result<(), String> {
 
         match output {
             Ok(out) if out.status.success() => {
-                info!("Securely saved API key in macOS Keychain for provider: {}", provider);
+                info!("Securely saved API key in macOS Keychain for account: {}", account);
                 Ok(())
             }
             Ok(out) => {
                 let err = String::from_utf8_lossy(&out.stderr);
-                warn!("Keychain add-generic-password failed for {}: {}", provider, err.trim());
+                warn!("Keychain add-generic-password failed for {}: {}", account, err.trim());
                 Err(format!("Keychain error: {}", err.trim()))
             }
             Err(e) => {
-                warn!("Failed to execute security command for {}: {}", provider, e);
+                warn!("Failed to execute security command for {}: {}", account, e);
                 Err(e.to_string())
             }
         }
@@ -47,10 +52,8 @@ pub fn set_key(provider: &str, key: &str) -> Result<(), String> {
     }
 }
 
-/// Securely retrieves an API key from the macOS Keychain for a specific AI provider.
-pub fn get_key(provider: &str) -> Option<String> {
-    let provider = normalize_provider_name(provider);
-
+/// Securely retrieves an API key from the macOS Keychain for a specific account name.
+pub fn get_key_for_account(account: &str) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let output = Command::new("/usr/bin/security")
@@ -58,7 +61,7 @@ pub fn get_key(provider: &str) -> Option<String> {
             .arg("-s")
             .arg(SERVICE_NAME)
             .arg("-a")
-            .arg(&provider)
+            .arg(account)
             .arg("-w")
             .output()
             .ok()?;
@@ -78,10 +81,8 @@ pub fn get_key(provider: &str) -> Option<String> {
     }
 }
 
-/// Deletes an API key from the macOS Keychain.
-pub fn delete_key(provider: &str) -> Result<(), String> {
-    let provider = normalize_provider_name(provider);
-
+/// Deletes an API key from the macOS Keychain for a specific account name.
+pub fn delete_key_for_account(account: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let output = Command::new("/usr/bin/security")
@@ -89,12 +90,12 @@ pub fn delete_key(provider: &str) -> Result<(), String> {
             .arg("-s")
             .arg(SERVICE_NAME)
             .arg("-a")
-            .arg(&provider)
+            .arg(account)
             .output();
 
         match output {
             Ok(out) if out.status.success() => {
-                info!("Removed API key from macOS Keychain for provider: {}", provider);
+                info!("Removed API key from macOS Keychain for account: {}", account);
                 Ok(())
             }
             Ok(_) => Ok(()), // If it didn't exist, ignore
@@ -106,6 +107,43 @@ pub fn delete_key(provider: &str) -> Result<(), String> {
     {
         Ok(())
     }
+}
+
+/// Securely stores an API key for a provider in the macOS Keychain under "minomeet.provider.<name>".
+pub fn set_key(provider: &str, key: &str) -> Result<(), String> {
+    let acct = account_for_provider(provider);
+    set_key_for_account(&acct, key)
+}
+
+/// Securely retrieves an API key from the macOS Keychain for a specific AI provider.
+/// Automatically handles migration from legacy account name (<provider>) to unified account ("minomeet.provider.<name>").
+pub fn get_key(provider: &str) -> Option<String> {
+    let norm = normalize_provider_name(provider);
+    let new_acct = account_for_provider(&norm);
+
+    // 1. Try unified account name first
+    if let Some(key) = get_key_for_account(&new_acct) {
+        return Some(key);
+    }
+
+    // 2. Migration: check legacy account name
+    if let Some(old_key) = get_key_for_account(&norm) {
+        info!("Migrating legacy keychain item for provider '{}' to '{}'", norm, new_acct);
+        let _ = set_key_for_account(&new_acct, &old_key);
+        let _ = delete_key_for_account(&norm);
+        return Some(old_key);
+    }
+
+    None
+}
+
+/// Deletes an API key for a provider, clearing both the unified and legacy account entries.
+pub fn delete_key(provider: &str) -> Result<(), String> {
+    let norm = normalize_provider_name(provider);
+    let new_acct = account_for_provider(&norm);
+    let _ = delete_key_for_account(&new_acct);
+    let _ = delete_key_for_account(&norm);
+    Ok(())
 }
 
 /// Normalizes provider names to prevent key fragmentation
@@ -134,5 +172,13 @@ mod tests {
         assert_eq!(normalize_provider_name("Gemini"), "gemini");
         assert_eq!(normalize_provider_name("custom"), "custom-openai");
         assert_eq!(normalize_provider_name("builtin"), "builtin-ai");
+    }
+
+    #[test]
+    fn test_account_for_provider() {
+        assert_eq!(account_for_provider("openai"), "minomeet.provider.openai");
+        assert_eq!(account_for_provider("Claude"), "minomeet.provider.claude");
+        assert_eq!(account_for_provider("google"), "minomeet.provider.gemini");
+        assert_eq!(account_for_provider("custom"), "minomeet.provider.custom-openai");
     }
 }

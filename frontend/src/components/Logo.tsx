@@ -4,6 +4,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { VisuallyHidden } from "./ui/visually-hidden";
 import { About } from "./About";
+import { AppLogo } from "./common/AppLogo";
 
 interface LogoProps {
   isCollapsed: boolean;
@@ -38,12 +39,10 @@ const Logo = React.forwardRef<HTMLButtonElement, LogoProps>(
                   onError={() => setFailedSrc(doodleSrc)}
                 />
               ) : (
-                <Image
-                  src="/logo-collapsed.png"
+                <AppLogo
+                  size={40}
                   alt="Minomeet"
-                  width={40}
-                  height={40}
-                  className="object-contain rounded-lg"
+                  className="rounded-lg"
                   priority
                 />
               )}
@@ -57,12 +56,10 @@ const Logo = React.forwardRef<HTMLButtonElement, LogoProps>(
               className="w-full text-lg text-center border rounded-xl bg-blue-50/80 hover:bg-blue-100/80 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 border-blue-200/50 dark:border-slate-700 font-semibold text-blue-900 dark:text-blue-100 py-1.5 px-3 mb-2 flex items-center justify-center gap-2 cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               aria-label="About Minomeet"
             >
-              <Image
-                src="/logo-collapsed.png"
+              <AppLogo
+                size={24}
                 alt="Minomeet Logo"
-                width={24}
-                height={24}
-                className="object-contain rounded"
+                className="rounded"
               />
               <span className="tracking-tight">Minomeet AI</span>
             </button>

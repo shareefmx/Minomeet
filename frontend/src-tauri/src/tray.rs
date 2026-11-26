@@ -27,8 +27,19 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .tooltip("Minomeet")
         .on_menu_event(|app, event| handle_menu_event(app, event.id.as_ref()));
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-iconTemplate.png")) {
+            builder = builder.icon(icon).icon_as_template(true);
+        } else if let Some(icon) = app.default_window_icon() {
+            builder = builder.icon(icon.clone()).icon_as_template(true);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(icon) = app.default_window_icon() {
+            builder = builder.icon(icon.clone());
+        }
     }
 
     builder.build(app)?;

@@ -5,7 +5,7 @@
 
 export const GITHUB_OWNER = 'shareefmx';
 export const GITHUB_REPO = 'Minomeet';
-export const GITHUB_REPO_LEGACY_ALIAS = 'minomeet';
+export const GITHUB_REPO_LEGACY_ALIAS = 'Minomeet-Desktop-Application';
 
 // Derived GitHub URLs
 export const REPO_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;

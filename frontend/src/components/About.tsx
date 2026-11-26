@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
 import Image from 'next/image';
+import { AppLogo } from "./common/AppLogo";
 import AnalyticsConsentSwitch from "./AnalyticsConsentSwitch";
 import { UpdateDialog } from "./UpdateDialog";
 import { updateService, UpdateInfo } from '@/services/updateService';
@@ -50,11 +51,9 @@ export function About() {
             {/* Header */}
             <div className="text-center">
                 <div className="mb-3">
-                    <Image
-                        src="/icon_128x128.png"
+                    <AppLogo
+                        size="lg"
                         alt="Minomeet AI Logo"
-                        width={64}
-                        height={64}
                         className="mx-auto rounded-xl shadow-sm"
                     />
                 </div>

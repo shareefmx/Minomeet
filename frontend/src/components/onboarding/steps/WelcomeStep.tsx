@@ -59,7 +59,7 @@ export function WelcomeStep() {
             const Icon = feature.icon;
             return (
               <div key={index} className="flex items-start gap-3.5">
-                <div className="w-9 h-9 rounded-xl bg-[#eef2ff] flex items-center justify-center flex-shrink-0 text-indigo-600 mt-0.5">
+                <div className="w-9 h-9 rounded-xl bg-[#eff6ff] flex items-center justify-center flex-shrink-0 text-[#2563eb] mt-0.5">
                   <Icon className="w-4 h-4 stroke-[2]" />
                 </div>
                 <div className="space-y-0.5 min-w-0">

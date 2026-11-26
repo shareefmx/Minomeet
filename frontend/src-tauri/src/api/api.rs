@@ -31,6 +31,20 @@ pub struct ApiResponse<T> {
 pub struct Meeting {
     pub id: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formatted_duration: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_status: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -124,6 +138,12 @@ pub struct MeetingDetails {
     pub created_at: String,
     pub updated_at: String,
     pub transcripts: Vec<MeetingTranscript>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formatted_duration: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -138,6 +158,14 @@ pub struct MeetingTranscript {
     pub audio_end_time: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enhanced: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enhanced_at: Option<String>,
 }
 
 /// Meeting metadata without transcripts (for pagination)
@@ -189,6 +217,8 @@ pub struct TranscriptSegment {
     pub audio_end_time: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -373,13 +403,92 @@ pub async fn api_get_meetings<R: Runtime>(
         Ok(meeting_models) => {
             log_info!("Successfully got {} meetings", meeting_models.len());
 
-            let result: Vec<Meeting> = meeting_models
-                .into_iter()
-                .map(|m| Meeting {
+            // Query existing summaries from summary_processes
+            let summary_rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+                "SELECT meeting_id, result, status FROM summary_processes WHERE result IS NOT NULL"
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+
+            let mut summary_map: std::collections::HashMap<String, (serde_json::Value, String)> = std::collections::HashMap::new();
+            for (m_id, res_str, status) in summary_rows {
+                if let Some(s) = res_str {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&s) {
+                        summary_map.insert(m_id, (val, status));
+                    }
+                }
+            }
+
+            // Query calculated durations for meetings that have missing/0.0 duration
+            let duration_rows: Vec<(String, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
+                "SELECT meeting_id, MAX(audio_end_time), MAX(audio_start_time), MAX(duration) FROM transcripts GROUP BY meeting_id"
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+
+            let mut dur_map: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+            for (m_id, end_sec, start_sec, seg_dur) in duration_rows {
+                let calc = if let Some(end) = end_sec {
+                    if end > 0.0 { end } else { 0.0 }
+                } else if let (Some(start), Some(dur)) = (start_sec, seg_dur) {
+                    start + dur
+                } else {
+                    0.0
+                };
+                if calc > 0.0 {
+                    dur_map.insert(m_id, calc);
+                }
+            }
+
+            let mut result: Vec<Meeting> = Vec::new();
+            for m in meeting_models {
+                let mut d_val = m.duration.unwrap_or(0.0);
+                if d_val <= 0.0 {
+                    if let Some(&calc) = dur_map.get(&m.id) {
+                        d_val = calc;
+                        // Lazily persist calculated duration to meetings table
+                        let _ = sqlx::query("UPDATE meetings SET duration = ? WHERE id = ?")
+                            .bind(calc)
+                            .bind(&m.id)
+                            .execute(pool)
+                            .await;
+                    }
+                }
+
+                let formatted_duration = if d_val > 0.0 {
+                    let total = d_val.round() as u64;
+                    let h = total / 3600;
+                    let min = (total % 3600) / 60;
+                    let sec = total % 60;
+                    if h > 0 {
+                        Some(format!("{:02}:{:02}:{:02}", h, min, sec))
+                    } else {
+                        Some(format!("{:02}:{:02}", min, sec))
+                    }
+                } else {
+                    Some("00:00".to_string())
+                };
+
+                let (sum_val, sum_status) = if let Some((v, st)) = summary_map.remove(&m.id) {
+                    (Some(v), Some(st))
+                } else {
+                    (None, None)
+                };
+
+                result.push(Meeting {
                     id: m.id,
                     title: m.title,
-                })
-                .collect();
+                    created_at: Some(m.created_at.0.to_rfc3339()),
+                    updated_at: Some(m.updated_at.0.to_rfc3339()),
+                    folder_path: m.folder_path,
+                    duration: Some(d_val),
+                    formatted_duration,
+                    summary: sum_val,
+                    summary_status: sum_status,
+                });
+            }
             Ok(result)
         }
         Err(e) => {
@@ -574,7 +683,7 @@ pub async fn api_save_model_config<R: Runtime>(
     }
 
     if let Some(key) = api_key {
-        if !key.trim().is_empty() {
+        if !key.trim().is_empty() && !key.contains("...") {
             log_info!("🔑 API key provided, securely persisting...");
             if let Err(e) = SettingsRepository::save_api_key(pool, &norm_provider, &key).await {
                 log_error!("❌ Failed to save API key: {}", e);
@@ -908,6 +1017,10 @@ pub async fn api_get_meeting_transcripts<R: Runtime>(
                     audio_start_time: t.audio_start_time,
                     audio_end_time: t.audio_end_time,
                     duration: t.duration,
+                    speaker: t.speaker,
+                    original_text: t.original_text,
+                    enhanced: t.enhanced,
+                    enhanced_at: t.enhanced_at,
                 })
                 .collect::<Vec<_>>();
 
@@ -939,15 +1052,62 @@ pub async fn api_save_meeting_title<R: Runtime>(
         meeting_id,
         auth_token.is_some()
     );
+    let cleaned: String = title.chars().filter(|c| !c.is_control()).collect();
+    let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let final_title = if collapsed.is_empty() {
+        return Err("Meeting title cannot be empty".to_string());
+    } else if collapsed.chars().count() > 120 {
+        collapsed.chars().take(120).collect()
+    } else {
+        collapsed
+    };
+
     let pool = state.db_manager.pool();
-    match MeetingsRepository::update_meeting_title(pool, &meeting_id, &title).await {
+    match MeetingsRepository::update_meeting_title(pool, &meeting_id, &final_title).await {
         Ok(true) => {
             log_info!("Successfully saved meeting title");
-            Ok(serde_json::json!({"message": "Meeting title saved successfully"}))
+
+            // Also keep metadata.json on disk synchronized with SQLite if folder exists
+            if let Ok(Some(meta)) = MeetingsRepository::get_meeting_metadata(pool, &meeting_id).await {
+                if let Some(ref folder) = meta.folder_path {
+                    let meta_file = std::path::Path::new(folder).join("metadata.json");
+                    if meta_file.exists() {
+                        if let Ok(content) = std::fs::read_to_string(&meta_file) {
+                            if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&content) {
+                                if let Some(obj) = json.as_object_mut() {
+                                    obj.insert("title".to_string(), serde_json::Value::String(final_title.clone()));
+                                    obj.insert("meeting_name".to_string(), serde_json::Value::String(final_title.clone()));
+                                    let _ = std::fs::write(&meta_file, serde_json::to_string_pretty(&json).unwrap_or_default());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Ok(serde_json::json!({"message": "Meeting title saved successfully", "title": final_title}))
         }
         Ok(false) => {
-            log_error!("No meeting found with id {}", meeting_id);
-            Err(format!("No meeting found with id {}", meeting_id))
+            // Meeting might have been created client-side; defensively create it in meetings table so title is persisted!
+            let now = chrono::Utc::now();
+            let ins_res = sqlx::query(
+                "INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)
+                 ON CONFLICT(id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at",
+            )
+            .bind(&meeting_id)
+            .bind(&final_title)
+            .bind(now)
+            .bind(now)
+            .execute(pool)
+            .await;
+
+            if ins_res.is_ok() {
+                log_info!("Defensively created/updated meeting row for title save: {}", meeting_id);
+                Ok(serde_json::json!({"message": "Meeting title saved successfully", "title": final_title}))
+            } else {
+                log_error!("No meeting found with id {}", meeting_id);
+                Err(format!("No meeting found with id {}", meeting_id))
+            }
         }
         Err(e) => {
             log_error!("Failed to update meeting {}", e);
@@ -964,12 +1124,16 @@ pub async fn api_save_transcript<R: Runtime>(
     transcripts: Vec<serde_json::Value>,
     folder_path: Option<String>,
     auth_token: Option<String>,
+    id: Option<String>,
+    duration: Option<f64>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
-        "Transcript save requested; transcript_count={}, folder_configured={}, auth_present={}",
+        "Transcript save requested; transcript_count={}, folder_configured={}, auth_present={}, custom_id={:?}, duration={:?}",
         transcripts.len(),
         folder_path.is_some(),
-        auth_token.is_some()
+        auth_token.is_some(),
+        id,
+        duration
     );
 
     // Convert serde_json::Value to TranscriptSegment
@@ -982,7 +1146,6 @@ pub async fn api_save_transcript<R: Runtime>(
             format!("Invalid transcript data format: {}. Please check the data structure.", e)
         })?;
 
-
     let pool = state.db_manager.pool();
 
     // Now, call the repository with the correctly typed data.
@@ -991,6 +1154,8 @@ pub async fn api_save_transcript<R: Runtime>(
         &meeting_title,
         &transcripts_to_save,
         folder_path,
+        id.as_deref(),
+        duration,
     )
     .await
     {
@@ -1006,7 +1171,7 @@ pub async fn api_save_transcript<R: Runtime>(
             }))
         }
         Err(e) => {
-            log_error!("Transcript save failed");
+            log_error!("Transcript save failed: {}", e);
             Err(format!("Failed to save transcript: {}", e))
         }
     }
@@ -1630,7 +1795,7 @@ pub async fn api_test_ai_connection<R: Runtime>(
     }
 
     // 3. Cloud Providers & Custom Server (OpenAI, Claude, Gemini, Groq, OpenRouter, Custom)
-    let key_to_use = if let Some(k) = api_key.filter(|k| !k.trim().is_empty()) {
+    let key_to_use = if let Some(k) = api_key.filter(|k| !k.trim().is_empty() && !k.contains("...") && !k.contains("••••")) {
         k.trim().to_string()
     } else if let Some(k) = crate::summary::keychain::get_key(&norm_prov) {
         k

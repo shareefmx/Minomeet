@@ -20,6 +20,14 @@ import { api, toTauriModelName, toCanonicalModelId } from '../services/api';
 import { speechService } from '../services/speech';
 import { getEffectiveModelForAgent } from '../utils/aiModelConfig';
 
+export interface NamingMeetingTarget {
+  meetingId: string;
+  defaultTitle: string;
+  transcript: TranscriptLine[];
+  duration?: string;
+  shouldAutoSummarize?: boolean;
+}
+
 interface MeetingContextType {
   meetings: Meeting[];
   activeMeeting: Meeting | null;
@@ -50,6 +58,7 @@ interface MeetingContextType {
     email: boolean;
     delete: boolean;
     rename: boolean;
+    nameMeeting: boolean;
     connectCalendar: boolean;
     calendarSignOut: boolean;
   };
@@ -73,12 +82,12 @@ interface MeetingContextType {
   navigateToAIModelSettings: () => void;
   setSearchQuery: (query: string) => void;
   setAudioSource: (src: AudioCaptureMode) => void;
-  selectMeeting: (meeting: Meeting) => void;
+  selectMeeting: (meeting: Meeting, options?: { keepNameModal?: boolean }) => void;
   startRecording: (sourceType?: AudioCaptureMode, initialTitle?: string) => Promise<void>;
   stopRecording: () => Promise<void>;
   cancelRecording: () => void;
   generateSummaryForActive: (template?: string, language?: string, model?: string) => Promise<void>;
-  updateActiveMeeting: (updates: Partial<Meeting>) => Promise<void>;
+  updateActiveMeeting: (updates: Partial<Meeting>, silent?: boolean, targetId?: string) => Promise<void>;
   updateActiveSummary: (updates: Partial<MOMSummary>) => Promise<void>;
   deleteMeeting: (id: string) => Promise<void>;
   togglePinMeeting: (id: string) => Promise<void>;
@@ -86,11 +95,16 @@ interface MeetingContextType {
   closeDeleteModal: () => void;
   openStorageFolder: (target?: string) => Promise<void>;
   purgeOldRecordings: (days: number) => Promise<void>;
-  refreshStorageStats: () => Promise<void>;
+  refreshStorageStats: (force?: boolean) => Promise<void>;
   confirmDeleteMeeting: () => Promise<void>;
   openRenameModal: (meeting: Meeting) => void;
   closeRenameModal: () => void;
   confirmRenameMeeting: (newTitle: string) => Promise<void>;
+  meetingToName: NamingMeetingTarget | null;
+  openNameMeetingModal: (target: NamingMeetingTarget) => void;
+  closeNameMeetingModal: () => void;
+  confirmNameMeeting: (title: string, options?: { autoSummarize?: boolean }) => Promise<void>;
+  skipNameMeeting: () => Promise<void>;
   openModal: (modal: keyof MeetingContextType['modals']) => void;
   closeModal: (modal: keyof MeetingContextType['modals']) => void;
   closeAllModals: () => void;
@@ -147,6 +161,7 @@ export const MeetingProvider: React.FC<{
 
   const [meetingToDelete, setMeetingToDelete] = useState<Meeting | null>(null);
   const [meetingToRename, setMeetingToRename] = useState<Meeting | null>(null);
+  const [meetingToName, setMeetingToName] = useState<NamingMeetingTarget | null>(null);
   const [hasDraftRecovery, setHasDraftRecovery] = useState<boolean>(false);
 
   const [modals, setModals] = useState({
@@ -157,6 +172,7 @@ export const MeetingProvider: React.FC<{
     email: false,
     delete: false,
     rename: false,
+    nameMeeting: false,
     connectCalendar: false,
     calendarSignOut: false,
     ...(initialModals || {})
@@ -424,8 +440,25 @@ export const MeetingProvider: React.FC<{
     try {
       const data = await api.getMeetings();
       setMeetings(data);
-      if (data.length > 0 && !activeMeeting) {
-        setActiveMeeting(data[0]);
+      if (data.length > 0) {
+        if (!activeMeeting) {
+          setActiveMeeting(data[0]);
+        } else {
+          const match = data.find(m => m.id === activeMeeting.id);
+          if (match) {
+            setActiveMeeting(prev => {
+              if (!prev || prev.id !== match.id) return prev;
+              const reconciledSummary = match.summary || prev.summary;
+              return {
+                ...prev,
+                ...match,
+                transcript: (match.transcript && match.transcript.length > 0) ? match.transcript : prev.transcript,
+                summary: reconciledSummary,
+                summaryStatus: reconciledSummary ? 'completed' : prev.summaryStatus
+              };
+            });
+          }
+        }
       }
     } catch (err) {
       console.error('Failed to load meetings:', err);
@@ -449,9 +482,9 @@ export const MeetingProvider: React.FC<{
     }
   };
 
-  const refreshStorageStats = async () => {
+  const refreshStorageStats = async (force = false) => {
     try {
-      const stats = await api.getStorageStats();
+      const stats = await api.getStorageStats(force);
       setStorageStats(stats);
     } catch (err) {
       console.error('Failed to load storage stats:', err);
@@ -572,6 +605,16 @@ export const MeetingProvider: React.FC<{
           handleModelDownloadError(modelName, error);
         });
         unlisteners.push(u6);
+
+        // 7. Built-in AI summary model download progress & completion
+        const u7 = await listen<any>('builtin-ai-download-progress', (event) => {
+          const { status, model } = event.payload || {};
+          if (status === 'completed') {
+            loadSettings();
+            showToast('AI Model Ready', `Model ${model || 'Neural Engine'} is ready for meeting summaries.`, 'success');
+          }
+        });
+        unlisteners.push(u7);
       } catch (e) {
         console.warn('[MeetingContext] Error setting up Tauri listeners:', e);
       }
@@ -764,17 +807,89 @@ export const MeetingProvider: React.FC<{
       email: false,
       delete: false,
       rename: false,
+      nameMeeting: false,
       connectCalendar: false,
       calendarSignOut: false
     });
     setMeetingToDelete(null);
     setMeetingToRename(null);
+    setMeetingToName(null);
   };
 
-  const selectMeeting = (meeting: Meeting) => {
+  const selectMeeting = (meeting: Meeting, options?: { keepNameModal?: boolean }) => {
     setActiveMeeting(meeting);
     setCurrentScreen('notes');
-    closeAllModals();
+    if (!options?.keepNameModal) {
+      closeAllModals();
+    } else {
+      setModals(prev => ({
+        ...prev,
+        import: false,
+        model: false,
+        about: false,
+        ask: false,
+        email: false,
+        delete: false,
+        rename: false,
+        connectCalendar: false,
+        calendarSignOut: false
+      }));
+      setMeetingToDelete(null);
+      setMeetingToRename(null);
+    }
+
+    // Fetch full meeting to ensure complete transcripts, summary, and duration are up to date
+    if (!meeting.transcript || meeting.transcript.length === 0) {
+      // Reload full meeting from api.getMeeting if transcript is empty or needs reconciliation
+    }
+    const shouldFetch = (!meeting.transcript || meeting.transcript.length === 0) || !meeting.summary || !meeting.duration || meeting.duration === '00:00';
+    if (shouldFetch) {
+      api.getMeeting(meeting.id).then(fullMeeting => {
+        if (fullMeeting) {
+          setActiveMeeting(prev => {
+            if (!prev || prev.id !== meeting.id) return prev;
+            const reconciledTranscript = (fullMeeting.transcript && fullMeeting.transcript.length > 0)
+              ? fullMeeting.transcript
+              : prev.transcript;
+            const reconciledDuration = (fullMeeting.duration && fullMeeting.duration !== '00:00')
+              ? fullMeeting.duration
+              : prev.duration;
+            const reconciledSummary = fullMeeting.summary || prev.summary || meeting.summary;
+            const isCustom = prev.title && prev.title !== 'Meeting' && prev.title !== 'Untitled Meeting' && !prev.title.startsWith('Meeting 202');
+            const finalTitle = isCustom ? prev.title : fullMeeting.title;
+            return {
+              ...prev,
+              ...fullMeeting,
+              title: finalTitle,
+              transcript: reconciledTranscript,
+              duration: reconciledDuration,
+              summary: reconciledSummary,
+              summaryStatus: reconciledSummary ? 'completed' : prev.summaryStatus
+            };
+          });
+          setMeetings(prev => {
+            const exists = prev.some(m => m.id === meeting.id);
+            if (!exists) {
+              return [fullMeeting, ...prev];
+            }
+            return prev.map(m => {
+              if (m.id !== meeting.id) return m;
+              const isCustom = m.title && m.title !== 'Meeting' && m.title !== 'Untitled Meeting' && !m.title.startsWith('Meeting 202');
+              const finalTitle = isCustom ? m.title : fullMeeting.title;
+              return {
+                ...m,
+                ...fullMeeting,
+                title: finalTitle,
+                transcript: (fullMeeting.transcript && fullMeeting.transcript.length > 0) ? fullMeeting.transcript : m.transcript,
+                duration: (fullMeeting.duration && fullMeeting.duration !== '00:00') ? fullMeeting.duration : m.duration,
+                summary: fullMeeting.summary || m.summary,
+                summaryStatus: (fullMeeting.summary || m.summary) ? 'completed' : m.summaryStatus
+              };
+            });
+          });
+        }
+      }).catch(err => console.warn('[MeetingContext] Failed to load full meeting:', err));
+    }
   };
 
   const startRecording = async (sourceType?: AudioCaptureMode, initialTitle?: string) => {
@@ -790,7 +905,9 @@ export const MeetingProvider: React.FC<{
     closeAllModals();
 
     const interval = setInterval(() => {
-      setRecordingTimer(t => t + 1);
+      if (!speechService.getIsPaused()) {
+        setRecordingTimer(t => t + 1);
+      }
     }, 1000);
     setTimerInterval(interval);
 
@@ -888,34 +1005,48 @@ export const MeetingProvider: React.FC<{
 
       setMeetings(prev => [newMeeting, ...prev]);
       setActiveMeeting(newMeeting);
-      setCurrentScreen('notes');
-      showToast('Recording saved successfully!', `${lines.length} transcript segments captured.${audioPath ? ' Audio file saved.' : ''}`, 'success');
-      sendDesktopNotification('Meeting Saved Successfully', `Recorded ${duration} with ${lines.length} transcript lines.`);
       await refreshStorageStats();
       localStorage.removeItem('minomeet_draft');
 
-      // Trigger AI Minutes of Meeting generation with live progress animation
-      if (shouldAutoSummarize && lines.length > 0) {
-        setIsGeneratingSummary(true);
-        try {
-          const summary = await api.summarize({
-            transcript: newMeeting.transcript,
-            title: newMeeting.title,
-            template: settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
-            language: settings?.defaultLanguage || 'English',
-            agentId: 'mom_synthesis'
-          });
+      const askToName = settings?.askToNameMeetings !== false;
+      if (askToName) {
+        showToast('Transcription Complete', 'Give your meeting a title or use AI to suggest one.', 'info');
+        setMeetingToName({
+          meetingId: newMeeting.id,
+          defaultTitle: titleToUse,
+          transcript: lines,
+          duration,
+          shouldAutoSummarize
+        });
+        openModal('nameMeeting');
+      } else {
+        setCurrentScreen('notes');
+        showToast('Recording saved successfully!', `${lines.length} transcript segments captured.${audioPath ? ' Audio file saved.' : ''}`, 'success');
+        sendDesktopNotification('Meeting Saved Successfully', `Recorded ${duration} with ${lines.length} transcript lines.`);
 
-          const updated = await api.updateMeeting(newMeeting.id, { summary, summaryStatus: 'completed' });
-          setActiveMeeting(updated);
-          setMeetings(prev => prev.map(m => m.id === updated.id ? updated : m));
-          showToast('Summary generated successfully!', 'Your meeting minutes are ready.', 'success');
-          sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${newMeeting.title}"`);
-        } catch (sumErr: any) {
-          console.error('Auto summary generation error:', sumErr);
-          showToast('Summary Notice', sumErr.message || 'Could not generate summary.', 'warning');
-        } finally {
-          setIsGeneratingSummary(false);
+        // Trigger AI Minutes of Meeting generation with live progress animation
+        if (shouldAutoSummarize && lines.length > 0) {
+          setIsGeneratingSummary(true);
+          try {
+            const summary = await api.summarize({
+              transcript: newMeeting.transcript,
+              title: newMeeting.title,
+              template: settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
+              language: settings?.defaultLanguage || 'English',
+              agentId: 'mom_synthesis'
+            });
+
+            const updated = await api.updateMeeting(newMeeting.id, { summary, summaryStatus: 'completed' });
+            setActiveMeeting(updated);
+            setMeetings(prev => prev.map(m => m.id === updated.id ? updated : m));
+            showToast('Summary generated successfully!', 'Your meeting minutes are ready.', 'success');
+            sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${newMeeting.title}"`);
+          } catch (sumErr: any) {
+            console.error('Auto summary generation error:', sumErr);
+            showToast('Summary Notice', sumErr.message || 'Could not generate summary.', 'warning');
+          } finally {
+            setIsGeneratingSummary(false);
+          }
         }
       }
     } catch (err: any) {
@@ -948,6 +1079,11 @@ export const MeetingProvider: React.FC<{
   const generateSummaryForActive = async (template?: string, language?: string) => {
     if (!activeMeeting || isGeneratingSummary) return;
 
+    if (!activeMeeting.transcript || activeMeeting.transcript.length === 0) {
+      showToast('No speech transcript', 'Cannot generate summary: this meeting has no transcription lines.', 'error');
+      return;
+    }
+
     const activeModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
     if (!activeModel.isUsable) {
       showToast(
@@ -970,10 +1106,11 @@ export const MeetingProvider: React.FC<{
         agentId: 'mom_synthesis'
       });
 
-      const updated = await api.updateMeeting(activeMeeting.id, { summary, summaryStatus: 'completed' });
-      setActiveMeeting(updated);
-      setMeetings(prev => prev.map(m => m.id === updated.id ? updated : m));
-      showToast('Summary generated successfully!', 'Your meeting minutes are ready.', 'success');
+      // Target update: save summary to Tauri and local storage without replacing transcript
+      await api.saveMeetingSummary(activeMeeting.id, summary);
+      setActiveMeeting(prev => prev && prev.id === activeMeeting.id ? { ...prev, summary, summaryStatus: 'completed' } : prev);
+      setMeetings(prev => prev.map(m => m.id === activeMeeting.id ? { ...m, summary, summaryStatus: 'completed' } : m));
+      showToast('Summary generated successfully!', 'Your meeting minutes have been saved locally.', 'success');
       sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${activeMeeting.title}"`);
     } catch (err: any) {
       showToast('Generation failed', err.message, 'error');
@@ -982,22 +1119,34 @@ export const MeetingProvider: React.FC<{
     }
   };
 
-  const updateActiveMeeting = async (updates: Partial<Meeting>) => {
-    if (!activeMeeting) return;
+  const updateActiveMeeting = async (updates: Partial<Meeting>, silent?: boolean, targetId?: string) => {
+    const idToUpdate = targetId || activeMeeting?.id;
+    if (!idToUpdate) return;
     try {
-      const updated = await api.updateMeeting(activeMeeting.id, updates);
-      setActiveMeeting(updated);
-      setMeetings(prev => prev.map(m => m.id === updated.id ? updated : m));
-      showToast('Saved', 'Your changes have been saved.', 'success');
+      const updated = await api.updateMeeting(idToUpdate, updates);
+      setActiveMeeting(prev => prev && prev.id === idToUpdate ? { ...prev, ...updated, ...updates } : prev);
+      setMeetings(prev => prev.map(m => m.id === idToUpdate ? { ...m, ...updated, ...updates } : m));
+      if (!silent) {
+        showToast('Saved', 'Your changes have been saved.', 'success');
+      }
     } catch (err: any) {
-      showToast('Save failed', err.message, 'error');
+      if (!silent) {
+        showToast('Save failed', err.message, 'error');
+      }
     }
   };
 
   const updateActiveSummary = async (summaryUpdates: Partial<MOMSummary>) => {
     if (!activeMeeting || !activeMeeting.summary) return;
     const newSummary: MOMSummary = { ...activeMeeting.summary, ...summaryUpdates };
-    await updateActiveMeeting({ summary: newSummary });
+    try {
+      await api.saveMeetingSummary(activeMeeting.id, newSummary);
+      setActiveMeeting(prev => prev && prev.id === activeMeeting.id ? { ...prev, summary: newSummary } : prev);
+      setMeetings(prev => prev.map(m => m.id === activeMeeting.id ? { ...m, summary: newSummary } : m));
+      showToast('Saved', 'Your changes have been saved.', 'success');
+    } catch (err: any) {
+      showToast('Save failed', err.message, 'error');
+    }
   };
 
   // Delete modal flow
@@ -1042,20 +1191,137 @@ export const MeetingProvider: React.FC<{
   };
 
   const confirmRenameMeeting = async (newTitle: string) => {
-    if (!meetingToRename || !newTitle.trim()) return;
+    if (!meetingToRename) return;
+    const cleaned = (newTitle || '').replace(/[\x00-\x1F\x7F]/g, '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    const finalTitle = cleaned.slice(0, 120);
     const id = meetingToRename.id;
     try {
-      const updated = await api.updateMeeting(id, { title: newTitle.trim() });
-      setMeetings(prev => prev.map(m => m.id === id ? updated : m));
+      const updated = await api.updateMeeting(id, { title: finalTitle });
+      setMeetings(prev => prev.map(m => m.id === id ? { ...m, ...updated, title: finalTitle } : m));
       if (activeMeeting?.id === id) {
-        setActiveMeeting(updated);
+        setActiveMeeting(prev => prev ? { ...prev, ...updated, title: finalTitle } : prev);
       }
-      showToast('Meeting renamed successfully', newTitle.trim(), 'success');
+      showToast('Meeting renamed successfully', finalTitle, 'success');
     } catch (err: any) {
       showToast('Rename failed', err.message, 'error');
     } finally {
       closeRenameModal();
     }
+  };
+
+  const openNameMeetingModal = (target: NamingMeetingTarget) => {
+    setMeetingToName(target);
+    openModal('nameMeeting');
+  };
+
+  const closeNameMeetingModal = () => {
+    closeModal('nameMeeting');
+    setMeetingToName(null);
+  };
+
+  const confirmNameMeeting = async (title: string, options?: { autoSummarize?: boolean }) => {
+    if (!meetingToName) return;
+    const { meetingId, shouldAutoSummarize, transcript, duration, defaultTitle } = meetingToName;
+    const cleaned = (title || '').replace(/[\x00-\x1F\x7F]/g, '').replace(/\s+/g, ' ').trim();
+    const finalTitle = cleaned ? cleaned.slice(0, 120) : (defaultTitle || 'Meeting');
+    const finalAutoSum = options?.autoSummarize ?? shouldAutoSummarize ?? true;
+
+    // Immediately close modal & navigate to notes so user has instant feedback
+    closeNameMeetingModal();
+    setCurrentScreen('notes');
+
+    try {
+      // 1. Immediately update React state so sidebar and notes header reflect title synchronously
+      setMeetings(prev => {
+        const match = prev.find(m => m.id === meetingId);
+        if (match) {
+          return prev.map(m => (m.id === meetingId ? { ...m, title: finalTitle } : m));
+        }
+        if (activeMeeting && activeMeeting.id === meetingId) {
+          return [{ ...activeMeeting, title: finalTitle }, ...prev];
+        }
+        return prev;
+      });
+      setActiveMeeting(prev =>
+        prev?.id === meetingId ? { ...prev, title: finalTitle } : prev
+      );
+
+      // 2. Persist to storage & database
+      const updated = await api.updateMeeting(meetingId, { title: finalTitle });
+      setMeetings(prev => {
+        const match = prev.find(m => m.id === meetingId);
+        if (match) {
+          return prev.map(m => (m.id === meetingId ? { ...m, ...updated, title: finalTitle } : m));
+        }
+        return [{ ...updated, title: finalTitle }, ...prev];
+      });
+      setActiveMeeting(prev =>
+        prev?.id === meetingId ? { ...prev, ...updated, title: finalTitle } : prev
+      );
+      showToast('Meeting saved successfully', `"${finalTitle}"`, 'success');
+      sendDesktopNotification('Meeting Saved Successfully', `Recorded ${duration || ''} with ${transcript?.length || 0} transcript lines.`);
+
+      // 3. Auto-summarize if requested
+      if (finalAutoSum && transcript && transcript.length > 0) {
+        setIsGeneratingSummary(true);
+        try {
+          const summary = await api.summarize({
+            meetingId,
+            transcript,
+            title: finalTitle,
+            template: settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
+            language: settings?.defaultLanguage || 'English',
+            agentId: 'mom_synthesis'
+          });
+          const summaryUpdated = await api.updateMeeting(meetingId, {
+            summary,
+            summaryStatus: 'completed',
+            title: finalTitle
+          });
+          setActiveMeeting(prev =>
+            prev?.id === meetingId
+              ? { ...prev, ...summaryUpdated, summary, summaryStatus: 'completed', title: finalTitle }
+              : prev
+          );
+          setMeetings(prev =>
+            prev.map(m =>
+              m.id === meetingId
+                ? { ...m, ...summaryUpdated, summary, summaryStatus: 'completed', title: finalTitle }
+                : m
+            )
+          );
+          showToast('Summary generated successfully!', 'Your meeting minutes are ready.', 'success');
+          sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${finalTitle}"`);
+        } catch (sumErr: any) {
+          console.error('Summary generation error:', sumErr);
+          try {
+            const failedUpdated = await api.updateMeeting(meetingId, {
+              summaryStatus: 'error',
+              title: finalTitle
+            });
+            setActiveMeeting(prev =>
+              prev?.id === meetingId ? { ...prev, ...failedUpdated, summaryStatus: 'error', title: finalTitle } : prev
+            );
+            setMeetings(prev =>
+              prev.map(m =>
+                m.id === meetingId ? { ...m, ...failedUpdated, summaryStatus: 'error', title: finalTitle } : m
+              )
+            );
+          } catch (e) {}
+          showToast('Summary Notice', sumErr.message || 'Could not generate summary.', 'warning');
+        } finally {
+          setIsGeneratingSummary(false);
+        }
+      }
+    } catch (err: any) {
+      showToast('Failed to save meeting title', err.message, 'error');
+    }
+  };
+
+  const skipNameMeeting = async () => {
+    if (!meetingToName) return;
+    await confirmNameMeeting(meetingToName.defaultTitle);
   };
 
   const deleteMeeting = async (id: string) => {
@@ -1212,6 +1478,7 @@ export const MeetingProvider: React.FC<{
         toasts,
         meetingToDelete,
         meetingToRename,
+        meetingToName,
         transcriptionModels,
         activeTranscriptionModel,
         engineStatus,
@@ -1238,6 +1505,10 @@ export const MeetingProvider: React.FC<{
         openRenameModal,
         closeRenameModal,
         confirmRenameMeeting,
+        openNameMeetingModal,
+        closeNameMeetingModal,
+        confirmNameMeeting,
+        skipNameMeeting,
         openModal,
         closeModal,
         closeAllModals,

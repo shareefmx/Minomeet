@@ -8,8 +8,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { AIProviderConnector } from '../shared/AIProviderConnector';
 import { useOnboarding } from '@/contexts/OnboardingContext';
+import { api } from '@/services/api';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { getDownloadTotalMb, getSummaryModelSizeMb } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 
 const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
@@ -51,16 +53,20 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     setApiTestStatus,
     apiErrorMessage,
     setApiErrorMessage,
+    setApiFetchedModels,
   } = useOnboarding();
 
   const [isMac, setIsMac] = useState(true);
   const [isCompleting, setIsCompleting] = useState(false);
 
+  const targetSummaryModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
+  const expectedSummaryMb = getSummaryModelSizeMb(targetSummaryModel) || 2614.0;
+
   const [parakeetState, setParakeetState] = useState<ModelDownloadState>({
     status: parakeetDownloaded ? 'ready' : 'queued',
     progress: parakeetDownloaded ? 100 : 0,
-    downloadedMb: parakeetDownloaded ? 639.6 : 0,
-    totalMb: 639.6,
+    downloadedMb: parakeetDownloaded ? 670.0 : 0,
+    totalMb: 670.0,
     speedMbps: 0,
     etaSeconds: 0,
   });
@@ -68,14 +74,41 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   const [summaryState, setSummaryState] = useState<ModelDownloadState>({
     status: summaryModelDownloaded ? 'ready' : 'queued',
     progress: summaryModelDownloaded ? 100 : 0,
-    downloadedMb: summaryModelDownloaded ? 2614.0 : 0,
-    totalMb: 2614.0,
+    downloadedMb: summaryModelDownloaded ? expectedSummaryMb : 0,
+    totalMb: expectedSummaryMb,
     speedMbps: 0,
     etaSeconds: 0,
   });
 
   const parakeetStartedRef = useRef(false);
   const summaryStartedRef = useRef(false);
+
+  // Synchronize state when context changes (e.g. background verification finishes)
+  useEffect(() => {
+    if (parakeetDownloaded) {
+      setParakeetState((prev) => ({
+        ...prev,
+        status: 'ready',
+        progress: 100,
+        downloadedMb: prev.totalMb || 670.0,
+        error: undefined,
+      }));
+    }
+  }, [parakeetDownloaded]);
+
+  useEffect(() => {
+    if (summaryModelDownloaded) {
+      const expectedMb = getSummaryModelSizeMb(targetSummaryModel) || 2614.0;
+      setSummaryState((prev) => ({
+        ...prev,
+        status: 'ready',
+        progress: 100,
+        downloadedMb: expectedMb,
+        totalMb: expectedMb,
+        error: undefined,
+      }));
+    }
+  }, [summaryModelDownloaded, targetSummaryModel]);
 
   useEffect(() => {
     const checkPlatform = async () => {
@@ -94,14 +127,17 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     // Start Parakeet download if not downloaded
     if (!parakeetDownloaded && !parakeetStartedRef.current) {
       parakeetStartedRef.current = true;
-      setParakeetState((prev) => ({ ...prev, status: 'downloading' }));
+      setParakeetState((prev) => ({ ...prev, status: 'downloading', error: undefined, progress: 0 }));
       invoke('parakeet_download_model', { modelName: PARAKEET_MODEL }).catch((err) => {
         const errStr = String(err);
         if (!errStr.includes('already in progress')) {
           console.error('[DownloadProgressStep] Parakeet start failed:', err);
+          setParakeetDownloaded(false);
           setParakeetState((prev) => ({
             ...prev,
             status: 'failed',
+            progress: 0,
+            downloadedMb: 0,
             error: errStr,
           }));
         }
@@ -112,14 +148,17 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     if (setupMode === 'local' && !summaryModelDownloaded && !summaryStartedRef.current) {
       summaryStartedRef.current = true;
       const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
-      setSummaryState((prev) => ({ ...prev, status: 'downloading' }));
+      setSummaryState((prev) => ({ ...prev, status: 'downloading', error: undefined, progress: 0 }));
       invoke('builtin_ai_download_model', { modelName: targetModel }).catch((err) => {
         const errStr = String(err);
         if (!errStr.includes('already in progress')) {
           console.error('[DownloadProgressStep] Summary start failed:', err);
+          setSummaryModelDownloaded(false);
           setSummaryState((prev) => ({
             ...prev,
             status: 'failed',
+            progress: 0,
+            downloadedMb: 0,
             error: errStr,
           }));
         }
@@ -131,6 +170,8 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     setupMode,
     selectedSummaryModel,
     recommendedSummaryModel,
+    setParakeetDownloaded,
+    setSummaryModelDownloaded,
   ]);
 
   // 2. Parakeet download progress event listeners
@@ -144,32 +185,37 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
         setParakeetState((prev) => {
           if (status === 'completed') {
             setParakeetDownloaded(true);
+            const total = total_mb || 670.0;
             return {
               ...prev,
               status: 'ready',
               progress: 100,
-              downloadedMb: total_mb ?? 639.6,
-              totalMb: total_mb ?? 639.6,
+              downloadedMb: total,
+              totalMb: total,
               speedMbps: 0,
               etaSeconds: 0,
+              error: undefined,
             };
           }
           if (status === 'cancelled') {
+            setParakeetDownloaded(false);
             return {
               ...prev,
               status: 'cancelled',
+              progress: 0,
+              downloadedMb: 0,
               speedMbps: 0,
               etaSeconds: 0,
             };
           }
 
-          const curProg = Math.max(prev.progress, progress ?? 0);
+          const curProg = Math.max(0, Math.min(99, progress ?? 0));
           return {
             ...prev,
             status: 'downloading',
             progress: curProg,
             downloadedMb: downloaded_mb ?? prev.downloadedMb,
-            totalMb: total_mb ?? prev.totalMb,
+            totalMb: total_mb || prev.totalMb,
             speedMbps: speed_mbps ?? prev.speedMbps,
             error: undefined,
           };
@@ -186,9 +232,10 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
             ...prev,
             status: 'ready',
             progress: 100,
-            downloadedMb: prev.totalMb || 639.6,
+            downloadedMb: prev.totalMb || 670.0,
             speedMbps: 0,
             etaSeconds: 0,
+            error: undefined,
           }));
         }
       }
@@ -198,9 +245,12 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
       'parakeet-model-download-error',
       (event) => {
         if (event.payload.modelName === PARAKEET_MODEL) {
+          setParakeetDownloaded(false);
           setParakeetState((prev) => ({
             ...prev,
             status: 'failed',
+            progress: 0,
+            downloadedMb: 0,
             error: event.payload.error || 'Download failed',
             speedMbps: 0,
             etaSeconds: 0,
@@ -229,46 +279,58 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
       status: string;
       error?: string;
     }>('builtin-ai-download-progress', (event) => {
-      const { progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
+      const { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
+      const currentTarget = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
+      if (model && model !== currentTarget) return;
+
+      const fallbackMb = getSummaryModelSizeMb(currentTarget) || 2614.0;
+      const finalTotalMb = getDownloadTotalMb(total_mb, currentTarget) || fallbackMb;
 
       setSummaryState((prev) => {
-        if (status === 'completed' || progress >= 100) {
-          setSummaryModelDownloaded(true);
-          return {
-            ...prev,
-            status: 'ready',
-            progress: 100,
-            downloadedMb: total_mb ?? 2614.0,
-            totalMb: total_mb ?? 2614.0,
-            speedMbps: 0,
-            etaSeconds: 0,
-          };
-        }
         if (status === 'error') {
+          setSummaryModelDownloaded(false);
           return {
             ...prev,
             status: 'failed',
+            progress: 0,
+            downloadedMb: 0,
             error: error || 'Summary download error',
             speedMbps: 0,
             etaSeconds: 0,
           };
         }
         if (status === 'cancelled') {
+          setSummaryModelDownloaded(false);
           return {
             ...prev,
             status: 'cancelled',
+            progress: 0,
+            downloadedMb: 0,
             speedMbps: 0,
             etaSeconds: 0,
           };
         }
+        if (status === 'completed') {
+          setSummaryModelDownloaded(true);
+          return {
+            ...prev,
+            status: 'ready',
+            progress: 100,
+            downloadedMb: finalTotalMb,
+            totalMb: finalTotalMb,
+            speedMbps: 0,
+            etaSeconds: 0,
+            error: undefined,
+          };
+        }
 
-        const curProg = Math.max(prev.progress, progress ?? 0);
+        const curProg = Math.max(0, Math.min(99, progress ?? 0));
         return {
           ...prev,
           status: 'downloading',
           progress: curProg,
           downloadedMb: downloaded_mb ?? prev.downloadedMb,
-          totalMb: total_mb ?? prev.totalMb,
+          totalMb: finalTotalMb,
           speedMbps: speed_mbps ?? prev.speedMbps,
           error: undefined,
         };
@@ -278,24 +340,35 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [setupMode, setSummaryModelDownloaded]);
+  }, [setupMode, selectedSummaryModel, recommendedSummaryModel, setSummaryModelDownloaded]);
 
   // Cancel / Retry Handlers
   const handleCancelParakeet = async () => {
     try {
       await invoke('parakeet_cancel_download', { modelName: PARAKEET_MODEL });
-      setParakeetState((prev) => ({ ...prev, status: 'cancelled' }));
+      setParakeetDownloaded(false);
+      setParakeetState((prev) => ({
+        ...prev,
+        status: 'cancelled',
+        progress: 0,
+        downloadedMb: 0,
+        speedMbps: 0,
+      }));
     } catch (e) {
       console.error('[DownloadProgressStep] Cancel parakeet failed:', e);
     }
   };
 
   const handleRetryParakeet = async () => {
+    parakeetStartedRef.current = true;
+    setParakeetDownloaded(false);
     setParakeetState((prev) => ({
       ...prev,
       status: 'downloading',
       error: undefined,
       progress: 0,
+      downloadedMb: 0,
+      speedMbps: 0,
     }));
     try {
       await invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL });
@@ -305,6 +378,8 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
         ...prev,
         status: 'failed',
         error: String(e),
+        progress: 0,
+        downloadedMb: 0,
       }));
     }
   };
@@ -313,19 +388,30 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
     try {
       await invoke('builtin_ai_cancel_download', { modelName: targetModel });
-      setSummaryState((prev) => ({ ...prev, status: 'cancelled' }));
+      setSummaryModelDownloaded(false);
+      setSummaryState((prev) => ({
+        ...prev,
+        status: 'cancelled',
+        progress: 0,
+        downloadedMb: 0,
+        speedMbps: 0,
+      }));
     } catch (e) {
       console.error('[DownloadProgressStep] Cancel summary failed:', e);
     }
   };
 
   const handleRetrySummary = async () => {
+    summaryStartedRef.current = true;
+    setSummaryModelDownloaded(false);
     const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
     setSummaryState((prev) => ({
       ...prev,
       status: 'downloading',
       error: undefined,
       progress: 0,
+      downloadedMb: 0,
+      speedMbps: 0,
     }));
     try {
       await invoke('builtin_ai_download_model', { modelName: targetModel });
@@ -335,17 +421,45 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
         ...prev,
         status: 'failed',
         error: String(e),
+        progress: 0,
+        downloadedMb: 0,
       }));
     }
   };
 
   // Continue gating logic
-  const isTranscriptionReady = parakeetState.status === 'ready' || parakeetDownloaded;
+  const isTranscriptionReady = parakeetState.status === 'ready' && parakeetDownloaded;
   const isApiReady = setupMode === 'api' ? apiTestStatus === 'connected' : true;
   const canContinue = isTranscriptionReady && isApiReady && !isCompleting;
 
   const handleContinue = async () => {
     if (!canContinue) return;
+
+    if (setupMode === 'api') {
+      const modelToSave = apiModel || 'gpt-4o-mini';
+      try {
+        await api.aiProviderSave({
+          provider: apiProvider,
+          model: modelToSave,
+          endpoint: apiEndpoint.trim() || undefined,
+          apiKey: apiKey.trim() || undefined,
+        });
+        await api.setDefaultLlm({
+          provider: apiProvider,
+          model: modelToSave,
+          endpoint: apiEndpoint.trim() || undefined,
+          apiKey: apiKey.trim() || undefined,
+        });
+        await api.updateSettings({
+          activeAIProvider: apiProvider,
+          selectedModel: modelToSave,
+          summaryProvider: apiProvider,
+          summaryModel: modelToSave,
+        });
+      } catch (e) {
+        console.warn('[DownloadProgressStep] Failed to pre-save API provider:', e);
+      }
+    }
 
     if (isMac) {
       // On macOS, navigate to permissions step
@@ -411,7 +525,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
               </div>
             )}
             {isReady && (
-              <div className="w-6 h-6 rounded-full bg-[#2563eb] flex items-center justify-center text-white shadow-2xs">
+              <div className="w-6 h-6 rounded-full bg-[#004CB3] flex items-center justify-center text-white shadow-2xs">
                 <Check className="w-3.5 h-3.5 text-white stroke-[2.5]" />
               </div>
             )}
@@ -435,8 +549,8 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
               className={cn(
                 'h-full rounded-full transition-all duration-300',
                 isReady
-                  ? 'bg-[#2563eb]'
-                  : 'bg-gradient-to-r from-[#4f46e5] to-[#312e81]'
+                  ? 'bg-[#004CB3]'
+                  : 'bg-gradient-to-r from-[#2563eb] to-[#1d4ed8]'
               )}
               style={{ width: `${Math.min(100, Math.max(0, state.progress))}%` }}
             />
@@ -480,14 +594,24 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   };
 
   const isLocal = setupMode === 'local';
+  const areModelsReady =
+    isTranscriptionReady && (setupMode === 'api' ? apiTestStatus === 'connected' : summaryModelDownloaded && summaryState.status === 'ready');
+  const continueHelperText =
+    setupMode === 'api' && isTranscriptionReady && apiTestStatus !== 'connected'
+      ? 'Test the connection to continue'
+      : undefined;
 
   return (
     <OnboardingContainer
       title={isLocal ? 'Getting things ready' : 'Connect and download'}
       description={
         isLocal
-          ? 'You can start using Minomeet after downloading the Transcription Engine.'
-          : 'Set up your API provider and download the transcription model to begin.'
+          ? areModelsReady
+            ? 'Your AI models are installed and ready on-device.'
+            : 'You can start using Minomeet after downloading the Transcription Engine.'
+          : areModelsReady
+            ? 'Your API provider and transcription model are connected and ready.'
+            : 'Set up your API provider and download the transcription model to begin.'
       }
       step={3}
       totalSteps={4}
@@ -496,6 +620,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
       canGoNext={canContinue}
       isNextLoading={isCompleting}
       nextLabel={isCompleting ? 'Finalizing...' : 'Continue'}
+      helperText={continueHelperText}
       showBackButton={true}
     >
       <div className="w-full max-w-xl space-y-4">
@@ -531,6 +656,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
             onApiKeyChange={setApiKey}
             onModelChange={setApiModel}
             onEndpointChange={setApiEndpoint}
+            onModelsFetched={setApiFetchedModels}
             onTestResult={(success, err) => {
               setApiTestStatus(success ? 'connected' : 'error');
               setApiErrorMessage(err);
@@ -548,14 +674,14 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.25, ease: 'easeOut' }}
-              className="bg-[#eef2ff] border border-indigo-100 rounded-2xl p-4 text-sm text-indigo-950 flex items-start gap-3 shadow-xs text-left"
+              className="bg-[#eff6ff] border border-blue-100 rounded-2xl p-4 text-sm text-[#1e3a8a] flex items-start gap-3 shadow-xs text-left"
             >
-              <Download className="w-5 h-5 text-indigo-600 flex-shrink-0 mt-0.5" />
+              <Download className="w-5 h-5 text-[#2563eb] flex-shrink-0 mt-0.5" />
               <div>
-                <p className="font-semibold text-indigo-900">
+                <p className="font-semibold text-[#1e3a8a]">
                   You can continue while this finishes
                 </p>
-                <p className="text-indigo-700/90 text-xs mt-0.5 leading-relaxed">
+                <p className="text-blue-700/90 text-xs mt-0.5 leading-relaxed">
                   Download will continue in the background.
                 </p>
               </div>

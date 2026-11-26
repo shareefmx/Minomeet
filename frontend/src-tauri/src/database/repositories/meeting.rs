@@ -62,7 +62,7 @@ impl MeetingsRepository {
 
         // Get meeting details
         let meeting: Option<MeetingModel> =
-            sqlx::query_as("SELECT id, title, created_at, updated_at, folder_path FROM meetings WHERE id = ?")
+            sqlx::query_as("SELECT id, title, created_at, updated_at, folder_path, duration FROM meetings WHERE id = ?")
                 .bind(meeting_id)
                 .fetch_optional(&mut *transaction)
                 .await?;
@@ -72,15 +72,66 @@ impl MeetingsRepository {
             return Err(SqlxError::RowNotFound);
         }
 
-        if let Some(meeting) = meeting {
+        if let Some(mut meeting) = meeting {
             // Get all transcripts for this meeting
             let transcripts =
-                sqlx::query_as::<_, Transcript>("SELECT * FROM transcripts WHERE meeting_id = ?")
+                sqlx::query_as::<_, Transcript>("SELECT * FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time ASC")
                     .bind(meeting_id)
                     .fetch_all(&mut *transaction)
                     .await?;
 
+            // Fetch summary if available
+            let summary_row: Option<String> = sqlx::query_scalar(
+                "SELECT result FROM summary_processes WHERE meeting_id = ? AND result IS NOT NULL",
+            )
+            .bind(meeting_id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .unwrap_or(None);
+
+            // Lazy duration fix: if duration is missing/0 in DB, calculate from last segment
+            let mut final_duration = meeting.duration.unwrap_or(0.0);
+            if final_duration <= 0.0 && !transcripts.is_empty() {
+                if let Some(last) = transcripts.last() {
+                    let end_sec = last.audio_end_time.unwrap_or(0.0);
+                    let start_sec = last.audio_start_time.unwrap_or(0.0);
+                    let seg_dur = last.duration.unwrap_or(0.0);
+                    let calc = if end_sec > 0.0 {
+                        end_sec
+                    } else if start_sec > 0.0 || seg_dur > 0.0 {
+                        start_sec + seg_dur
+                    } else {
+                        0.0
+                    };
+                    if calc > 0.0 {
+                        final_duration = calc;
+                        meeting.duration = Some(calc);
+                        let _ = sqlx::query("UPDATE meetings SET duration = ? WHERE id = ?")
+                            .bind(calc)
+                            .bind(meeting_id)
+                            .execute(&mut *transaction)
+                            .await;
+                    }
+                }
+            }
+
             transaction.commit().await?;
+
+            let summary_val = summary_row.and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok());
+
+            let formatted_duration = if final_duration > 0.0 {
+                let total = final_duration.round() as u64;
+                let h = total / 3600;
+                let m = (total % 3600) / 60;
+                let s = total % 60;
+                if h > 0 {
+                    Some(format!("{:02}:{:02}:{:02}", h, m, s))
+                } else {
+                    Some(format!("{:02}:{:02}", m, s))
+                }
+            } else {
+                Some("00:00".to_string())
+            };
 
             // Convert Transcript to MeetingTranscript
             let meeting_transcripts = transcripts
@@ -92,6 +143,10 @@ impl MeetingsRepository {
                     audio_start_time: t.audio_start_time,
                     audio_end_time: t.audio_end_time,
                     duration: t.duration,
+                    speaker: t.speaker,
+                    original_text: t.original_text,
+                    enhanced: t.enhanced,
+                    enhanced_at: t.enhanced_at,
                 })
                 .collect::<Vec<_>>();
 
@@ -101,6 +156,9 @@ impl MeetingsRepository {
                 created_at: meeting.created_at.0.to_rfc3339(),
                 updated_at: meeting.updated_at.0.to_rfc3339(),
                 transcripts: meeting_transcripts,
+                summary: summary_val,
+                duration: Some(final_duration),
+                formatted_duration,
             }))
         } else {
             transaction.rollback().await?;

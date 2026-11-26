@@ -74,6 +74,11 @@ impl SettingsRepository {
     ) -> std::result::Result<(), sqlx::Error> {
         let norm = crate::summary::keychain::normalize_provider_name(provider);
 
+        // Guard: Never overwrite real Keychain secret with a masked placeholder key
+        if api_key.contains("...") {
+            return Ok(());
+        }
+
         // Always store in macOS Keychain
         let _ = crate::summary::keychain::set_key(&norm, api_key);
 

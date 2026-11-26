@@ -166,7 +166,7 @@ export function PermissionsStep({ onComplete }: { onComplete?: () => void } = {}
           {/* Row 1: Microphone */}
           <div className="p-5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#eef2ff] text-indigo-600 flex items-center justify-center flex-shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#eff6ff] text-[#2563eb] flex items-center justify-center flex-shrink-0">
                 <Mic className="w-5 h-5 stroke-[1.75]" />
               </div>
               <div className="min-w-0">
@@ -211,7 +211,7 @@ export function PermissionsStep({ onComplete }: { onComplete?: () => void } = {}
           {/* Row 2: System Audio */}
           <div className="p-5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#eef2ff] text-indigo-600 flex items-center justify-center flex-shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#eff6ff] text-[#2563eb] flex items-center justify-center flex-shrink-0">
                 <Volume2 className="w-5 h-5 stroke-[1.75]" />
               </div>
               <div className="min-w-0">

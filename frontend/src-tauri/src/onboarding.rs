@@ -240,7 +240,7 @@ pub async fn complete_onboarding<R: Runtime>(
         }
 
         if let Some(ref key) = api_key {
-            if !key.trim().is_empty() {
+            if !key.trim().is_empty() && !key.contains("...") && !key.contains("••••") {
                 if let Err(e) = SettingsRepository::save_api_key(pool, &norm_provider, key).await {
                     error!("Failed to save API key: {}", e);
                     return Err(format!("Failed to save API key: {}", e));

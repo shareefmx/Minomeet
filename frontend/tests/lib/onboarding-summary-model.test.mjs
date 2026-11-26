@@ -92,3 +92,14 @@ assert.equal(getSummaryModelSizeLabel('unknown:model'), '');
 assert.equal(getDownloadTotalMb(0, 'qwen3.5:4b'), 2614);
 assert.equal(getDownloadTotalMb(undefined, 'qwen3.5:2b'), 1221);
 assert.equal(getDownloadTotalMb(512, 'qwen3.5:4b'), 512);
+
+// Verification for error/missing states:
+assert.equal(
+  resolveOnboardingSummaryModelStatus({
+    selectedModel: 'qwen3.5:4b',
+    recommendedModel: 'qwen3.5:4b',
+    selectedModelReady: false,
+  }).summaryModelDownloaded,
+  false,
+  'missing/error summary model must remain un-downloaded (not false 100%)'
+);

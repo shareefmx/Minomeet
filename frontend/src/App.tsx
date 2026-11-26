@@ -14,8 +14,10 @@ import { FollowUpEmailModal } from './components/modals/FollowUpEmailModal';
 import { AboutModal } from './components/modals/AboutModal';
 import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
 import { RenameMeetingModal } from './components/modals/RenameMeetingModal';
+import { NameMeetingModal } from './components/modals/NameMeetingModal';
 import { ConnectCalendarModal } from './components/modals/ConnectCalendarModal';
 import { CalendarSignOutModal } from './components/modals/CalendarSignOutModal';
+import { UpdateNoticeToast } from './components/UpdateNoticeToast';
 import { X, AlertCircle, RotateCw } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -73,8 +75,12 @@ export const App: React.FC = () => {
       <AboutModal />
       <DeleteConfirmModal />
       <RenameMeetingModal />
+      <NameMeetingModal />
       <ConnectCalendarModal />
       <CalendarSignOutModal />
+
+      {/* Update Notice Toast */}
+      <UpdateNoticeToast />
 
       {/* Toast Notification Container */}
       <ToastHost />

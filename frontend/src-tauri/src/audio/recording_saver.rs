@@ -216,6 +216,13 @@ impl RecordingSaver {
         }
     }
 
+    /// Stop accumulation immediately
+    pub fn stop_accumulation(&self) {
+        if let Ok(mut is_saving) = self.is_saving.lock() {
+            *is_saving = false;
+        }
+    }
+
     /// Initialize meeting folder structure and metadata
     ///
     /// # Arguments

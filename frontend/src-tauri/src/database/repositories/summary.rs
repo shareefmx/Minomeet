@@ -32,27 +32,55 @@ impl SummaryProcessesRepository {
             .is_some();
 
         if !meeting_exists {
+            let now = Utc::now();
+            let title = summary.get("title").and_then(|t| t.as_str()).unwrap_or("Meeting");
+            let _ = sqlx::query(
+                "INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)
+                 ON CONFLICT(id) DO NOTHING",
+            )
+            .bind(meeting_id)
+            .bind(title)
+            .bind(now)
+            .bind(now)
+            .execute(&mut *transaction)
+            .await;
             log_info!(
-                "Attempted to save summary for a non-existent meeting_id: {}",
+                "Defensively created meeting row for summary persistence: {}",
                 meeting_id
             );
-            transaction.rollback().await?;
-            return Ok(false);
         }
 
-        let result_json = serde_json::to_string(summary);
-        if result_json.is_err() {
-            error!("Can't convert the json to string for saving to Database");
-            transaction.rollback().await?;
-            return Ok(false);
-        }
+        // Database-level guard: capture segment count before summary operation
+        let count_before: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?"
+        )
+        .bind(meeting_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+
+        let result_str = match serde_json::to_string(summary) {
+            Ok(s) => s,
+            Err(e) => {
+                error!("Can't convert the json to string for saving to Database: {}", e);
+                transaction.rollback().await?;
+                return Ok(false);
+            }
+        };
         let now = Utc::now();
-        let update = sqlx::query("UPDATE summary_processes SET result = ?, updated_at = ? WHERE meeting_id = ?")
-            .bind(&result_json.unwrap())
-            .bind(now)
-            .bind(meeting_id)
-            .execute(&mut *transaction)
-            .await?;
+        let update = sqlx::query(
+            "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result)
+             VALUES (?, 'completed', ?, ?, ?)
+             ON CONFLICT(meeting_id) DO UPDATE SET
+                 status = 'completed',
+                 result = excluded.result,
+                 updated_at = excluded.updated_at"
+        )
+        .bind(meeting_id)
+        .bind(now)
+        .bind(now)
+        .bind(&result_str)
+        .execute(&mut *transaction)
+        .await?;
         if update.rows_affected() == 0 {
             transaction.rollback().await?;
             return Ok(false);
@@ -64,10 +92,30 @@ impl SummaryProcessesRepository {
             .execute(&mut *transaction)
             .await?;
 
+        // Database-level guard: verify segment count after summary operation
+        let count_after: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?"
+        )
+        .bind(meeting_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+
+        if count_before.0 != count_after.0 {
+            transaction.rollback().await?;
+            error!(
+                "CRITICAL: Segment count mismatch before ({}) and after ({}) summary update for meeting {}",
+                count_before.0, count_after.0, meeting_id
+            );
+            return Err(sqlx::Error::Protocol(
+                "Segment count changed during summary update".to_string(),
+            ));
+        }
+
         transaction.commit().await?;
 
         log_info!(
-            "Successfully updated summary and timestamp for meeting_id: {}",
+            "Successfully updated summary and verified {} transcripts intact for meeting_id: {}",
+            count_after.0,
             meeting_id
         );
         Ok(true)
@@ -78,7 +126,7 @@ impl SummaryProcessesRepository {
         meeting_id: &str,
     ) -> Result<Option<SummaryProcess>, sqlx::Error> {
         sqlx::query_as::<_, SummaryProcess>(
-            "SELECT p.* FROM summary_processes p JOIN transcript_chunks t ON p.meeting_id = t.meeting_id WHERE p.meeting_id = ?",
+            "SELECT * FROM summary_processes WHERE meeting_id = ?",
         )
         .bind(meeting_id)
         .fetch_optional(pool)
