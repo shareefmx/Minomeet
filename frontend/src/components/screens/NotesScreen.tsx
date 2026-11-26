@@ -28,9 +28,12 @@ import {
   AlertCircle,
   X,
   Server,
-  RotateCcw
+  RotateCcw,
+  Languages
 } from 'lucide-react';
 import { Meeting, ActionItem } from '../../types/meeting';
+import { interpreterService } from '../../services/interpreter';
+import { InterpreterTranscriptSegment } from '../../types/interpreter';
 import { getEffectiveModelForAgent, AI_PROVIDERS_CONFIG, getAvailableModelsForProvider } from '../../utils/aiModelConfig';
 import { notifyAiError, parseAiError } from '../../utils/aiErrorNotifier';
 import {
@@ -252,6 +255,8 @@ export const NotesScreen: React.FC = () => {
   >([]);
   const [undoBannerLabel, setUndoBannerLabel] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [bilingualSegments, setBilingualSegments] = useState<InterpreterTranscriptSegment[]>([]);
+  const [transcriptView, setTranscriptView] = useState<'standard' | 'bilingual'>('standard');
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const summaryIntervalRef = useRef<any>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -295,6 +300,25 @@ export const NotesScreen: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setBilingualSegments([]);
+    setTranscriptView('standard');
+    if (!activeMeeting?.id) return;
+    interpreterService
+      .getSessionSegments(activeMeeting.id)
+      .then((segs) => {
+        if (!cancelled && segs && segs.length > 0) {
+          setBilingualSegments(segs);
+          setTranscriptView('bilingual');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMeeting?.id]);
 
   // Safety reload: if activeMeeting has no transcript lines or missing summary, reload full meeting from backend
   useEffect(() => {
@@ -958,9 +982,77 @@ export const NotesScreen: React.FC = () => {
             </div>
           )}
 
+          {/* Bilingual Transcript Bar (Shown ONLY for AI Interpreter meetings) */}
+          {bilingualSegments.length > 0 && (
+            <div className="bg-[#eff6ff] border-b border-[#bfdbfe] px-4 py-2 flex items-center justify-between gap-2 flex-wrap text-xs flex-none">
+              <div className="flex items-center gap-1.5 font-semibold text-[#1d4ed8]">
+                <Languages className="w-3.5 h-3.5" />
+                <span>AI Interpreter Bilingual Record ({bilingualSegments.length} segments)</span>
+              </div>
+              <div className="inline-flex rounded-lg border border-[#bfdbfe] bg-white p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setTranscriptView('bilingual')}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                    transcriptView === 'bilingual' ? 'bg-[#2563eb] text-white' : 'text-[#374151]'
+                  }`}
+                >
+                  Bilingual
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTranscriptView('standard')}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                    transcriptView === 'standard' ? 'bg-[#2563eb] text-white' : 'text-[#374151]'
+                  }`}
+                >
+                  Original Only
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Transcript Lines Scroll View */}
           <div className="flex-1 overflow-y-auto no-scrollbar p-6 space-y-4">
-            {activeMeeting.transcript.map((line, idx) => {
+            {bilingualSegments.length > 0 && transcriptView === 'bilingual' ? (
+              bilingualSegments.map((seg) => {
+                const mm = String(Math.floor(seg.startTimeMs / 60000)).padStart(2, '0');
+                const ss = String(Math.floor((seg.startTimeMs % 60000) / 1000)).padStart(2, '0');
+                const isYou = seg.direction === 'outgoing';
+                return (
+                  <div
+                    key={seg.segmentId}
+                    className="rounded-xl border border-[#e5e7eb] bg-[#fdfdfe] p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-bold ${
+                          isYou
+                            ? 'bg-[#eff6ff] text-[#1e40af] border border-[#bfdbfe]'
+                            : 'bg-[#ecfdf5] text-[#065f46] border border-[#a7f3d0]'
+                        }`}
+                      >
+                        {isYou ? 'You' : 'Participant'} ({(seg.detectedLanguage || seg.configuredSourceLanguage).toUpperCase()} &rarr; {seg.targetLanguage.toUpperCase()})
+                      </span>
+                      <span className="text-[#94a3b8] font-mono">{mm}:{ss}</span>
+                    </div>
+                    <p className="text-[13px] text-[#374151]">
+                      <span className="font-semibold text-[11px] text-[#6b7280] mr-1.5">ORIGINAL:</span>
+                      {seg.originalText}
+                    </p>
+                    {seg.translatedText && (
+                      <p className="text-[14px] font-medium text-[#111827]">
+                        <span className="font-bold text-[11px] text-[#2563eb] mr-1.5">
+                          {seg.targetLanguage.toUpperCase()}:
+                        </span>
+                        {seg.translatedText}
+                      </p>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+            activeMeeting.transcript.map((line, idx) => {
               const showSpeaker = !isGenericSpeaker(line.speaker);
               const isChanged = Boolean(line.originalText && line.originalText !== line.text);
               const highlightLine = enhanceReview?.showChanges && isChanged;
@@ -1013,7 +1105,8 @@ export const NotesScreen: React.FC = () => {
                   </div>
                 </div>
               );
-            })}
+            })
+            )}
           </div>
         </div>
 
@@ -1406,6 +1499,84 @@ export const NotesScreen: React.FC = () => {
                         <span className="text-[10px] text-gray-400">System print & PDF dialog</span>
                       </div>
                     </button>
+
+                    {bilingualSegments.length > 0 && (
+                      <>
+                        <div className="h-px bg-gray-100 dark:bg-neutral-800 my-1" />
+                        <div className="px-3 py-1 text-[10px] font-bold text-[#94a3b8] uppercase tracking-wider">
+                          Bilingual Export
+                        </div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={async () => {
+                            setExportMenuOpen(false);
+                            try {
+                              const savedPath = await exportService.exportBilingualMarkdown(
+                                activeMeeting.title,
+                                bilingualSegments
+                              );
+                              showToast('Bilingual Transcript Exported', `Saved to ${savedPath}`, 'success');
+                            } catch (err: any) {
+                              showToast('Export Error', err?.message || 'Failed to export bilingual Markdown', 'error');
+                            }
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
+                        >
+                          <Languages className="w-4 h-4 text-[#2563eb] flex-none" />
+                          <div className="flex flex-col">
+                            <span className="font-semibold text-xs">Bilingual Transcript (.md)</span>
+                            <span className="text-[10px] text-gray-400">Original + translated dialogue</span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={async () => {
+                            setExportMenuOpen(false);
+                            try {
+                              const savedPath = await exportService.exportBilingualSrt(
+                                activeMeeting.title,
+                                bilingualSegments
+                              );
+                              showToast('SRT Subtitles Exported', `Saved to ${savedPath}`, 'success');
+                            } catch (err: any) {
+                              showToast('Export Error', err?.message || 'Failed to export SRT', 'error');
+                            }
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
+                        >
+                          <Download className="w-4 h-4 text-[#0284c7] flex-none" />
+                          <div className="flex flex-col">
+                            <span className="font-semibold text-xs">Bilingual Subtitles (.srt)</span>
+                            <span className="text-[10px] text-gray-400">SubRip captions format</span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={async () => {
+                            setExportMenuOpen(false);
+                            try {
+                              const savedPath = await exportService.exportBilingualVtt(
+                                activeMeeting.title,
+                                bilingualSegments
+                              );
+                              showToast('WebVTT Subtitles Exported', `Saved to ${savedPath}`, 'success');
+                            } catch (err: any) {
+                              showToast('Export Error', err?.message || 'Failed to export VTT', 'error');
+                            }
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
+                        >
+                          <Download className="w-4 h-4 text-[#1d4ed8] flex-none" />
+                          <div className="flex flex-col">
+                            <span className="font-semibold text-xs">WebVTT Subtitles (.vtt)</span>
+                            <span className="text-[10px] text-gray-400">HTML5 video tracks format</span>
+                          </div>
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

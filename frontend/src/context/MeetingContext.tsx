@@ -21,6 +21,7 @@ import { speechService } from '../services/speech';
 import { interpreterService } from '../services/interpreter';
 import { InterpreterConfig, InterpreterTranscriptSegment } from '../types/interpreter';
 import { upsertInterpreterSegment } from '../utils/interpreterTranscript';
+import { saveMeetingSummaryLanguage } from '../lib/summary-language-preferences';
 import {
   createInitialLiveTranscriptState,
   LivePartialSegment,
@@ -1178,7 +1179,14 @@ export const MeetingProvider: React.FC<{
         audioPath = (speechService as any).lastRecordingFolder;
       }
 
-      const shouldAutoSummarize = settings?.autoSummaryOnConclude ?? settings?.autoSummary ?? true;
+      const interpreterSummaryLang =
+        activeInterpreterSessionIdRef.current && interpreterConfig
+          ? interpreterConfig.summaryLanguage || interpreterConfig.myLanguage
+          : null;
+      const shouldAutoSummarize =
+        (settings?.autoSummaryOnConclude ?? settings?.autoSummary ?? true) &&
+        (!activeInterpreterSessionIdRef.current ||
+          interpreterConfig?.generateMeetingSummary !== false);
       const defaultTitle = `Meeting ${new Date().toISOString().slice(0, 10)}_${m}-${s}`;
       const titleToUse = pendingMeetingTitle || defaultTitle;
       setPendingMeetingTitle(null);
@@ -1190,7 +1198,7 @@ export const MeetingProvider: React.FC<{
         audioPath,
         autoSummarize: false,
         template: settings?.defaultTemplate,
-        language: settings?.defaultLanguage
+        language: interpreterSummaryLang || settings?.defaultLanguage
       });
 
       if (activeInterpreterSessionIdRef.current) {
@@ -1199,6 +1207,11 @@ export const MeetingProvider: React.FC<{
         await interpreterService.attachMeeting(sid, newMeeting.id).catch((e) => {
           console.warn('Failed to attach interpreter session:', e);
         });
+        if (interpreterSummaryLang) {
+          await saveMeetingSummaryLanguage(newMeeting.id, interpreterSummaryLang).catch((e) => {
+            console.warn('Failed to pin interpreter summary language:', e);
+          });
+        }
       }
 
       if (!shouldAutoSummarize) {

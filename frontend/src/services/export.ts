@@ -1,8 +1,14 @@
 import { Meeting, MOMTemplate } from '../types/meeting';
+import { InterpreterTranscriptSegment } from '../types/interpreter';
 import { invoke } from '@tauri-apps/api/core';
 import { BUILT_IN_TEMPLATES } from '../utils/momTemplates';
 import { renderMomDocumentHtml, renderMomDocumentMarkdown, printMomDocument } from '../utils/momDocumentRenderer';
 import { buildMomPdfDocument, MomPdfBuildResult } from '../utils/momPdfBuilder';
+import {
+  segmentsToBilingualMarkdown,
+  segmentsToSrt,
+  segmentsToVtt,
+} from '../utils/bilingualExport';
 
 function isTauri(): boolean {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
@@ -136,6 +142,62 @@ export const exportService = {
     const filename = `${sanitizeFilename(meeting.title)}_MOM.md`;
     const md = this.toMarkdown(meeting);
     return await this.saveToDownloads(filename, md, 'text/markdown');
+  },
+
+  toBilingualMarkdown(meetingTitle: string, segments: InterpreterTranscriptSegment[]): string {
+    return segmentsToBilingualMarkdown(meetingTitle, segments);
+  },
+
+  toBilingualSrt(
+    segments: InterpreterTranscriptSegment[],
+    mode: 'both' | 'original' | 'translated' = 'both'
+  ): string {
+    return segmentsToSrt(segments, mode);
+  },
+
+  toBilingualVtt(
+    segments: InterpreterTranscriptSegment[],
+    mode: 'both' | 'original' | 'translated' = 'both'
+  ): string {
+    return segmentsToVtt(segments, mode);
+  },
+
+  async exportBilingualMarkdown(
+    meetingTitle: string,
+    segments: InterpreterTranscriptSegment[]
+  ): Promise<string> {
+    const filename = `${sanitizeFilename(meetingTitle)}_Bilingual_Transcript.md`;
+    return await this.saveToDownloads(
+      filename,
+      this.toBilingualMarkdown(meetingTitle, segments),
+      'text/markdown'
+    );
+  },
+
+  async exportBilingualSrt(
+    meetingTitle: string,
+    segments: InterpreterTranscriptSegment[],
+    mode: 'both' | 'original' | 'translated' = 'both'
+  ): Promise<string> {
+    const filename = `${sanitizeFilename(meetingTitle)}_Bilingual_Subtitles.srt`;
+    return await this.saveToDownloads(
+      filename,
+      this.toBilingualSrt(segments, mode),
+      'application/x-subrip'
+    );
+  },
+
+  async exportBilingualVtt(
+    meetingTitle: string,
+    segments: InterpreterTranscriptSegment[],
+    mode: 'both' | 'original' | 'translated' = 'both'
+  ): Promise<string> {
+    const filename = `${sanitizeFilename(meetingTitle)}_Bilingual_Subtitles.vtt`;
+    return await this.saveToDownloads(
+      filename,
+      this.toBilingualVtt(segments, mode),
+      'text/vtt'
+    );
   },
 
   /**
