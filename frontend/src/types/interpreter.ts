@@ -109,6 +109,10 @@ export interface InterpreterDiagnostics {
   translationFailures: number;
   lastTranslationLatencyMs: number;
   avgTranslationLatencyMs: number;
+  lastTtsLatencyMs: number;
+  ttsQueueDepth: number;
+  ttsStaleDropped: number;
+  ttsFailures: number;
   degradedReason?: string | null;
 }
 
@@ -118,7 +122,7 @@ export const DEFAULT_INTERPRETER_CONFIG: InterpreterConfig = {
   myLanguage: 'en',
   participantLanguage: 'ja',
   autoDetectSourceLanguage: false,
-  direction: 'subtitles_only',
+  direction: 'incoming',
   processingMode: 'local',
   translationProvider: 'builtin-ai',
   translationModel: null,
@@ -141,7 +145,7 @@ export const DEFAULT_INTERPRETER_CONFIG: InterpreterConfig = {
   volumeNormalization: true,
   enableLiveTranscription: true,
   enableTranslatedTranscript: true,
-  enableIncomingVoice: false,
+  enableIncomingVoice: true,
   enableOutgoingVoice: false,
   saveOriginalAudio: true,
   saveTranslatedAudio: true,

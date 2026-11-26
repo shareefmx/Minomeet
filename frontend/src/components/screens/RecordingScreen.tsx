@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
-import { Copy, Pause, Play, Square, X, ArrowDown, Languages } from 'lucide-react';
+import { Copy, Pause, Play, Square, X, ArrowDown, Languages, Volume2, VolumeX } from 'lucide-react';
 import { exportService } from '../../services/export';
 import { speechService } from '../../services/speech';
 
@@ -19,7 +19,9 @@ export const RecordingScreen: React.FC = () => {
     interpreterConfig,
     interpreterSegments,
     isInterpreterPaused,
-    toggleInterpreterPause
+    isIncomingMuted,
+    toggleInterpreterPause,
+    toggleIncomingMute
   } = useMeeting();
 
   const [isPaused, setIsPaused] = useState(false);
@@ -141,6 +143,22 @@ export const RecordingScreen: React.FC = () => {
                 {isInterpreterPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
                 <span>{isInterpreterPaused ? 'Resume Trans.' : 'Pause Trans.'}</span>
               </button>
+              {interpreterConfig?.enableIncomingVoice &&
+                interpreterConfig.direction !== 'subtitles_only' && (
+                  <button
+                    type="button"
+                    onClick={toggleIncomingMute}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      isIncomingMuted
+                        ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
+                        : 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]'
+                    }`}
+                    title={isIncomingMuted ? 'Unmute Incoming Voice' : 'Mute Incoming Voice'}
+                  >
+                    {isIncomingMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                    <span>{isIncomingMuted ? 'In Muted' : 'Mute In'}</span>
+                  </button>
+                )}
             </>
           )}
           <button

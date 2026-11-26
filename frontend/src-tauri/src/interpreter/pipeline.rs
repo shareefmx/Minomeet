@@ -10,6 +10,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::interpreter::providers::{TranslationProvider, TranslationRequest};
+use crate::interpreter::tts::SpeechSynthesizer;
+use crate::interpreter::tts_queue::{BoundedTtsQueue, LocalPlaybackMixStream, QueuedTtsUtterance};
 use crate::interpreter::types::{
     AudioSource, InterpreterConfig, InterpreterDiagnostics, InterpreterSessionState,
     InterpreterTranscriptSegment, SegmentDirection, TranslationDirection,
@@ -40,8 +42,11 @@ pub struct LivePipelineHandle {
     pub session_id: String,
     pub cancel: CancellationToken,
     pub paused: Arc<AtomicBool>,
+    pub mute_incoming: Arc<AtomicBool>,
     pub config: Arc<Mutex<InterpreterConfig>>,
     pub diagnostics: Arc<Mutex<InterpreterDiagnostics>>,
+    pub incoming_queue: Option<Arc<BoundedTtsQueue>>,
+    pub local_mix_stream: Option<Arc<LocalPlaybackMixStream>>,
 }
 
 /// Deterministic DB upsert preserving monotonic segment revisions and original speech timestamps.
@@ -93,11 +98,13 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
     meeting_id: Option<String>,
     initial_config: InterpreterConfig,
     translation_provider: Arc<dyn TranslationProvider>,
+    incoming_tts: Option<Arc<dyn SpeechSynthesizer>>,
     mut segment_rx: mpsc::UnboundedReceiver<InterpreterSegmentHook>,
 ) -> LivePipelineHandle {
     let cancel = CancellationToken::new();
     let paused = Arc::new(AtomicBool::new(false));
-    let config = Arc::new(Mutex::new(initial_config));
+    let mute_incoming = Arc::new(AtomicBool::new(false));
+    let config = Arc::new(Mutex::new(initial_config.clone()));
     let diagnostics = Arc::new(Mutex::new(InterpreterDiagnostics {
         state: InterpreterSessionState::Interpreting,
         session_id: Some(session_id.clone()),
@@ -105,11 +112,62 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
         ..Default::default()
     }));
 
+    let want_incoming_voice = initial_config.enable_incoming_voice
+        && matches!(
+            initial_config.direction,
+            TranslationDirection::Incoming | TranslationDirection::Both
+        )
+        && incoming_tts.is_some();
+
+    let local_mix_stream: Option<Arc<LocalPlaybackMixStream>> = if want_incoming_voice {
+        match LocalPlaybackMixStream::open(
+            initial_config.output_device_id.as_deref(),
+            initial_config.incoming_original_volume,
+            initial_config.incoming_translated_volume,
+            initial_config.master_volume,
+            initial_config.audio_ducking,
+        ) {
+            Ok(stream) => Some(Arc::new(stream)),
+            Err(e) => {
+                warn!("[INTERPRETER][M2] Failed to open headphone mix stream (degrading to subtitles): {}", e);
+                if let Ok(mut d) = diagnostics.lock() {
+                    d.state = InterpreterSessionState::Degraded;
+                    d.degraded_reason = Some(e);
+                }
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let incoming_queue: Option<Arc<BoundedTtsQueue>> = match (incoming_tts, local_mix_stream.clone()) {
+        (Some(tts), Some(mix)) if want_incoming_voice => {
+            let q = Arc::new(BoundedTtsQueue::new(initial_config.max_queue_size));
+            let mix_for_cb = mix.clone();
+            let app_for_aec = app.clone();
+            q.clone().spawn_worker(
+                tts,
+                cancel.clone(),
+                mute_incoming.clone(),
+                paused.clone(),
+                move |samples, sr| {
+                    mix_for_cb.push_tts_samples(samples, sr);
+                    let _ = &app_for_aec;
+                },
+            );
+            Some(q)
+        }
+        _ => None,
+    };
+
     let cancel_w = cancel.clone();
     let paused_w = paused.clone();
+    let mute_in_w = mute_incoming.clone();
     let cfg_w = config.clone();
     let diag_w = diagnostics.clone();
     let sid = session_id.clone();
+    let in_q_w = incoming_queue.clone();
 
     tokio::spawn(async move {
         let mut seen_final_keys: HashSet<String> = HashSet::new();
@@ -244,7 +302,7 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                     match translation_provider.translate(&req, Some(&cancel_w)).await {
                         Ok(res) => {
                             seg.revision = 2;
-                            seg.translated_text = Some(res.translated_text);
+                            seg.translated_text = Some(res.translated_text.clone());
                             seg.translation_status = if res.skipped_same_language {
                                 "same_language".to_string()
                             } else {
@@ -261,6 +319,27 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                                 ctx.pop_front();
                             }
 
+                            // M2: Enqueue finalized incoming translation into sequential bounded TTS queue
+                            if direction == SegmentDirection::Incoming
+                                && !res.translated_text.trim().is_empty()
+                                && !res.skipped_same_language
+                                && !mute_in_w.load(Ordering::SeqCst)
+                                && !paused_w.load(Ordering::SeqCst)
+                            {
+                                if let Some(ref q) = in_q_w {
+                                    q.enqueue(QueuedTtsUtterance {
+                                        segment_id: seg.segment_id.clone(),
+                                        revision: seg.revision,
+                                        text: res.translated_text.clone(),
+                                        language: seg.target_language.clone(),
+                                        voice: cfg.incoming_voice.clone(),
+                                        speed: cfg.voice_speed,
+                                        pitch: cfg.voice_pitch,
+                                        enqueued_ms: seg.start_time_ms,
+                                    });
+                                }
+                            }
+
                             if !res.skipped_same_language {
                                 total_trans_ms += res.latency_ms;
                                 trans_count += 1;
@@ -270,6 +349,12 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
                                 d.last_translation_latency_ms = res.latency_ms;
                                 if trans_count > 0 {
                                     d.avg_translation_latency_ms = total_trans_ms / trans_count;
+                                }
+                                if let Some(ref q) = in_q_w {
+                                    d.tts_queue_depth = q.len();
+                                    d.tts_stale_dropped = q.dropped_stale.load(Ordering::Relaxed);
+                                    d.tts_failures = q.tts_failures.load(Ordering::Relaxed);
+                                    d.last_tts_latency_ms = q.last_tts_latency_ms.load(Ordering::Relaxed);
                                 }
                             }
                         }
@@ -304,8 +389,11 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
         session_id,
         cancel,
         paused,
+        mute_incoming,
         config,
         diagnostics,
+        incoming_queue,
+        local_mix_stream,
     }
 }
 

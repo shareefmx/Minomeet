@@ -48,14 +48,30 @@ export const interpreterService = {
       ) {
         errors.push('Local-Only mode forbids cloud translation providers.');
       }
+      const targetLang = FALLBACK_LANGUAGES.find((l) => l.code === config.myLanguage);
+      const wantsIncomingVoice =
+        config.enableIncomingVoice &&
+        (config.direction === 'incoming' || config.direction === 'both');
+      const ttsCloud = config.ttsProvider.toLowerCase().includes('openai');
+      const warnings: string[] = [];
+      let canRunIncomingVoice = false;
+      if (wantsIncomingVoice) {
+        if (ttsCloud && config.processingMode === 'local') {
+          errors.push('Local-Only mode forbids cloud TTS providers.');
+        } else if (!ttsCloud && targetLang && !targetLang.ttsLocalMacos) {
+          warnings.push(`No local voice installed for ${targetLang.name}; falling back to subtitles.`);
+        } else {
+          canRunIncomingVoice = errors.length === 0;
+        }
+      }
       return {
         valid: errors.length === 0,
         sttEngine: 'whisper',
         canRunSubtitles: errors.length === 0,
-        canRunIncomingVoice: false,
+        canRunIncomingVoice,
         canRunOutgoingVoice: false,
         errors,
-        warnings: [],
+        warnings,
       };
     }
     return await invokeCmd<ValidationCheckResult>('interpreter_validate_config', { config });
@@ -124,8 +140,44 @@ export const interpreterService = {
         translationFailures: 0,
         lastTranslationLatencyMs: 0,
         avgTranslationLatencyMs: 0,
+        lastTtsLatencyMs: 0,
+        ttsQueueDepth: 0,
+        ttsStaleDropped: 0,
+        ttsFailures: 0,
       };
     }
     return await invokeCmd<InterpreterDiagnostics>('interpreter_get_diagnostics');
+  },
+
+  async listOutputDevices(): Promise<string[]> {
+    if (!isTauri()) return ['Default Headphones / Speakers'];
+    try {
+      return await invokeCmd<string[]>('interpreter_list_output_devices');
+    } catch {
+      return [];
+    }
+  },
+
+  async setMute(incoming?: boolean, outgoing?: boolean): Promise<void> {
+    if (!isTauri()) return;
+    await invokeCmd('interpreter_set_mute', {
+      incoming: incoming ?? null,
+      outgoing: outgoing ?? null,
+    });
+  },
+
+  async updateGains(
+    incomingOriginal: number,
+    incomingTranslated: number,
+    master = 1.0,
+    ducking = true
+  ): Promise<void> {
+    if (!isTauri()) return;
+    await invokeCmd('interpreter_update_gains', {
+      incomingOriginal,
+      incomingTranslated,
+      master,
+      ducking,
+    });
   },
 };

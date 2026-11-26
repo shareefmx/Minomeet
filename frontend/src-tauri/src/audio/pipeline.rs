@@ -749,6 +749,9 @@ impl AudioCapture {
         // Feed system audio to AEC reference buffer
         if matches!(self.device_type, DeviceType::System) {
             self.state.feed_aec_reference(&mono_data);
+            if crate::interpreter::INTERPRETER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+                crate::interpreter::session::forward_incoming_original_audio(&mono_data, TARGET_SAMPLE_RATE);
+            }
         }
 
         // AUDIO ENHANCEMENT PIPELINE (Microphone Only)

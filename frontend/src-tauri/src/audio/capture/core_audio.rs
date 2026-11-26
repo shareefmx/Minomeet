@@ -85,10 +85,27 @@ impl CoreAudioCapture {
         // When using a tap, the tap provides all the audio we need
         // Including both the tap AND the device creates duplicate audio (echo issue)
 
-        // Create process tap with mono global tap, excluding no processes
-        // Note: Mono tap is more reliable for system audio capture on macOS
-        info!("🎙️ CoreAudio: Creating process tap (global mono tap)...");
-        let tap_desc = ca::TapDesc::with_mono_global_tap_excluding_processes(&cidre::ns::Array::new());
+        let tap_desc = if crate::interpreter::INTERPRETER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            info!("🎙️ CoreAudio: Creating interpreter process tap (excluding Minomeet PID)...");
+            let own_process = ca::Process::with_pid(std::process::id() as _)
+                .map_err(|e| anyhow::anyhow!("Failed to translate Minomeet PID for interpreter capture: {:?}", e))?;
+            if own_process.0.0 == ca::Obj::UNKNOWN.0 {
+                return Err(anyhow::anyhow!(
+                    "Could not exclude Minomeet's audio process from system capture; refusing unsafe feedback route"
+                ));
+            }
+            let own_process_id = cidre::ns::Number::with_u32(own_process.0.0);
+            let excluded_processes = cidre::ns::Array::from_slice(&[own_process_id.as_ref()]);
+            let mut desc = ca::TapDesc::with_mono_global_tap_excluding_processes(&excluded_processes);
+            if crate::interpreter::session::should_mute_tapped_system_output() {
+                desc.set_mute_behavior(ca::TapMuteBehavior::MuttedWhenTapped);
+                info!("🔇 CoreAudio: Set TapMuteBehavior::MuttedWhenTapped for 20%/100% incoming mix");
+            }
+            desc
+        } else {
+            info!("🎙️ CoreAudio: Creating process tap (global mono tap)...");
+            ca::TapDesc::with_mono_global_tap_excluding_processes(&cidre::ns::Array::new())
+        };
         let tap = tap_desc.create_process_tap()
             .map_err(|e| {
                 error!("❌ CoreAudio: Failed to create process tap: {:?}", e);

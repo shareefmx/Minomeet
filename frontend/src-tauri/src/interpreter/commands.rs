@@ -1,10 +1,12 @@
 use chrono::Utc;
 use tauri::{AppHandle, Manager, Runtime, State};
 
+use cpal::traits::{DeviceTrait, HostTrait};
 use crate::interpreter::languages::{LanguageCapability, SUPPORTED_LANGUAGES};
 use crate::interpreter::session::{
-    get_interpreter_diagnostics, set_interpreter_paused, start_interpreter_session,
-    stop_interpreter_session, validate_interpreter_config,
+    get_interpreter_diagnostics, set_interpreter_mute, set_interpreter_paused,
+    start_interpreter_session, stop_interpreter_session, update_interpreter_gains,
+    validate_interpreter_config,
 };
 use crate::interpreter::types::{
     InterpreterConfig, InterpreterDiagnostics, InterpreterTranscriptSegment, SegmentDirection,
@@ -115,6 +117,30 @@ pub fn interpreter_pause_translation() -> Result<(), String> {
 #[tauri::command]
 pub fn interpreter_resume_translation() -> Result<(), String> {
     set_interpreter_paused(false)
+}
+
+#[tauri::command]
+pub fn interpreter_list_output_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    let Ok(devices) = host.output_devices() else {
+        return Vec::new();
+    };
+    devices.filter_map(|d| d.name().ok()).collect()
+}
+
+#[tauri::command]
+pub fn interpreter_set_mute(incoming: Option<bool>, outgoing: Option<bool>) -> Result<(), String> {
+    set_interpreter_mute(incoming, outgoing)
+}
+
+#[tauri::command]
+pub fn interpreter_update_gains(
+    incoming_original: f32,
+    incoming_translated: f32,
+    master: f32,
+    ducking: bool,
+) -> Result<(), String> {
+    update_interpreter_gains(incoming_original, incoming_translated, master, ducking)
 }
 
 #[tauri::command]

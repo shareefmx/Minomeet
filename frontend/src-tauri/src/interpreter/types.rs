@@ -339,6 +339,10 @@ pub struct InterpreterDiagnostics {
     pub translation_failures: u64,
     pub last_translation_latency_ms: u64,
     pub avg_translation_latency_ms: u64,
+    pub last_tts_latency_ms: u64,
+    pub tts_queue_depth: usize,
+    pub tts_stale_dropped: u64,
+    pub tts_failures: u64,
     pub degraded_reason: Option<String>,
 }
 

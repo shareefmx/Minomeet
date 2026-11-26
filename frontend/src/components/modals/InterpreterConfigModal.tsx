@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { X, Languages, AlertTriangle, CheckCircle2, ShieldCheck, Loader2 } from 'lucide-react';
+import { X, Languages, AlertTriangle, CheckCircle2, ShieldCheck, Loader2, Headphones, Volume2 } from 'lucide-react';
 import {
   DEFAULT_INTERPRETER_CONFIG,
   InterpreterConfig,
   LanguageCapability,
   ProcessingMode,
+  TranslationDirection,
   ValidationCheckResult,
 } from '../../types/interpreter';
 import { interpreterService } from '../../services/interpreter';
@@ -24,6 +25,7 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
 }) => {
   const [config, setConfig] = useState<InterpreterConfig>(DEFAULT_INTERPRETER_CONFIG);
   const [languages, setLanguages] = useState<LanguageCapability[]>([]);
+  const [outputDevices, setOutputDevices] = useState<string[]>([]);
   const [validation, setValidation] = useState<ValidationCheckResult | null>(null);
   const [isValidating, setIsValidating] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -34,17 +36,22 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
     let cancelled = false;
     setErrorMsg(null);
     (async () => {
-      const [saved, langs] = await Promise.all([
+      const [saved, langs, outs] = await Promise.all([
         interpreterService.getSettings(),
         interpreterService.getSupportedLanguages(),
+        interpreterService.listOutputDevices(),
       ]);
       if (cancelled) return;
+      const restoredDirection: TranslationDirection =
+        saved.direction === 'subtitles_only' ? 'subtitles_only' : 'incoming';
       setConfig({
         ...saved,
         meetingName: '',
-        direction: 'subtitles_only',
+        direction: restoredDirection,
+        enableIncomingVoice: restoredDirection === 'incoming',
       });
       setLanguages(langs);
+      setOutputDevices(outs);
     })();
     return () => {
       cancelled = true;
@@ -76,7 +83,8 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
 
   const needsCloudConsent =
     config.processingMode !== 'local' &&
-    CLOUD_PROVIDERS.includes(config.translationProvider.toLowerCase());
+    (CLOUD_PROVIDERS.includes(config.translationProvider.toLowerCase()) ||
+      (config.direction === 'incoming' && config.ttsProvider === 'openai-tts'));
 
   const handleStart = async () => {
     setErrorMsg(null);
@@ -116,7 +124,7 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-[#6b7280]">
-                Real-time bilingual transcription and translation (Subtitles mode)
+                Real-time bilingual transcription, translation &amp; headphone voice playback
               </p>
             </div>
           </div>
@@ -186,6 +194,44 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">Interpretation Mode</label>
+              <select
+                value={config.direction}
+                onChange={(e) => {
+                  const dir = e.target.value as TranslationDirection;
+                  setConfig({
+                    ...config,
+                    direction: dir,
+                    enableIncomingVoice: dir === 'incoming',
+                  });
+                }}
+                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
+              >
+                <option value="incoming">Incoming Voice + Subtitles (Headphones)</option>
+                <option value="subtitles_only">Subtitles Only</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">Headphones / Output Device</label>
+              <select
+                value={config.outputDeviceId || ''}
+                disabled={config.direction === 'subtitles_only'}
+                onChange={(e) => setConfig({ ...config, outputDeviceId: e.target.value || null })}
+                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb] disabled:bg-[#f9fafb] disabled:text-[#9ca3af]"
+              >
+                <option value="">Default Output Device</option>
+                {outputDevices.map((dev) => (
+                  <option key={dev} value={dev}>
+                    {dev}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
               <label className="block text-xs font-semibold text-[#374151] mb-1">Processing Mode</label>
               <select
                 value={config.processingMode}
@@ -200,6 +246,7 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
                           ? 'builtin-ai'
                           : config.translationProvider
                         : config.translationProvider,
+                    ttsProvider: mode === 'local' ? 'native' : config.ttsProvider,
                   });
                 }}
                 className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
@@ -232,6 +279,121 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
               </select>
             </div>
           </div>
+
+          {config.direction === 'incoming' && (
+            <div className="p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                  <Headphones className="w-3.5 h-3.5 text-[#2563eb]" />
+                  <span>Incoming Voice Mix &amp; Synthesizer</span>
+                </div>
+                <select
+                  value={config.ttsProvider}
+                  onChange={(e) => setConfig({ ...config, ttsProvider: e.target.value })}
+                  aria-label="Incoming TTS Provider"
+                  className="px-2.5 py-1 rounded-lg border border-[#d6dbe2] bg-white text-xs focus:outline-none focus:border-[#2563eb]"
+                >
+                  <option value="native">macOS System Voice (Local)</option>
+                  {config.processingMode !== 'local' && (
+                    <option value="openai-tts">OpenAI TTS (Cloud)</option>
+                  )}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label className="space-y-1">
+                  <div className="flex justify-between text-[#374151]">
+                    <span>Original Audio Gain</span>
+                    <span className="font-semibold text-[#2563eb]">
+                      {Math.round(config.incomingOriginalVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(config.incomingOriginalVolume * 100)}
+                    onChange={(e) =>
+                      setConfig({ ...config, incomingOriginalVolume: Number(e.target.value) / 100 })
+                    }
+                    className="w-full accent-[#2563eb]"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <div className="flex justify-between text-[#374151]">
+                    <span>Translated Voice Gain</span>
+                    <span className="font-semibold text-[#2563eb]">
+                      {Math.round(config.incomingTranslatedVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={150}
+                    value={Math.round(config.incomingTranslatedVolume * 100)}
+                    onChange={(e) =>
+                      setConfig({ ...config, incomingTranslatedVolume: Number(e.target.value) / 100 })
+                    }
+                    className="w-full accent-[#2563eb]"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <div className="flex justify-between text-[#374151]">
+                    <span>Voice Speed</span>
+                    <span className="font-semibold">{config.voiceSpeed.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={75}
+                    max={135}
+                    step={5}
+                    value={Math.round(config.voiceSpeed * 100)}
+                    onChange={(e) =>
+                      setConfig({ ...config, voiceSpeed: Number(e.target.value) / 100 })
+                    }
+                    className="w-full accent-[#2563eb]"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <div className="flex justify-between text-[#374151]">
+                    <span>Voice Pitch</span>
+                    <span className="font-semibold">{config.voicePitch.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={80}
+                    max={120}
+                    step={5}
+                    value={Math.round(config.voicePitch * 100)}
+                    onChange={(e) =>
+                      setConfig({ ...config, voicePitch: Number(e.target.value) / 100 })
+                    }
+                    className="w-full accent-[#2563eb]"
+                  />
+                </label>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-[#374151] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.audioDucking}
+                  onChange={(e) => setConfig({ ...config, audioDucking: e.target.checked })}
+                  className="accent-[#2563eb]"
+                />
+                <span>Duck original remote speech during translated playback</span>
+              </label>
+
+              <div className="flex items-start gap-2 text-[11px] text-[#4b5563]">
+                <Volume2 className="w-3.5 h-3.5 text-[#2563eb] shrink-0 mt-0.5" />
+                <span>
+                  Use headphones so translated speech does not leak into your mic. Original meeting recording stays at full un-attenuated gain.
+                </span>
+              </div>
+            </div>
+          )}
 
           {needsCloudConsent && (
             <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#eff6ff] border border-[#bfdbfe] text-xs text-[#1e3a8a] cursor-pointer">

@@ -10,10 +10,12 @@ use crate::interpreter::languages::find_language;
 use crate::interpreter::pipeline::{
     spawn_interpreter_pipeline, InterpreterSegmentHook, LivePipelineHandle,
 };
-use crate::interpreter::providers::LlmTranslationProvider;
+use crate::interpreter::providers::{LlmTranslationProvider, TextToSpeechProvider};
+use crate::interpreter::tts::{CloudTtsProvider, NativeTtsProvider, SpeechSynthesizer};
 use crate::interpreter::types::{
-    is_cloud_translation_provider, AudioSource, InterpreterConfig, InterpreterDiagnostics,
-    InterpreterSessionState, ProcessingMode, ValidationCheckResult,
+    is_cloud_translation_provider, is_cloud_tts_provider, AudioSource, InterpreterConfig,
+    InterpreterDiagnostics, InterpreterSessionState, ProcessingMode, TranslationDirection,
+    ValidationCheckResult,
 };
 use crate::state::AppState;
 use crate::summary::ai_provider_store::get_active_api_key;
@@ -31,10 +33,36 @@ static ACTIVE_CONFIG: Lazy<Mutex<Option<InterpreterConfig>>> = Lazy::new(|| Mute
 static INTERPRETER_SEGMENT_TX: Lazy<Mutex<Option<mpsc::UnboundedSender<InterpreterSegmentHook>>>> =
     Lazy::new(|| Mutex::new(None));
 
-static ACTIVE_SESSION: Lazy<Mutex<Option<LivePipelineHandle>>> = Lazy::new(|| Mutex::new(None));
+static ACTIVE_SESSION: Lazy<Mutex<Option<Arc<LivePipelineHandle>>>> = Lazy::new(|| Mutex::new(None));
 
 pub fn current_session_state() -> InterpreterSessionState {
     *SESSION_STATE.lock().unwrap()
+}
+
+pub fn should_mute_tapped_system_output() -> bool {
+    if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let guard = ACTIVE_CONFIG.lock().unwrap();
+    guard.as_ref().map_or(false, |cfg| {
+        cfg.enable_incoming_voice
+            && matches!(
+                cfg.direction,
+                TranslationDirection::Incoming | TranslationDirection::Both
+            )
+    })
+}
+
+pub fn forward_incoming_original_audio(samples: &[f32], sample_rate: u32) {
+    if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) || samples.is_empty() {
+        return;
+    }
+    let handle_opt = ACTIVE_SESSION.lock().ok().and_then(|g| g.as_ref().cloned());
+    if let Some(handle) = handle_opt {
+        if let Some(ref mix) = handle.local_mix_stream {
+            mix.push_original_samples(samples, sample_rate);
+        }
+    }
 }
 
 /// Returns the configured STT language code for a given `AudioSource` ONLY when Interpreter is active.
@@ -157,12 +185,41 @@ pub async fn validate_interpreter_config<R: Runtime>(
         }
     }
 
-    // M1 is Subtitles-only by design; voice output activates in M2/M3
+    // M2: Validate incoming voice TTS coverage truthfully
+    let mut can_run_incoming_voice = config.enable_incoming_voice
+        && matches!(
+            config.direction,
+            TranslationDirection::Incoming | TranslationDirection::Both
+        );
+    if can_run_incoming_voice {
+        if config.tts_provider == "none" {
+            can_run_incoming_voice = false;
+        } else if is_cloud_tts_provider(&config.tts_provider) {
+            if config.processing_mode == ProcessingMode::Local {
+                can_run_incoming_voice = false;
+            } else if keychain::get_key("openai").map(|k| k.trim().is_empty()).unwrap_or(true) {
+                warnings.push(
+                    "Cloud TTS selected, but no OpenAI API key is configured. Incoming voice will stay in subtitles mode."
+                        .to_string(),
+                );
+                can_run_incoming_voice = false;
+            }
+        } else if let Some(l) = my_lang {
+            if !l.tts_local_macos {
+                warnings.push(format!(
+                    "No local OS voice installed for {} on macOS. Incoming translation will show subtitles unless Cloud TTS is enabled.",
+                    l.name
+                ));
+                can_run_incoming_voice = false;
+            }
+        }
+    }
+
     ValidationCheckResult {
         valid: errors.is_empty(),
         stt_engine: stt_provider,
         can_run_subtitles: errors.is_empty(),
-        can_run_incoming_voice: false,
+        can_run_incoming_voice,
         can_run_outgoing_voice: false,
         errors,
         warnings,
@@ -271,14 +328,33 @@ pub async fn start_interpreter_session<R: Runtime>(
     *INTERPRETER_SEGMENT_TX.lock().unwrap() = Some(tx);
     *ACTIVE_CONFIG.lock().unwrap() = Some(config.clone());
 
-    let handle = spawn_interpreter_pipeline(
+    let incoming_tts: Option<Arc<dyn SpeechSynthesizer>> = if validation.can_run_incoming_voice {
+        if is_cloud_tts_provider(&config.tts_provider) {
+            let tts_key = keychain::get_key("openai").unwrap_or_default();
+            CloudTtsProvider::new(tts_key, None, None, config.processing_mode)
+                .ok()
+                .map(|p| Arc::new(p) as Arc<dyn SpeechSynthesizer>)
+        } else {
+            let native = NativeTtsProvider;
+            if native.supports_language(&config.my_language) {
+                Some(Arc::new(native) as Arc<dyn SpeechSynthesizer>)
+            } else {
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let handle = Arc::new(spawn_interpreter_pipeline(
         app.clone(),
         session_id.clone(),
         meeting_id,
         config,
         translation_provider,
+        incoming_tts,
         rx,
-    );
+    ));
 
     *ACTIVE_SESSION.lock().unwrap() = Some(handle);
     INTERPRETER_ACTIVE.store(true, Ordering::SeqCst);
@@ -330,6 +406,11 @@ pub fn set_interpreter_paused(paused: bool) -> Result<(), String> {
         return Err("No active interpreter session".to_string());
     };
     handle.paused.store(paused, Ordering::SeqCst);
+    if paused {
+        if let Some(ref q) = handle.incoming_queue {
+            q.clear();
+        }
+    }
     let next = if paused {
         InterpreterSessionState::TranslationPaused
     } else {
@@ -338,6 +419,52 @@ pub fn set_interpreter_paused(paused: bool) -> Result<(), String> {
     *SESSION_STATE.lock().unwrap() = next;
     if let Ok(mut d) = handle.diagnostics.lock() {
         d.state = next;
+    }
+    Ok(())
+}
+
+pub fn set_interpreter_mute(incoming: Option<bool>, _outgoing: Option<bool>) -> Result<(), String> {
+    let active = ACTIVE_SESSION.lock().unwrap();
+    let Some(handle) = active.as_ref() else {
+        return Err("No active interpreter session".to_string());
+    };
+    if let Some(m) = incoming {
+        handle.mute_incoming.store(m, Ordering::SeqCst);
+        if m {
+            if let Some(ref q) = handle.incoming_queue {
+                q.clear();
+            }
+        }
+        if let Some(ref mix) = handle.local_mix_stream {
+            mix.set_muted(m);
+        }
+    }
+    Ok(())
+}
+
+pub fn update_interpreter_gains(
+    incoming_original: f32,
+    incoming_translated: f32,
+    master: f32,
+    ducking: bool,
+) -> Result<(), String> {
+    let active = ACTIVE_SESSION.lock().unwrap();
+    let Some(handle) = active.as_ref() else {
+        return Err("No active interpreter session".to_string());
+    };
+    if let Ok(mut cfg) = handle.config.lock() {
+        cfg.incoming_original_volume = incoming_original.clamp(0.0, 2.0);
+        cfg.incoming_translated_volume = incoming_translated.clamp(0.0, 2.0);
+        cfg.master_volume = master.clamp(0.0, 2.0);
+        cfg.audio_ducking = ducking;
+    }
+    if let Some(ref mix) = handle.local_mix_stream {
+        mix.update_gains(
+            incoming_original.clamp(0.0, 2.0),
+            incoming_translated.clamp(0.0, 2.0),
+            master.clamp(0.0, 2.0),
+            ducking,
+        );
     }
     Ok(())
 }

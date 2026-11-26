@@ -148,10 +148,12 @@ interface MeetingContextType {
   interpreterConfig: InterpreterConfig | null;
   interpreterSegments: InterpreterTranscriptSegment[];
   isInterpreterPaused: boolean;
+  isIncomingMuted: boolean;
   openInterpreterModal: () => void;
   closeInterpreterModal: () => void;
   startInterpreter: (config: InterpreterConfig) => Promise<void>;
   toggleInterpreterPause: () => Promise<void>;
+  toggleIncomingMute: () => Promise<void>;
 }
 
 const MeetingContext = createContext<MeetingContextType | undefined>(undefined);
@@ -195,6 +197,7 @@ export const MeetingProvider: React.FC<{
   const [interpreterConfig, setInterpreterConfig] = useState<InterpreterConfig | null>(null);
   const [interpreterSegments, setInterpreterSegments] = useState<InterpreterTranscriptSegment[]>([]);
   const [isInterpreterPaused, setIsInterpreterPaused] = useState<boolean>(false);
+  const [isIncomingMuted, setIsIncomingMuted] = useState<boolean>(false);
   const activeInterpreterSessionIdRef = useRef<string | null>(null);
   const interpreterAiErrorShownRef = useRef<boolean>(false);
 
@@ -977,6 +980,7 @@ export const MeetingProvider: React.FC<{
     setInterpreterSegments([]);
     setInterpreterConfig(config);
     setIsInterpreterPaused(false);
+    setIsIncomingMuted(false);
 
     try {
       const sid = await interpreterService.startSession(null, config);
@@ -984,15 +988,20 @@ export const MeetingProvider: React.FC<{
       setInterpreterSessionId(sid);
       setIsInterpreterActive(true);
       await startRecording('mixed', config.meetingName || undefined);
+      const modeLabel =
+        config.enableIncomingVoice && config.direction !== 'subtitles_only'
+          ? 'Incoming Voice + Subtitles'
+          : 'Subtitles mode';
       showToast(
         'AI Interpreter (Beta) Active',
-        `${config.myLanguage.toUpperCase()} ↔ ${config.participantLanguage.toUpperCase()} (Subtitles mode)`,
+        `${config.myLanguage.toUpperCase()} ↔ ${config.participantLanguage.toUpperCase()} (${modeLabel})`,
         'success'
       );
     } catch (e: any) {
       activeInterpreterSessionIdRef.current = null;
       setInterpreterSessionId(null);
       setIsInterpreterActive(false);
+      setIsIncomingMuted(false);
       await interpreterService.stopSession().catch(() => {});
       const parsed = parseAiError(e?.message || String(e));
       notifyAiError({
@@ -1009,6 +1018,12 @@ export const MeetingProvider: React.FC<{
     if (next) await interpreterService.pauseTranslation();
     else await interpreterService.resumeTranslation();
     setIsInterpreterPaused(next);
+  };
+
+  const toggleIncomingMute = async () => {
+    const next = !isIncomingMuted;
+    await interpreterService.setMute(next, undefined);
+    setIsIncomingMuted(next);
   };
 
   const startRecording = async (sourceType?: AudioCaptureMode, initialTitle?: string) => {
@@ -1112,6 +1127,7 @@ export const MeetingProvider: React.FC<{
       });
       setIsInterpreterActive(false);
       setIsInterpreterPaused(false);
+      setIsIncomingMuted(false);
       setInterpreterSessionId(null);
     }
     setIsRecording(false);
@@ -1237,6 +1253,7 @@ export const MeetingProvider: React.FC<{
       activeInterpreterSessionIdRef.current = null;
       setIsInterpreterActive(false);
       setIsInterpreterPaused(false);
+      setIsIncomingMuted(false);
       setInterpreterSessionId(null);
       interpreterService.stopSession().catch(() => {});
     }
@@ -1791,10 +1808,12 @@ export const MeetingProvider: React.FC<{
         interpreterConfig,
         interpreterSegments,
         isInterpreterPaused,
+        isIncomingMuted,
         openInterpreterModal,
         closeInterpreterModal,
         startInterpreter,
-        toggleInterpreterPause
+        toggleInterpreterPause,
+        toggleIncomingMute
       }}
     >
       {children}
