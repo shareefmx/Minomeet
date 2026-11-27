@@ -51,6 +51,8 @@ import {
 } from '../../utils/momEditHelpers';
 import { ToolbarButton, ToolbarSelect } from '../common/ToolbarButton';
 import { listen } from '@tauri-apps/api/event';
+import { useOperationProgress } from '../../hooks/useOperationProgress';
+import { OperationProgressBar } from '../ui/OperationProgressBar';
 
 interface TemplateConfig {
   summaryLabel: string;
@@ -176,8 +178,11 @@ export const NotesScreen: React.FC = () => {
     activeMeeting,
     activeTranscriptionModel,
     isGeneratingSummary,
+    generateMom,
     generateSummaryForActive,
     cancelSummaryGeneration,
+    hasPreviousSummary,
+    restorePreviousSummary,
     updateActiveMeeting,
     updateActiveSummary,
     openModal,
@@ -250,6 +255,11 @@ export const NotesScreen: React.FC = () => {
   const [summaryProgress, setSummaryProgress] = useState<number>(0);
   const [summaryPhase, setSummaryPhase] = useState<string>('Reading transcript');
   const [summaryElapsedSec, setSummaryElapsedSec] = useState<number>(0);
+  const [pendingTemplateConfirm, setPendingTemplateConfirm] = useState<string | null>(null);
+  const momOp = useOperationProgress(30_000);
+  const enhanceOp = useOperationProgress(30_000);
+  const activeMeetingRef = useRef<Meeting | null>(activeMeeting);
+  activeMeetingRef.current = activeMeeting;
   const [momUndoStack, setMomUndoStack] = useState<
     Array<{ summary: any; title?: string; label: string }>
   >([]);
@@ -380,13 +390,26 @@ export const NotesScreen: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Real backend stage progress + live elapsed timer during MOM synthesis
+  // Sync template & language dropdown state when switching meetings or completing regen
+  useEffect(() => {
+    if (activeMeeting?.summary?.template) {
+      setActiveTemplate(activeMeeting.summary.template);
+    } else if (activeMeeting?.templateName) {
+      setActiveTemplate(activeMeeting.templateName);
+    }
+    if (activeMeeting?.summary?.language) {
+      setActiveLang(activeMeeting.summary.language);
+    }
+  }, [activeMeeting?.id, activeMeeting?.summary?.template, activeMeeting?.summary?.language, activeMeeting?.templateName]);
+
+  // Authoritative backend stage progress + live elapsed timer during MOM synthesis (no fake creeping timer)
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | null = null;
 
     if (isGeneratingSummary) {
-      setSummaryProgress(5);
+      momOp.start(`mom-${activeMeeting?.id || 'active'}`, 'reading', 'Reading and compacting transcript...');
+      setSummaryProgress(1);
       setSummaryElapsedSec(0);
       setSummaryPhase('Reading transcript');
 
@@ -401,45 +424,47 @@ export const NotesScreen: React.FC = () => {
         if (!active || !event.payload) return;
         const p = event.payload;
         if (activeMeeting?.id && p.meetingId && p.meetingId !== activeMeeting.id) return;
-        if (p.stageLabel) setSummaryPhase(p.stageLabel);
-        if (p.stage === 'reading') setSummaryProgress(15);
-        else if (p.stage === 'extracting') {
-          const pct = p.total > 0 ? 20 + Math.round((p.done / p.total) * 35) : 45;
-          setSummaryProgress(pct);
-        } else if (p.stage === 'writing') setSummaryProgress(72);
-        else if (p.stage === 'checking') setSummaryProgress(92);
+        const label = p.message || p.stageLabel || 'Processing';
+        setSummaryPhase(label);
+        const backendOverall = typeof p.overallPercent === 'number'
+          ? Math.max(1, Math.min(99, Math.round(p.overallPercent)))
+          : undefined;
+        if (typeof backendOverall === 'number') {
+          setSummaryProgress((prev) => Math.max(prev, backendOverall));
+          momOp.update({
+            jobId: p.jobId,
+            phase: p.phase || p.stage,
+            phasePercent: p.phasePercent,
+            overallPercent: backendOverall,
+            message: label,
+            elapsedMs: p.elapsedMs,
+            waiting: Boolean(p.waiting),
+          });
+        }
       })
         .then((fn) => {
           unlisten = fn;
         })
         .catch(() => {});
 
-      let current = 8;
-      const advanceFallback = () => {
-        if (!active) return;
-        if (current < 94) {
-          current = Math.min(94, current + 3);
-          setSummaryProgress((prev) => Math.max(prev, current));
-        }
-        summaryIntervalRef.current = setTimeout(advanceFallback, 900);
-      };
-      summaryIntervalRef.current = setTimeout(advanceFallback, 900);
-
       return () => {
         active = false;
         clearInterval(timerId);
-        if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
         if (unlisten) unlisten();
       };
     } else {
-      if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
-      setSummaryProgress(prev => (prev > 0 ? 100 : 0));
-      setSummaryPhase('Minutes of Meeting Document Prepared!');
+      if (activeMeeting?.summary && momOp.progress.status === 'running') {
+        momOp.commitComplete('Minutes of Meeting prepared');
+        setSummaryProgress(100);
+        setSummaryPhase('Minutes of Meeting Document Prepared!');
+      } else if (momOp.progress.status === 'running') {
+        momOp.reset();
+        setSummaryProgress(0);
+      }
     }
 
     return () => {
       active = false;
-      if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
       if (unlisten) unlisten();
     };
   }, [isGeneratingSummary, activeMeeting?.id]);
@@ -511,17 +536,38 @@ export const NotesScreen: React.FC = () => {
     defaultLlmStatus.provider !== 'ollama';
 
   const startEnhance = async () => {
-    if (!activeMeeting || isEnhancing || !isAiReady || !hasTranscript) return;
+    const meetingSnap = activeMeetingRef.current;
+    if (!meetingSnap || isEnhancing || !hasTranscript) return;
+    if (!isAiReady) {
+      setIsEnhanceConfirmOpen(false);
+      setEnhanceError({
+        code: 'not_configured',
+        message: notReadyReason || 'AI provider is not configured. Open Settings -> AI Model to set up.',
+      });
+      return;
+    }
     setIsEnhanceConfirmOpen(false);
     setIsEnhancing(true);
     setEnhanceError(null);
-    setEnhanceProgress({ done: 0, total: activeMeeting.transcript.length, changedCount: 0 });
+    setEnhanceProgress({ done: 0, total: meetingSnap.transcript.length, changedCount: 0 });
+    enhanceOp.start(`enh-${meetingSnap.id}`, 'reading', 'Preparing transcript cleanup...');
 
     let unlisten: (() => void) | null = null;
     try {
       unlisten = await listen('transcript_enhance_progress', (event: any) => {
         const payload = event.payload;
-        if (payload && payload.meeting_id === activeMeeting.id) {
+        const latestMeeting = activeMeetingRef.current;
+        if (payload && latestMeeting && payload.meeting_id === latestMeeting.id) {
+          if (payload.job_id) enhanceOp.bindJobId(payload.job_id);
+          enhanceOp.update({
+            jobId: payload.job_id,
+            phase: payload.phase || 'enhancing',
+            phasePercent: payload.phasePercent,
+            overallPercent: payload.overallPercent,
+            message: payload.message || `Enhancing ${payload.done}/${payload.total}`,
+            elapsedMs: payload.elapsedMs,
+            waiting: payload.phase !== 'done',
+          });
           setEnhanceProgress({
             done: payload.done,
             total: payload.total,
@@ -531,7 +577,7 @@ export const NotesScreen: React.FC = () => {
             const byId = new Map<string, any>(
               payload.partial_segments.map((s: any) => [s.id, s])
             );
-            const updatedTranscript = (activeMeeting.transcript || []).map((line) => {
+            const updatedTranscript = (latestMeeting.transcript || []).map((line) => {
               const hit = byId.get(line.id);
               if (hit && hit.changed) {
                 return {
@@ -543,18 +589,19 @@ export const NotesScreen: React.FC = () => {
               }
               return line;
             });
-            updateActiveMeeting({ transcript: updatedTranscript }, true, activeMeeting.id);
+            updateActiveMeeting({ transcript: updatedTranscript }, true, latestMeeting.id);
           }
         }
       });
     } catch (_) {}
 
     try {
-      const result = await api.enhanceTranscript(activeMeeting.id);
-      const full = await api.getMeeting(activeMeeting.id);
+      const result = await api.enhanceTranscript(meetingSnap.id);
+      const full = await api.getMeeting(meetingSnap.id);
       if (full && full.transcript) {
-        updateActiveMeeting({ transcript: full.transcript }, true, activeMeeting.id);
+        updateActiveMeeting({ transcript: full.transcript }, true, meetingSnap.id);
       }
+      enhanceOp.commitComplete(`Enhanced ${result.changedCount} lines`);
       setIsEnhancing(false);
       setEnhanceProgress(null);
       setEnhanceReview({
@@ -562,11 +609,14 @@ export const NotesScreen: React.FC = () => {
         showChanges: true
       });
       setShowRegeneratePrompt(true);
-      const suffix = result.partialTimeout
-        ? 'Partial chunks saved (hit 60s timeout).'
-        : 'Original text kept.';
-      showToast('Transcript Enhanced', `${result.changedCount} lines improved. ${suffix}`, 'success');
+      if (settings?.notifications !== false) {
+        const suffix = result.partialTimeout
+          ? 'Partial chunks saved (hit 60s timeout).'
+          : 'Original text kept.';
+        showToast('Transcript Enhanced', `${result.changedCount} lines improved. ${suffix}`, 'success');
+      }
     } catch (err: any) {
+      enhanceOp.markFailed('Enhancement failed');
       setIsEnhancing(false);
       setEnhanceProgress(null);
       const parsed = parseAiError(err);
@@ -751,37 +801,76 @@ export const NotesScreen: React.FC = () => {
   const handleAddAttendee = () => {
     if (!summary) return;
     const attendees = summary.attendees || [];
-    const updated = [...attendees, `Team Member ${attendees.length + 1}`];
-    updateActiveSummary({ attendees: updated });
+    const newName = `Team Member ${attendees.length + 1}`;
+    const updated = [...attendees, newName];
+    const updatedParticipants = [
+      ...(summary.participants || attendees.map((n) => ({ name: n }))),
+      { name: newName, evidence: 'Added manually' },
+    ];
+    updateActiveSummary({ attendees: updated, participants: updatedParticipants });
   };
 
   const handleUpdateAttendee = (idx: number, name: string) => {
     if (!summary) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      handleDeleteAttendee(idx);
+      return;
+    }
+    const oldName = (summary.attendees || [])[idx];
     const updated = [...(summary.attendees || [])];
-    updated[idx] = name;
-    updateActiveSummary({ attendees: updated });
+    updated[idx] = trimmed;
+    const updatedParticipants = [...(summary.participants || (summary.attendees || []).map((n) => ({ name: n })))];
+    if (updatedParticipants[idx]) {
+      updatedParticipants[idx] = { ...updatedParticipants[idx], name: trimmed };
+    } else {
+      updatedParticipants[idx] = { name: trimmed };
+    }
+    // Keep action item owners synced if an owner matched the renamed participant
+    const updatedActions = (summary.actionItems || []).map((act) =>
+      oldName && act.owner.trim().toLowerCase() === oldName.trim().toLowerCase()
+        ? { ...act, owner: trimmed }
+        : act
+    );
+    updateActiveSummary({ attendees: updated, participants: updatedParticipants, actionItems: updatedActions });
   };
 
   const handleDeleteAttendee = (idx: number) => {
     if (!summary) return;
     const updated = (summary.attendees || []).filter((_, i) => i !== idx);
-    updateActiveSummary({ attendees: updated });
+    const updatedParticipants = (summary.participants || (summary.attendees || []).map((n) => ({ name: n }))).filter((_, i) => i !== idx);
+    updateActiveSummary({ attendees: updated, participants: updatedParticipants });
   };
 
   const handleLanguageSelect = (lang: string) => {
     setActiveLang(lang);
     setLangMenuOpen(false);
-    if (summary && lang !== activeLang) {
+    if (summary && lang !== activeLang && settings?.notifications !== false) {
       showToast('Language Selected', `Language set to ${lang}. Click "Regenerate" to apply to MOM.`, 'info');
     }
   };
 
   const handleTemplateSelect = (tmpl: string) => {
-    setActiveTemplate(tmpl);
     setTemplateMenuOpen(false);
-    if (summary && tmpl !== activeTemplate) {
-      showToast('Template Selected', `Switched template to "${tmpl}". Click "Regenerate" to update MOM.`, 'info');
+    if (!activeMeeting) return;
+    if (tmpl === activeTemplate && summary) return;
+    if (summary) {
+      setPendingTemplateConfirm(tmpl);
+      return;
     }
+    setActiveTemplate(tmpl);
+    generateMom(activeMeeting.id, tmpl, { language: activeLang, forceRegenerate: true });
+  };
+
+  const handleConfirmTemplateRegenerate = async () => {
+    const nextTmpl = pendingTemplateConfirm;
+    setPendingTemplateConfirm(null);
+    if (!nextTmpl || !activeMeeting) return;
+    setActiveTemplate(nextTmpl);
+    await generateMom(activeMeeting.id, nextTmpl, {
+      language: activeLang,
+      forceRegenerate: true,
+    });
   };
 
   return (
@@ -832,14 +921,21 @@ export const NotesScreen: React.FC = () => {
                       <Wand2 className="w-4 h-4 text-[#2563eb]" />
                     )
                   }
-                  disabled={isEnhancing || !hasTranscript || !isAiReady}
+                  disabled={isEnhancing || !hasTranscript}
                   tooltip={
                     notReadyReason
                       ? notReadyReason
                       : 'Fix spelling, grammar, and recognition mistakes with AI'
                   }
                   onClick={() => {
-                    if (notReadyReason) return;
+                    if (!isAiReady) {
+                      setEnhanceError({
+                        code: 'not_configured',
+                        message: notReadyReason || 'AI provider not configured. Open Settings -> AI Model to set up.',
+                      });
+                      return;
+                    }
+                    setEnhanceError(null);
                     setIsEnhanceConfirmOpen(!isEnhanceConfirmOpen);
                   }}
                 >
@@ -904,15 +1000,62 @@ export const NotesScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Thin Progress Bar during Enhance */}
+          {/* Authoritative Progress Bar during Enhance */}
           {isEnhancing && enhanceProgress && (
-            <div className="w-full bg-blue-100 dark:bg-blue-950 h-1 overflow-hidden flex-none">
-              <div
-                className="bg-[#2563eb] h-full transition-all duration-300 ease-out"
-                style={{
-                  width: `${Math.round((enhanceProgress.done / Math.max(1, enhanceProgress.total)) * 100)}%`
-                }}
+            <div className="px-4 py-2 bg-[#f8fafc] dark:bg-neutral-900 border-b border-[#e5e7eb] dark:border-neutral-800 flex-none">
+              <OperationProgressBar
+                percent={enhanceOp.progress.overallPercent}
+                phase={enhanceOp.progress.phase}
+                phasePercent={enhanceOp.progress.phasePercent}
+                message={
+                  enhanceProgress.total > 0
+                    ? `Enhancing ${enhanceProgress.done}/${enhanceProgress.total} lines`
+                    : enhanceOp.progress.message
+                }
+                elapsedMs={enhanceOp.progress.elapsedMs}
+                waiting={enhanceOp.progress.waiting}
+                stalled={enhanceOp.progress.stalled}
+                status="running"
               />
+            </div>
+          )}
+
+          {/* Visible Enhance Error Banner */}
+          {enhanceError && (
+            <div
+              role="alert"
+              className="bg-red-50 dark:bg-red-950/30 border-b border-red-200 dark:border-red-900 px-4 py-2.5 flex items-center justify-between gap-2 text-xs flex-none"
+            >
+              <div className="flex items-center gap-2 text-red-700 dark:text-red-300 min-w-0">
+                <AlertCircle className="w-4 h-4 flex-none" />
+                <span className="truncate font-medium">{enhanceError.message}</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-none">
+                {enhanceError.code === 'not_configured' && (
+                  <button
+                    type="button"
+                    onClick={navigateToAIModelSettings}
+                    className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#2563eb] text-white hover:bg-[#1d4ed8] cursor-pointer"
+                  >
+                    AI Settings
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={startEnhance}
+                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-white border border-red-200 text-red-700 hover:bg-red-100 cursor-pointer"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEnhanceError(null)}
+                  className="p-1 text-red-400 hover:text-red-600 cursor-pointer"
+                  aria-label="Dismiss error"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -1693,6 +1836,74 @@ export const NotesScreen: React.FC = () => {
             </div>
           )}
 
+          {/* Template Regeneration Confirmation Dialog */}
+          {pendingTemplateConfirm && (
+            <div
+              role="dialog"
+              aria-label="Confirm template change"
+              className="mx-4 mt-3 p-3.5 rounded-xl bg-[#eff6ff] dark:bg-blue-950/30 border border-[#bfdbfe] dark:border-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs flex-none"
+            >
+              <div className="space-y-0.5 text-[#1e3a8a] dark:text-blue-200">
+                <p className="font-bold">
+                  Regenerate this MOM with &ldquo;{pendingTemplateConfirm}&rdquo;?
+                </p>
+                <p className="text-[11px] text-[#1d4ed8] dark:text-blue-300">
+                  Your manual edits to the current MOM will be replaced. Undo is available.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-none">
+                <button
+                  type="button"
+                  onClick={handleConfirmTemplateRegenerate}
+                  className="px-3 py-1.5 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-bold cursor-pointer"
+                >
+                  Regenerate
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingTemplateConfirm(null)}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Restore Previous Version Banner after Template Change */}
+          {!isGeneratingSummary && activeMeeting && hasPreviousSummary(activeMeeting.id) && (
+            <div className="mx-4 mt-3 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between text-xs flex-none">
+              <span className="text-amber-900 font-medium">
+                Replaced previous MOM with &ldquo;{activeTemplate}&rdquo;.
+              </span>
+              <button
+                type="button"
+                onClick={() => restorePreviousSummary(activeMeeting.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Restore previous version</span>
+              </button>
+            </div>
+          )}
+
+          {/* Synced Progress Banner when Regenerating an existing MOM */}
+          {isGeneratingSummary && summary && (
+            <div className="mx-4 mt-3 p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] flex-none">
+              <OperationProgressBar
+                percent={momOp.progress.overallPercent}
+                phase={momOp.progress.phase}
+                phasePercent={momOp.progress.phasePercent}
+                message={momOp.progress.message || summaryPhase}
+                elapsedMs={momOp.progress.elapsedMs || summaryElapsedSec * 1000}
+                waiting={momOp.progress.waiting}
+                stalled={momOp.progress.stalled}
+                status="running"
+                onCancel={cancelSummaryGeneration}
+              />
+            </div>
+          )}
+
           {/* If No Summary Generated Yet */}
           {!summary ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
@@ -1722,35 +1933,24 @@ export const NotesScreen: React.FC = () => {
                     </p>
                   </div>
 
-                  {/* Progress Bar */}
-                  <div className="w-full space-y-1.5">
-                    <div className="w-full h-2.5 bg-[#e2e8f0] rounded-full overflow-hidden p-0.5 relative">
-                      <div
-                        className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
-                        style={{ width: `${summaryProgress}%` }}
-                      >
-                        <div className="absolute inset-0 bg-white/30 animate-shimmer w-1/2" />
-                      </div>
-                    </div>
-                    <div className="flex justify-between text-[10px] font-mono text-[#9aa2af]">
-                      <span>Reading</span>
-                      <span>Extracting</span>
-                      <span>Writing</span>
-                      <span>Checking</span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-center gap-3">
-                    <span className="text-[11px] font-mono text-[#6b7280] tabular-nums">
-                      Elapsed: {summaryElapsedSec}s
-                    </span>
-                    <button
-                      type="button"
-                      onClick={cancelSummaryGeneration}
-                      className="px-3 py-1 rounded-lg text-xs font-semibold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition cursor-pointer"
-                    >
-                      Cancel
-                    </button>
+                  {/* Synced Backend Progress Bar */}
+                  <OperationProgressBar
+                    percent={momOp.progress.overallPercent || summaryProgress}
+                    phase={momOp.progress.phase}
+                    phasePercent={momOp.progress.phasePercent}
+                    message={momOp.progress.message || summaryPhase}
+                    elapsedMs={momOp.progress.elapsedMs || summaryElapsedSec * 1000}
+                    waiting={momOp.progress.waiting}
+                    stalled={momOp.progress.stalled}
+                    status="running"
+                    onCancel={cancelSummaryGeneration}
+                  />
+                  <div className="w-full flex justify-between text-[10px] font-mono text-[#9aa2af]">
+                    <span>Reading</span>
+                    <span>Extracting</span>
+                    <span>Writing</span>
+                    <span>Validating</span>
+                    <span>Saving</span>
                   </div>
 
                   <p className="text-[11px] text-[#9aa2af]">
@@ -1887,28 +2087,43 @@ export const NotesScreen: React.FC = () => {
                         <span>Participants:</span>
                       </div>
 
-                      {(summary.attendees || []).map((att, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-0.5 rounded-full text-xs font-medium bg-[#f3f4f6] text-[#374151] border border-[#e5e7eb] group transition"
-                        >
-                          <span
-                            contentEditable
-                            suppressContentEditableWarning
-                            onBlur={(e) => handleUpdateAttendee(idx, e.currentTarget.textContent || '')}
-                            className="hover:bg-yellow-50/70 px-0.5 rounded transition cursor-text outline-none"
-                          >
-                            {att}
-                          </span>
-                          <button
-                            onClick={() => handleDeleteAttendee(idx)}
-                            className="text-gray-400 hover:text-red-500 rounded-full p-0.5 transition cursor-pointer"
-                            title={`Remove ${att}`}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                      {(summary.attendees || []).length === 0 ? (
+                        <span className="text-xs italic text-[#9aa2af]">
+                          Participants not identified
                         </span>
-                      ))}
+                      ) : (
+                        (summary.attendees || []).map((att, idx) => {
+                          const pMeta = summary.participants?.[idx];
+                          return (
+                            <span
+                              key={`${att}-${idx}`}
+                              title={pMeta?.evidence ? `Evidence: ${pMeta.evidence}` : undefined}
+                              className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-0.5 rounded-full text-xs font-medium bg-[#f3f4f6] text-[#374151] border border-[#e5e7eb] group transition"
+                            >
+                              <span
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => handleUpdateAttendee(idx, e.currentTarget.textContent || '')}
+                                className="hover:bg-yellow-50/70 px-0.5 rounded transition cursor-text outline-none"
+                              >
+                                {att}
+                              </span>
+                              {pMeta?.role && (
+                                <span className="text-[10px] text-[#6b7280] bg-white px-1.5 py-0.2 rounded-full border border-[#e5e7eb]">
+                                  {pMeta.role}
+                                </span>
+                              )}
+                              <button
+                                onClick={() => handleDeleteAttendee(idx)}
+                                className="text-gray-400 hover:text-red-500 rounded-full p-0.5 transition cursor-pointer"
+                                title={`Remove ${att}`}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          );
+                        })
+                      )}
 
                       <button
                         onClick={handleAddAttendee}
@@ -2182,6 +2397,12 @@ export const NotesScreen: React.FC = () => {
                       </div>
 
                       <div className="border border-[#e5e7eb] rounded-xl overflow-x-auto no-scrollbar shadow-xs w-full">
+                        <datalist id="mom-participant-owners">
+                          {(summary.attendees || []).map((name, pIdx) => (
+                            <option key={`${name}-${pIdx}`} value={name} />
+                          ))}
+                          <option value="Unassigned" />
+                        </datalist>
                         <table className="w-full min-w-[500px] text-left text-xs border-collapse">
                           <thead className="bg-[#f9fafb] border-b border-[#e5e7eb] text-[#6b7280] font-bold uppercase tracking-wider">
                             <tr>
@@ -2217,18 +2438,17 @@ export const NotesScreen: React.FC = () => {
                                   />
                                 </td>
                                 <td className="p-3 font-semibold text-[#111827]">
-                                  <span
-                                    contentEditable
-                                    suppressContentEditableWarning
-                                    onBlur={(e) => {
+                                  <input
+                                    type="text"
+                                    list="mom-participant-owners"
+                                    value={act.owner}
+                                    onChange={(e) => {
                                       const updated = [...summary.actionItems];
-                                      updated[idx].owner = e.currentTarget.textContent || '';
+                                      updated[idx] = { ...updated[idx], owner: e.target.value };
                                       updateActiveSummary({ actionItems: updated });
                                     }}
-                                    className="hover:bg-yellow-50/70 p-1 rounded transition block"
-                                  >
-                                    {act.owner}
-                                  </span>
+                                    className="w-full bg-transparent hover:bg-yellow-50/70 focus:bg-white focus:ring-1 focus:ring-[#2563eb] px-1 py-0.5 rounded transition outline-none"
+                                  />
                                 </td>
                                 <td className="p-3">
                                   <span

@@ -59,6 +59,7 @@ pub mod groq;
 pub mod interpreter;
 pub mod openrouter;
 pub mod parakeet_engine;
+pub mod progress;
 pub mod state;
 pub mod summary;
 pub mod tray;

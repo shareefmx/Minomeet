@@ -20,10 +20,17 @@ export interface ActionItem {
   completed?: boolean;
 }
 
+export interface MomParticipant {
+  name: string;
+  role?: string;
+  evidence?: string;
+}
+
 export interface MOMSummary {
   title: string;
   date: string;
   attendees: string[];
+  participants?: MomParticipant[];
   summary: string;
   keyDecisions: string[];
   actionItems: ActionItem[];

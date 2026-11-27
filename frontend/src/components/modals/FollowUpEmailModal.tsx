@@ -77,7 +77,7 @@ interface StatusMessage {
 }
 
 export const FollowUpEmailModal: React.FC = () => {
-  const { modals, closeModal, activeMeeting, showToast, settings, navigateToAIModelSettings, generateSummaryForActive } = useMeeting();
+  const { modals, closeModal, activeMeeting, showToast, settings, navigateToAIModelSettings, generateMom } = useMeeting();
   const [tone, setTone] = useState<'professional' | 'concise' | 'action-oriented'>('professional');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
@@ -510,7 +510,13 @@ export const FollowUpEmailModal: React.FC = () => {
                   type="button"
                   onClick={async () => {
                     closeModal('email');
-                    await generateSummaryForActive();
+                    if (activeMeeting) {
+                      await generateMom(
+                        activeMeeting.id,
+                        activeMeeting.summary?.templateId || activeMeeting.summary?.template || settings?.defaultTemplateId || settings?.defaultTemplate,
+                        { language: activeMeeting.summary?.language || settings?.defaultLanguage }
+                      );
+                    }
                   }}
                   className="px-4 py-2 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5"
                 >

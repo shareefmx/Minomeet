@@ -1,4 +1,5 @@
 use crate::database::models::Transcript;
+use crate::progress::{WeightedProgressTracker, ENHANCE_PIPELINE_PHASES};
 use crate::state::AppState;
 use crate::summary::ai_provider_store::get_default_llm_status;
 use crate::summary::keychain;
@@ -36,14 +37,24 @@ pub struct EnhanceOptions {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EnhanceProgressEvent {
+    #[serde(rename = "job_id")]
     pub job_id: String,
+    #[serde(rename = "meeting_id")]
     pub meeting_id: String,
     pub done: usize,
     pub total: usize,
+    #[serde(rename = "changed_count")]
     pub changed_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "partial_segments")]
     pub partial_segments: Option<Vec<EnhanceSegmentResult>>,
+    pub phase: String,
+    pub phase_percent: u8,
+    pub overall_percent: u8,
+    pub message: String,
+    pub elapsed_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -308,16 +319,24 @@ pub fn check_safety(original: &str, enhanced: &str) -> Result<(), String> {
         }
     }
 
-    // 3. Proper nouns check: words starting with capital letter mid-sentence
+    // 3. Proper nouns check: words starting with capital letter mid-sentence (excluding common fillers)
+    const FILLER_CAPS: &[&str] = &[
+        "well", "right", "okay", "sure", "yeah", "wait", "actually", "basically",
+        "honestly", "literally", "look", "speaker", "host", "facilitator",
+    ];
     let words: Vec<&str> = orig_trimmed.split_whitespace().collect();
     for (i, word) in words.iter().enumerate() {
         let clean_word: String = word.chars().filter(|c| c.is_alphabetic()).collect();
         if clean_word.len() > 2 && clean_word.chars().next().is_some_and(|c| c.is_uppercase()) {
+            let lower = clean_word.to_lowercase();
+            if FILLER_CAPS.contains(&lower.as_str()) {
+                continue;
+            }
             let is_sentence_start = i == 0
                 || words[i - 1].ends_with('.')
                 || words[i - 1].ends_with('?')
                 || words[i - 1].ends_with('!');
-            if !is_sentence_start && !enh_trimmed.to_lowercase().contains(&clean_word.to_lowercase()) {
+            if !is_sentence_start && !enh_trimmed.to_lowercase().contains(&lower) {
                 return Err(format!("Missing proper noun '{}' in enhanced output", clean_word));
             }
         }
@@ -375,6 +394,69 @@ pub fn parse_batch_json(
         if !map.contains_key(id) {
             return Err(format!("Missing ID '{}' in LLM response", id));
         }
+    }
+
+    Ok(map)
+}
+
+/// Tolerant batch JSON parser for live Enhance LLM replies:
+/// Accepts arrays `[...]` or wrapper objects (`{"segments":[...]}`, `{"items":[...]}`),
+/// ignores extra wrapper prose/fences, and treats omitted expected IDs as unchanged
+/// instead of discarding the entire batch when the LLM only outputs modified lines.
+pub fn parse_batch_json_tolerant(
+    raw: &str,
+    chunk: &[EnhanceSegmentItem],
+) -> Result<HashMap<String, String>, String> {
+    let mut cleaned = raw.trim();
+    if cleaned.starts_with("```") {
+        if let Some(idx) = cleaned.find('\n') {
+            cleaned = &cleaned[idx + 1..];
+        }
+        if let Some(idx) = cleaned.rfind("```") {
+            cleaned = &cleaned[..idx];
+        }
+        cleaned = cleaned.trim();
+    }
+
+    let items: Vec<EnhanceSegmentItem> = if let (Some(start), Some(end)) = (cleaned.find('['), cleaned.rfind(']')) {
+        if start < end {
+            serde_json::from_str(&cleaned[start..=end])
+                .map_err(|e| format!("Failed to parse JSON items: {}", e))?
+        } else {
+            return Err("Malformed JSON array bounds".to_string());
+        }
+    } else if let (Some(start), Some(end)) = (cleaned.find('{'), cleaned.rfind('}')) {
+        let val: serde_json::Value = serde_json::from_str(&cleaned[start..=end])
+            .map_err(|e| format!("Failed to parse JSON object: {}", e))?;
+        let arr = val
+            .get("segments")
+            .or_else(|| val.get("items"))
+            .or_else(|| val.get("results"))
+            .and_then(|v| v.as_array())
+            .ok_or("No JSON array found in LLM response")?;
+        serde_json::from_value(serde_json::Value::Array(arr.clone()))
+            .map_err(|e| format!("Failed to parse wrapped items: {}", e))?
+    } else {
+        return Err("No JSON array '[' found".to_string());
+    };
+
+    let expected_set: std::collections::HashSet<&str> = chunk.iter().map(|s| s.id.as_str()).collect();
+    let mut map = HashMap::new();
+    let mut matched_expected = 0usize;
+    for it in items {
+        if expected_set.contains(it.id.as_str()) {
+            matched_expected += 1;
+            map.insert(it.id, it.text);
+        }
+    }
+
+    if matched_expected == 0 && !chunk.is_empty() {
+        return Err("LLM response contained zero matching segment IDs".to_string());
+    }
+
+    // Preserve original/prepass text for any unchanged IDs omitted by the model
+    for item in chunk {
+        map.entry(item.id.clone()).or_insert_with(|| item.text.clone());
     }
 
     Ok(map)
@@ -642,6 +724,24 @@ pub async fn transcript_enhance<R: Runtime>(
     let app_data_dir = app.path().app_data_dir().ok();
     let endpoint = llm_status.endpoint.clone();
     let job_id = uuid::Uuid::new_v4().to_string();
+    let mut progress_tracker = WeightedProgressTracker::new(&job_id, &ENHANCE_PIPELINE_PHASES);
+    let init_prog = progress_tracker.advance("reading", 100, "Inspecting transcript segments", false);
+    let _ = app.emit(
+        "transcript_enhance_progress",
+        EnhanceProgressEvent {
+            job_id: job_id.clone(),
+            meeting_id: meeting_id.clone(),
+            done: 0,
+            total: total_segments,
+            changed_count: 0,
+            partial_segments: None,
+            phase: init_prog.phase,
+            phase_percent: init_prog.phase_percent,
+            overall_percent: init_prog.overall_percent,
+            message: init_prog.message,
+            elapsed_ms: init_prog.elapsed_ms,
+        },
+    );
 
     // 4. Local pre-pass + text-hash cache lookup
     let cache = get_enhance_cache();
@@ -746,6 +846,13 @@ pub async fn transcript_enhance<R: Runtime>(
     }
 
     if done_count > 0 {
+        let phase_pct = ((done_count * 100) / total_segments.max(1)).min(100) as u8;
+        let prog = progress_tracker.advance(
+            "enhancing",
+            phase_pct,
+            format!("Enhancing {}/{}", done_count, total_segments),
+            false,
+        );
         let _ = app.emit(
             "transcript_enhance_progress",
             EnhanceProgressEvent {
@@ -759,6 +866,11 @@ pub async fn transcript_enhance<R: Runtime>(
                 } else {
                     Some(local_updated_segments)
                 },
+                phase: prog.phase,
+                phase_percent: prog.phase_percent,
+                overall_percent: prog.overall_percent,
+                message: prog.message,
+                elapsed_ms: prog.elapsed_ms,
             },
         );
     }
@@ -805,9 +917,8 @@ pub async fn transcript_enhance<R: Runtime>(
                 let dir = Arc::clone(&shared_app_dir);
                 let mid = Arc::clone(&shared_mid);
                 async move {
-                    let chunk_ids: Vec<String> = chunk.iter().map(|s| s.id.clone()).collect();
                     let est_tokens: usize = chunk.iter().map(|s| estimate_item_tokens(&s.text)).sum();
-                    let max_out_tokens = (est_tokens * 2).clamp(512, 4096) as u32;
+                    let max_out_tokens = (est_tokens * 2).clamp(256, 1400) as u32;
                     let user_prompt = serde_json::to_string(&chunk).unwrap_or_default();
 
                     for attempt in 0..2 {
@@ -846,7 +957,7 @@ pub async fn transcript_enhance<R: Runtime>(
                         .await;
 
                         match res {
-                            Ok(comp) => match parse_batch_json(&comp.content, &chunk_ids) {
+                            Ok(comp) => match parse_batch_json_tolerant(&comp.content, &chunk) {
                                 Ok(map) => return Ok(map),
                                 Err(parse_err) => {
                                     warn!(
@@ -929,6 +1040,13 @@ pub async fn transcript_enhance<R: Runtime>(
                         }
                     }
 
+                    let phase_pct = ((done_count * 100) / total_segments.max(1)).min(100) as u8;
+                    let prog = progress_tracker.advance(
+                        "enhancing",
+                        phase_pct,
+                        format!("Enhancing {}/{}", done_count.min(total_segments), total_segments),
+                        false,
+                    );
                     let _ = app.emit(
                         "transcript_enhance_progress",
                         EnhanceProgressEvent {
@@ -942,6 +1060,11 @@ pub async fn transcript_enhance<R: Runtime>(
                             } else {
                                 Some(stream_updates)
                             },
+                            phase: prog.phase,
+                            phase_percent: prog.phase_percent,
+                            overall_percent: prog.overall_percent,
+                            message: prog.message,
+                            elapsed_ms: prog.elapsed_ms,
                         },
                     );
                 }
@@ -994,6 +1117,24 @@ pub async fn transcript_enhance<R: Runtime>(
         }
     }
 
+    let save_prog = progress_tracker.advance("saving", 50, "Saving enhanced transcript", false);
+    let _ = app.emit(
+        "transcript_enhance_progress",
+        EnhanceProgressEvent {
+            job_id: job_id.clone(),
+            meeting_id: meeting_id.clone(),
+            done: total_segments,
+            total: total_segments,
+            changed_count,
+            partial_segments: None,
+            phase: save_prog.phase,
+            phase_percent: save_prog.phase_percent,
+            overall_percent: save_prog.overall_percent,
+            message: save_prog.message,
+            elapsed_ms: save_prog.elapsed_ms,
+        },
+    );
+
     // 6. Targeted DB update preserving original_text
     let now = chrono::Utc::now().to_rfc3339();
     let mut tx = pool.begin().await.map_err(|e| EnhanceError {
@@ -1028,6 +1169,24 @@ pub async fn transcript_enhance<R: Runtime>(
         code: "db_error".into(),
         message: format!("Failed to commit enhance transaction: {}", e),
     })?;
+
+    let done_prog = progress_tracker.finish(format!("Enhanced {} lines", changed_count));
+    let _ = app.emit(
+        "transcript_enhance_progress",
+        EnhanceProgressEvent {
+            job_id: job_id.clone(),
+            meeting_id: meeting_id.clone(),
+            done: total_segments,
+            total: total_segments,
+            changed_count,
+            partial_segments: None,
+            phase: done_prog.phase,
+            phase_percent: done_prog.phase_percent,
+            overall_percent: done_prog.overall_percent,
+            message: done_prog.message,
+            elapsed_ms: done_prog.elapsed_ms,
+        },
+    );
 
     let elapsed_ms = start_instant.elapsed().as_millis() as u64;
     info!(
@@ -1342,6 +1501,38 @@ mod tests {
         let err = parse_batch_json(raw, &expected);
         assert!(err.is_err());
         assert!(err.unwrap_err().contains("Missing ID 'seg-2'"));
+    }
+
+    #[test]
+    fn test_parse_batch_json_tolerant_preserves_omitted_ids_and_wrapped_objects() {
+        let chunk = vec![
+            EnhanceSegmentItem {
+                id: "seg-1".to_string(),
+                text: "First line.".to_string(),
+            },
+            EnhanceSegmentItem {
+                id: "seg-2".to_string(),
+                text: "Second line untouched.".to_string(),
+            },
+        ];
+        // LLM omits unchanged seg-2
+        let sparse = r#"[{"id": "seg-1", "text": "First line fixed."}]"#;
+        let map = parse_batch_json_tolerant(sparse, &chunk).unwrap();
+        assert_eq!(map.get("seg-1").unwrap(), "First line fixed.");
+        assert_eq!(map.get("seg-2").unwrap(), "Second line untouched.");
+
+        // LLM wraps array inside object
+        let wrapped = r#"{"segments": [{"id": "seg-1", "text": "First line fixed."}]}"#;
+        let map2 = parse_batch_json_tolerant(wrapped, &chunk).unwrap();
+        assert_eq!(map2.get("seg-1").unwrap(), "First line fixed.");
+        assert_eq!(map2.get("seg-2").unwrap(), "Second line untouched.");
+    }
+
+    #[test]
+    fn test_safety_check_allows_filler_cap_cleanup() {
+        let orig = "so yeah Well we launched Minomeet on Friday";
+        let enh = "So we launched Minomeet on Friday.";
+        assert!(check_safety(orig, enh).is_ok());
     }
 
     #[test]

@@ -47,16 +47,19 @@ export function resolveDocumentData(
     const meeting = sourceData as Meeting;
     const summary = meeting.summary;
 
-    const attendeesList = summary?.attendees && summary.attendees.length > 0
+    const attendeesList = summary?.participants && summary.participants.length > 0
+      ? summary.participants.map((p, i) => ({
+          name: p.name,
+          role: p.role || (i === 0 ? 'Facilitator' : 'Participant'),
+          attendance: 'Present'
+        }))
+      : summary?.attendees && summary.attendees.length > 0
       ? summary.attendees.map((name, i) => ({
           name,
           role: i === 0 ? 'Facilitator' : 'Participant',
           attendance: 'Present'
         }))
-      : baselineSample?.attendees || [
-          { name: 'Sarah Chen', role: 'Head of Product', attendance: 'Present' },
-          { name: 'Alex Rivera', role: 'Tech Lead', attendance: 'Present' }
-        ];
+      : [];
 
     // Combine sectionsData from summary without hallucinating deleted sections
     const sectionsData: Record<string, any> = { ...(summary?.sectionsData || {}) };
@@ -309,7 +312,7 @@ export function renderMomDocumentHtml(
   }).join('');
 
   // Attendees HTML table (3 columns)
-  const attendeesTableHtml = `
+  const attendeesTableHtml = doc.attendees && doc.attendees.length > 0 ? `
     <div style="margin-top: 6px; margin-bottom: 14px;">
       <table style="width: 100%; border-collapse: collapse; font-size: 11px; text-align: left;">
         <thead>
@@ -338,7 +341,7 @@ export function renderMomDocumentHtml(
         </tbody>
       </table>
     </div>
-  `;
+  ` : `<p style="margin: 6px 0 14px; font-size: 11px; color: #64748b; font-style: italic;">Participants not identified</p>`;
 
   // Agenda HTML
   const agendaHtml = doc.agenda && doc.agenda.length > 0 ? `
@@ -502,6 +505,8 @@ export function renderMomDocumentMarkdown(
       md += `| ${a.name} | ${a.role} | ${a.attendance} |\n`;
     }
     md += `\n`;
+  } else {
+    md += `### Attendees & Quorum\n_Participants not identified_\n\n`;
   }
 
   // Agenda

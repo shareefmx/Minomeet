@@ -50,6 +50,9 @@ pub struct SidecarManager {
     /// Current model path (if loaded)
     current_model_path: Arc<RwLock<Option<PathBuf>>>,
 
+    /// Serializes full request/response exchanges over stdin/stdout
+    request_lock: Arc<Mutex<()>>,
+
     /// Idle timeout in seconds (configurable via env var)
     idle_timeout_secs: u64,
 }
@@ -100,6 +103,7 @@ impl SidecarManager {
             active_request_count: Arc::new(AtomicUsize::new(0)),
             helper_binary_path,
             current_model_path: Arc::new(RwLock::new(None)),
+            request_lock: Arc::new(Mutex::new(())),
             idle_timeout_secs,
         })
     }
@@ -350,8 +354,9 @@ impl SidecarManager {
 
     /// Send a request to the sidecar and wait for response
     pub async fn send_request(&self, request_json: String, timeout: Duration) -> Result<String> {
-        // Track active request
+        // Track active request and serialize stdin/stdout exchange across callers
         let _guard = RequestGuard::new(self.active_request_count.clone());
+        let _exchange_lock = self.request_lock.lock().await;
 
         // Write request to stdin
         {
@@ -565,6 +570,7 @@ impl SidecarManager {
             active_request_count: self.active_request_count.clone(),
             helper_binary_path: self.helper_binary_path.clone(),
             current_model_path: self.current_model_path.clone(),
+            request_lock: self.request_lock.clone(),
             idle_timeout_secs: self.idle_timeout_secs,
         };
 
@@ -613,6 +619,7 @@ impl SidecarManager {
             active_request_count: self.active_request_count.clone(),
             helper_binary_path: self.helper_binary_path.clone(),
             current_model_path: self.current_model_path.clone(),
+            request_lock: self.request_lock.clone(),
             idle_timeout_secs: self.idle_timeout_secs,
         };
 

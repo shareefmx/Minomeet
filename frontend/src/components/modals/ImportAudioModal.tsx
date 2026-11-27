@@ -4,6 +4,8 @@ import { api, AudioFileInfo } from '../../services/api';
 import { getEffectiveModelForAgent } from '../../utils/aiModelConfig';
 import { notifyAiError, parseAiError } from '../../utils/aiErrorNotifier';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
+import { useOperationProgress } from '../../hooks/useOperationProgress';
+import { OperationProgressBar } from '../ui/OperationProgressBar';
 import {
   Upload,
   X,
@@ -74,6 +76,8 @@ export const ImportAudioModal: React.FC = () => {
   const [completedMeetingId, setCompletedMeetingId] = useState<string | null>(null);
   const [completedSegmentsCount, setCompletedSegmentsCount] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
+  const importOp = useOperationProgress(30_000);
+  const cancelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Keep ref to activeJobId for event listeners
   const activeJobIdRef = useRef<string | null>(null);
@@ -150,10 +154,24 @@ export const ImportAudioModal: React.FC = () => {
           }
 
           setModalState('running');
-          if (typeof p.overallPercent === 'number') {
-            setProgressPercent(p.overallPercent);
-          } else if (typeof p.progress_percentage === 'number') {
-            setProgressPercent(p.progress_percentage);
+          const rawPct =
+            typeof p.overallPercent === 'number'
+              ? p.overallPercent
+              : typeof p.progress_percentage === 'number'
+              ? p.progress_percentage
+              : undefined;
+          if (typeof rawPct === 'number') {
+            const clampedPct = Math.max(1, Math.min(99, Math.round(rawPct)));
+            setProgressPercent((prev) => Math.max(prev, clampedPct));
+            importOp.update({
+              jobId: p.jobId,
+              phase: p.stage,
+              phasePercent: p.stagePercent,
+              overallPercent: clampedPct,
+              message: p.message,
+              elapsedMs: p.elapsedMs,
+              waiting: p.stage === 'transcribing' || p.stage === 'saving',
+            });
           }
 
           if (typeof p.stagePercent === 'number') {
@@ -230,14 +248,25 @@ export const ImportAudioModal: React.FC = () => {
           const mid = p.meetingId || p.meeting_id;
           const count = typeof p.segmentsCount === 'number' ? p.segmentsCount : (p.segments_count || 0);
 
-          setProgressPercent(100);
-          setStagePercent(100);
-          setProgressStage('done');
-          setModalState('finished');
-          setIsCancelling(false);
-          setProgressMessage('Import completed successfully!');
           if (mid) setCompletedMeetingId(mid);
           setCompletedSegmentsCount(count);
+
+          const askToName = settings?.askToNameMeetings !== false;
+          if (askToName && mid) {
+            // Stay below 100% until naming modal hands off and final state is ready
+            setProgressPercent((prev) => Math.max(prev, 95));
+            setStagePercent(95);
+            setProgressStage('saving');
+            setProgressMessage('Waiting for your meeting name...');
+            importOp.update({
+              jobId: p.jobId,
+              phase: 'naming',
+              phasePercent: 95,
+              overallPercent: 96,
+              message: 'Waiting for your meeting name...',
+              waiting: true,
+            });
+          }
 
           await refreshMeetings().catch(() => {});
 
@@ -263,11 +292,14 @@ export const ImportAudioModal: React.FC = () => {
           }
 
           // Automatically prompt to name the meeting note after transcription and before summary
-          const askToName = settings?.askToNameMeetings !== false;
           if (askToName && mid) {
             try {
               const meeting = await api.getMeeting(mid);
               if (meeting && isSubscribed) {
+                importOp.commitComplete('Saved — opening meeting naming dialog', p.jobId);
+                setProgressPercent(100);
+                setModalState('finished');
+                setIsCancelling(false);
                 closeModal('import');
                 selectMeeting(meeting, { keepNameModal: true });
                 openNameMeetingModal({
@@ -277,11 +309,20 @@ export const ImportAudioModal: React.FC = () => {
                   duration: meeting.duration,
                   shouldAutoSummarize: true
                 });
+                return;
               }
             } catch (err) {
               console.warn('[Import] Failed to auto-trigger name modal:', err);
             }
           }
+
+          importOp.commitComplete('Import completed successfully!', p.jobId);
+          setProgressPercent(100);
+          setStagePercent(100);
+          setProgressStage('done');
+          setModalState('finished');
+          setIsCancelling(false);
+          setProgressMessage('Import completed successfully!');
         });
         unlisteners.push(unlistenComplete);
 
@@ -295,6 +336,11 @@ export const ImportAudioModal: React.FC = () => {
           if (activeJobIdRef.current && p.jobId && p.jobId !== activeJobIdRef.current) {
             return;
           }
+          if (cancelTimerRef.current) {
+            clearTimeout(cancelTimerRef.current);
+            cancelTimerRef.current = null;
+          }
+          importOp.markCancelled(p.message || 'Import cancelled', p.jobId);
           setModalState('cancelled');
           setIsCancelling(false);
           refreshMeetings().catch(() => {});
@@ -447,6 +493,7 @@ export const ImportAudioModal: React.FC = () => {
     setElapsedSeconds(0);
     setEtaSeconds(null);
     setIsCancelling(false);
+    importOp.start('import-pending', 'preparing', 'Starting import job...');
 
     const chosenModelObj = downloadedModels.find((m) => m.id === selectedModel);
     const provider = chosenModelObj?.family === 'parakeet' || selectedModel.startsWith('parakeet')
@@ -465,8 +512,11 @@ export const ImportAudioModal: React.FC = () => {
         summaryProvider: activeMomModel.providerId,
         summaryModel: activeMomModel.modelId
       });
+      activeJobIdRef.current = jobId;
       setActiveJobId(jobId);
+      importOp.bindJobId(jobId);
     } catch (err: any) {
+      importOp.markFailed('Failed to start import');
       setModalState('failed');
       const msg = typeof err === 'string' ? err : (err?.message || 'Failed to start import');
       setInlineError(msg);
@@ -475,11 +525,18 @@ export const ImportAudioModal: React.FC = () => {
   };
 
   const handleCancel = async () => {
-    if (isCancelling) return;
     setIsCancelling(true);
     setProgressMessage('Cancelling import and cleaning up resources...');
+    const targetJobId = activeJobIdRef.current || activeJobId || undefined;
+    if (cancelTimerRef.current) clearTimeout(cancelTimerRef.current);
+    cancelTimerRef.current = setTimeout(() => {
+      // Guarantee UI exits running state cleanly even if backend finished/dropped event
+      setModalState((prev) => (prev === 'running' ? 'cancelled' : prev));
+      setIsCancelling(false);
+      importOp.markCancelled('Import cancelled', targetJobId);
+    }, 3500);
     try {
-      await api.importCancel(activeJobId || undefined);
+      await api.importCancel(targetJobId);
     } catch (err) {
       console.error('Failed to cancel import:', err);
     }
@@ -648,37 +705,39 @@ export const ImportAudioModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Clean Progress Bar (smooth solid fill) */}
-            <div className="space-y-2">
-              <div className="w-full h-3 bg-[#e2e8f0] rounded-full overflow-hidden p-0.5 relative shadow-inner">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ease-out relative overflow-hidden ${
-                    modalState === 'finished'
-                      ? 'bg-gradient-to-r from-green-500 to-emerald-600'
-                      : modalState === 'failed'
-                      ? 'bg-gradient-to-r from-red-500 to-rose-600'
-                      : modalState === 'cancelled'
-                      ? 'bg-gradient-to-r from-amber-500 to-orange-500'
-                      : 'bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)]'
-                  }`}
-                  style={{ width: `${Math.max(progressPercent, 4)}%` }}
-                />
-              </div>
+            {/* Clean Progress Bar (smooth solid fill synced to backend job) */}
+            <OperationProgressBar
+              percent={modalState === 'finished' ? 100 : progressPercent}
+              phase={progressStage}
+              phasePercent={stagePercent}
+              message={progressMessage}
+              elapsedMs={importOp.progress.elapsedMs || elapsedSeconds * 1000}
+              waiting={importOp.progress.waiting}
+              stalled={importOp.progress.stalled}
+              status={
+                modalState === 'finished'
+                  ? 'done'
+                  : modalState === 'cancelled'
+                  ? 'cancelled'
+                  : modalState === 'failed'
+                  ? 'failed'
+                  : 'running'
+              }
+            />
 
-              {/* Stage Line & Real Clocks */}
-              <div className="flex justify-between items-center text-[11px] font-mono text-[#6b7280]">
-                <span>
-                  Stage: <strong className="text-[#111827]">{progressStage}</strong> ({stagePercent}%)
-                </span>
-                <div className="flex items-center gap-2">
-                  <span>Elapsed: {formatDuration(elapsedSeconds)}</span>
-                  {etaSeconds !== null && etaSeconds > 0 && modalState === 'running' && (
-                    <>
-                      <span>&bull;</span>
-                      <span className="text-[#2563eb]">ETA: {formatDuration(etaSeconds)}</span>
-                    </>
-                  )}
-                </div>
+            {/* Stage Line & Real Clocks */}
+            <div className="flex justify-between items-center text-[11px] font-mono text-[#6b7280]">
+              <span>
+                Stage: <strong className="text-[#111827]">{progressStage}</strong> ({stagePercent}%)
+              </span>
+              <div className="flex items-center gap-2">
+                <span>Elapsed: {formatDuration(elapsedSeconds)}</span>
+                {etaSeconds !== null && etaSeconds > 0 && modalState === 'running' && (
+                  <>
+                    <span>&bull;</span>
+                    <span className="text-[#2563eb]">ETA: {formatDuration(etaSeconds)}</span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -748,8 +807,7 @@ export const ImportAudioModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleCancel}
-                    disabled={isCancelling}
-                    className="px-3.5 py-1.5 rounded-xl border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer disabled:opacity-50"
+                    className="px-3.5 py-1.5 rounded-xl border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
                   >
                     {isCancelling ? 'Cancelling...' : 'Cancel Import'}
                   </button>

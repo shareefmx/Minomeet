@@ -153,6 +153,42 @@ pub async fn generate_with_builtin(
     user_prompt: &str,
     cancellation_token: Option<&CancellationToken>,
 ) -> Result<String> {
+    generate_with_builtin_options(
+        app_data_dir,
+        model_name,
+        system_prompt,
+        user_prompt,
+        None,
+        None,
+        cancellation_token,
+    )
+    .await
+}
+
+/// Pre-warm the built-in AI sidecar for a model so first token generation does not pay cold spawn/load cost.
+pub async fn warm_builtin_sidecar(app_data_dir: &PathBuf, model_name: &str) -> Result<()> {
+    let model_path = get_cached_model_path(app_data_dir, model_name)?;
+    let manager = {
+        let mut global_manager = SIDECAR_MANAGER.lock().await;
+        if global_manager.is_none() {
+            let new_manager = SidecarManager::new(app_data_dir.clone())?;
+            *global_manager = Some(Arc::new(new_manager));
+        }
+        global_manager.clone().unwrap()
+    };
+    manager.ensure_running(model_path).await
+}
+
+/// Generate text using built-in AI with explicit token budget and optional context window override.
+pub async fn generate_with_builtin_options(
+    app_data_dir: &PathBuf,
+    model_name: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    max_tokens_override: Option<i32>,
+    context_size_override: Option<u32>,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<String> {
     // Check cancellation at start
     if let Some(token) = cancellation_token {
         if token.is_cancelled() {
@@ -196,10 +232,16 @@ pub async fn generate_with_builtin(
 
     // Prepare generation request with model-specific sampling parameters
     let sampling = model_def.sampling.sanitize_for_llama_helper();
+    let effective_max_tokens = max_tokens_override
+        .unwrap_or(models::DEFAULT_MAX_TOKENS)
+        .clamp(64, models::DEFAULT_MAX_TOKENS);
+    let effective_context = context_size_override
+        .unwrap_or(model_def.context_size)
+        .clamp(2048, model_def.context_size);
     let request = Request::Generate {
         prompt: formatted_prompt,
-        max_tokens: Some(models::DEFAULT_MAX_TOKENS),
-        context_size: Some(model_def.context_size),
+        max_tokens: Some(effective_max_tokens),
+        context_size: Some(effective_context),
         model_path: Some(model_path.to_string_lossy().to_string()),
         temperature: Some(sampling.temperature),
         top_k: Some(sampling.top_k),

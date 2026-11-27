@@ -94,7 +94,7 @@ describe('Unified Toolbar Buttons & Enhance Transcript Suite', () => {
   describe('STAGE 2: Enhance Transcript Frontend & Integration', () => {
     test('Enhance button has idle, running, disabled, and done states', () => {
       expect(notesCode).toContain('isEnhancing');
-      expect(notesCode).toContain('disabled={isEnhancing || !hasTranscript || !isAiReady}');
+      expect(notesCode).toContain('disabled={isEnhancing || !hasTranscript}');
       expect(notesCode).toContain("notReadyReason");
       expect(notesCode).toContain("isEnhancing ? 'primary' : 'default'");
       expect(notesCode).toContain("Enhancing ${enhanceProgress.done}/${enhanceProgress.total}");
@@ -107,9 +107,9 @@ describe('Unified Toolbar Buttons & Enhance Transcript Suite', () => {
       expect(notesCode).toContain('startEnhance()');
     });
 
-    test('Thin progress bar renders while enhancing', () => {
+    test('Synced OperationProgressBar renders while enhancing', () => {
       expect(notesCode).toContain('isEnhancing && enhanceProgress');
-      expect(notesCode).toContain('Math.round((enhanceProgress.done / Math.max(1, enhanceProgress.total)) * 100)');
+      expect(notesCode).toContain('percent={enhanceOp.progress.overallPercent}');
     });
 
     test('Review bar displays lines improved count, Show changes checkbox, Undo, and Accept all', () => {

@@ -1178,6 +1178,9 @@ export const api = {
     model?: string;
     customPrompt?: string;
     agentId?: string;
+    forceRegenerate?: boolean;
+    preferFastModel?: boolean;
+    saveToDb?: boolean;
   }): Promise<MOMSummary> {
     const transcript = payload.transcript || [];
     const language = payload.language || 'English';
@@ -1277,13 +1280,20 @@ export const api = {
           tableColumns: resolvedTemplate.tableColumns || ['Owner', 'Task', 'Due Date', 'Notes'],
           promptInstructions: resolvedTemplate.promptInstructions || null,
           language: targetLangName || 'English',
-          customPrompt: combinedCustomPrompt || null
+          customPrompt: combinedCustomPrompt || null,
+          forceRegenerate: Boolean(payload.forceRegenerate),
+          preferFastModel: Boolean(payload.preferFastModel),
+          saveToDb: Boolean(payload.saveToDb)
         });
+
+        const verifiedParticipants = Array.isArray(res.participants) ? res.participants : [];
+        const verifiedAttendees = Array.isArray(res.attendees) ? res.attendees : verifiedParticipants.map((p: any) => p.name);
 
         return {
           title: res.title || meetingTitle || 'Meeting Minutes',
           date: res.date || new Date().toLocaleDateString(),
-          attendees: Array.isArray(res.attendees) && res.attendees.length > 0 ? res.attendees : ['Participant'],
+          attendees: verifiedAttendees,
+          participants: verifiedParticipants,
           summary: components.executiveSummary ? (res.summary || '') : '',
           keyDecisions: components.keyDecisions ? (Array.isArray(res.keyDecisions) ? res.keyDecisions : []) : [],
           actionItems: components.actionItems ? (Array.isArray(res.actionItems) ? res.actionItems : []) : [],
@@ -1306,7 +1316,13 @@ export const api = {
           throw new Error(msg);
         }
         console.warn('[API] api_generate_structured_mom failed, returning grounded fallback:', msg);
-        const speakers = Array.from(new Set(transcript.map((t) => t.speaker).filter(Boolean))) as string[];
+        const speakers = Array.from(
+          new Set(
+            transcript
+              .map((t) => (t.speaker || '').trim())
+              .filter((s) => s && !/^(speaker(\s*\d+)?|unknown|you|system|mic|facilitator|host)$/i.test(s))
+          )
+        );
         const cleanTopics = transcript
           .map((t) => (t.text || '').trim())
           .filter((t) => t.split(/\s+/).length >= 5)
@@ -1314,7 +1330,8 @@ export const api = {
         return {
           title: meetingTitle || 'Meeting Minutes',
           date: new Date().toLocaleDateString(),
-          attendees: speakers.length > 0 ? speakers : ['Participant'],
+          attendees: speakers,
+          participants: speakers.map((name) => ({ name, evidence: 'Speaker label' })),
           summary: cleanTopics.length > 0
             ? `Participants discussed "${meetingTitle || 'this meeting'}". AI generation failed; grounded discussion points are listed below until regenerated.`
             : `Meeting "${meetingTitle || 'Untitled'}" recorded. AI generation failed; retry once provider is ready.`,
@@ -1337,8 +1354,14 @@ export const api = {
 
     // 2. Non-Tauri / Web preview synthesis fallback (clean grounded summary, never fake boilerplate)
     await new Promise(r => setTimeout(r, 200));
-    const speakers = Array.from(new Set(transcript.map(t => t.speaker).filter(Boolean))) as string[];
-    const attendees = speakers.length > 0 ? speakers : ['Participant'];
+    const speakers = Array.from(
+      new Set(
+        transcript
+          .map((t) => (t.speaker || '').trim())
+          .filter((s) => s && !/^(speaker(\s*\d+)?|unknown|you|system|mic|facilitator|host)$/i.test(s))
+      )
+    );
+    const attendees = speakers;
     const cleanTopics = transcript
       .map(t => (t.text || '').trim())
       .filter(t => t.split(/\s+/).length >= 4)

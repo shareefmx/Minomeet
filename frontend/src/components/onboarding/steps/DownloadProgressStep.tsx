@@ -506,6 +506,11 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
               <p className="text-sm text-gray-500 font-medium">
                 {state.totalMb.toFixed(1)} {unit}
               </p>
+              {title === 'Transcription Engine' && (
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Parakeet v3 &bull; Used by Meetings &amp; AI Interpreter (no extra interpreter model download needed)
+                </p>
+              )}
             </div>
           </div>
 

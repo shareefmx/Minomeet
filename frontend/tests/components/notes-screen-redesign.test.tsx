@@ -129,11 +129,10 @@ describe('Minomeet Notes & MOM Generation Redesign Verification Suite', () => {
   // Requirement 4: Automatic Local Saving & Persistence
   // =========================================================================
   describe('Requirement 4: Summary Persistence and Automatic Local Saving', () => {
-    test('generateSummaryForActive automatically saves summary to local database immediately upon generation', () => {
+    test('generateMom automatically saves summary to local database immediately upon generation', () => {
       expect(contextCode).toContain('const summary = await api.summarize(');
-      expect(contextCode).toContain('await api.saveMeetingSummary(activeMeeting.id, summary)');
-      expect(contextCode).toContain("setActiveMeeting(prev => prev && prev.id === activeMeeting.id ? { ...prev, summary, summaryStatus: 'completed' } : prev)");
-      expect(contextCode).toContain("setMeetings(prev => prev.map(m => m.id === activeMeeting.id ? { ...m, summary, summaryStatus: 'completed' } : m))");
+      expect(contextCode).toContain('await api.saveMeetingSummary(resolvedTarget.id, summary)');
+      expect(contextCode).toContain("summaryStatus: 'completed'");
     });
 
     test('api.getMeetings loads summaries from summary_processes and maps summaryStatus to completed', () => {
@@ -180,11 +179,11 @@ describe('Minomeet Notes & MOM Generation Redesign Verification Suite', () => {
   // =========================================================================
   describe('Requirement 6: Summary Generation State Machine & Error Handling', () => {
     test('prevents concurrent or duplicate generation requests', () => {
-      expect(contextCode).toContain('if (!activeMeeting || isGeneratingSummary) return;');
+      expect(contextCode).toContain('if (isGeneratingSummary) return null;');
     });
 
     test('guards against empty transcripts with explanatory toast', () => {
-      expect(contextCode).toContain('if (!activeMeeting.transcript || activeMeeting.transcript.length === 0)');
+      expect(contextCode).toContain('if (!resolvedTarget.transcript || resolvedTarget.transcript.length === 0)');
       expect(contextCode).toContain('No speech transcript');
     });
 
@@ -193,13 +192,13 @@ describe('Minomeet Notes & MOM Generation Redesign Verification Suite', () => {
       expect(contextCode).toContain('navigateToAIModelSettings()');
     });
 
-    test('changing template does not overwrite existing summary silently; notifies user to Regenerate', () => {
-      expect(notesCode).toContain('Switched template to "${tmpl}". Click "Regenerate" to update MOM.');
-      expect(notesCode).toContain('activeTemplate !== summary.template ? \'Regenerate MOM\' : \'Regenerate\'');
+    test('changing template prompts confirmation and regenerates MOM with Undo support', () => {
+      expect(notesCode).toContain('Your manual edits to the current MOM will be replaced. Undo is available.');
+      expect(notesCode).toContain('Restore previous version');
     });
 
     test('preserves existing summary on failure in MeetingContext without wiping', () => {
-      expect(contextCode).toContain('showToast(\'Generation failed\', parsed.message, \'error\');');
+      expect(contextCode).toContain("showToast('Generation failed', `${parsed.message} Previous MOM preserved.`, 'error');");
       // No setActiveMeeting(prev => ({ ...prev, summary: undefined }))
       expect(contextCode).not.toContain('summary: undefined');
     });

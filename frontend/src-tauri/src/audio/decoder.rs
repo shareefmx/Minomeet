@@ -400,6 +400,18 @@ pub fn decode_audio_file_with_progress(
     path: &Path,
     progress_callback: Option<ProgressCallback>,
 ) -> Result<DecodedAudio> {
+    decode_audio_file_cancellable(path, progress_callback, None)
+}
+
+/// Decode an audio file with optional progress callback and cooperative cancellation
+pub fn decode_audio_file_cancellable(
+    path: &Path,
+    progress_callback: Option<ProgressCallback>,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<DecodedAudio> {
+    if cancel_flag.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+        return Err(anyhow!("Import cancelled before decoding"));
+    }
     info!("Decoding audio file: {}", path.display());
 
     // FFmpeg pre-conversion for unsupported formats (MKV, WebM, WMA).
@@ -490,6 +502,9 @@ pub fn decode_audio_file_with_progress(
     let mut last_progress = 0u32;
 
     loop {
+        if cancel_flag.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+            return Err(anyhow!("Import cancelled during audio decoding"));
+        }
         // Get the next packet
         let packet = match format.next_packet() {
             Ok(packet) => packet,

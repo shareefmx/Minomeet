@@ -1,7 +1,7 @@
 // Audio file import module - allows importing external audio and video files as new meetings
 
 use crate::api::TranscriptSegment;
-use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
+use crate::audio::decoder::{decode_audio_file, decode_audio_file_cancellable};
 use crate::audio::vad::get_speech_chunks_with_progress;
 use crate::config::{DEFAULT_PARAKEET_MODEL, DEFAULT_WHISPER_MODEL};
 use crate::database::repositories::meeting::MeetingsRepository;
@@ -103,9 +103,11 @@ pub fn get_pipeline_stages(is_video: bool, _auto_summarize: bool) -> Vec<StageWe
 pub struct ImportProgressPayload {
     pub job_id: String,
     pub stage: String,
+    pub phase: String,
     pub stage_index: usize,
     pub stage_count: usize,
     pub stage_percent: u32,
+    pub phase_percent: u32,
     pub overall_percent: u32,
     pub elapsed_ms: u64,
     pub eta_ms: Option<u64>,
@@ -283,9 +285,11 @@ impl ProgressTracker {
         ImportProgressPayload {
             job_id: self.job_id.clone(),
             stage: stage.as_str().to_string(),
+            phase: stage.as_str().to_string(),
             stage_index: stage_idx_1based,
             stage_count,
             stage_percent: stage_percent.min(100),
+            phase_percent: stage_percent.min(100),
             overall_percent: computed_overall,
             elapsed_ms,
             eta_ms,
@@ -326,6 +330,44 @@ fn emit_stage_progress<R: Runtime>(
             elapsed_seconds: payload.elapsed_seconds,
         },
     );
+}
+
+/// Helper to emit progress through a single shared monotonic tracker
+fn emit_shared_progress<R: Runtime>(
+    app: &AppHandle<R>,
+    tracker_shared: &Arc<Mutex<ProgressTracker>>,
+    job_handle: &Arc<ActiveJobHandle>,
+    stage: ImportStage,
+    stage_percent: u32,
+    message: &str,
+    eta_ms: Option<u64>,
+) {
+    if let Ok(mut tracker) = tracker_shared.lock() {
+        emit_stage_progress(app, &mut *tracker, job_handle, stage, stage_percent, message, eta_ms);
+    }
+}
+
+/// Race an async future against the atomic cancellation token so in-flight engine
+/// calls abort promptly (within <=100ms) instead of hanging until completion.
+async fn await_cancellable<F, T>(fut: F, cancel_token: &Arc<AtomicBool>) -> Result<T>
+where
+    F: std::future::Future<Output = Result<T>>,
+{
+    tokio::pin!(fut);
+    let mut ticker = tokio::time::interval(std::time::Duration::from_millis(80));
+    loop {
+        if cancel_token.load(Ordering::SeqCst) {
+            return Err(anyhow!("Import cancelled"));
+        }
+        tokio::select! {
+            res = &mut fut => return res,
+            _ = ticker.tick() => {
+                if cancel_token.load(Ordering::SeqCst) {
+                    return Err(anyhow!("Import cancelled"));
+                }
+            }
+        }
+    }
 }
 
 /// Check if import is currently in progress
@@ -759,18 +801,18 @@ async fn run_import_pipeline<R: Runtime>(
     let (model_id, model_name) = resolve_model_info(model.as_deref(), provider.as_deref());
     let use_parakeet = model_id.contains("parakeet") || provider.as_deref() == Some("parakeet");
 
-    let mut tracker = ProgressTracker::new(
+    let tracker_shared = Arc::new(Mutex::new(ProgressTracker::new(
         job_handle.job_id.clone(),
         is_video,
         auto_summarize,
         model_id.clone(),
         model_name.clone(),
-    );
+    )));
 
     // Stage 1: Preparing workspace
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Preparing,
         20,
@@ -804,9 +846,9 @@ async fn run_import_pipeline<R: Runtime>(
 
     // Video extraction or audio copy
     if is_video {
-        emit_stage_progress(
+        emit_shared_progress(
             &app,
-            &mut tracker,
+            &tracker_shared,
             &job_handle,
             ImportStage::ExtractingAudio,
             10,
@@ -840,9 +882,9 @@ async fn run_import_pipeline<R: Runtime>(
             .map_err(|e| anyhow!("Failed to save extracted audio into meeting directory: {}", e))?;
         let _ = std::fs::remove_file(&temp_wav);
 
-        emit_stage_progress(
+        emit_shared_progress(
             &app,
-            &mut tracker,
+            &tracker_shared,
             &job_handle,
             ImportStage::ExtractingAudio,
             100,
@@ -850,9 +892,9 @@ async fn run_import_pipeline<R: Runtime>(
             None,
         );
     } else {
-        emit_stage_progress(
+        emit_shared_progress(
             &app,
-            &mut tracker,
+            &tracker_shared,
             &job_handle,
             ImportStage::Preparing,
             60,
@@ -867,9 +909,9 @@ async fn run_import_pipeline<R: Runtime>(
             .map_err(|e| anyhow!("Copy task join error: {}", e))?
             .map_err(|e| anyhow!("Failed to copy audio file: {}", e))?;
 
-        emit_stage_progress(
+        emit_shared_progress(
             &app,
-            &mut tracker,
+            &tracker_shared,
             &job_handle,
             ImportStage::Preparing,
             100,
@@ -883,9 +925,9 @@ async fn run_import_pipeline<R: Runtime>(
     }
 
     // Stage: Decoding
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Decoding,
         5,
@@ -895,32 +937,24 @@ async fn run_import_pipeline<R: Runtime>(
 
     let app_for_decode = app.clone();
     let job_for_decode = job_handle.clone();
-    let tracker_for_decode = Arc::new(Mutex::new(ProgressTracker::new(
-        job_handle.job_id.clone(),
-        is_video,
-        auto_summarize,
-        model_id.clone(),
-        model_name.clone(),
-    )));
-    let tracker_decode_clone = tracker_for_decode.clone();
+    let tracker_decode_clone = Arc::clone(&tracker_shared);
 
     let decode_progress = Box::new(move |progress: u32, msg: &str| {
-        if let Ok(mut tr) = tracker_decode_clone.lock() {
-            emit_stage_progress(
-                &app_for_decode,
-                &mut *tr,
-                &job_for_decode,
-                ImportStage::Decoding,
-                progress,
-                msg,
-                None,
-            );
-        }
+        emit_shared_progress(
+            &app_for_decode,
+            &tracker_decode_clone,
+            &job_for_decode,
+            ImportStage::Decoding,
+            progress.min(80),
+            msg,
+            None,
+        );
     });
 
     let path_for_decode = dest_path.clone();
+    let cancel_for_decode = job_handle.cancellation_token.clone();
     let decoded = tokio::task::spawn_blocking(move || {
-        decode_audio_file_with_progress(&path_for_decode, Some(decode_progress))
+        decode_audio_file_cancellable(&path_for_decode, Some(decode_progress), Some(cancel_for_decode.as_ref()))
     })
     .await
     .map_err(|e| anyhow!("Decode task join error: {}", e))??;
@@ -931,9 +965,9 @@ async fn run_import_pipeline<R: Runtime>(
     }
 
     // Resampling to 16kHz mono
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Decoding,
         85,
@@ -945,9 +979,9 @@ async fn run_import_pipeline<R: Runtime>(
         .await
         .map_err(|e| anyhow!("Resample task join error: {}", e))?;
 
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Decoding,
         100,
@@ -960,9 +994,9 @@ async fn run_import_pipeline<R: Runtime>(
     }
 
     // Stage: Detecting speech (VAD)
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::DetectingSpeech,
         10,
@@ -972,13 +1006,7 @@ async fn run_import_pipeline<R: Runtime>(
 
     let app_for_vad = app.clone();
     let job_for_vad = job_handle.clone();
-    let mut tracker_for_vad = ProgressTracker::new(
-        job_handle.job_id.clone(),
-        is_video,
-        auto_summarize,
-        model_id.clone(),
-        model_name.clone(),
-    );
+    let tracker_for_vad = Arc::clone(&tracker_shared);
     let cancel_for_vad = job_handle.cancellation_token.clone();
 
     let speech_segments = tokio::task::spawn_blocking(move || {
@@ -986,9 +1014,9 @@ async fn run_import_pipeline<R: Runtime>(
             &audio_samples,
             VAD_REDEMPTION_TIME_MS,
             move |vad_progress, segments_found| {
-                emit_stage_progress(
+                emit_shared_progress(
                     &app_for_vad,
-                    &mut tracker_for_vad,
+                    &tracker_for_vad,
                     &job_for_vad,
                     ImportStage::DetectingSpeech,
                     vad_progress,
@@ -1009,9 +1037,9 @@ async fn run_import_pipeline<R: Runtime>(
     let total_vad_segments = speech_segments.len();
     info!("VAD detected {} speech segments", total_vad_segments);
 
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::DetectingSpeech,
         100,
@@ -1042,9 +1070,9 @@ async fn run_import_pipeline<R: Runtime>(
         .sum();
 
     // Stage: Transcription
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Transcribing,
         2,
@@ -1053,12 +1081,12 @@ async fn run_import_pipeline<R: Runtime>(
     );
 
     let whisper_engine = if !use_parakeet && processable_count > 0 {
-        Some(get_or_init_whisper(&app, model.as_deref()).await?)
+        Some(await_cancellable(get_or_init_whisper(&app, model.as_deref()), &job_handle.cancellation_token).await?)
     } else {
         None
     };
     let parakeet_engine = if use_parakeet && processable_count > 0 {
-        Some(get_or_init_parakeet(&app, model.as_deref()).await?)
+        Some(await_cancellable(get_or_init_parakeet(&app, model.as_deref()), &job_handle.cancellation_token).await?)
     } else {
         None
     };
@@ -1089,9 +1117,9 @@ async fn run_import_pipeline<R: Runtime>(
             None
         };
 
-        emit_stage_progress(
+        emit_shared_progress(
             &app,
-            &mut tracker,
+            &tracker_shared,
             &job_handle,
             ImportStage::Transcribing,
             stage_pct.min(99),
@@ -1108,17 +1136,30 @@ async fn run_import_pipeline<R: Runtime>(
         if segment.samples.len() >= 1600 {
             let text = if use_parakeet {
                 let engine = parakeet_engine.as_ref().unwrap();
-                engine
-                    .transcribe_audio(segment.samples.clone())
-                    .await
-                    .map_err(|e| anyhow!("Parakeet error on segment {}: {}", i, e))?
+                await_cancellable(
+                    async {
+                        engine
+                            .transcribe_audio(segment.samples.clone())
+                            .await
+                            .map_err(|e| anyhow!("Parakeet error on segment {}: {}", i, e))
+                    },
+                    &job_handle.cancellation_token,
+                )
+                .await?
             } else {
                 let engine = whisper_engine.as_ref().unwrap();
-                let (t, _, _) = engine
-                    .transcribe_audio_with_confidence(segment.samples.clone(), language.clone())
-                    .await
-                    .map_err(|e| anyhow!("Whisper error on segment {}: {}", i, e))?;
-                t
+                let lang = language.clone();
+                await_cancellable(
+                    async move {
+                        let (t, _, _) = engine
+                            .transcribe_audio_with_confidence(segment.samples.clone(), lang)
+                            .await
+                            .map_err(|e| anyhow!("Whisper error on segment {}: {}", i, e))?;
+                        Ok(t)
+                    },
+                    &job_handle.cancellation_token,
+                )
+                .await?
             };
 
             let trimmed = text.trim();
@@ -1130,9 +1171,9 @@ async fn run_import_pipeline<R: Runtime>(
         processed_speech_seconds += segment_duration_sec;
     }
 
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Transcribing,
         100,
@@ -1145,9 +1186,9 @@ async fn run_import_pipeline<R: Runtime>(
     }
 
     // Stage: Save (Atomic SQLite Transaction)
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Saving,
         20,
@@ -1161,6 +1202,10 @@ async fn run_import_pipeline<R: Runtime>(
     let app_state = app
         .try_state::<AppState>()
         .ok_or_else(|| anyhow!("App state not available"))?;
+
+    if job_handle.cancellation_token.load(Ordering::SeqCst) {
+        return Err(anyhow!("Import cancelled"));
+    }
 
     let meeting_id = create_meeting_with_transcripts(
         app_state.db_manager.pool(),
@@ -1176,9 +1221,9 @@ async fn run_import_pipeline<R: Runtime>(
     }
 
     // Write transcripts.json and metadata.json
-    emit_stage_progress(
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Saving,
         80,
@@ -1198,6 +1243,10 @@ async fn run_import_pipeline<R: Runtime>(
         &model_name,
     );
 
+    if job_handle.cancellation_token.load(Ordering::SeqCst) {
+        return Err(anyhow!("Import cancelled"));
+    }
+
     // Emit explicit "import-saved" event
     let _ = app.emit(
         "import-saved",
@@ -1209,32 +1258,21 @@ async fn run_import_pipeline<R: Runtime>(
         }),
     );
 
-    emit_stage_progress(
+    // Stay below 100% until frontend naming/final state commits
+    emit_shared_progress(
         &app,
-        &mut tracker,
+        &tracker_shared,
         &job_handle,
         ImportStage::Saving,
         100,
-        "Meeting records and transcripts saved successfully",
+        "Transcript saved — finalizing meeting...",
         None,
     );
 
-    // Import and transcription completed successfully.
-    // Summarization is intentionally performed on-demand in the Notes screen ("Generate MOM").
     let summary_status = "skipped".to_string();
     let summary_reason = Some("Generate from Notes screen".to_string());
     let summary_error = None;
     let summary_warning = None;
-
-    emit_stage_progress(
-        &app,
-        &mut tracker,
-        &job_handle,
-        ImportStage::Done,
-        100,
-        "Import and transcription complete! Saved to library.",
-        Some(0),
-    );
 
     let result = ImportResult {
         job_id: job_handle.job_id.clone(),
@@ -2668,5 +2706,38 @@ mod tests {
             .fetch_one(&pool).await.unwrap();
         assert!(saved_summary.0.is_some());
         assert!(saved_summary.0.unwrap().contains("verified test summary generated from the stub LLM pipeline"));
+    }
+
+    #[tokio::test]
+    async fn test_await_cancellable_aborts_long_stt_call_promptly() {
+        let cancel_tok = Arc::new(AtomicBool::new(false));
+        let tok_trigger = Arc::clone(&cancel_tok);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            tok_trigger.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let res: Result<()> = await_cancellable(
+            async {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                Ok(())
+            },
+            &cancel_tok,
+        )
+        .await;
+        assert!(res.is_err());
+        assert!(started.elapsed().as_millis() < 500, "Cancel must interrupt pending inference quickly");
+    }
+
+    #[test]
+    fn test_decode_audio_file_cancellable_aborts_immediately() {
+        let cancel_tok = Arc::new(AtomicBool::new(true));
+        let res = decode_audio_file_cancellable(
+            std::path::Path::new("nonexistent.wav"),
+            None,
+            Some(cancel_tok.as_ref()),
+        );
+        assert!(res.is_err());
+        assert!(res.unwrap_err().to_string().contains("cancelled"));
     }
 }

@@ -25,9 +25,9 @@ describe('Notes Screen & Import Pipeline Bug Fixes Verification', () => {
       expect(apiCode).toContain('transcript: updates.transcript !== undefined ? updates.transcript : existingTranscript');
     });
 
-    test('MeetingContext generateSummaryForActive updates summary without replacing meeting with shallow object', () => {
-      expect(contextCode).toContain('await api.saveMeetingSummary(activeMeeting.id, summary)');
-      expect(contextCode).toContain('setActiveMeeting(prev => prev && prev.id === activeMeeting.id ? { ...prev, summary, summaryStatus: \'completed\' } : prev)');
+    test('MeetingContext generateMom updates summary without replacing meeting with shallow object', () => {
+      expect(contextCode).toContain('await api.saveMeetingSummary(resolvedTarget.id, summary)');
+      expect(contextCode).toContain("summaryStatus: 'completed'");
     });
 
     test('MeetingContext selectMeeting reloads full meeting from api.getMeeting if transcript is empty', () => {
@@ -56,9 +56,9 @@ describe('Notes Screen & Import Pipeline Bug Fixes Verification', () => {
       expect(rustImportCode).toContain('get_pipeline_stages');
     });
 
-    test('Rust import pipeline completes directly at 100% without summary failures', () => {
-      expect(rustImportCode).toContain('ImportStage::Done');
-      expect(rustImportCode).toContain('Import and transcription complete! Saved to library.');
+    test('Rust import pipeline emits saved checkpoint cleanly below 100 until frontend commits naming', () => {
+      expect(rustImportCode).toContain('ImportStage::Saving');
+      expect(rustImportCode).toContain('Transcript saved — finalizing meeting...');
     });
 
     test('Rust import pipeline sets skipped summary status cleanly for on-demand generation', () => {

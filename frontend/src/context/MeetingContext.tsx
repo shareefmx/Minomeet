@@ -104,8 +104,21 @@ interface MeetingContextType {
   startRecording: (sourceType?: AudioCaptureMode, initialTitle?: string) => Promise<void>;
   stopRecording: () => Promise<void>;
   cancelRecording: () => void;
+  generateMom: (
+    meetingId: string,
+    templateIdOrName?: string,
+    options?: {
+      language?: string;
+      forceRegenerate?: boolean;
+      preferFastModel?: boolean;
+      targetMeeting?: Meeting;
+      silent?: boolean;
+    }
+  ) => Promise<MOMSummary | null>;
   generateSummaryForActive: (template?: string, language?: string, model?: string) => Promise<void>;
   cancelSummaryGeneration: () => Promise<void>;
+  hasPreviousSummary: (meetingId?: string) => boolean;
+  restorePreviousSummary: (meetingId?: string) => Promise<boolean>;
   updateActiveMeeting: (updates: Partial<Meeting>, silent?: boolean, targetId?: string) => Promise<void>;
   updateActiveSummary: (updates: Partial<MOMSummary>) => Promise<void>;
   deleteMeeting: (id: string) => Promise<void>;
@@ -1336,12 +1349,87 @@ export const MeetingProvider: React.FC<{
     closeModal('email');
   }, []);
 
-  const generateSummaryForActive = async (template?: string, language?: string) => {
-    if (!activeMeeting || isGeneratingSummary) return;
+  const previousSummaryMapRef = useRef<Record<string, MOMSummary>>({});
+  const [previousSummaryRevision, setPreviousSummaryRevision] = useState(0);
 
-    if (!activeMeeting.transcript || activeMeeting.transcript.length === 0) {
+  const hasPreviousSummary = useCallback(
+    (meetingId?: string) => {
+      const id = meetingId || activeMeeting?.id;
+      if (!id) return false;
+      void previousSummaryRevision;
+      return Boolean(previousSummaryMapRef.current[id]);
+    },
+    [activeMeeting?.id, previousSummaryRevision]
+  );
+
+  const restorePreviousSummary = useCallback(
+    async (meetingId?: string): Promise<boolean> => {
+      const id = meetingId || activeMeeting?.id;
+      if (!id) return false;
+      const prevSummary = previousSummaryMapRef.current[id];
+      if (!prevSummary) return false;
+      await api.saveMeetingSummary(id, prevSummary);
+      setActiveMeeting((prev) =>
+        prev && prev.id === id
+          ? {
+              ...prev,
+              summary: prevSummary,
+              templateId: prevSummary.templateId,
+              templateName: prevSummary.templateName || prevSummary.template,
+              summaryStatus: 'completed',
+            }
+          : prev
+      );
+      setMeetings((prev) =>
+        prev.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                summary: prevSummary,
+                templateId: prevSummary.templateId,
+                templateName: prevSummary.templateName || prevSummary.template,
+                summaryStatus: 'completed',
+              }
+            : m
+        )
+      );
+      delete previousSummaryMapRef.current[id];
+      setPreviousSummaryRevision((r) => r + 1);
+      if (settings?.notifications !== false) {
+        showToast('Previous Version Restored', `Reverted to "${prevSummary.template || 'previous MOM'}".`, 'info');
+      }
+      return true;
+    },
+    [activeMeeting?.id, settings?.notifications]
+  );
+
+  const generateMom = async (
+    meetingId: string,
+    templateIdOrName?: string,
+    options?: {
+      language?: string;
+      forceRegenerate?: boolean;
+      preferFastModel?: boolean;
+      targetMeeting?: Meeting;
+      silent?: boolean;
+    }
+  ): Promise<MOMSummary | null> => {
+    if (isGeneratingSummary) return null;
+
+    const resolvedTarget =
+      options?.targetMeeting ||
+      (activeMeeting?.id === meetingId ? activeMeeting : null) ||
+      meetings.find((m) => m.id === meetingId) ||
+      (await api.getMeeting(meetingId).catch(() => null));
+
+    if (!resolvedTarget) {
+      showToast('Meeting not found', 'Could not locate meeting to summarize.', 'error');
+      return null;
+    }
+
+    if (!resolvedTarget.transcript || resolvedTarget.transcript.length === 0) {
       showToast('No speech transcript', 'Cannot generate summary: this meeting has no transcription lines.', 'error');
-      return;
+      return null;
     }
 
     const activeModel = getEffectiveModelForAgent(settings, 'mom_synthesis');
@@ -1354,25 +1442,72 @@ export const MeetingProvider: React.FC<{
       });
       showToast('AI not ready', reasonMsg, 'error');
       navigateToAIModelSettings();
-      return;
+      return null;
     }
 
+    // Resolve template object consistently by ID or Name
+    const requestedKey =
+      templateIdOrName ||
+      resolvedTarget.summary?.templateId ||
+      resolvedTarget.summary?.template ||
+      resolvedTarget.templateId ||
+      settings?.defaultTemplateId ||
+      settings?.defaultTemplate ||
+      'Standard Meeting Notes & MOM';
+    const matchedTmpl = templates.find(
+      (t) => t.id === requestedKey || t.name.toLowerCase() === requestedKey.toLowerCase()
+    );
+
+    const existingSummaryBefore = resolvedTarget.summary;
     setIsGeneratingSummary(true);
 
     try {
       const summary = await api.summarize({
-        meetingId: activeMeeting.id,
-        transcript: activeMeeting.transcript,
-        title: activeMeeting.title,
-        template: template || activeMeeting.summary?.template || settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
-        language: language || activeMeeting.summary?.language || settings?.defaultLanguage || 'English',
-        agentId: 'mom_synthesis'
+        meetingId: resolvedTarget.id,
+        transcript: resolvedTarget.transcript,
+        title: resolvedTarget.title,
+        templateId: matchedTmpl?.id || resolvedTarget.summary?.templateId || settings?.defaultTemplateId,
+        template: matchedTmpl?.name || requestedKey,
+        language: options?.language || resolvedTarget.summary?.language || settings?.defaultLanguage || 'English',
+        agentId: 'mom_synthesis',
+        forceRegenerate: options?.forceRegenerate,
+        preferFastModel: options?.preferFastModel,
+        saveToDb: false,
       });
 
-      // Target update: save summary to Tauri and local storage without replacing transcript
-      await api.saveMeetingSummary(activeMeeting.id, summary);
-      setActiveMeeting(prev => prev && prev.id === activeMeeting.id ? { ...prev, summary, summaryStatus: 'completed' } : prev);
-      setMeetings(prev => prev.map(m => m.id === activeMeeting.id ? { ...m, summary, summaryStatus: 'completed' } : m));
+      if (existingSummaryBefore) {
+        previousSummaryMapRef.current[resolvedTarget.id] = existingSummaryBefore;
+        setPreviousSummaryRevision((r) => r + 1);
+      }
+
+      // Target update: save summary + template metadata without modifying transcript rows
+      await api.saveMeetingSummary(resolvedTarget.id, summary);
+      setActiveMeeting((prev) =>
+        prev && prev.id === resolvedTarget.id
+          ? {
+              ...prev,
+              summary,
+              templateId: summary.templateId,
+              templateName: summary.templateName || summary.template,
+              sectionsData: summary.sectionsData,
+              summaryStatus: 'completed',
+            }
+          : prev
+      );
+      setMeetings((prev) =>
+        prev.map((m) =>
+          m.id === resolvedTarget.id
+            ? {
+                ...m,
+                summary,
+                templateId: summary.templateId,
+                templateName: summary.templateName || summary.template,
+                sectionsData: summary.sectionsData,
+                summaryStatus: 'completed',
+              }
+            : m
+        )
+      );
 
       if (summary.usedFallback && summary.aiError) {
         const parsed = parseAiError(summary.aiError);
@@ -1380,28 +1515,41 @@ export const MeetingProvider: React.FC<{
           feature: 'Meeting Summary',
           code: parsed.code,
           message: parsed.message,
-          onRetry: () => generateSummaryForActive(template, language)
+          onRetry: () => generateMom(resolvedTarget.id, templateIdOrName, options)
         });
-      } else {
-        showToast('Summary generated successfully!', 'Your meeting minutes have been saved locally.', 'success');
-        sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${activeMeeting.title}"`);
+      } else if (!options?.silent) {
+        if (settings?.notifications !== false) {
+          showToast('Summary generated successfully!', 'Your meeting minutes have been saved locally.', 'success');
+        }
+        sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${resolvedTarget.title}"`);
       }
+
+      return summary;
     } catch (err: any) {
       const parsed = parseAiError(err);
       if (parsed.message.toLowerCase().includes('cancel')) {
-        showToast('Summary Cancelled', 'MOM generation stopped.', 'info');
+        if (settings?.notifications !== false) {
+          showToast('Summary Cancelled', 'MOM generation stopped.', 'info');
+        }
       } else {
+        // Preserve existing summary on failure!
         notifyAiError({
           feature: 'Meeting Summary',
           code: parsed.code,
           message: parsed.message,
-          onRetry: () => generateSummaryForActive(template, language)
+          onRetry: () => generateMom(resolvedTarget.id, templateIdOrName, options)
         });
-        showToast('Generation failed', parsed.message, 'error');
+        showToast('Generation failed', `${parsed.message} Previous MOM preserved.`, 'error');
       }
+      return null;
     } finally {
       setIsGeneratingSummary(false);
     }
+  };
+
+  const generateSummaryForActive = async (template?: string, language?: string) => {
+    if (!activeMeeting) return;
+    await generateMom(activeMeeting.id, template, { language, forceRegenerate: Boolean(activeMeeting.summary) });
   };
 
   const cancelSummaryGeneration = async () => {
@@ -1557,78 +1705,24 @@ export const MeetingProvider: React.FC<{
       showToast('Meeting saved successfully', `"${finalTitle}"`, 'success');
       sendDesktopNotification('Meeting Saved Successfully', `Recorded ${duration || ''} with ${transcript?.length || 0} transcript lines.`);
 
-      // 3. Auto-summarize if requested
+      // 3. Auto-summarize if requested using the unified generateMom path
       if (finalAutoSum && transcript && transcript.length > 0) {
-        setIsGeneratingSummary(true);
-        try {
-          const summary = await api.summarize({
-            meetingId,
-            transcript,
-            title: finalTitle,
-            template: settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
+        await generateMom(
+          meetingId,
+          settings?.defaultTemplateId || settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
+          {
             language: settings?.defaultLanguage || 'English',
-            agentId: 'mom_synthesis'
-          });
-          await api.saveMeetingSummary(meetingId, summary);
-          setActiveMeeting(prev =>
-            prev?.id === meetingId
-              ? { ...prev, summary, summaryStatus: 'completed', title: finalTitle }
-              : prev
-          );
-          setMeetings(prev =>
-            prev.map(m =>
-              m.id === meetingId
-                ? { ...m, summary, summaryStatus: 'completed', title: finalTitle }
-                : m
-            )
-          );
-          if (summary.usedFallback && summary.aiError) {
-            const parsed = parseAiError(summary.aiError);
-            notifyAiError({
-              feature: 'Auto-Summary',
-              code: parsed.code,
-              message: parsed.message,
-              onRetry: () =>
-                generateSummaryForActive(
-                  settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
-                  settings?.defaultLanguage || 'English'
-                )
-            });
-          } else {
-            showToast('Summary generated successfully!', 'Your meeting minutes are ready.', 'success');
-            sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${finalTitle}"`);
+            targetMeeting: {
+              ...(updated || {}),
+              id: meetingId,
+              title: finalTitle,
+              transcript,
+              duration: duration || updated?.duration || '00:00',
+              createdAt: updated?.createdAt || new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            },
           }
-        } catch (sumErr: any) {
-          console.error('Summary generation error:', sumErr);
-          try {
-            const failedUpdated = await api.updateMeeting(meetingId, {
-              summaryStatus: 'error',
-              title: finalTitle
-            });
-            setActiveMeeting(prev =>
-              prev?.id === meetingId ? { ...prev, ...failedUpdated, summaryStatus: 'error', title: finalTitle } : prev
-            );
-            setMeetings(prev =>
-              prev.map(m =>
-                m.id === meetingId ? { ...m, ...failedUpdated, summaryStatus: 'error', title: finalTitle } : m
-              )
-            );
-          } catch (e) {}
-          const parsedSumErr = parseAiError(sumErr);
-          notifyAiError({
-            feature: 'Auto-Summary',
-            code: parsedSumErr.code,
-            message: parsedSumErr.message,
-            onRetry: () =>
-              generateSummaryForActive(
-                settings?.defaultTemplate || 'Standard Meeting Notes & MOM',
-                settings?.defaultLanguage || 'English'
-              )
-          });
-          showToast('Summary Notice', parsedSumErr.message || 'Could not generate summary.', 'warning');
-        } finally {
-          setIsGeneratingSummary(false);
-        }
+        );
       }
     } catch (err: any) {
       showToast('Failed to save meeting title', err.message, 'error');
@@ -1811,8 +1905,11 @@ export const MeetingProvider: React.FC<{
         startRecording,
         stopRecording,
         cancelRecording,
+        generateMom,
         generateSummaryForActive,
         cancelSummaryGeneration,
+        hasPreviousSummary,
+        restorePreviousSummary,
         updateActiveMeeting,
         updateActiveSummary,
         deleteMeeting,
