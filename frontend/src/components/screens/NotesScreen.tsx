@@ -256,7 +256,6 @@ export const NotesScreen: React.FC = () => {
   const [summaryPhase, setSummaryPhase] = useState<string>('Reading transcript');
   const [summaryElapsedSec, setSummaryElapsedSec] = useState<number>(0);
   const [pendingTemplateConfirm, setPendingTemplateConfirm] = useState<string | null>(null);
-  const momOp = useOperationProgress(30_000);
   const enhanceOp = useOperationProgress(30_000);
   const activeMeetingRef = useRef<Meeting | null>(activeMeeting);
   activeMeetingRef.current = activeMeeting;
@@ -402,14 +401,13 @@ export const NotesScreen: React.FC = () => {
     }
   }, [activeMeeting?.id, activeMeeting?.summary?.template, activeMeeting?.summary?.language, activeMeeting?.templateName]);
 
-  // Authoritative backend stage progress + live elapsed timer during MOM synthesis (no fake creeping timer)
+  // Real backend stage progress + smooth fallback animation during MOM synthesis
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | null = null;
 
     if (isGeneratingSummary) {
-      momOp.start(`mom-${activeMeeting?.id || 'active'}`, 'reading', 'Reading and compacting transcript...');
-      setSummaryProgress(1);
+      setSummaryProgress(5);
       setSummaryElapsedSec(0);
       setSummaryPhase('Reading transcript');
 
@@ -424,47 +422,45 @@ export const NotesScreen: React.FC = () => {
         if (!active || !event.payload) return;
         const p = event.payload;
         if (activeMeeting?.id && p.meetingId && p.meetingId !== activeMeeting.id) return;
-        const label = p.message || p.stageLabel || 'Processing';
-        setSummaryPhase(label);
-        const backendOverall = typeof p.overallPercent === 'number'
-          ? Math.max(1, Math.min(99, Math.round(p.overallPercent)))
-          : undefined;
-        if (typeof backendOverall === 'number') {
-          setSummaryProgress((prev) => Math.max(prev, backendOverall));
-          momOp.update({
-            jobId: p.jobId,
-            phase: p.phase || p.stage,
-            phasePercent: p.phasePercent,
-            overallPercent: backendOverall,
-            message: label,
-            elapsedMs: p.elapsedMs,
-            waiting: Boolean(p.waiting),
-          });
-        }
+        if (p.stageLabel) setSummaryPhase(p.stageLabel);
+        if (p.stage === 'reading') setSummaryProgress(15);
+        else if (p.stage === 'extracting') {
+          const pct = p.total > 0 ? 20 + Math.round((p.done / p.total) * 35) : 45;
+          setSummaryProgress((prev) => Math.max(prev, pct));
+        } else if (p.stage === 'writing') setSummaryProgress((prev) => Math.max(prev, 72));
+        else if (p.stage === 'checking') setSummaryProgress((prev) => Math.max(prev, 92));
       })
         .then((fn) => {
           unlisten = fn;
         })
         .catch(() => {});
 
+      let current = 8;
+      const advanceFallback = () => {
+        if (!active) return;
+        if (current < 94) {
+          current = Math.min(94, current + 3);
+          setSummaryProgress((prev) => Math.max(prev, current));
+        }
+        summaryIntervalRef.current = setTimeout(advanceFallback, 900);
+      };
+      summaryIntervalRef.current = setTimeout(advanceFallback, 900);
+
       return () => {
         active = false;
         clearInterval(timerId);
+        if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
         if (unlisten) unlisten();
       };
     } else {
-      if (activeMeeting?.summary && momOp.progress.status === 'running') {
-        momOp.commitComplete('Minutes of Meeting prepared');
-        setSummaryProgress(100);
-        setSummaryPhase('Minutes of Meeting Document Prepared!');
-      } else if (momOp.progress.status === 'running') {
-        momOp.reset();
-        setSummaryProgress(0);
-      }
+      if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
+      setSummaryProgress(prev => (prev > 0 ? 100 : 0));
+      setSummaryPhase('Minutes of Meeting Document Prepared!');
     }
 
     return () => {
       active = false;
+      if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
       if (unlisten) unlisten();
     };
   }, [isGeneratingSummary, activeMeeting?.id]);
@@ -1887,23 +1883,6 @@ export const NotesScreen: React.FC = () => {
             </div>
           )}
 
-          {/* Synced Progress Banner when Regenerating an existing MOM */}
-          {isGeneratingSummary && summary && (
-            <div className="mx-4 mt-3 p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] flex-none">
-              <OperationProgressBar
-                percent={momOp.progress.overallPercent}
-                phase={momOp.progress.phase}
-                phasePercent={momOp.progress.phasePercent}
-                message={momOp.progress.message || summaryPhase}
-                elapsedMs={momOp.progress.elapsedMs || summaryElapsedSec * 1000}
-                waiting={momOp.progress.waiting}
-                stalled={momOp.progress.stalled}
-                status="running"
-                onCancel={cancelSummaryGeneration}
-              />
-            </div>
-          )}
-
           {/* If No Summary Generated Yet */}
           {!summary ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
@@ -1933,24 +1912,35 @@ export const NotesScreen: React.FC = () => {
                     </p>
                   </div>
 
-                  {/* Synced Backend Progress Bar */}
-                  <OperationProgressBar
-                    percent={momOp.progress.overallPercent || summaryProgress}
-                    phase={momOp.progress.phase}
-                    phasePercent={momOp.progress.phasePercent}
-                    message={momOp.progress.message || summaryPhase}
-                    elapsedMs={momOp.progress.elapsedMs || summaryElapsedSec * 1000}
-                    waiting={momOp.progress.waiting}
-                    stalled={momOp.progress.stalled}
-                    status="running"
-                    onCancel={cancelSummaryGeneration}
-                  />
-                  <div className="w-full flex justify-between text-[10px] font-mono text-[#9aa2af]">
-                    <span>Reading</span>
-                    <span>Extracting</span>
-                    <span>Writing</span>
-                    <span>Validating</span>
-                    <span>Saving</span>
+                  {/* Progress Bar */}
+                  <div className="w-full space-y-1.5">
+                    <div className="w-full h-2.5 bg-[#e2e8f0] rounded-full overflow-hidden p-0.5 relative">
+                      <div
+                        className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
+                        style={{ width: `${summaryProgress}%` }}
+                      >
+                        <div className="absolute inset-0 bg-white/30 animate-shimmer w-1/2" />
+                      </div>
+                    </div>
+                    <div className="flex justify-between text-[10px] font-mono text-[#9aa2af]">
+                      <span>Reading</span>
+                      <span>Extracting</span>
+                      <span>Writing</span>
+                      <span>Checking</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-3">
+                    <span className="text-[11px] font-mono text-[#6b7280] tabular-nums">
+                      Elapsed: {summaryElapsedSec}s
+                    </span>
+                    <button
+                      type="button"
+                      onClick={cancelSummaryGeneration}
+                      className="px-3 py-1 rounded-lg text-xs font-semibold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
                   </div>
 
                   <p className="text-[11px] text-[#9aa2af]">

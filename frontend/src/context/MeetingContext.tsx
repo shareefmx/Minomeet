@@ -1470,9 +1470,6 @@ export const MeetingProvider: React.FC<{
         template: matchedTmpl?.name || requestedKey,
         language: options?.language || resolvedTarget.summary?.language || settings?.defaultLanguage || 'English',
         agentId: 'mom_synthesis',
-        forceRegenerate: options?.forceRegenerate,
-        preferFastModel: options?.preferFastModel,
-        saveToDb: false,
       });
 
       if (existingSummaryBefore) {

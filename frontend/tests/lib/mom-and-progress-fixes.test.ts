@@ -150,9 +150,9 @@ describe('Item 5 & 7: Shared Progress Sync, Naming Hold & Cancellable Import', (
     expect(importSrc).toContain('activeJobIdRef.current = jobId');
     expect(importSrc).not.toContain('disabled={isCancelling}');
 
-    // NotesScreen removes fake creeping +3%/900ms timer
-    expect(notesSrc).not.toContain('setTimeout(advanceFallback, 900)');
-    expect(notesSrc).toContain('OperationProgressBar');
+    // NotesScreen uses classic animated shimmer MOM progress bar + Import uses synced OperationProgressBar
+    expect(notesSrc).toContain('setTimeout(advanceFallback, 900)');
+    expect(notesSrc).toContain('animate-shimmer');
     expect(opBarSrc).toContain('progress-indeterminate-shimmer');
     expect(opBarSrc).toContain('Taking longer than expected (30s+)');
   });

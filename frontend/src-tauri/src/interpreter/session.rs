@@ -110,17 +110,9 @@ pub fn current_session_state() -> InterpreterSessionState {
 }
 
 pub fn should_mute_tapped_system_output() -> bool {
-    if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
-        return false;
-    }
-    let guard = ACTIVE_CONFIG.lock().unwrap();
-    guard.as_ref().map_or(false, |cfg| {
-        cfg.enable_incoming_voice
-            && matches!(
-                cfg.direction,
-                TranslationDirection::Incoming | TranslationDirection::Both
-            )
-    })
+    // Keep OS system output unmuted so participant original audio plays natively at full clarity,
+    // stereo quality, and original pitch; CoreAudio PID exclusion already blocks TTS loopback.
+    false
 }
 
 pub fn forward_incoming_original_audio(samples: &[f32], sample_rate: u32) {

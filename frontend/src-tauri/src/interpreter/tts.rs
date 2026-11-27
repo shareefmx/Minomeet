@@ -194,13 +194,55 @@ impl TextToSpeechProvider for NativeTtsProvider {
     }
 }
 
+const NOVELTY_MACOS_VOICES: &[&str] = &[
+    "albert", "bad news", "bahh", "bells", "boing", "bubbles", "cellos", "deranged",
+    "good news", "hysterical", "jester", "organ", "trinoids", "whisper", "zarvox",
+    "wobble", "junior", "kathy", "ralph", "fred", "superstar", "flo", "grandma",
+    "grandpa", "reed", "rocko", "sandy", "shelley",
+];
+
+fn is_novelty_voice(name: &str) -> bool {
+    let base = name
+        .split('(')
+        .next()
+        .unwrap_or(name)
+        .trim()
+        .to_lowercase();
+    NOVELTY_MACOS_VOICES.iter().any(|n| *n == base)
+}
+
+fn pick_voice_for_language(language: &str, requested_voice: Option<&str>) -> Option<String> {
+    if let Some(req) = requested_voice.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(req.to_string());
+    }
+    let installed = NativeTtsProvider::list_voices(Some(language));
+    if let Some(preferred) = NativeTtsProvider::default_voice_for_language(language) {
+        if installed.is_empty() {
+            return Some(preferred.to_string());
+        }
+        let pref_base = preferred.split('(').next().unwrap_or(preferred).trim().to_lowercase();
+        if let Some(exact) = installed.iter().find(|v| {
+            v.eq_ignore_ascii_case(preferred)
+                || v.split('(').next().unwrap_or(v).trim().to_lowercase() == pref_base
+        }) {
+            return Some(exact.clone());
+        }
+    }
+    installed
+        .iter()
+        .find(|v| !is_novelty_voice(v))
+        .or_else(|| installed.first())
+        .cloned()
+        .or_else(|| NativeTtsProvider::default_voice_for_language(language).map(ToString::to_string))
+}
+
 #[async_trait]
 impl SpeechSynthesizer for NativeTtsProvider {
     async fn synthesize(&self, request: &SpeechRequest) -> Result<AudioResult, String> {
         if request.text.trim().is_empty() {
             return Ok(AudioResult {
                 samples: Vec::new(),
-                sample_rate: 22050,
+                sample_rate: 48000,
                 latency_ms: 0,
                 provider: "native".to_string(),
             });
@@ -230,38 +272,66 @@ fn synthesize_native_blocking(request: &SpeechRequest, started: Instant) -> Resu
         let out_path = tmp.path().to_path_buf();
 
         let rate_wpm = ((180.0 * request.speed.clamp(0.5, 2.0)) as u32).clamp(90, 360);
+        let chosen_voice = pick_voice_for_language(&request.language, request.voice.as_deref());
+
+        // Preserve natural original pitch whenever pitch is at default (~1.0); only apply
+        // macOS baseline pitch tag when explicitly shifted away from 1.0x.
+        let spoken_input = if (request.pitch - 1.0).abs() >= 0.03 {
+            let pbas = (48.0 * request.pitch.clamp(0.5, 2.0)).clamp(24.0, 96.0);
+            format!("[[pbas {:.0}]] {}", pbas, request.text)
+        } else {
+            request.text.clone()
+        };
+
         let mut cmd = std::process::Command::new("/usr/bin/say");
-        if let Some(voice) = request
-            .voice
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| NativeTtsProvider::default_voice_for_language(&request.language))
-        {
+        if let Some(ref voice) = chosen_voice {
             cmd.arg("-v").arg(voice);
         }
         cmd.arg("-r")
             .arg(rate_wpm.to_string())
-            .arg("--data-format=LEI16@22050")
+            .arg("--data-format=LEI16@48000")
             .arg("-o")
             .arg(&out_path)
-            .arg(&request.text);
+            .arg(&spoken_input);
 
         let output = cmd
             .output()
             .map_err(|e| format!("Failed to invoke macOS say: {}", e))?;
         if !output.status.success() {
-            let fallback_out = std::process::Command::new("/usr/bin/say")
-                .arg("-r")
-                .arg(rate_wpm.to_string())
-                .arg("--data-format=LEI16@22050")
-                .arg("-o")
-                .arg(&out_path)
-                .arg(&request.text)
-                .output()
-                .map_err(|e| format!("Failed fallback macOS say: {}", e))?;
-            if !fallback_out.status.success() {
-                let err = String::from_utf8_lossy(&output.stderr);
-                return Err(format!("macOS say failed: {}", err.trim()));
+            // Retry with another installed voice for the requested language before falling back to system default
+            let mut retry_ok = false;
+            if let Some(alt_voice) = NativeTtsProvider::list_voices(Some(&request.language))
+                .into_iter()
+                .find(|v| !is_novelty_voice(v) && chosen_voice.as_deref() != Some(v.as_str()))
+            {
+                if let Ok(alt_out) = std::process::Command::new("/usr/bin/say")
+                    .arg("-v")
+                    .arg(alt_voice)
+                    .arg("-r")
+                    .arg(rate_wpm.to_string())
+                    .arg("--data-format=LEI16@48000")
+                    .arg("-o")
+                    .arg(&out_path)
+                    .arg(&spoken_input)
+                    .output()
+                {
+                    retry_ok = alt_out.status.success();
+                }
+            }
+            if !retry_ok {
+                let fallback_out = std::process::Command::new("/usr/bin/say")
+                    .arg("-r")
+                    .arg(rate_wpm.to_string())
+                    .arg("--data-format=LEI16@48000")
+                    .arg("-o")
+                    .arg(&out_path)
+                    .arg(&spoken_input)
+                    .output()
+                    .map_err(|e| format!("Failed fallback macOS say: {}", e))?;
+                if !fallback_out.status.success() {
+                    let err = String::from_utf8_lossy(&output.stderr);
+                    return Err(format!("macOS say failed: {}", err.trim()));
+                }
             }
         }
 
@@ -346,9 +416,17 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            assert_eq!(res.sample_rate, 22050);
+            assert_eq!(res.sample_rate, 48000);
             assert!(res.samples.len() > 2000);
         }
+    }
+
+    #[test]
+    fn voice_picker_skips_novelty_voices_when_selecting_default() {
+        assert!(is_novelty_voice("Albert"));
+        assert!(is_novelty_voice("Bad News"));
+        assert!(!is_novelty_voice("Samantha"));
+        assert!(!is_novelty_voice("Anna (German (Germany))"));
     }
 
     #[test]

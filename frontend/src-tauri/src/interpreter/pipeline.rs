@@ -161,10 +161,10 @@ pub fn spawn_interpreter_pipeline<R: Runtime>(
     let local_mix_stream: Option<Arc<LocalPlaybackMixStream>> = if want_incoming_voice {
         match LocalPlaybackMixStream::open_with_aec_sink(
             initial_config.output_device_id.as_deref(),
-            initial_config.incoming_original_volume,
-            initial_config.incoming_translated_volume,
+            0.0,
+            initial_config.incoming_translated_volume.max(0.8),
             initial_config.master_volume,
-            initial_config.audio_ducking,
+            false,
             aec_sink,
         ) {
             Ok(stream) => {

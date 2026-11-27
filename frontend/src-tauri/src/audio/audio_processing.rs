@@ -179,7 +179,7 @@ impl LoudnessNormalizer {
                     // Update gain based on cumulative loudness
                     if let Ok(current_lufs) = self.ebur128.loudness_global() {
                         if current_lufs.is_finite() && current_lufs < 0.0 {
-                            let gain_db = TARGET_LUFS - current_lufs;
+                            let gain_db = (TARGET_LUFS - current_lufs).clamp(-12.0, 21.5);
                             self.gain_linear = 10_f32.powf(gain_db as f32 / 20.0);
                         }
                     }
@@ -264,19 +264,21 @@ impl NoiseSuppressionProcessor {
         let mut output = Vec::with_capacity(input_len);
 
         // Process complete frames
+        // nnnoiseless::DenoiseState::process_frame expects [-32768.0, 32767.0] 16-bit PCM float range.
+        // Passing [-1.0, 1.0] directly makes RNNoise treat normal speech as -100dBFS silence and crush it!
         while self.frame_buffer.len() >= self.frame_size {
-            // Extract one frame
-            let frame: Vec<f32> = self.frame_buffer.drain(0..self.frame_size).collect();
+            let scaled_in: Vec<f32> = self
+                .frame_buffer
+                .drain(0..self.frame_size)
+                .map(|s| (s * 32768.0).clamp(-32768.0, 32767.0))
+                .collect();
 
-            // RNNoise processes audio: separate input and output buffers
             let mut denoised_frame = vec![0.0f32; self.frame_size];
+            let _vad_prob = self.denoiser.process_frame(&mut denoised_frame, &scaled_in);
 
-            // Apply noise suppression
-            // process_frame(output: &mut [f32], input: &[f32]) -> f32
-            // Returns VAD probability (0.0-1.0), higher means more likely to be speech
-            let _vad_prob = self.denoiser.process_frame(&mut denoised_frame, &frame);
-
-            output.extend_from_slice(&denoised_frame);
+            for s in denoised_frame {
+                output.push((s / 32768.0).clamp(-1.0, 1.0));
+            }
         }
 
         // Return processed output without forcing length matching
@@ -297,9 +299,13 @@ impl NoiseSuppressionProcessor {
             return Vec::new();
         }
 
-        // Pad the remaining samples to a full frame with zeros
+        // Pad remaining samples to a full frame and scale to 16-bit PCM range for RNNoise
         let remaining = self.frame_buffer.len();
-        let mut input_frame = self.frame_buffer.clone();
+        let mut input_frame: Vec<f32> = self
+            .frame_buffer
+            .iter()
+            .map(|&s| (s * 32768.0).clamp(-32768.0, 32767.0))
+            .collect();
         if input_frame.len() < self.frame_size {
             input_frame.resize(self.frame_size, 0.0);
         }
@@ -308,9 +314,12 @@ impl NoiseSuppressionProcessor {
         self.denoiser.process_frame(&mut output, &input_frame);
         self.frame_buffer.clear();
 
-        // Return only the original samples (without padding)
+        // Rescale back to [-1.0, 1.0] and keep only original sample count
         output.truncate(remaining);
         output
+            .into_iter()
+            .map(|s| (s / 32768.0).clamp(-1.0, 1.0))
+            .collect()
     }
 }
 
@@ -403,6 +412,11 @@ impl EchoCancellationProcessor {
         if ref_samples.is_empty() {
             return mic_samples.to_vec();
         }
+        // Skip filtering completely when reference audio is digital silence so near-end speech is untouched.
+        let ref_energy: f32 = ref_samples.iter().map(|&x| x * x).sum();
+        if ref_energy < 1e-6 * (ref_samples.len() as f32).max(1.0) {
+            return mic_samples.to_vec();
+        }
 
         let mut output = Vec::with_capacity(mic_samples.len());
         for (i, &d) in mic_samples.iter().enumerate() {
@@ -422,15 +436,17 @@ impl EchoCancellationProcessor {
             }
 
             let e = d - y_hat;
-            output.push(e);
+            // Guard against filter divergence amplifying or distorting near-end speech
+            let safe_e = if e.abs() > d.abs() * 2.0 + 0.05 { d } else { e };
+            output.push(safe_e);
 
-            // Double talk detection: only adapt weights when reference audio is prominent
+            // Double-talk detection: freeze adaptation when near-end mic speech clearly exceeds echo estimate
             let d_energy = d * d;
-            if d_energy < 4.0 * (y_hat * y_hat + 0.01) {
+            if d_energy < 4.0 * (y_hat * y_hat + 1e-4) {
                 let norm_step = (self.step_size / x_energy).min(0.2);
                 for k in 0..self.filter_length.min(hist_len) {
                     let sample = self.history[hist_len - 1 - k];
-                    self.weights[k] += norm_step * e * sample;
+                    self.weights[k] += norm_step * safe_e * sample;
                     self.weights[k] = self.weights[k].clamp(-2.0, 2.0);
                 }
             }
@@ -838,5 +854,42 @@ mod tests {
         aec.reset();
         assert!(aec.weights.iter().all(|&w| w == 0.0));
         assert!(aec.history.is_empty());
+    }
+
+    #[test]
+    fn test_rnnoise_preserves_normalized_f32_speech_energy() {
+        let mut ns = NoiseSuppressionProcessor::new(48000).expect("RNNoise init failed");
+        // Feed 250ms of 220Hz speech-like voiced audio at normal normalized mic amplitude (0.08 peak)
+        let n = 12_000;
+        let input: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / 48000.0;
+                0.05 * (2.0 * std::f32::consts::PI * 220.0 * t).sin()
+                    + 0.03 * (2.0 * std::f32::consts::PI * 440.0 * t).sin()
+            })
+            .collect();
+        let output = ns.process(&input);
+        assert!(output.len() >= n - 480);
+        // Skip initial fade-in frames and verify voiced speech is NOT crushed to silence
+        let tail = &output[2400..];
+        let in_rms = (input[2400..output.len()].iter().map(|&x| x * x).sum::<f32>()
+            / tail.len() as f32)
+            .sqrt();
+        let out_rms = (tail.iter().map(|&x| x * x).sum::<f32>() / tail.len() as f32).sqrt();
+        assert!(
+            out_rms > in_rms * 0.45,
+            "RNNoise crushed voiced speech: in_rms={:.5}, out_rms={:.5}",
+            in_rms,
+            out_rms
+        );
+    }
+
+    #[test]
+    fn test_echo_canceller_passes_near_end_speech_when_reference_silent() {
+        let mut aec = EchoCancellationProcessor::new(64, 0.05);
+        let mic = vec![0.12, -0.09, 0.15, -0.11, 0.08];
+        let silent_ref = vec![0.0; mic.len()];
+        let out = aec.process(&mic, &silent_ref);
+        assert_eq!(out, mic);
     }
 }

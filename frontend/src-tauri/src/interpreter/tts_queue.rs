@@ -97,8 +97,14 @@ impl LocalPlaybackMixStream {
                         Ok(mut devs) => match devs.find(|d| d.name().map(|n| n == *name).unwrap_or(false)) {
                             Some(d) => d,
                             None => {
-                                let _ = init_tx.send(Err(format!("Selected output device '{}' not found", name)));
-                                return;
+                                warn!("[INTERPRETER][MIXER] Saved output device '{}' not found; falling back to default output", name);
+                                match host.default_output_device() {
+                                    Some(d) => d,
+                                    None => {
+                                        let _ = init_tx.send(Err(format!("Selected output device '{}' not found and no default output available", name)));
+                                        return;
+                                    }
+                                }
                             }
                         },
                         Err(e) => {
@@ -123,48 +129,97 @@ impl LocalPlaybackMixStream {
                         return;
                     }
                 };
+                let sample_format = config.sample_format();
                 let sample_rate = config.sample_rate().0;
                 let channels = config.channels().max(1) as usize;
-                let mut ref_buf = Vec::with_capacity(512);
+                let stream_config: cpal::StreamConfig = config.into();
 
-                let stream = match device.build_output_stream(
-                    &config.into(),
-                    move |data: &mut [f32], _| {
-                        let is_muted = mute_cb.load(Ordering::Relaxed);
-                        let og = *og_cb.lock().unwrap();
-                        let tg = *tg_cb.lock().unwrap();
-                        let mg = *mg_cb.lock().unwrap();
-                        let duck = duck_cb.load(Ordering::Relaxed);
+                fn build_typed_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+                    device: &cpal::Device,
+                    stream_config: &cpal::StreamConfig,
+                    sample_rate: u32,
+                    channels: usize,
+                    orig_cb: Arc<Mutex<VecDeque<f32>>>,
+                    tts_cb: Arc<Mutex<VecDeque<f32>>>,
+                    og_cb: Arc<Mutex<f32>>,
+                    tg_cb: Arc<Mutex<f32>>,
+                    mg_cb: Arc<Mutex<f32>>,
+                    duck_cb: Arc<AtomicBool>,
+                    mute_cb: Arc<AtomicBool>,
+                    aec_cb: Option<Arc<dyn Fn(&[f32], u32) + Send + Sync>>,
+                ) -> Result<cpal::Stream, cpal::BuildStreamError> {
+                    let mut ref_buf = Vec::with_capacity(512);
+                    device.build_output_stream(
+                        stream_config,
+                        move |data: &mut [T], _| {
+                            let is_muted = mute_cb.load(Ordering::Relaxed);
+                            let og = *og_cb.lock().unwrap();
+                            let tg = *tg_cb.lock().unwrap();
+                            let mg = *mg_cb.lock().unwrap();
+                            let duck = duck_cb.load(Ordering::Relaxed);
 
-                        let mut oq = orig_cb.lock().unwrap();
-                        let mut tq = tts_cb.lock().unwrap();
-                        ref_buf.clear();
+                            let mut oq = orig_cb.lock().unwrap();
+                            let mut tq = tts_cb.lock().unwrap();
+                            ref_buf.clear();
+                            let mut any_tts = false;
 
-                        for frame in data.chunks_mut(channels) {
-                            let o_s: f32 = oq.pop_front().unwrap_or(0.0);
-                            let t_s: f32 = if is_muted { 0.0 } else { tq.pop_front().unwrap_or(0.0) };
-                            let tts_active = t_s.abs() > 0.002;
-                            let eff_og = if duck && tts_active { og * 0.5 } else { og };
-                            let mixed = soft_limit_sample((o_s * eff_og + t_s * tg) * mg);
-                            if aec_cb.is_some() {
-                                ref_buf.push(mixed);
+                            for frame in data.chunks_mut(channels) {
+                                let o_s: f32 = oq.pop_front().unwrap_or(0.0);
+                                let t_s: f32 = if is_muted { 0.0 } else { tq.pop_front().unwrap_or(0.0) };
+                                let tts_active = t_s.abs() > 0.002;
+                                if tts_active {
+                                    any_tts = true;
+                                }
+                                let eff_og = if duck && tts_active { og * 0.5 } else { og };
+                                let mixed = soft_limit_sample((o_s * eff_og + t_s * tg) * mg);
+                                if aec_cb.is_some() {
+                                    ref_buf.push(mixed);
+                                }
+                                let encoded = T::from_sample(mixed);
+                                for ch in frame {
+                                    *ch = encoded;
+                                }
                             }
-                            for ch in frame {
-                                *ch = mixed;
-                            }
-                        }
 
-                        if let Some(ref sink) = aec_cb {
-                            if !ref_buf.is_empty() {
-                                sink(&ref_buf, sample_rate);
+                            if any_tts {
+                                if let Some(ref sink) = aec_cb {
+                                    if !ref_buf.is_empty() {
+                                        sink(&ref_buf, sample_rate);
+                                    }
+                                }
                             }
-                        }
-                    },
-                    move |err| {
-                        warn!("[INTERPRETER][MIXER] Output stream error: {}", err);
-                    },
-                    None,
-                ) {
+                        },
+                        move |err| {
+                            warn!("[INTERPRETER][MIXER] Output stream error: {}", err);
+                        },
+                        None,
+                    )
+                }
+
+                let stream_res = match sample_format {
+                    cpal::SampleFormat::F32 => build_typed_stream::<f32>(
+                        &device, &stream_config, sample_rate, channels,
+                        orig_cb, tts_cb, og_cb, tg_cb, mg_cb, duck_cb, mute_cb, aec_cb,
+                    ),
+                    cpal::SampleFormat::I16 => build_typed_stream::<i16>(
+                        &device, &stream_config, sample_rate, channels,
+                        orig_cb, tts_cb, og_cb, tg_cb, mg_cb, duck_cb, mute_cb, aec_cb,
+                    ),
+                    cpal::SampleFormat::I32 => build_typed_stream::<i32>(
+                        &device, &stream_config, sample_rate, channels,
+                        orig_cb, tts_cb, og_cb, tg_cb, mg_cb, duck_cb, mute_cb, aec_cb,
+                    ),
+                    cpal::SampleFormat::U16 => build_typed_stream::<u16>(
+                        &device, &stream_config, sample_rate, channels,
+                        orig_cb, tts_cb, og_cb, tg_cb, mg_cb, duck_cb, mute_cb, aec_cb,
+                    ),
+                    other => {
+                        let _ = init_tx.send(Err(format!("Unsupported output sample format: {:?}", other)));
+                        return;
+                    }
+                };
+
+                let stream = match stream_res {
                     Ok(s) => s,
                     Err(e) => {
                         let _ = init_tx.send(Err(format!("Failed to build headphone mix stream: {}", e)));

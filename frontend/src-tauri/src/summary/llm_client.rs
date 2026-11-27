@@ -58,7 +58,7 @@ pub fn build_openai_compat_chat_body(
     let (max_tokens_val, temperature_val, top_p_val) = if *provider == LLMProvider::CustomOpenAI {
         (max_tokens, temperature, top_p)
     } else {
-        (max_tokens, None, None)
+        (None, None, None)
     };
 
     serde_json::json!(ChatRequest {
@@ -285,13 +285,11 @@ pub(crate) async fn generate_summary(
         let app_data_dir = app_data_dir
             .ok_or_else(|| "app_data_dir is required for BuiltInAI provider".to_string())?;
 
-        return crate::summary::summary_engine::generate_with_builtin_options(
+        return crate::summary::summary_engine::generate_with_builtin(
             app_data_dir,
             model_name,
             system_prompt,
             user_prompt,
-            max_tokens.map(|m| m as i32),
-            None,
             cancellation_token,
         )
         .await
@@ -398,9 +396,9 @@ pub(crate) async fn generate_summary(
         serde_json::json!(ClaudeRequest {
             system: system_prompt.to_string(),
             model: model_name.to_string(),
-            // Shared budget: honors explicit caller max_tokens when provided,
-            // defaulting to 8192 for models with extended thinking.
-            max_tokens: max_tokens.unwrap_or(8192).clamp(256, 8192),
+            // Shared budget: on models with thinking enabled by default this
+            // covers thinking tokens as well as the answer.
+            max_tokens: 8192,
             messages: vec![ChatMessage {
                 role: "user".to_string(),
                 content: user_prompt.to_string(),
@@ -529,230 +527,6 @@ pub(crate) async fn generate_summary(
         info!("🐞 LLM Response received from {}", provider_name(provider));
         chat_response.completion()
     }
-}
-
-/// Streaming variant of `generate_summary` for OpenAI-compatible HTTP endpoints.
-/// Sets `"stream": true`, reads SSE `data: ...` chunks incrementally while respecting
-/// `cancellation_token`, and transparently handles plain JSON responses if the server
-/// does not return an event stream. BuiltInAI and Claude delegate to `generate_summary`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn generate_summary_streaming<F>(
-    client: &Client,
-    provider: &LLMProvider,
-    model_name: &str,
-    api_key: &str,
-    system_prompt: &str,
-    user_prompt: &str,
-    ollama_endpoint: Option<&str>,
-    custom_openai_endpoint: Option<&str>,
-    max_tokens: Option<u32>,
-    temperature: Option<f32>,
-    top_p: Option<f32>,
-    app_data_dir: Option<&PathBuf>,
-    cancellation_token: Option<&CancellationToken>,
-    mut on_chunk: F,
-) -> Result<LlmCompletion, String>
-where
-    F: FnMut(usize) + Send,
-{
-    if provider == &LLMProvider::BuiltInAI || provider == &LLMProvider::Claude {
-        return generate_summary(
-            client,
-            provider,
-            model_name,
-            api_key,
-            system_prompt,
-            user_prompt,
-            ollama_endpoint,
-            custom_openai_endpoint,
-            max_tokens,
-            temperature,
-            top_p,
-            app_data_dir,
-            cancellation_token,
-        )
-        .await;
-    }
-
-    if let Some(token) = cancellation_token {
-        if token.is_cancelled() {
-            return Err("Summary generation was cancelled".to_string());
-        }
-    }
-
-    let api_url = match provider {
-        LLMProvider::OpenAI => "https://api.openai.com/v1/chat/completions".to_string(),
-        LLMProvider::Groq => "https://api.groq.com/openai/v1/chat/completions".to_string(),
-        LLMProvider::OpenRouter => "https://openrouter.ai/api/v1/chat/completions".to_string(),
-        LLMProvider::Ollama => {
-            let mut host = ollama_endpoint
-                .map(|s| s.trim().trim_end_matches('/').to_string())
-                .unwrap_or_else(|| "http://localhost:11434".to_string());
-            if host.ends_with("/v1") {
-                host = host[..host.len() - 3].trim_end_matches('/').to_string();
-            }
-            format!("{}/v1/chat/completions", host)
-        }
-        LLMProvider::CustomOpenAI => {
-            let endpoint = custom_openai_endpoint
-                .ok_or_else(|| "Custom OpenAI endpoint not configured".to_string())?;
-            let base = endpoint.trim().trim_end_matches('/');
-            if base.ends_with("/chat/completions") {
-                base.to_string()
-            } else {
-                format!("{}/chat/completions", base)
-            }
-        }
-        LLMProvider::Gemini => {
-            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".to_string()
-        }
-        LLMProvider::BuiltInAI | LLMProvider::Claude => unreachable!(),
-    };
-
-    let mut headers = header::HeaderMap::new();
-    if !api_key.trim().is_empty() {
-        headers.insert(
-            header::AUTHORIZATION,
-            format!("Bearer {}", api_key.trim())
-                .parse()
-                .map_err(|_| "Invalid authorization header".to_string())?,
-        );
-    }
-    headers.insert(
-        header::CONTENT_TYPE,
-        "application/json"
-            .parse()
-            .map_err(|_| "Invalid content type".to_string())?,
-    );
-
-    let mut request_body = build_openai_compat_chat_body(
-        provider,
-        model_name,
-        system_prompt,
-        user_prompt,
-        max_tokens,
-        temperature,
-        top_p,
-    );
-    if let Some(obj) = request_body.as_object_mut() {
-        obj.insert("stream".to_string(), serde_json::Value::Bool(true));
-    }
-
-    let request_future = client
-        .post(api_url.clone())
-        .headers(headers.clone())
-        .json(&request_body)
-        .timeout(REQUEST_TIMEOUT_DURATION)
-        .send();
-
-    let mut response = await_or_cancel(request_future, cancellation_token)
-        .await?
-        .map_err(|e| format!("Failed to send streaming request to LLM: {}", e))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let error_body = await_or_cancel(response.text(), cancellation_token)
-            .await?
-            .unwrap_or_default();
-        if provider == &LLMProvider::Ollama && ollama_rejects_reasoning_effort(status, &error_body) {
-            let mut retry_body = request_body;
-            if let Some(obj) = retry_body.as_object_mut() {
-                obj.remove("reasoning_effort");
-            }
-            let retry_future = client
-                .post(api_url)
-                .headers(headers)
-                .json(&retry_body)
-                .timeout(REQUEST_TIMEOUT_DURATION)
-                .send();
-            response = await_or_cancel(retry_future, cancellation_token)
-                .await?
-                .map_err(|e| format!("Failed to send streaming retry to LLM: {}", e))?;
-        } else {
-            warn!("{}", llm_http_failure_log_message(provider, status, error_body.len()));
-            return Err(format!("LLM API request failed with status {}: {}", status, error_body));
-        }
-    }
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let error_body = await_or_cancel(response.text(), cancellation_token)
-            .await?
-            .unwrap_or_default();
-        return Err(format!("LLM API request failed with status {}: {}", status, error_body));
-    }
-
-    let is_sse = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.contains("text/event-stream"));
-
-    if !is_sse {
-        let raw = await_or_cancel(response.text(), cancellation_token)
-            .await?
-            .map_err(|e| format!("Failed to read LLM response body: {}", e))?;
-        if let Ok(parsed) = serde_json::from_str::<ChatResponse>(&raw) {
-            on_chunk(parsed.completion().map(|c| c.content.len()).unwrap_or(0));
-            return parsed.completion();
-        }
-        return Err(format!("Failed to parse LLM response: unexpected format ({} bytes)", raw.len()));
-    }
-
-    let mut buffer = String::new();
-    let mut assembled = String::new();
-    let mut reasoning_stripped = false;
-
-    loop {
-        if let Some(token) = cancellation_token {
-            if token.is_cancelled() {
-                return Err("Summary generation was cancelled".to_string());
-            }
-        }
-        let next_chunk = await_or_cancel(response.chunk(), cancellation_token)
-            .await?
-            .map_err(|e| format!("Failed reading stream chunk: {}", e))?;
-        let Some(bytes) = next_chunk else {
-            break;
-        };
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(nl) = buffer.find('\n') {
-            let line = buffer[..nl].trim().to_string();
-            buffer.drain(..=nl);
-            let Some(data) = line.strip_prefix("data:") else {
-                continue;
-            };
-            let data = data.trim();
-            if data.is_empty() || data == "[DONE]" {
-                continue;
-            }
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
-                if let Some(delta) = val
-                    .get("choices")
-                    .and_then(|c| c.get(0))
-                    .and_then(|c| c.get("delta"))
-                {
-                    if let Some(txt) = delta.get("content").and_then(|t| t.as_str()) {
-                        assembled.push_str(txt);
-                        on_chunk(assembled.len());
-                    }
-                    if delta
-                        .get("reasoning_content")
-                        .or_else(|| delta.get("reasoning"))
-                        .and_then(|v| v.as_str())
-                        .is_some_and(|s| !s.trim().is_empty())
-                    {
-                        reasoning_stripped = true;
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(LlmCompletion {
-        content: assembled.trim().to_string(),
-        reasoning_stripped,
-    })
 }
 
 fn llm_http_failure_log_message(
@@ -1216,52 +990,6 @@ mod tests {
                 reasoning_stripped: true,
             })
         );
-    }
-
-    #[tokio::test]
-    async fn streaming_openai_compat_assembles_sse_chunks_and_reports_progress() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let req = read_http_request(&mut stream).await;
-            let body = request_json(&req);
-            assert_eq!(body["stream"], true);
-            let sse = concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"summary\\\":\"}}]}\n\n",
-                "data: {\"choices\":[{\"delta\":{\"content\":\"\\\"OK\\\"}\"}}]}\n\n",
-                "data: [DONE]\n\n"
-            );
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                sse.len(),
-                sse
-            );
-            stream.write_all(resp.as_bytes()).await.unwrap();
-        });
-
-        let client = Client::new();
-        let mut updates = Vec::new();
-        let completion = generate_summary_streaming(
-            &client,
-            &LLMProvider::CustomOpenAI,
-            "test-model",
-            "",
-            "sys",
-            "usr",
-            None,
-            Some(&format!("http://{}/v1/chat/completions", addr)),
-            Some(256),
-            None,
-            None,
-            None,
-            None,
-            |n| updates.push(n),
-        )
-        .await
-        .unwrap();
-        assert_eq!(completion.content, "{\"summary\":\"OK\"}");
-        assert!(!updates.is_empty());
     }
 }
 

@@ -148,6 +148,23 @@ mod linux_mixing_tests {
         assert!(output[3..100].iter().all(|&sample| sample == 0.0));
         assert_eq!(&output[100..], &[2.0; 5]);
     }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn mixed_ring_buffer_does_not_inject_silence_gaps_into_slower_live_stream() {
+        let mut ring = AudioMixerRingBuffer::new(48000);
+        let w = ring.window_size_samples;
+        // Mic produces 1 full window while system stream has produced 80% of a window (live jitter)
+        ring.add_samples(DeviceType::Microphone, vec![0.5; w]);
+        ring.add_samples(DeviceType::System, vec![0.2; w - 1000]);
+        assert!(ring.extract_window().is_none(), "Should wait briefly instead of padding zeros into active system stream");
+        // Remaining 1000 system samples arrive -> clean full contiguous window with zero gaps
+        ring.add_samples(DeviceType::System, vec![0.2; 1000]);
+        let (mic, sys) = ring.extract_window().expect("Both streams full");
+        assert_eq!(mic.len(), w);
+        assert_eq!(sys.len(), w);
+        assert!(sys.iter().all(|&s| (s - 0.2).abs() < 1e-6));
+    }
 }
 
 /// Ring buffer for synchronized audio mixing
@@ -184,15 +201,10 @@ struct PositionedAudio {
 
 impl AudioMixerRingBuffer {
     fn new(sample_rate: u32) -> Self {
-        // Use 50ms windows for mixing
-        let window_ms = 600.0;
+        // 240ms windows (11,520 samples @ 48kHz = exact multiple of 30ms VAD frames) for low live latency
+        let window_ms = 240.0;
         let window_size_samples = (sample_rate as f32 * window_ms / 1000.0) as usize;
-
-        // CRITICAL FIX: Increase max buffer to 400ms for system audio stability
-        // System audio (especially Core Audio on macOS) can have significant jitter
-        // due to sample-by-sample streaming → batching → channel transmission
-        // Accounts for: RNNoise buffering + Core Audio jitter + processing delays
-        let max_buffer_size = window_size_samples * 8;  // 400ms (was 200ms)
+        let max_buffer_size = window_size_samples * 10; // 2.4s max jitter buffer
 
         info!("🔊 Ring buffer initialized: window={}ms ({} samples), max={}ms ({} samples)",
               window_ms, window_size_samples,
@@ -310,8 +322,16 @@ impl AudioMixerRingBuffer {
 
     #[cfg(not(target_os = "linux"))]
     fn can_mix(&self) -> bool {
-        self.mic_buffer.len() >= self.window_size_samples ||
-        self.system_buffer.len() >= self.window_size_samples
+        let both_ready = self.mic_buffer.len() >= self.window_size_samples
+            && self.system_buffer.len() >= self.window_size_samples;
+        let mic_only_ready = self.mic_buffer.len() >= self.window_size_samples
+            && self.system_buffer.is_empty();
+        let sys_only_ready = self.system_buffer.len() >= self.window_size_samples
+            && self.mic_buffer.is_empty();
+        // If one stream is lagging while the other is >2x ahead, flush the ahead stream rather than stalling
+        let one_stalled = self.mic_buffer.len() >= self.window_size_samples * 2
+            || self.system_buffer.len() >= self.window_size_samples * 2;
+        both_ready || mic_only_ready || sys_only_ready || one_stalled
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -320,46 +340,17 @@ impl AudioMixerRingBuffer {
             return None;
         }
 
-        // Extract mic window with zero-padding for incomplete buffers
-        // Zero-padding (silence) is preferred over last-sample-hold to prevent artifacts
-
-        // Extract mic window (or pad with zeros if insufficient data)
+        // Drain full contiguous windows whenever ready; NEVER steal partial samples from a live slower
+        // stream to inject silence gaps inside continuous speech.
         let mic_window = if self.mic_buffer.len() >= self.window_size_samples {
-            // Enough mic data - drain window
             self.mic_buffer.drain(0..self.window_size_samples).collect()
-        } else if !self.mic_buffer.is_empty() {
-            // Some mic data but not enough - consume all + pad with zeros
-            let available: Vec<f32> = self.mic_buffer.drain(..).collect();
-            let mut padded = Vec::with_capacity(self.window_size_samples);
-            padded.extend_from_slice(&available);
-
-            // Use zero-padding (silence) to prevent repetition artifacts
-            // Zero-padding is inaudible at 48kHz sample rate
-            padded.resize(self.window_size_samples, 0.0);
-
-            padded
         } else {
-            // No mic data - return silence
             vec![0.0; self.window_size_samples]
         };
 
-        // Extract system window (or pad with zeros if insufficient data)
         let sys_window = if self.system_buffer.len() >= self.window_size_samples {
-            // Enough system data - drain window
             self.system_buffer.drain(0..self.window_size_samples).collect()
-        } else if !self.system_buffer.is_empty() {
-            // Some system data but not enough - consume all + pad with zeros
-            let available: Vec<f32> = self.system_buffer.drain(..).collect();
-            let mut padded = Vec::with_capacity(self.window_size_samples);
-            padded.extend_from_slice(&available);
-
-            // Use zero-padding (silence) to prevent repetition artifacts
-            // Zero-padding is inaudible at 48kHz sample rate
-            padded.resize(self.window_size_samples, 0.0);
-
-            padded
         } else {
-            // No system data - return silence
             vec![0.0; self.window_size_samples]
         };
 
@@ -750,10 +741,10 @@ impl AudioCapture {
         // the combined mixed output (remote original + generated TTS) directly as the reference
         // so acoustic echo cancellation covers both far-end audio and speaker TTS leakage.
         if matches!(self.device_type, DeviceType::System) {
-            if !crate::interpreter::session::is_playback_aec_reference_active() {
-                self.state.feed_aec_reference(&mono_data);
-            }
-            if crate::interpreter::INTERPRETER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            self.state.feed_aec_reference(&mono_data);
+            if crate::interpreter::INTERPRETER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+                && crate::interpreter::session::should_mute_tapped_system_output()
+            {
                 crate::interpreter::session::forward_incoming_original_audio(&mono_data, TARGET_SAMPLE_RATE);
             }
         }
