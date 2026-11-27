@@ -172,8 +172,9 @@ pub fn local_cleanup_prepass(text: &str) -> String {
     chars.into_iter().collect()
 }
 
-/// Returns true only if a segment still benefits from LLM cleanup (punctuation/spelling/grammar).
-/// Clean single sentences or empty strings skip the LLM call completely.
+/// Returns true when a segment is long/complex enough to benefit from LLM cleanup
+/// (typos, commas, grammar, homophones, filler words). Only skips empty or 1-2 word
+/// already-clean acknowledgements so short/medium Parakeet utterances are still enhanced.
 pub fn needs_llm_enhance(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -181,23 +182,12 @@ pub fn needs_llm_enhance(text: &str) -> bool {
     }
     let words: Vec<&str> = trimmed.split_whitespace().collect();
     if words.len() <= 2 {
-        // Short filler/ack like "Yeah." or "Okay." rarely benefits from rewriting
-        return false;
-    }
-
-    let first_alpha = trimmed.chars().find(|c| c.is_alphabetic());
-    let starts_upper = first_alpha.is_some_and(|c| c.is_uppercase());
-    let ends_punct = trimmed.ends_with('.') || trimmed.ends_with('?') || trimmed.ends_with('!');
-    let lower_pad = format!(" {} ", trimmed.to_lowercase());
-    let has_filler = lower_pad.contains(" uh ") || lower_pad.contains(" um ");
-    let has_lowercase_i = trimmed.contains(" i ");
-
-    // Very long unpunctuated segment needs punctuation insertion
-    let long_run_without_punct = words.len() >= 18
-        && !trimmed[..trimmed.len().saturating_sub(1)].contains(['.', '?', '!', ',', ';']);
-
-    if starts_upper && ends_punct && !has_filler && !has_lowercase_i && !long_run_without_punct && words.len() < 18 {
-        return false;
+        let first_alpha = trimmed.chars().find(|c| c.is_alphabetic());
+        let starts_upper = first_alpha.is_some_and(|c| c.is_uppercase());
+        let ends_punct = trimmed.ends_with('.') || trimmed.ends_with('?') || trimmed.ends_with('!');
+        if starts_upper && ends_punct {
+            return false;
+        }
     }
     true
 }
@@ -336,8 +326,15 @@ pub fn check_safety(original: &str, enhanced: &str) -> Result<(), String> {
                 || words[i - 1].ends_with('.')
                 || words[i - 1].ends_with('?')
                 || words[i - 1].ends_with('!');
-            if !is_sentence_start && !enh_trimmed.to_lowercase().contains(&lower) {
-                return Err(format!("Missing proper noun '{}' in enhanced output", clean_word));
+            if !is_sentence_start {
+                let enh_alpha_lower: String = enh_trimmed
+                    .chars()
+                    .filter(|c| c.is_alphabetic() || c.is_whitespace())
+                    .collect::<String>()
+                    .to_lowercase();
+                if !enh_trimmed.to_lowercase().contains(&lower) && !enh_alpha_lower.contains(&lower) {
+                    return Err(format!("Missing proper noun '{}' in enhanced output", clean_word));
+                }
             }
         }
     }
@@ -407,7 +404,10 @@ pub fn parse_batch_json_tolerant(
     raw: &str,
     chunk: &[EnhanceSegmentItem],
 ) -> Result<HashMap<String, String>, String> {
-    let mut cleaned = raw.trim();
+    // Strip <think>...</think> reasoning blocks emitted by local reasoning models (e.g. Qwen 3.5)
+    let think_re = Regex::new(r"(?is)<think>.*?</think>").unwrap();
+    let stripped = think_re.replace_all(raw, "");
+    let mut cleaned = stripped.trim();
     if cleaned.starts_with("```") {
         if let Some(idx) = cleaned.find('\n') {
             cleaned = &cleaned[idx + 1..];
@@ -418,24 +418,64 @@ pub fn parse_batch_json_tolerant(
         cleaned = cleaned.trim();
     }
 
+    let extract_items_from_array = |arr: &[serde_json::Value]| -> Vec<EnhanceSegmentItem> {
+        let mut parsed = Vec::new();
+        for entry in arr {
+            let Some(obj) = entry.as_object() else { continue };
+            let id_val = obj
+                .get("id")
+                .or_else(|| obj.get("segment_id"))
+                .or_else(|| obj.get("segmentId"));
+            let id_str = match id_val {
+                Some(serde_json::Value::String(s)) => s.clone(),
+                Some(serde_json::Value::Number(n)) => n.to_string(),
+                _ => continue,
+            };
+            let text_str = obj
+                .get("text")
+                .or_else(|| obj.get("enhanced_text"))
+                .or_else(|| obj.get("enhancedText"))
+                .or_else(|| obj.get("enhanced"))
+                .or_else(|| obj.get("cleaned"))
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            if let Some(text) = text_str {
+                parsed.push(EnhanceSegmentItem { id: id_str, text });
+            }
+        }
+        parsed
+    };
+
     let items: Vec<EnhanceSegmentItem> = if let (Some(start), Some(end)) = (cleaned.find('['), cleaned.rfind(']')) {
         if start < end {
-            serde_json::from_str(&cleaned[start..=end])
-                .map_err(|e| format!("Failed to parse JSON items: {}", e))?
+            let arr_val: Vec<serde_json::Value> = serde_json::from_str(&cleaned[start..=end])
+                .map_err(|e| format!("Failed to parse JSON items: {}", e))?;
+            extract_items_from_array(&arr_val)
         } else {
             return Err("Malformed JSON array bounds".to_string());
         }
     } else if let (Some(start), Some(end)) = (cleaned.find('{'), cleaned.rfind('}')) {
         let val: serde_json::Value = serde_json::from_str(&cleaned[start..=end])
             .map_err(|e| format!("Failed to parse JSON object: {}", e))?;
-        let arr = val
+        if let Some(arr) = val
             .get("segments")
             .or_else(|| val.get("items"))
             .or_else(|| val.get("results"))
             .and_then(|v| v.as_array())
-            .ok_or("No JSON array found in LLM response")?;
-        serde_json::from_value(serde_json::Value::Array(arr.clone()))
-            .map_err(|e| format!("Failed to parse wrapped items: {}", e))?
+        {
+            extract_items_from_array(arr)
+        } else if let Some(obj) = val.as_object() {
+            obj.iter()
+                .filter_map(|(k, v)| {
+                    v.as_str().map(|txt| EnhanceSegmentItem {
+                        id: k.clone(),
+                        text: txt.to_string(),
+                    })
+                })
+                .collect()
+        } else {
+            return Err("No JSON array found in LLM response".to_string());
+        }
     } else {
         return Err("No JSON array '[' found".to_string());
     };
@@ -708,7 +748,8 @@ pub async fn transcript_enhance<R: Runtime>(
     }
 
     let is_local = llm_status.provider == "builtin-ai" || llm_status.provider == "ollama";
-    let concurrency = if is_local { 2 } else { 4 };
+    // Local sidecar / Ollama serves requests cleanly one at a time without stdin/stdout interleaving
+    let concurrency = if is_local { 1 } else { 4 };
     let per_chunk_timeout = Duration::from_secs(if is_local { 45 } else { 20 });
     let hard_job_timeout = Duration::from_secs(60);
     let fast_model = resolve_fast_enhance_model(&llm_status.provider, &llm_status.model);
@@ -1298,7 +1339,9 @@ mod tests {
 
     #[test]
     fn test_needs_llm_enhance_skips_already_clean_sentences() {
-        assert!(!needs_llm_enhance("We agreed to launch on Friday."));
+        assert!(!needs_llm_enhance("Okay."));
+        assert!(!needs_llm_enhance("Thank you."));
+        assert!(needs_llm_enhance("We agreed to launch on Friday."));
         assert!(needs_llm_enhance("we agreed to launch on friday"));
         assert!(needs_llm_enhance("Okay uh let us review this."));
     }
@@ -1561,5 +1604,38 @@ mod tests {
         assert!(!token.is_cancelled());
         token.cancel();
         assert!(token.is_cancelled());
+    }
+
+    #[test]
+    fn test_needs_llm_enhance_allows_short_parakeet_sentences_and_skips_clean_acks() {
+        assert!(needs_llm_enhance("We meet on Wednesdays."));
+        assert!(needs_llm_enhance("Um lets push the deploy to tomorrow morning."));
+        assert!(!needs_llm_enhance("Okay."));
+        assert!(!needs_llm_enhance("Got it."));
+    }
+
+    #[test]
+    fn test_parse_batch_json_tolerant_strips_think_and_accepts_alt_keys() {
+        let chunk = vec![
+            EnhanceSegmentItem {
+                id: "1".to_string(),
+                text: "We meet on Wednesdays.".to_string(),
+            },
+            EnhanceSegmentItem {
+                id: "seg-2".to_string(),
+                text: "Send the build now".to_string(),
+            },
+        ];
+        let raw = "<think>Looking at [1] and {brackets} carefully...</think>\n```json\n[{\"segment_id\": 1, \"enhanced_text\": \"We meet on Wednesday.\"}, {\"segmentId\": \"seg-2\", \"enhanced\": \"Send the build now.\"}]\n```";
+        let map = parse_batch_json_tolerant(raw, &chunk).unwrap();
+        assert_eq!(map.get("1").unwrap(), "We meet on Wednesday.");
+        assert_eq!(map.get("seg-2").unwrap(), "Send the build now.");
+    }
+
+    #[test]
+    fn test_safety_check_allows_apostrophe_and_punctuation_fixes() {
+        let orig = "Wednesdays build is ready for the client.";
+        let enh = "Wednesday's build is ready for the client.";
+        assert!(check_safety(orig, enh).is_ok());
     }
 }

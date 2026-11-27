@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import {
+  coerceSelectableDirection,
   DEFAULT_INTERPRETER_CONFIG,
   DeviceClassification,
   INTERPRETER_BETA_NOTICES,
@@ -23,10 +24,11 @@ import {
   LanguageCapability,
   PARAKEET_V3_MODEL_ID,
   SpeechModelCapability,
-  TranslationDirection,
   ValidationCheckResult,
 } from '../../types/interpreter';
 import { interpreterService, sanitizePersistedConfig } from '../../services/interpreter';
+import { ModePortalDropdown } from '../interpreter/ModePortalDropdown';
+import { AudioLevelsCard } from '../interpreter/AudioLevelsCard';
 
 interface InterpreterConfigModalProps {
   isOpen: boolean;
@@ -54,7 +56,11 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
   const [outputClass, setOutputClass] = useState<DeviceClassification | null>(null);
   const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [outputDevices, setOutputDevices] = useState<string[]>([]);
-  const [virtualMics, setVirtualMics] = useState<string[]>([]);
+  const [originalMuted, setOriginalMuted] = useState(false);
+  const [translatedMuted, setTranslatedMuted] = useState(false);
+  const [savedOriginalBeforeMute, setSavedOriginalBeforeMute] = useState(0.2);
+  const [savedTranslatedBeforeMute, setSavedTranslatedBeforeMute] = useState(1.0);
+  const [isPreviewingVoice, setIsPreviewingVoice] = useState(false);
   const [validation, setValidation] = useState<ValidationCheckResult | null>(null);
   const [isValidating, setIsValidating] = useState(false);
   const [isDownloadingBuiltin, setIsDownloadingBuiltin] = useState(false);
@@ -76,12 +82,11 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
     let cancelled = false;
     setErrorMsg(null);
     (async () => {
-      const [saved, langs, ins, outs, vmic, mod, ai] = await Promise.all([
+      const [saved, langs, ins, outs, mod, ai] = await Promise.all([
         interpreterService.getSettings(),
         interpreterService.getSupportedLanguages(),
         interpreterService.listInputDevices(),
         interpreterService.listOutputDevices(),
-        interpreterService.detectVirtualMics(),
         interpreterService.getFixedModelStatus(),
         interpreterService.getDefaultAiStatus(),
       ]);
@@ -106,10 +111,13 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
         allowSpeakerOutputWarning: false,
       };
       setConfig(nextCfg);
+      setOriginalMuted(false);
+      setTranslatedMuted(false);
+      setSavedOriginalBeforeMute(nextCfg.incomingOriginalVolume > 0 ? nextCfg.incomingOriginalVolume : 0.2);
+      setSavedTranslatedBeforeMute(nextCfg.incomingTranslatedVolume > 0 ? nextCfg.incomingTranslatedVolume : 1.0);
       setLanguages(langs);
       setInputDevices(ins);
       setOutputDevices(outs);
-      setVirtualMics(vmic.detectedDevices);
       setModelStatus(mod);
       setDefaultAi(ai);
     })();
@@ -178,11 +186,9 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
   const myLangNoVoice = myLangCap ? !myLangCap.ttsLocalAvailable : false;
   const participantLangNoVoice = participantLangCap ? !participantLangCap.ttsLocalAvailable : false;
 
-  const isSubtitlesOnly = config.direction === 'subtitles_only';
-  const wantsIncomingVoice =
-    !isSubtitlesOnly && (config.direction === 'incoming' || config.direction === 'both');
-  const wantsOutgoingVoice =
-    !isSubtitlesOnly && (config.direction === 'outgoing' || config.direction === 'both');
+  const activeMode = coerceSelectableDirection(config.direction);
+  const isSubtitlesOnly = activeMode === 'subtitles_only';
+  const wantsIncomingVoice = !isSubtitlesOnly;
 
   const isDownloadingParakeet =
     downloadStatus?.modelId === PARAKEET_V3_MODEL_ID &&
@@ -196,6 +202,10 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
 
   const showHeadphoneGreen =
     wantsIncomingVoice && !myLangNoVoice && outputClass?.isHeadphone;
+
+  const controlledRoutingReady = Boolean(
+    validation?.controlledRoutingReady ?? outputClass?.controlledRoutingReady
+  );
 
   const needsCloudChoiceUnresolved =
     defaultAi !== null &&
@@ -228,6 +238,24 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
     }
   };
 
+  const handlePreviewTranslated = async () => {
+    if (isPreviewingVoice || myLangNoVoice) return;
+    setIsPreviewingVoice(true);
+    try {
+      await interpreterService.testTranslatedAudio({
+        language: config.myLanguage,
+        voice: config.incomingVoice,
+        outputDeviceId: config.outputDeviceId,
+        speed: config.voiceSpeed,
+        pitch: config.voicePitch,
+      });
+    } catch (e: any) {
+      setErrorMsg(e?.message || String(e));
+    } finally {
+      setIsPreviewingVoice(false);
+    }
+  };
+
   const handleStart = async () => {
     setErrorMsg(null);
     if (showSpeakerAmber) {
@@ -235,10 +263,14 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
       return;
     }
     setIsStarting(true);
+    const dir = coerceSelectableDirection(config.direction);
     const sanitized: InterpreterConfig = {
       ...config,
-      enableIncomingVoice: wantsIncomingVoice && !myLangNoVoice,
-      enableOutgoingVoice: wantsOutgoingVoice && !participantLangNoVoice,
+      direction: dir,
+      incomingOriginalVolume: originalMuted ? 0 : config.incomingOriginalVolume,
+      incomingTranslatedVolume: translatedMuted ? 0 : config.incomingTranslatedVolume,
+      enableIncomingVoice: dir === 'incoming' && !myLangNoVoice && !translatedMuted,
+      enableOutgoingVoice: false,
     };
     try {
       await interpreterService.saveSettings(sanitized);
@@ -290,7 +322,7 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5 text-sm">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-3.5 text-sm no-scrollbar">
           {/* Compact Info Cards at Top (Blue / Light-Blue Palette) */}
           <div className="space-y-2.5" data-testid="interpreter-setup-notices">
             <div className="p-3 rounded-xl bg-[#eff6ff] border border-[#bfdbfe] text-xs space-y-1">
@@ -508,94 +540,117 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
             </div>
           )}
 
-          {/* Direction & Audio Devices */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Mode & Audio Devices */}
+          <div className="space-y-3">
             <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Translation Direction</label>
-              <select
-                value={config.direction}
-                onChange={(e) => {
-                  const dir = e.target.value as TranslationDirection;
-                  setConfig({
+              <label className="block text-xs font-semibold text-[#374151] mb-1">Mode</label>
+              <ModePortalDropdown
+                value={activeMode}
+                ariaLabel="Translation Direction"
+                onChange={(dir) => {
+                  const next = {
                     ...config,
                     direction: dir,
-                    enableIncomingVoice: dir === 'both' || dir === 'incoming',
-                    enableOutgoingVoice: dir === 'both' || dir === 'outgoing',
-                  });
+                    enableIncomingVoice: dir === 'incoming',
+                    enableOutgoingVoice: false,
+                  };
+                  setConfig(next);
+                  interpreterService.saveSettings(next).catch(() => {});
                 }}
-                aria-label="Translation Direction"
-                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-              >
-                <option value="both">Both (Two-Way Voice + Subtitles)</option>
-                <option value="incoming">Incoming Only (Participant &rarr; Me)</option>
-                <option value="outgoing">Outgoing Only (Me &rarr; Virtual Mic)</option>
-                <option value="subtitles_only">Subtitles Only</option>
-              </select>
+              />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Microphone</label>
-              <select
-                value={config.micDeviceId || ''}
-                onChange={(e) => setConfig({ ...config, micDeviceId: e.target.value || null })}
-                aria-label="Microphone Device"
-                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-              >
-                <option value="">Default Microphone</option>
-                {inputDevices.map((dev) => (
-                  <option key={dev} value={dev}>
-                    {dev}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">Microphone</label>
+                <select
+                  value={config.micDeviceId || ''}
+                  onChange={(e) => setConfig({ ...config, micDeviceId: e.target.value || null })}
+                  aria-label="Microphone Device"
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
+                >
+                  <option value="">Default Microphone</option>
+                  {inputDevices.map((dev) => (
+                    <option key={dev} value={dev}>
+                      {dev}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Output Device</label>
-              <select
-                ref={outputSelectRef}
-                value={config.outputDeviceId || ''}
-                disabled={isSubtitlesOnly}
-                onChange={(e) =>
-                  setConfig({
-                    ...config,
-                    outputDeviceId: e.target.value || null,
-                    allowSpeakerOutputWarning: false,
-                  })
-                }
-                aria-label="Output Device"
-                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb] disabled:bg-[#f9fafb] disabled:text-[#9ca3af]"
-              >
-                <option value="">Default Output Device</option>
-                {outputDevices.map((dev) => (
-                  <option key={dev} value={dev}>
-                    {dev}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">Output Device</label>
+                <select
+                  ref={outputSelectRef}
+                  value={config.outputDeviceId || ''}
+                  disabled={isSubtitlesOnly}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      outputDeviceId: e.target.value || null,
+                      allowSpeakerOutputWarning: false,
+                    })
+                  }
+                  aria-label="Output Device"
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb] disabled:bg-[#f9fafb] disabled:text-[#9ca3af]"
+                >
+                  <option value="">Default Output Device</option>
+                  {outputDevices.map((dev) => (
+                    <option key={dev} value={dev}>
+                      {dev}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
-          {wantsOutgoingVoice && (
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">
-                Virtual Microphone (Meeting Output)
-              </label>
-              <select
-                value={config.virtualMicDeviceId || ''}
-                onChange={(e) => setConfig({ ...config, virtualMicDeviceId: e.target.value || null })}
-                aria-label="Virtual Microphone"
-                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-              >
-                <option value="">Auto-detect Virtual Microphone</option>
-                {virtualMics.map((dev) => (
-                  <option key={dev} value={dev}>
-                    {dev}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          {/* Audio Levels Card (Incoming Only) / Disabled Message (Subtitles Only) */}
+          <AudioLevelsCard
+            direction={activeMode}
+            originalLevel={config.incomingOriginalVolume}
+            translatedLevel={config.incomingTranslatedVolume}
+            originalMuted={originalMuted}
+            translatedMuted={translatedMuted}
+            controlledRoutingReady={controlledRoutingReady}
+            previewDisabled={myLangNoVoice}
+            isPreviewing={isPreviewingVoice}
+            onPreviewTranslated={handlePreviewTranslated}
+            onChangeOriginalLevel={(next) => {
+              setOriginalMuted(false);
+              if (next > 0) setSavedOriginalBeforeMute(next);
+              const updated = { ...config, incomingOriginalVolume: next };
+              setConfig(updated);
+              interpreterService.saveSettings(updated).catch(() => {});
+            }}
+            onChangeTranslatedLevel={(next) => {
+              setTranslatedMuted(false);
+              if (next > 0) setSavedTranslatedBeforeMute(next);
+              const updated = { ...config, incomingTranslatedVolume: next };
+              setConfig(updated);
+              interpreterService.saveSettings(updated).catch(() => {});
+            }}
+            onToggleOriginalMute={() => {
+              const nextMuted = !originalMuted;
+              setOriginalMuted(nextMuted);
+              const updated = {
+                ...config,
+                incomingOriginalVolume: nextMuted ? 0 : savedOriginalBeforeMute || 0.2,
+              };
+              setConfig(updated);
+              interpreterService.saveSettings(updated).catch(() => {});
+            }}
+            onToggleTranslatedMute={() => {
+              const nextMuted = !translatedMuted;
+              setTranslatedMuted(nextMuted);
+              const updated = {
+                ...config,
+                incomingTranslatedVolume: nextMuted ? 0 : savedTranslatedBeforeMute || 1.0,
+              };
+              setConfig(updated);
+              interpreterService.saveSettings(updated).catch(() => {});
+            }}
+          />
 
           {/* Speaker vs Headphones Check */}
           {showSpeakerAmber && (

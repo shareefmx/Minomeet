@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   AudioDeviceTestResult,
+  coerceSelectableDirection,
   DEFAULT_INTERPRETER_CONFIG,
   FIXED_SPEECH_RECOGNITION_LABEL,
   INTERPRETER_BETA_NOTICES,
@@ -23,13 +24,12 @@ import {
   InterpreterDefaultAiStatus,
   InterpreterDiagnostics,
   LanguageCapability,
-  TranslationDirection,
   ValidationCheckResult,
-  VirtualMicInfo,
-  VirtualMicTestResult,
 } from '../../types/interpreter';
 import { interpreterService, sanitizePersistedConfig } from '../../services/interpreter';
 import { useMeeting } from '../../context/MeetingContext';
+import { ModePortalDropdown } from '../interpreter/ModePortalDropdown';
+import { AudioLevelsCard } from '../interpreter/AudioLevelsCard';
 
 interface InterpreterSettingsTabProps {
   onOpenAiModelSettings?: () => void;
@@ -42,12 +42,14 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
   const [defaultAi, setDefaultAi] = useState<InterpreterDefaultAiStatus | null>(null);
   const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [outputDevices, setOutputDevices] = useState<string[]>([]);
-  const [virtualMicInfo, setVirtualMicInfo] = useState<VirtualMicInfo | null>(null);
   const [incomingVoices, setIncomingVoices] = useState<string[]>([]);
-  const [outgoingVoices, setOutgoingVoices] = useState<string[]>([]);
+  const [originalMuted, setOriginalMuted] = useState(false);
+  const [translatedMuted, setTranslatedMuted] = useState(false);
+  const [savedOriginalBeforeMute, setSavedOriginalBeforeMute] = useState(0.2);
+  const [savedTranslatedBeforeMute, setSavedTranslatedBeforeMute] = useState(1.0);
   const [validation, setValidation] = useState<ValidationCheckResult | null>(null);
   const [diagnostics, setDiagnostics] = useState<InterpreterDiagnostics | null>(null);
-  const [testResult, setTestResult] = useState<AudioDeviceTestResult | VirtualMicTestResult | null>(null);
+  const [testResult, setTestResult] = useState<AudioDeviceTestResult | null>(null);
   const [activeTest, setActiveTest] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -55,13 +57,12 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
   const loadAll = async () => {
     setIsLoading(true);
     try {
-      const [saved, langs, ai, ins, outs, vmic, diag] = await Promise.all([
+      const [saved, langs, ai, ins, outs, diag] = await Promise.all([
         interpreterService.getSettings(),
         interpreterService.getSupportedLanguages(),
         interpreterService.getDefaultAiStatus(),
         interpreterService.listInputDevices(),
         interpreterService.listOutputDevices(),
-        interpreterService.detectVirtualMics(),
         interpreterService.getDiagnostics(),
       ]);
       const validCodes = new Set(langs.map((l) => l.code));
@@ -73,18 +74,22 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
           ? 'en'
           : 'es';
 
-      setConfig({
+      const nextCfg: InterpreterConfig = {
         ...DEFAULT_INTERPRETER_CONFIG,
         ...sanitizePersistedConfig(saved),
         meetingName: '',
         myLanguage: safeMy,
         participantLanguage: safePart,
-      });
+      };
+      setConfig(nextCfg);
+      setOriginalMuted(false);
+      setTranslatedMuted(false);
+      setSavedOriginalBeforeMute(nextCfg.incomingOriginalVolume > 0 ? nextCfg.incomingOriginalVolume : 0.2);
+      setSavedTranslatedBeforeMute(nextCfg.incomingTranslatedVolume > 0 ? nextCfg.incomingTranslatedVolume : 1.0);
       setLanguages(langs);
       setDefaultAi(ai);
       setInputDevices(ins);
       setOutputDevices(outs);
-      setVirtualMicInfo(vmic);
       setDiagnostics(diag);
     } finally {
       setIsLoading(false);
@@ -98,14 +103,12 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [inV, outV, val] = await Promise.all([
+      const [inV, val] = await Promise.all([
         interpreterService.listTtsVoices(config.myLanguage),
-        interpreterService.listTtsVoices(config.participantLanguage),
         interpreterService.validateConfig(config),
       ]);
       if (!cancelled) {
         setIncomingVoices(inV);
-        setOutgoingVoices(outV);
         setValidation(val);
       }
     })();
@@ -137,7 +140,7 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
     showToast('Reset', 'Restored AI Interpreter defaults (20% / 100% / 1.0x).', 'info');
   };
 
-  const runTest = async (label: string, fn: () => Promise<AudioDeviceTestResult | VirtualMicTestResult>) => {
+  const runTest = async (label: string, fn: () => Promise<AudioDeviceTestResult>) => {
     setActiveTest(label);
     setTestResult(null);
     try {
@@ -155,6 +158,8 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
       setActiveTest(null);
     }
   };
+
+  const activeMode = coerceSelectableDirection(config.direction);
 
   const myLangCap = languages.find((l) => l.code === config.myLanguage);
   const participantLangCap = languages.find((l) => l.code === config.participantLanguage);
@@ -261,27 +266,21 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
             </select>
           </label>
 
-          <label className="space-y-1">
-            <span className="block font-semibold text-[#374151]">Translation Direction</span>
-            <select
-              value={config.direction}
-              onChange={(e) => {
-                const dir = e.target.value as TranslationDirection;
+          <div className="space-y-1">
+            <span className="block font-semibold text-[#374151]">Mode</span>
+            <ModePortalDropdown
+              value={activeMode}
+              ariaLabel="Translation Direction"
+              onChange={(dir) => {
                 setConfig({
                   ...config,
                   direction: dir,
-                  enableIncomingVoice: dir === 'both' || dir === 'incoming',
-                  enableOutgoingVoice: dir === 'both' || dir === 'outgoing',
+                  enableIncomingVoice: dir === 'incoming',
+                  enableOutgoingVoice: false,
                 });
               }}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-            >
-              <option value="both">Both (Two-Way Voice + Subtitles)</option>
-              <option value="incoming">Incoming Only</option>
-              <option value="outgoing">Outgoing Only</option>
-              <option value="subtitles_only">Subtitles Only</option>
-            </select>
-          </label>
+            />
+          </div>
         </div>
 
         {(myLangCap?.subtitlesOnlyFallback || participantLangCap?.subtitlesOnlyFallback) && (
@@ -300,121 +299,82 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
         </p>
       </div>
 
-      {/* Voices & Audio Mix Controls */}
+      {/* Voices & Audio Levels */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3">
           <div className="flex items-center gap-2">
             <Volume2 className="w-4 h-4 text-[#2563eb]" />
-            <h4 className="text-sm font-bold text-[#111827]">Local Voices, Pitch, Speed &amp; Gains</h4>
+            <h4 className="text-sm font-bold text-[#111827]">Audio Levels &amp; Local Voice</h4>
           </div>
 
-          {/* Local Voice per Language with Preview */}
-          <div className="space-y-2 text-xs">
-            <div className="flex items-end gap-2">
-              <label className="flex-1 space-y-1">
-                <span className="font-semibold text-[#374151]">
-                  Incoming Voice ({config.myLanguage.toUpperCase()})
-                </span>
-                <select
-                  value={config.incomingVoice || ''}
-                  disabled={Boolean(myLangCap?.subtitlesOnlyFallback)}
-                  onChange={(e) => setConfig({ ...config, incomingVoice: e.target.value || null })}
-                  className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs disabled:bg-[#f9fafb]"
-                >
-                  <option value="">System Default Local Voice</option>
-                  {incomingVoices.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                disabled={Boolean(myLangCap?.subtitlesOnlyFallback) || activeTest !== null}
-                onClick={() =>
-                  runTest('preview-in', () =>
-                    interpreterService.testTranslatedAudio({
-                      language: config.myLanguage,
-                      voice: config.incomingVoice,
-                      outputDeviceId: config.outputDeviceId,
-                      speed: config.voiceSpeed,
-                      pitch: config.voicePitch,
-                    })
-                  )
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8] font-semibold hover:bg-[#dbeafe] disabled:opacity-50 cursor-pointer"
-              >
-                <Play className="w-3 h-3" />
-                <span>Preview</span>
-              </button>
-            </div>
+          <AudioLevelsCard
+            direction={activeMode}
+            originalLevel={config.incomingOriginalVolume}
+            translatedLevel={config.incomingTranslatedVolume}
+            originalMuted={originalMuted}
+            translatedMuted={translatedMuted}
+            controlledRoutingReady={Boolean(validation?.controlledRoutingReady)}
+            previewDisabled={Boolean(myLangCap?.subtitlesOnlyFallback) || activeTest !== null}
+            isPreviewing={activeTest === 'preview-in'}
+            onPreviewTranslated={() =>
+              runTest('preview-in', () =>
+                interpreterService.testTranslatedAudio({
+                  language: config.myLanguage,
+                  voice: config.incomingVoice,
+                  outputDeviceId: config.outputDeviceId,
+                  speed: config.voiceSpeed,
+                  pitch: config.voicePitch,
+                })
+              )
+            }
+            onChangeOriginalLevel={(next) => {
+              setOriginalMuted(false);
+              if (next > 0) setSavedOriginalBeforeMute(next);
+              setConfig({ ...config, incomingOriginalVolume: next });
+            }}
+            onChangeTranslatedLevel={(next) => {
+              setTranslatedMuted(false);
+              if (next > 0) setSavedTranslatedBeforeMute(next);
+              setConfig({ ...config, incomingTranslatedVolume: next });
+            }}
+            onToggleOriginalMute={() => {
+              const nextMuted = !originalMuted;
+              setOriginalMuted(nextMuted);
+              setConfig({
+                ...config,
+                incomingOriginalVolume: nextMuted ? 0 : savedOriginalBeforeMute || 0.2,
+              });
+            }}
+            onToggleTranslatedMute={() => {
+              const nextMuted = !translatedMuted;
+              setTranslatedMuted(nextMuted);
+              setConfig({
+                ...config,
+                incomingTranslatedVolume: nextMuted ? 0 : savedTranslatedBeforeMute || 1.0,
+              });
+            }}
+          />
 
-            <div className="flex items-end gap-2">
-              <label className="flex-1 space-y-1">
-                <span className="font-semibold text-[#374151]">
-                  Outgoing Voice ({config.participantLanguage.toUpperCase()})
-                </span>
-                <select
-                  value={config.outgoingVoice || ''}
-                  disabled={Boolean(participantLangCap?.subtitlesOnlyFallback)}
-                  onChange={(e) => setConfig({ ...config, outgoingVoice: e.target.value || null })}
-                  className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs disabled:bg-[#f9fafb]"
-                >
-                  <option value="">System Default Local Voice</option>
-                  {outgoingVoices.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                disabled={Boolean(participantLangCap?.subtitlesOnlyFallback) || activeTest !== null}
-                onClick={() =>
-                  runTest('preview-out', () =>
-                    interpreterService.testTranslatedAudio({
-                      language: config.participantLanguage,
-                      voice: config.outgoingVoice,
-                      outputDeviceId: config.outputDeviceId,
-                      speed: config.voiceSpeed,
-                      pitch: config.voicePitch,
-                    })
-                  )
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8] font-semibold hover:bg-[#dbeafe] disabled:opacity-50 cursor-pointer"
-              >
-                <Play className="w-3 h-3" />
-                <span>Preview</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 4 Gains + Master */}
+          {/* Local Voice Selector + Pitch / Speed */}
           <div className="space-y-2 text-xs pt-1">
-            {[
-              { key: 'incomingOriginalVolume' as const, label: 'Incoming Original Gain', max: 150 },
-              { key: 'incomingTranslatedVolume' as const, label: 'Incoming Translated Gain', max: 150 },
-              { key: 'outgoingOriginalVolume' as const, label: 'Outgoing Original Gain', max: 150 },
-              { key: 'outgoingTranslatedVolume' as const, label: 'Outgoing Translated Gain', max: 150 },
-              { key: 'masterVolume' as const, label: 'Master Volume', max: 150 },
-            ].map((item) => (
-              <label key={item.key} className="block space-y-0.5">
-                <div className="flex justify-between text-[#374151]">
-                  <span>{item.label}</span>
-                  <span className="font-semibold text-[#2563eb]">{Math.round(config[item.key] * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={item.max}
-                  value={Math.round(config[item.key] * 100)}
-                  onChange={(e) => setConfig({ ...config, [item.key]: Number(e.target.value) / 100 })}
-                  className="w-full accent-[#2563eb]"
-                />
-              </label>
-            ))}
+            <label className="block space-y-1">
+              <span className="font-semibold text-[#374151]">
+                Incoming Voice ({config.myLanguage.toUpperCase()})
+              </span>
+              <select
+                value={config.incomingVoice || ''}
+                disabled={Boolean(myLangCap?.subtitlesOnlyFallback) || activeMode === 'subtitles_only'}
+                onChange={(e) => setConfig({ ...config, incomingVoice: e.target.value || null })}
+                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs disabled:bg-[#f9fafb]"
+              >
+                <option value="">System Default Local Voice</option>
+                {incomingVoices.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <div className="grid grid-cols-2 gap-3 pt-1">
               <label className="space-y-0.5">
@@ -501,24 +461,8 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
             </select>
           </label>
 
-          <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-[#374151]">Virtual Microphone</span>
-            <select
-              value={config.virtualMicDeviceId || ''}
-              onChange={(e) => setConfig({ ...config, virtualMicDeviceId: e.target.value || null })}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs"
-            >
-              <option value="">Auto-detect Virtual Microphone</option>
-              {(virtualMicInfo?.detectedDevices || []).map((dev) => (
-                <option key={dev} value={dev}>
-                  {dev}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {/* 4 Hardware Device Tests */}
-          <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+          {/* Hardware Device Tests */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs">
             <button
               type="button"
               disabled={activeTest !== null}
@@ -543,25 +487,7 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
 
             <button
               type="button"
-              disabled={activeTest !== null}
-              onClick={() =>
-                runTest('vmic', () =>
-                  interpreterService.runVirtualMicTest(
-                    config.virtualMicDeviceId,
-                    config.participantLanguage,
-                    config.outgoingVoice
-                  )
-                )
-              }
-              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-[#d6dbe2] bg-white font-semibold text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50 cursor-pointer"
-            >
-              <Activity className="w-3.5 h-3.5 text-[#2563eb]" />
-              <span>{activeTest === 'vmic' ? 'Testing…' : 'Test Virtual Mic'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={activeTest !== null || Boolean(myLangCap?.subtitlesOnlyFallback)}
+              disabled={activeTest !== null || Boolean(myLangCap?.subtitlesOnlyFallback) || activeMode === 'subtitles_only'}
               onClick={() =>
                 runTest('translated', () =>
                   interpreterService.testTranslatedAudio({

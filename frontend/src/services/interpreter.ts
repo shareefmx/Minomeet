@@ -1,5 +1,6 @@
 import {
   AudioDeviceTestResult,
+  coerceSelectableDirection,
   DEFAULT_INTERPRETER_CONFIG,
   DeviceClassification,
   FIXED_SPEECH_RECOGNITION_LABEL,
@@ -14,6 +15,7 @@ import {
   PARAKEET_V3_LANGUAGE_REGISTRY,
   PARAKEET_V3_MODEL_ID,
   SpeechModelCapability,
+  TranslationDirection,
   ValidationCheckResult,
   VirtualMicInfo,
   VirtualMicTestResult,
@@ -35,15 +37,22 @@ async function invokeCmd<T>(cmd: string, args?: Record<string, any>): Promise<T>
 
 const STORAGE_KEY = 'minomeet_interpreter_settings_v2';
 
+export function isControlledRoutingDeviceName(name?: string | null): boolean {
+  const lower = (name || '').trim().toLowerCase();
+  return /blackhole|multi-output|aggregate|vb-audio|vb-cable|cable input|loopback|soundflower|minomeet/.test(lower);
+}
+
 export function classifyOutputDeviceName(name?: string | null): DeviceClassification {
   const clean = (name || '').trim() || 'Default Output Device';
   const lower = clean.toLowerCase();
+  const controlledRoutingReady = isControlledRoutingDeviceName(clean);
   if (/blackhole|vb-audio|vb-cable|cable input|loopback|soundflower|virtual/.test(lower)) {
     return {
       deviceName: clean,
       kind: 'virtual',
       isSpeaker: false,
       isHeadphone: false,
+      controlledRoutingReady,
       reason: 'Virtual audio routing device selected.',
     };
   }
@@ -53,6 +62,7 @@ export function classifyOutputDeviceName(name?: string | null): DeviceClassifica
       kind: 'headphones',
       isSpeaker: false,
       isHeadphone: true,
+      controlledRoutingReady,
       reason: 'Headphones or headset detected — minimal acoustic feedback risk.',
     };
   }
@@ -62,6 +72,7 @@ export function classifyOutputDeviceName(name?: string | null): DeviceClassifica
       kind: 'speakers',
       isSpeaker: true,
       isHeadphone: false,
+      controlledRoutingReady,
       reason: 'Built-in speakers detected — microphone may re-capture translated audio and cause echo.',
     };
   }
@@ -70,13 +81,18 @@ export function classifyOutputDeviceName(name?: string | null): DeviceClassifica
     kind: 'unknown',
     isSpeaker: false,
     isHeadphone: false,
+    controlledRoutingReady,
     reason: 'Output device type undetermined; headphones recommended.',
   };
 }
 
 export function sanitizePersistedConfig(config: InterpreterConfig): InterpreterConfig {
+  const dir = coerceSelectableDirection(config.direction);
   return {
     ...config,
+    direction: dir,
+    enableIncomingVoice: dir === 'incoming',
+    enableOutgoingVoice: false,
     allowCloudThisSession: false,
     useBuiltinLocalThisSession: false,
     allowSpeakerOutputWarning: false,
@@ -290,6 +306,7 @@ export const interpreterService = {
         cloudProviderName,
         builtinLocalInstalled: ai.builtinLocalInstalled,
         outputDeviceKind: outputClass.kind,
+        controlledRoutingReady: Boolean(outputClass.controlledRoutingReady),
         errors,
         warnings,
       };
@@ -308,7 +325,8 @@ export const interpreterService = {
         return { ...DEFAULT_INTERPRETER_CONFIG };
       }
     }
-    return await invokeCmd<InterpreterConfig>('interpreter_get_settings');
+    const raw = await invokeCmd<InterpreterConfig>('interpreter_get_settings');
+    return sanitizePersistedConfig({ ...DEFAULT_INTERPRETER_CONFIG, ...raw });
   },
 
   async saveSettings(config: InterpreterConfig): Promise<void> {
@@ -360,6 +378,11 @@ export const interpreterService = {
   async resumeTranslation(): Promise<void> {
     if (!isTauri()) return;
     await invokeCmd('interpreter_resume_translation');
+  },
+
+  async setDirection(direction: TranslationDirection): Promise<void> {
+    if (!isTauri()) return;
+    await invokeCmd('interpreter_set_direction', { direction });
   },
 
   async attachMeeting(sessionId: string, meetingId: string): Promise<void> {

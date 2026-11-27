@@ -21,6 +21,128 @@ pub struct QueuedTtsUtterance {
     pub enqueued_ms: u64,
 }
 
+/// Stateful per-sample smooth gain ramper + soft limiter (prevents clicks on live slider/mute changes).
+#[derive(Debug, Clone)]
+pub struct RampMixerState {
+    pub current_orig: f32,
+    pub current_trans: f32,
+    pub current_master: f32,
+    pub step_per_sample: f32,
+}
+
+impl RampMixerState {
+    pub fn new(sample_rate: u32, init_orig: f32, init_trans: f32, init_master: f32) -> Self {
+        let ramp_samples = ((sample_rate.max(8000) as f32) * 0.015).max(1.0); // ~15ms smooth ramp
+        Self {
+            current_orig: init_orig,
+            current_trans: init_trans,
+            current_master: init_master,
+            step_per_sample: 1.0 / ramp_samples,
+        }
+    }
+
+    #[inline]
+    fn slew(current: f32, target: f32, step: f32) -> f32 {
+        let delta = target - current;
+        if delta.abs() <= step {
+            target
+        } else {
+            current + delta.signum() * step
+        }
+    }
+
+    /// Mix one sample pair smoothly toward target gains, apply ducking during TTS, and clip within [-0.98, 0.98].
+    #[inline]
+    pub fn next_sample(
+        &mut self,
+        orig_sample: f32,
+        tts_sample: f32,
+        target_orig: f32,
+        target_trans: f32,
+        target_master: f32,
+        duck: bool,
+        muted: bool,
+    ) -> f32 {
+        let t_s = if muted { 0.0 } else { tts_sample };
+        let tts_active = t_s.abs() > 0.002;
+        let eff_target_orig = if duck && tts_active { target_orig * 0.5 } else { target_orig };
+        let eff_target_trans = if muted { 0.0 } else { target_trans };
+
+        self.current_orig = Self::slew(self.current_orig, eff_target_orig, self.step_per_sample);
+        self.current_trans = Self::slew(self.current_trans, eff_target_trans, self.step_per_sample);
+        self.current_master = Self::slew(self.current_master, target_master, self.step_per_sample);
+
+        soft_limit_sample(
+            (orig_sample * self.current_orig + t_s * self.current_trans) * self.current_master,
+        )
+    }
+}
+
+fn build_typed_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    device: &cpal::Device,
+    stream_config: &cpal::StreamConfig,
+    sample_rate: u32,
+    channels: usize,
+    orig_cb: Arc<Mutex<VecDeque<f32>>>,
+    tts_cb: Arc<Mutex<VecDeque<f32>>>,
+    og_cb: Arc<Mutex<f32>>,
+    tg_cb: Arc<Mutex<f32>>,
+    mg_cb: Arc<Mutex<f32>>,
+    duck_cb: Arc<AtomicBool>,
+    mute_cb: Arc<AtomicBool>,
+    aec_cb: Option<Arc<dyn Fn(&[f32], u32) + Send + Sync>>,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    let mut ref_buf = Vec::with_capacity(512);
+    let init_og = *og_cb.lock().unwrap();
+    let init_tg = *tg_cb.lock().unwrap();
+    let init_mg = *mg_cb.lock().unwrap();
+    let mut ramper = RampMixerState::new(sample_rate, init_og, init_tg, init_mg);
+
+    device.build_output_stream(
+        stream_config,
+        move |data: &mut [T], _| {
+            let is_muted = mute_cb.load(Ordering::Relaxed);
+            let og = *og_cb.lock().unwrap();
+            let tg = *tg_cb.lock().unwrap();
+            let mg = *mg_cb.lock().unwrap();
+            let duck = duck_cb.load(Ordering::Relaxed);
+
+            let mut oq = orig_cb.lock().unwrap();
+            let mut tq = tts_cb.lock().unwrap();
+            ref_buf.clear();
+            let mut any_tts = false;
+
+            for frame in data.chunks_mut(channels) {
+                let o_s: f32 = oq.pop_front().unwrap_or(0.0);
+                let t_s: f32 = if is_muted { 0.0 } else { tq.pop_front().unwrap_or(0.0) };
+                if t_s.abs() > 0.002 {
+                    any_tts = true;
+                }
+                let mixed = ramper.next_sample(o_s, t_s, og, tg, mg, duck, is_muted);
+                if aec_cb.is_some() {
+                    ref_buf.push(mixed);
+                }
+                let encoded = T::from_sample(mixed);
+                for ch in frame {
+                    *ch = encoded;
+                }
+            }
+
+            if any_tts {
+                if let Some(ref sink) = aec_cb {
+                    if !ref_buf.is_empty() {
+                        sink(&ref_buf, sample_rate);
+                    }
+                }
+            }
+        },
+        move |err| {
+            warn!("[INTERPRETER][MIXER] Output stream error: {}", err);
+        },
+        None,
+    )
+}
+
 /// Persistent mixed output stream (`LocalPlaybackMix`) for incoming headphone playback.
 /// Mixes remote original system audio (at `orig_gain`, ducked during TTS) with sequential
 /// incoming translated TTS audio (at `trans_gain`) and clips safely within [-0.98, 0.98].
@@ -133,68 +255,6 @@ impl LocalPlaybackMixStream {
                 let sample_rate = config.sample_rate().0;
                 let channels = config.channels().max(1) as usize;
                 let stream_config: cpal::StreamConfig = config.into();
-
-                fn build_typed_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
-                    device: &cpal::Device,
-                    stream_config: &cpal::StreamConfig,
-                    sample_rate: u32,
-                    channels: usize,
-                    orig_cb: Arc<Mutex<VecDeque<f32>>>,
-                    tts_cb: Arc<Mutex<VecDeque<f32>>>,
-                    og_cb: Arc<Mutex<f32>>,
-                    tg_cb: Arc<Mutex<f32>>,
-                    mg_cb: Arc<Mutex<f32>>,
-                    duck_cb: Arc<AtomicBool>,
-                    mute_cb: Arc<AtomicBool>,
-                    aec_cb: Option<Arc<dyn Fn(&[f32], u32) + Send + Sync>>,
-                ) -> Result<cpal::Stream, cpal::BuildStreamError> {
-                    let mut ref_buf = Vec::with_capacity(512);
-                    device.build_output_stream(
-                        stream_config,
-                        move |data: &mut [T], _| {
-                            let is_muted = mute_cb.load(Ordering::Relaxed);
-                            let og = *og_cb.lock().unwrap();
-                            let tg = *tg_cb.lock().unwrap();
-                            let mg = *mg_cb.lock().unwrap();
-                            let duck = duck_cb.load(Ordering::Relaxed);
-
-                            let mut oq = orig_cb.lock().unwrap();
-                            let mut tq = tts_cb.lock().unwrap();
-                            ref_buf.clear();
-                            let mut any_tts = false;
-
-                            for frame in data.chunks_mut(channels) {
-                                let o_s: f32 = oq.pop_front().unwrap_or(0.0);
-                                let t_s: f32 = if is_muted { 0.0 } else { tq.pop_front().unwrap_or(0.0) };
-                                let tts_active = t_s.abs() > 0.002;
-                                if tts_active {
-                                    any_tts = true;
-                                }
-                                let eff_og = if duck && tts_active { og * 0.5 } else { og };
-                                let mixed = soft_limit_sample((o_s * eff_og + t_s * tg) * mg);
-                                if aec_cb.is_some() {
-                                    ref_buf.push(mixed);
-                                }
-                                let encoded = T::from_sample(mixed);
-                                for ch in frame {
-                                    *ch = encoded;
-                                }
-                            }
-
-                            if any_tts {
-                                if let Some(ref sink) = aec_cb {
-                                    if !ref_buf.is_empty() {
-                                        sink(&ref_buf, sample_rate);
-                                    }
-                                }
-                            }
-                        },
-                        move |err| {
-                            warn!("[INTERPRETER][MIXER] Output stream error: {}", err);
-                        },
-                        None,
-                    )
-                }
 
                 let stream_res = match sample_format {
                     cpal::SampleFormat::F32 => build_typed_stream::<f32>(
@@ -460,5 +520,42 @@ mod tests {
         assert!(q.enqueue(mk("s4"))); // exceeds max_depth=3 -> drops s1
         assert_eq!(q.len(), 3);
         assert_eq!(q.dropped_stale.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn ramp_mixer_defaults_smooth_click_free_slew_and_soft_limiter() {
+        let cfg = crate::interpreter::types::InterpreterConfig::default();
+        assert!((cfg.incoming_original_volume - 0.20).abs() < 1e-6);
+        assert!((cfg.incoming_translated_volume - 1.00).abs() < 1e-6);
+
+        let mut ramper = RampMixerState::new(48_000, 0.20, 1.00, 1.00);
+        let original_recording = vec![0.4f32; 2000];
+        let original_snapshot = original_recording.clone();
+
+        // Live slider jump from 0.20 -> 0.85 must ramp gradually with bounded per-sample step (no click).
+        let mut prev_gain = ramper.current_orig;
+        for &orig in &original_recording[..900] {
+            let mixed = ramper.next_sample(orig, 0.0, 0.85, 1.00, 1.00, false, false);
+            assert!(mixed.abs() <= 0.98);
+            let step = (ramper.current_orig - prev_gain).abs();
+            assert!(step <= ramper.step_per_sample + 1e-6, "step {} exceeded {}", step, ramper.step_per_sample);
+            prev_gain = ramper.current_orig;
+        }
+        assert!((ramper.current_orig - 0.85).abs() < 1e-4);
+
+        // Mute / unmute transitions must also slew translated gain smoothly and halve original during ducking.
+        let _ = ramper.next_sample(0.2, 0.5, 0.85, 1.00, 1.00, true, true);
+        assert!((ramper.current_trans - 1.00).abs() <= ramper.step_per_sample + 1e-5);
+        for _ in 0..900 {
+            let _ = ramper.next_sample(0.2, 0.5, 0.85, 1.00, 1.00, true, true);
+        }
+        assert!(ramper.current_trans <= 1e-4);
+
+        // Extreme peak input is soft-limited within [-0.98, 0.98].
+        let peak = ramper.next_sample(2.0, 2.0, 2.0, 2.0, 2.0, false, false);
+        assert!(peak.abs() <= 0.98);
+
+        // Saved recording slice remains completely untouched.
+        assert_eq!(original_recording, original_snapshot);
     }
 }

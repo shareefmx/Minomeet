@@ -86,11 +86,83 @@ impl InterpreterSessionState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TranslationDirection {
-    #[default]
     Both,
+    #[default]
+    #[serde(alias = "incoming_only")]
     Incoming,
+    #[serde(alias = "outgoing_only")]
     Outgoing,
     SubtitlesOnly,
+}
+
+/// Single-source-of-truth per-mode routing table used by the AI Interpreter session and pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModeRouting {
+    pub need_incoming_stt: bool,
+    pub translate_incoming: bool,
+    pub tts_incoming: bool,
+    pub need_outgoing_stt: bool,
+    pub translate_outgoing: bool,
+    pub tts_outgoing: bool,
+    pub need_virtual_mic: bool,
+    pub duck_meeting_audio: bool,
+}
+
+impl TranslationDirection {
+    pub const fn routing(self) -> ModeRouting {
+        match self {
+            Self::Both => ModeRouting {
+                need_incoming_stt: true,
+                translate_incoming: true,
+                tts_incoming: true,
+                need_outgoing_stt: true,
+                translate_outgoing: true,
+                tts_outgoing: true,
+                need_virtual_mic: true,
+                duck_meeting_audio: true,
+            },
+            Self::Incoming => ModeRouting {
+                need_incoming_stt: true,
+                translate_incoming: true,
+                tts_incoming: true,
+                need_outgoing_stt: true,
+                translate_outgoing: false,
+                tts_outgoing: false,
+                need_virtual_mic: false,
+                duck_meeting_audio: true,
+            },
+            Self::Outgoing => ModeRouting {
+                need_incoming_stt: true,
+                translate_incoming: false,
+                tts_incoming: false,
+                need_outgoing_stt: true,
+                translate_outgoing: true,
+                tts_outgoing: true,
+                need_virtual_mic: true,
+                duck_meeting_audio: false,
+            },
+            Self::SubtitlesOnly => ModeRouting {
+                need_incoming_stt: true,
+                translate_incoming: true,
+                tts_incoming: false,
+                need_outgoing_stt: true,
+                translate_outgoing: false,
+                tts_outgoing: false,
+                need_virtual_mic: false,
+                duck_meeting_audio: false,
+            },
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::Incoming => "incoming",
+            Self::Outgoing => "outgoing",
+            Self::SubtitlesOnly => "subtitles_only",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,7 +255,7 @@ impl Default for InterpreterConfig {
             my_language: "en".to_string(),
             participant_language: "es".to_string(),
             auto_detect_source_language: false,
-            direction: TranslationDirection::Both,
+            direction: TranslationDirection::Incoming,
             incoming_voice: None,
             outgoing_voice: None,
             mic_device_id: None,
@@ -203,7 +275,7 @@ impl Default for InterpreterConfig {
             enable_live_transcription: true,
             enable_translated_transcript: true,
             enable_incoming_voice: true,
-            enable_outgoing_voice: true,
+            enable_outgoing_voice: false,
             save_original_audio: true,
             save_translated_audio: true,
             generate_meeting_summary: true,
@@ -290,6 +362,10 @@ pub struct DeviceClassification {
     pub is_speaker: bool,
     pub is_headphone: bool,
     pub reason: String,
+    #[serde(default)]
+    pub controlled_routing_ready: bool,
+    #[serde(default)]
+    pub controlled_routing_reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -337,6 +413,8 @@ pub struct ValidationCheckResult {
     pub cloud_provider_name: Option<String>,
     pub builtin_local_installed: bool,
     pub output_device_kind: String, // "speakers" | "headphones" | "virtual" | "unknown"
+    #[serde(default)]
+    pub controlled_routing_ready: bool,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -412,5 +490,35 @@ mod tests {
         let persisted = cfg.sanitized_for_persistence();
         assert!(!persisted.allow_cloud_this_session);
         assert!(!persisted.use_builtin_local_this_session);
+    }
+
+    #[test]
+    fn mode_routing_table_covers_all_four_modes_accurately() {
+        assert_eq!(InterpreterConfig::default().direction, TranslationDirection::Incoming);
+
+        let both = TranslationDirection::Both.routing();
+        assert!(both.need_incoming_stt && both.translate_incoming && both.tts_incoming);
+        assert!(both.need_outgoing_stt && both.translate_outgoing && both.tts_outgoing);
+        assert!(both.need_virtual_mic && both.duck_meeting_audio);
+
+        let inc = TranslationDirection::Incoming.routing();
+        assert!(inc.need_incoming_stt && inc.translate_incoming && inc.tts_incoming);
+        assert!(inc.need_outgoing_stt && !inc.translate_outgoing && !inc.tts_outgoing);
+        assert!(!inc.need_virtual_mic && inc.duck_meeting_audio);
+
+        let out = TranslationDirection::Outgoing.routing();
+        assert!(out.need_incoming_stt && !out.translate_incoming && !out.tts_incoming);
+        assert!(out.need_outgoing_stt && out.translate_outgoing && out.tts_outgoing);
+        assert!(out.need_virtual_mic && !out.duck_meeting_audio);
+
+        let sub = TranslationDirection::SubtitlesOnly.routing();
+        assert!(sub.need_incoming_stt && sub.translate_incoming && !sub.tts_incoming);
+        assert!(sub.need_outgoing_stt && !sub.translate_outgoing && !sub.tts_outgoing);
+        assert!(!sub.need_virtual_mic && !sub.duck_meeting_audio);
+
+        let parsed_inc: TranslationDirection = serde_json::from_str("\"incoming_only\"").unwrap();
+        assert_eq!(parsed_inc, TranslationDirection::Incoming);
+        let parsed_out: TranslationDirection = serde_json::from_str("\"outgoing_only\"").unwrap();
+        assert_eq!(parsed_out, TranslationDirection::Outgoing);
     }
 }

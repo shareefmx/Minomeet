@@ -12,16 +12,98 @@ export type InterpreterSessionState =
   | 'failed';
 
 export type TranslationDirection = 'both' | 'incoming' | 'outgoing' | 'subtitles_only';
+export type SelectableInterpreterMode = 'incoming' | 'subtitles_only';
 export type SegmentDirection = 'incoming' | 'outgoing';
+
+export interface SelectableModeOption {
+  value: SelectableInterpreterMode;
+  label: string;
+  shortDescription: string;
+  optionDescription: string;
+  playsAudioToMe: boolean;
+}
+
+export const SELECTABLE_INTERPRETER_MODES: readonly SelectableModeOption[] = [
+  {
+    value: 'incoming',
+    label: 'Incoming Only',
+    shortDescription: 'Speaks the participant’s translation to you + bilingual subtitles; your mic stays original.',
+    optionDescription: 'Translates and speaks the participant into your headphones; mic stays original.',
+    playsAudioToMe: true,
+  },
+  {
+    value: 'subtitles_only',
+    label: 'Subtitles Only',
+    shortDescription: 'Translates participant speech to on-screen subtitles only; no spoken audio is played.',
+    optionDescription: 'Text-only translation on screen. No TTS voice, no ducking, no audio output.',
+    playsAudioToMe: false,
+  },
+] as const;
+
+export function coerceSelectableDirection(dir?: string | null): SelectableInterpreterMode {
+  return dir === 'subtitles_only' ? 'subtitles_only' : 'incoming';
+}
+
+export function shouldShowAudioLevelsCard(dir?: TranslationDirection | string | null): boolean {
+  return dir === 'incoming' || dir === 'both';
+}
+
+export interface PopoverRect {
+  top: number;
+  left: number;
+  bottom: number;
+  width: number;
+}
+
+export interface PopoverPositionResult {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+  placement: 'bottom' | 'top';
+}
+
+/** Computes collision-aware fixed portal coordinates aligned with trigger width without overlapping nearby fields. */
+export function computePopoverPosition(
+  trigger: PopoverRect,
+  viewport: { width: number; height: number },
+  menuHeight = 168,
+  gap = 6
+): PopoverPositionResult {
+  const safeWidth = Math.min(Math.max(trigger.width, 240), Math.max(240, viewport.width - 16));
+  const clampedLeft = Math.max(8, Math.min(trigger.left, viewport.width - safeWidth - 8));
+  const spaceBelow = viewport.height - trigger.bottom - 12;
+  const spaceAbove = trigger.top - 12;
+  const flipUp = spaceBelow < Math.min(menuHeight, 140) && spaceAbove > spaceBelow;
+  if (flipUp) {
+    const maxHeight = Math.min(256, Math.max(96, spaceAbove - gap));
+    const usedH = Math.min(menuHeight, maxHeight);
+    return {
+      top: Math.max(8, trigger.top - gap - usedH),
+      left: clampedLeft,
+      width: safeWidth,
+      maxHeight,
+      placement: 'top',
+    };
+  }
+  const maxHeight = Math.min(256, Math.max(96, spaceBelow - gap));
+  return {
+    top: trigger.bottom + gap,
+    left: clampedLeft,
+    width: safeWidth,
+    maxHeight,
+    placement: 'bottom',
+  };
+}
 
 export const FIXED_SPEECH_RECOGNITION_LABEL = 'Parakeet TDT 0.6B v3 (local)';
 export const PARAKEET_V3_MODEL_ID = 'parakeet-tdt-0.6b-v3-int8';
 
 export const INTERPRETER_BETA_NOTICES = {
   whatItDoes:
-    'Listens to the other person and speaks the translation in your language. Your own speech is translated and sent to the meeting through a virtual microphone. Original and translated text are saved with the meeting.',
+    'Listens to the participant, translates into your language in headphones and subtitles, and keeps your microphone transcript in its original language. Original and translated text are saved with the meeting.',
   useHeadphones:
-    'Use headphones or earbuds. If the translated voice plays through speakers, your microphone picks it up, and the interpreter will transcribe and translate its own voice again. This causes echo and repeated translations.',
+    'Use headphones or earbuds. If the translated voice plays through speakers, your microphone picks it up, and the interpreter will transcribe and translate it repeatedly.',
   betaDelay:
     'Beta: expect about 2 to 5 seconds of delay between speech and the translated voice. The interpreter waits for a sentence to finish before translating.',
   disclosure: 'Translations are AI-generated and may contain errors.',
@@ -109,6 +191,7 @@ export interface DeviceClassification {
   kind: 'speakers' | 'headphones' | 'virtual' | 'unknown' | string;
   isSpeaker: boolean;
   isHeadphone: boolean;
+  controlledRoutingReady?: boolean;
   reason: string;
 }
 
@@ -188,6 +271,7 @@ export interface ValidationCheckResult {
   cloudProviderName?: string | null;
   builtinLocalInstalled: boolean;
   outputDeviceKind: string;
+  controlledRoutingReady?: boolean;
   errors: string[];
   warnings: string[];
 }
@@ -248,7 +332,7 @@ export const DEFAULT_INTERPRETER_CONFIG: InterpreterConfig = {
   myLanguage: 'en',
   participantLanguage: 'es',
   autoDetectSourceLanguage: false,
-  direction: 'both',
+  direction: 'incoming',
   incomingVoice: null,
   outgoingVoice: null,
   micDeviceId: null,
@@ -268,7 +352,7 @@ export const DEFAULT_INTERPRETER_CONFIG: InterpreterConfig = {
   enableLiveTranscription: true,
   enableTranslatedTranscript: true,
   enableIncomingVoice: true,
-  enableOutgoingVoice: true,
+  enableOutgoingVoice: false,
   saveOriginalAudio: true,
   saveTranslatedAudio: true,
   generateMeetingSummary: true,

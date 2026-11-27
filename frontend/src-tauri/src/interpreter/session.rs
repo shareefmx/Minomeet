@@ -109,20 +109,49 @@ pub fn current_session_state() -> InterpreterSessionState {
     *SESSION_STATE.lock().unwrap()
 }
 
+pub fn is_controlled_audio_routing(device_name: &str) -> bool {
+    let lower = device_name.trim().to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    lower.contains("multi-output")
+        || lower.contains("multi output")
+        || lower.contains("aggregate")
+        || lower.contains("minomeet")
+        || is_virtual_audio_device_name(&lower)
+}
+
 pub fn should_mute_tapped_system_output() -> bool {
-    // Keep OS system output unmuted so participant original audio plays natively at full clarity,
-    // stereo quality, and original pitch; CoreAudio PID exclusion already blocks TTS loopback.
-    false
+    if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let guard = ACTIVE_CONFIG.lock().unwrap();
+    guard.as_ref().map_or(false, |cfg| {
+        let routing = cfg.direction.routing();
+        routing.duck_meeting_audio
+            && cfg.enable_incoming_voice
+            && is_controlled_audio_routing(
+                cfg.output_device_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| ""),
+            )
+    })
 }
 
 pub fn forward_incoming_original_audio(samples: &[f32], sample_rate: u32) {
     if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) || samples.is_empty() {
         return;
     }
+    if !should_mute_tapped_system_output() {
+        return;
+    }
     let handle_opt = ACTIVE_SESSION.lock().ok().and_then(|g| g.as_ref().cloned());
     if let Some(handle) = handle_opt {
-        if let Some(ref mix) = handle.local_mix_stream {
-            mix.push_original_samples(samples, sample_rate);
+        if let Ok(guard) = handle.local_mix_stream.lock() {
+            if let Some(ref mix) = *guard {
+                mix.push_original_samples(samples, sample_rate);
+            }
         }
     }
 }
@@ -133,8 +162,10 @@ pub fn forward_outgoing_original_audio(samples: &[f32], sample_rate: u32) {
     }
     let handle_opt = ACTIVE_SESSION.lock().ok().and_then(|g| g.as_ref().cloned());
     if let Some(handle) = handle_opt {
-        if let Some(ref vmix) = handle.virtual_mix_stream {
-            vmix.push_original_samples(samples, sample_rate);
+        if let Ok(guard) = handle.virtual_mix_stream.lock() {
+            if let Some(ref vmix) = *guard {
+                vmix.push_original_samples(samples, sample_rate);
+            }
         }
     }
 }
@@ -184,6 +215,14 @@ pub fn classify_output_device(device_name: Option<&str>) -> DeviceClassification
                 .unwrap_or_else(|| "Default Output Device".to_string())
         });
 
+    let controlled = is_controlled_audio_routing(&resolved_name);
+    let controlled_reason = if controlled {
+        format!("Controlled audio routing detected ({}). Original level slider active.", resolved_name)
+    } else {
+        "Standard OS output detected. Original audio level needs Multi-Output / virtual routing setup."
+            .to_string()
+    };
+
     let lower = resolved_name.to_lowercase();
     if is_virtual_audio_device_name(&resolved_name) {
         return DeviceClassification {
@@ -192,6 +231,8 @@ pub fn classify_output_device(device_name: Option<&str>) -> DeviceClassification
             is_speaker: false,
             is_headphone: false,
             reason: "Virtual audio routing device selected.".to_string(),
+            controlled_routing_ready: true,
+            controlled_routing_reason: controlled_reason,
         };
     }
 
@@ -220,6 +261,8 @@ pub fn classify_output_device(device_name: Option<&str>) -> DeviceClassification
             is_speaker: false,
             is_headphone: true,
             reason: "Headphones or headset detected — minimal risk of acoustic feedback.".to_string(),
+            controlled_routing_ready: controlled,
+            controlled_routing_reason: controlled_reason,
         };
     }
 
@@ -241,6 +284,8 @@ pub fn classify_output_device(device_name: Option<&str>) -> DeviceClassification
             is_speaker: true,
             is_headphone: false,
             reason: "Built-in speakers detected — microphone may re-capture translated audio and cause echo.".to_string(),
+            controlled_routing_ready: controlled,
+            controlled_routing_reason: controlled_reason,
         };
     }
 
@@ -250,6 +295,8 @@ pub fn classify_output_device(device_name: Option<&str>) -> DeviceClassification
         is_speaker: false,
         is_headphone: false,
         reason: "Audio output device type undetermined; headphones recommended.".to_string(),
+        controlled_routing_ready: controlled,
+        controlled_routing_reason: controlled_reason,
     }
 }
 
@@ -401,12 +448,9 @@ pub async fn validate_interpreter_config<R: Runtime>(
     }
 
     let output_class = classify_output_device(config.output_device_id.as_deref());
+    let routing = config.direction.routing();
 
-    let mut can_run_incoming_voice = config.enable_incoming_voice
-        && matches!(
-            config.direction,
-            TranslationDirection::Incoming | TranslationDirection::Both
-        );
+    let mut can_run_incoming_voice = routing.tts_incoming && config.enable_incoming_voice;
     if can_run_incoming_voice {
         if !has_local_voice_for_language(&config.my_language) {
             warnings.push(format!(
@@ -422,11 +466,9 @@ pub async fn validate_interpreter_config<R: Runtime>(
         }
     }
 
-    let mut can_run_outgoing_voice = config.enable_outgoing_voice
-        && matches!(
-            config.direction,
-            TranslationDirection::Outgoing | TranslationDirection::Both
-        );
+    // Virtual mic is ONLY required & validated when routing requires virtual mic (Both / Outgoing)
+    let mut can_run_outgoing_voice =
+        routing.need_virtual_mic && routing.tts_outgoing && config.enable_outgoing_voice;
     if can_run_outgoing_voice {
         if !has_local_voice_for_language(&config.participant_language) {
             warnings.push(format!(
@@ -454,6 +496,7 @@ pub async fn validate_interpreter_config<R: Runtime>(
         cloud_provider_name,
         builtin_local_installed: default_ai.builtin_local_installed,
         output_device_kind: output_class.kind,
+        controlled_routing_ready: output_class.controlled_routing_ready,
         errors,
         warnings,
     }
@@ -582,9 +625,18 @@ pub async fn start_interpreter_session<R: Runtime>(
     *INTERPRETER_SEGMENT_TX.lock().unwrap() = Some(tx);
     *ACTIVE_CONFIG.lock().unwrap() = Some(config.clone());
 
-    let incoming_tts = build_local_tts_synthesizer(validation.can_run_incoming_voice, &config.my_language);
-    let outgoing_tts = build_local_tts_synthesizer(validation.can_run_outgoing_voice, &config.participant_language);
-    let resolved_virtual_mic = if validation.can_run_outgoing_voice {
+    let routing = config.direction.routing();
+    let incoming_tts = if routing.tts_incoming && validation.can_run_incoming_voice {
+        build_local_tts_synthesizer(true, &config.my_language)
+    } else {
+        None
+    };
+    let outgoing_tts = if routing.tts_outgoing && routing.need_virtual_mic && validation.can_run_outgoing_voice {
+        build_local_tts_synthesizer(true, &config.participant_language)
+    } else {
+        None
+    };
+    let resolved_virtual_mic = if routing.need_virtual_mic && validation.can_run_outgoing_voice {
         resolve_virtual_mic_device(config.virtual_mic_device_id.as_deref())
     } else {
         None
@@ -658,10 +710,10 @@ pub fn set_interpreter_paused(paused: bool) -> Result<(), String> {
     };
     handle.paused.store(paused, Ordering::SeqCst);
     if paused {
-        if let Some(ref q) = handle.incoming_queue {
+        if let Some(ref q) = *handle.incoming_queue.lock().unwrap() {
             q.clear();
         }
-        if let Some(ref q) = handle.outgoing_queue {
+        if let Some(ref q) = *handle.outgoing_queue.lock().unwrap() {
             q.clear();
         }
     }
@@ -685,22 +737,22 @@ pub fn set_interpreter_mute(incoming: Option<bool>, outgoing: Option<bool>) -> R
     if let Some(m) = incoming {
         handle.mute_incoming.store(m, Ordering::SeqCst);
         if m {
-            if let Some(ref q) = handle.incoming_queue {
+            if let Some(ref q) = *handle.incoming_queue.lock().unwrap() {
                 q.clear();
             }
         }
-        if let Some(ref mix) = handle.local_mix_stream {
+        if let Some(ref mix) = *handle.local_mix_stream.lock().unwrap() {
             mix.set_muted(m);
         }
     }
     if let Some(m) = outgoing {
         handle.mute_outgoing.store(m, Ordering::SeqCst);
         if m {
-            if let Some(ref q) = handle.outgoing_queue {
+            if let Some(ref q) = *handle.outgoing_queue.lock().unwrap() {
                 q.clear();
             }
         }
-        if let Some(ref vmix) = handle.virtual_mix_stream {
+        if let Some(ref vmix) = *handle.virtual_mix_stream.lock().unwrap() {
             vmix.set_muted(m);
         }
     }
@@ -732,7 +784,7 @@ pub fn update_interpreter_gains(
         cfg.master_volume = clamped_master;
         cfg.audio_ducking = ducking;
     }
-    if let Some(ref mix) = handle.local_mix_stream {
+    if let Some(ref mix) = *handle.local_mix_stream.lock().unwrap() {
         mix.update_gains(
             incoming_original.clamp(0.0, 2.0),
             incoming_translated.clamp(0.0, 2.0),
@@ -740,13 +792,66 @@ pub fn update_interpreter_gains(
             ducking,
         );
     }
-    if let Some(ref vmix) = handle.virtual_mix_stream {
+    if let Some(ref vmix) = *handle.virtual_mix_stream.lock().unwrap() {
         let (oo, ot) = handle
             .config
             .lock()
             .map(|c| (c.outgoing_original_volume, c.outgoing_translated_volume))
             .unwrap_or((0.20, 1.00));
         vmix.update_gains(oo, ot, clamped_master, ducking);
+    }
+    Ok(())
+}
+
+/// Switches the active session's mode mid-session; applies from the next segment and logs cleanly.
+pub fn set_interpreter_direction(direction: TranslationDirection) -> Result<(), String> {
+    let handle_opt = ACTIVE_SESSION.lock().unwrap().as_ref().cloned();
+    let Some(handle) = handle_opt else {
+        return Err("No active interpreter session".to_string());
+    };
+    let routing = direction.routing();
+    let cfg_snapshot = {
+        let mut cfg = handle.config.lock().unwrap();
+        cfg.direction = direction;
+        cfg.enable_incoming_voice = routing.tts_incoming;
+        cfg.enable_outgoing_voice = routing.tts_outgoing;
+        cfg.clone()
+    };
+    if let Ok(mut active_cfg) = ACTIVE_CONFIG.lock() {
+        if let Some(ref mut c) = *active_cfg {
+            c.direction = direction;
+            c.enable_incoming_voice = routing.tts_incoming;
+            c.enable_outgoing_voice = routing.tts_outgoing;
+        }
+    }
+    log::info!(
+        "[INTERPRETER] Mid-session mode switched for session {} -> {}",
+        handle.session_id,
+        direction.as_str()
+    );
+    if !routing.tts_incoming {
+        if let Some(ref q) = *handle.incoming_queue.lock().unwrap() {
+            q.clear();
+        }
+        if let Some(ref mix) = *handle.local_mix_stream.lock().unwrap() {
+            mix.set_muted(true);
+        }
+    } else {
+        if let Some(ref mix) = *handle.local_mix_stream.lock().unwrap() {
+            mix.set_muted(handle.mute_incoming.load(Ordering::SeqCst));
+        } else {
+            // Lazy-init local incoming audio engine & queue when switching from SubtitlesOnly -> Incoming
+            let tts_opt = build_local_tts_synthesizer(true, &cfg_snapshot.my_language);
+            handle.ensure_incoming_audio(&cfg_snapshot, tts_opt);
+        }
+    }
+    if !routing.tts_outgoing {
+        if let Some(ref q) = *handle.outgoing_queue.lock().unwrap() {
+            q.clear();
+        }
+        if let Some(ref vmix) = *handle.virtual_mix_stream.lock().unwrap() {
+            vmix.set_muted(true);
+        }
     }
     Ok(())
 }

@@ -534,11 +534,25 @@ export const NotesScreen: React.FC = () => {
   const startEnhance = async () => {
     const meetingSnap = activeMeetingRef.current;
     if (!meetingSnap || isEnhancing || !hasTranscript) return;
-    if (!isAiReady) {
+    let liveReady = isAiReady;
+    let liveReason = notReadyReason;
+    try {
+      const fresh = await api.getDefaultLlm();
+      if (fresh) {
+        setDefaultLlmStatus(fresh);
+        liveReady = fresh.ready;
+        if (!fresh.ready && fresh.reason) {
+          liveReason = fresh.reason.startsWith('AI not ready')
+            ? fresh.reason
+            : `AI not ready: ${fresh.reason}`;
+        }
+      }
+    } catch (_) {}
+    if (!liveReady) {
       setIsEnhanceConfirmOpen(false);
       setEnhanceError({
         code: 'not_configured',
-        message: notReadyReason || 'AI provider is not configured. Open Settings -> AI Model to set up.',
+        message: liveReason || 'AI provider is not configured. Open Settings -> AI Model to set up.',
       });
       return;
     }
@@ -585,7 +599,8 @@ export const NotesScreen: React.FC = () => {
               }
               return line;
             });
-            updateActiveMeeting({ transcript: updatedTranscript }, true, latestMeeting.id);
+            // Update React state in memory only; backend SQLite transaction persists enhanced rows directly.
+            updateActiveMeeting({ transcript: updatedTranscript }, true, latestMeeting.id, true);
           }
         }
       });
@@ -595,7 +610,7 @@ export const NotesScreen: React.FC = () => {
       const result = await api.enhanceTranscript(meetingSnap.id);
       const full = await api.getMeeting(meetingSnap.id);
       if (full && full.transcript) {
-        updateActiveMeeting({ transcript: full.transcript }, true, meetingSnap.id);
+        updateActiveMeeting({ transcript: full.transcript }, true, meetingSnap.id, true);
       }
       enhanceOp.commitComplete(`Enhanced ${result.changedCount} lines`);
       setIsEnhancing(false);
@@ -651,7 +666,7 @@ export const NotesScreen: React.FC = () => {
       await api.revertTranscript(activeMeeting.id);
       const full = await api.getMeeting(activeMeeting.id);
       if (full && full.transcript) {
-        updateActiveMeeting({ transcript: full.transcript });
+        updateActiveMeeting({ transcript: full.transcript }, true, activeMeeting.id, true);
       }
       setEnhanceReview(null);
       showToast('Enhance Reverted', 'Original transcript restored.', 'info');
@@ -672,7 +687,7 @@ export const NotesScreen: React.FC = () => {
           originalText: undefined,
           enhanced: false
         };
-        updateActiveMeeting({ transcript: updated });
+        updateActiveMeeting({ transcript: updated }, true, activeMeeting.id, true);
         showToast('Line Reverted', 'Restored original text.', 'info');
       }
     } catch (err: any) {
@@ -923,11 +938,25 @@ export const NotesScreen: React.FC = () => {
                       ? notReadyReason
                       : 'Fix spelling, grammar, and recognition mistakes with AI'
                   }
-                  onClick={() => {
-                    if (!isAiReady) {
+                  onClick={async () => {
+                    let ready = isAiReady;
+                    let reason = notReadyReason;
+                    try {
+                      const fresh = await api.getDefaultLlm();
+                      if (fresh) {
+                        setDefaultLlmStatus(fresh);
+                        ready = fresh.ready;
+                        if (!fresh.ready && fresh.reason) {
+                          reason = fresh.reason.startsWith('AI not ready')
+                            ? fresh.reason
+                            : `AI not ready: ${fresh.reason}`;
+                        }
+                      }
+                    } catch (_) {}
+                    if (!ready) {
                       setEnhanceError({
                         code: 'not_configured',
-                        message: notReadyReason || 'AI provider not configured. Open Settings -> AI Model to set up.',
+                        message: reason || 'AI provider not configured. Open Settings -> AI Model to set up.',
                       });
                       return;
                     }
@@ -1158,6 +1187,12 @@ export const NotesScreen: React.FC = () => {
                 const mm = String(Math.floor(seg.startTimeMs / 60000)).padStart(2, '0');
                 const ss = String(Math.floor((seg.startTimeMs % 60000) / 1000)).padStart(2, '0');
                 const isYou = seg.direction === 'outgoing';
+                const srcCode = (seg.detectedLanguage || seg.configuredSourceLanguage).toUpperCase();
+                const dstCode = (seg.targetLanguage || '').toUpperCase();
+                const isOriginalOnly =
+                  seg.translationStatus === 'original_only' ||
+                  seg.translationStatus === 'not_applicable' ||
+                  !dstCode;
                 return (
                   <div
                     key={seg.segmentId}
@@ -1171,20 +1206,26 @@ export const NotesScreen: React.FC = () => {
                             : 'bg-[#ecfdf5] text-[#065f46] border border-[#a7f3d0]'
                         }`}
                       >
-                        {isYou ? 'You' : 'Participant'} ({(seg.detectedLanguage || seg.configuredSourceLanguage).toUpperCase()} &rarr; {seg.targetLanguage.toUpperCase()})
+                        {isYou ? 'You' : 'Participant'}{' '}
+                        {isOriginalOnly ? `(${srcCode})` : `(${srcCode} \u2192 ${dstCode})`}
                       </span>
                       <span className="text-[#94a3b8] font-mono">{mm}:{ss}</span>
                     </div>
                     <p className="text-[13px] text-[#374151]">
-                      <span className="font-semibold text-[11px] text-[#6b7280] mr-1.5">ORIGINAL:</span>
+                      <span className="font-semibold text-[11px] text-[#6b7280] mr-1.5">
+                        ORIGINAL ({srcCode}):
+                      </span>
                       {seg.originalText}
                     </p>
-                    {seg.translatedText && (
+                    {!isOriginalOnly && (seg.translatedText || seg.translationStatus === 'failed' || seg.translationStatus === 'paused') && (
                       <p className="text-[14px] font-medium text-[#111827]">
                         <span className="font-bold text-[11px] text-[#2563eb] mr-1.5">
-                          {seg.targetLanguage.toUpperCase()}:
+                          {dstCode}:
                         </span>
-                        {seg.translatedText}
+                        {seg.translatedText ||
+                          (seg.translationStatus === 'failed'
+                            ? '(Translation unavailable — original preserved)'
+                            : '(Translation paused)')}
                       </p>
                     )}
                   </div>

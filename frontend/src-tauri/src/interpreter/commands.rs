@@ -13,15 +13,16 @@ use crate::interpreter::model_manager::{
 };
 use crate::interpreter::session::{
     classify_output_device, get_interpreter_default_ai_status, get_interpreter_diagnostics,
-    set_interpreter_mute, set_interpreter_paused, start_interpreter_session,
-    stop_interpreter_session, update_interpreter_gains, validate_interpreter_config,
+    set_interpreter_direction, set_interpreter_mute, set_interpreter_paused,
+    start_interpreter_session, stop_interpreter_session, update_interpreter_gains,
+    validate_interpreter_config,
 };
 use crate::interpreter::tts::{NativeTtsProvider, SpeechRequest, SpeechSynthesizer};
 use crate::interpreter::tts_queue::LocalPlaybackMixStream;
 use crate::interpreter::types::{
     AudioDeviceTestResult, DeviceClassification, InterpreterConfig, InterpreterDefaultAiStatus,
     InterpreterDiagnostics, InterpreterTranscriptSegment, SegmentDirection,
-    ValidationCheckResult,
+    TranslationDirection, ValidationCheckResult,
 };
 use crate::interpreter::virtual_mic::{
     detect_virtual_mics, run_virtual_mic_self_test, VirtualMicInfo, VirtualMicTestResult,
@@ -420,6 +421,11 @@ pub fn interpreter_pause_translation() -> Result<(), String> {
 #[tauri::command]
 pub fn interpreter_resume_translation() -> Result<(), String> {
     set_interpreter_paused(false)
+}
+
+#[tauri::command]
+pub fn interpreter_set_direction(direction: TranslationDirection) -> Result<(), String> {
+    set_interpreter_direction(direction)
 }
 
 #[tauri::command]

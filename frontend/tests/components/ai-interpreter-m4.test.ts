@@ -19,23 +19,22 @@ describe('M4: Simplified AI Interpreter (Beta) Settings Tab & Notices', () => {
     expect(settingsScreen).toContain('<InterpreterSettingsTab');
   });
 
-  test('InterpreterSettingsTab displays read-only Engines line and all required working controls without cloud/engine pickers', () => {
+  test('InterpreterSettingsTab displays read-only Engines line and synced Audio Levels controls without outgoing/virtual-mic controls', () => {
     const tab = fs.readFileSync(
       path.join(ROOT, 'src/components/screens/InterpreterSettingsTab.tsx'),
       'utf-8'
     );
     expect(tab).toContain('Speech recognition: {FIXED_SPEECH_RECOGNITION_LABEL}');
-    expect(tab).toContain('Translation Direction');
-    expect(tab).toContain('Incoming Original Gain');
-    expect(tab).toContain('Incoming Translated Gain');
-    expect(tab).toContain('Outgoing Original Gain');
-    expect(tab).toContain('Outgoing Translated Gain');
-    expect(tab).toContain('Master Volume');
+    expect(tab).toContain('ModePortalDropdown');
+    expect(tab).toContain('AudioLevelsCard');
+    expect(tab).not.toContain('Outgoing Original Gain');
+    expect(tab).not.toContain('Outgoing Translated Gain');
+    expect(tab).not.toContain('Test Virtual Mic');
+    expect(tab).not.toContain('Virtual Microphone');
     expect(tab).toContain('Pitch');
     expect(tab).toContain('Speed');
     expect(tab).toContain('Test Microphone');
     expect(tab).toContain('Test Speaker');
-    expect(tab).toContain('Test Virtual Mic');
     expect(tab).toContain('Test Translated Audio');
     expect(tab).toContain('Save original audio');
     expect(tab).toContain('Save translated audio');
@@ -44,14 +43,15 @@ describe('M4: Simplified AI Interpreter (Beta) Settings Tab & Notices', () => {
     expect(INTERPRETER_BETA_NOTICES.languagesFooter).toContain('Indian languages and Japanese');
   });
 
-  test('RecordingScreen renders compact info icon popover and live measured delay indicator', () => {
+  test('RecordingScreen renders compact info icon popover, live measured delay indicator, and incoming controls only', () => {
     const rec = fs.readFileSync(
       path.join(ROOT, 'src/components/screens/RecordingScreen.tsx'),
       'utf-8'
     );
     expect(rec).toContain('live-interpreter-info-popover');
     expect(rec).toContain('live-measured-delay-pill');
-    expect(rec).toContain('Mute In');
-    expect(rec).toContain('Mute Out');
+    expect(rec).toContain('Mute Voice');
+    expect(rec).not.toContain('Mute Out');
+    expect(rec).not.toContain('<AudioLevelsCard');
   });
 });

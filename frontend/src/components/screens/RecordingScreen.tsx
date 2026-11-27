@@ -10,13 +10,14 @@ import {
   Languages,
   Volume2,
   VolumeX,
-  Mic,
-  MicOff,
   Info,
 } from 'lucide-react';
 import { exportService } from '../../services/export';
 import { speechService } from '../../services/speech';
-import { INTERPRETER_BETA_NOTICES } from '../../types/interpreter';
+import {
+  coerceSelectableDirection,
+  INTERPRETER_BETA_NOTICES,
+} from '../../types/interpreter';
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 48;
 
@@ -35,10 +36,9 @@ export const RecordingScreen: React.FC = () => {
     interpreterDiagnostics,
     isInterpreterPaused,
     isIncomingMuted,
-    isOutgoingMuted,
     toggleInterpreterPause,
     toggleIncomingMute,
-    toggleOutgoingMute,
+    switchInterpreterDirection,
   } = useMeeting();
 
   const [isPaused, setIsPaused] = useState(false);
@@ -139,12 +139,27 @@ export const RecordingScreen: React.FC = () => {
               <Languages className="w-3.5 h-3.5" />
               <span>
                 AI Interpreter &bull; BETA &bull;{' '}
-                {interpreterConfig.direction === 'incoming'
-                  ? `${interpreterConfig.participantLanguage.toUpperCase()} \u2192 ${interpreterConfig.myLanguage.toUpperCase()}`
-                  : interpreterConfig.direction === 'outgoing'
-                  ? `${interpreterConfig.myLanguage.toUpperCase()} \u2192 ${interpreterConfig.participantLanguage.toUpperCase()}`
-                  : `${interpreterConfig.myLanguage.toUpperCase()} \u2194 ${interpreterConfig.participantLanguage.toUpperCase()}`}
+                {interpreterConfig.participantLanguage.toUpperCase()} &rarr;{' '}
+                {interpreterConfig.myLanguage.toUpperCase()}
               </span>
+              <div className="inline-flex rounded-full bg-white border border-[#bfdbfe] p-0.5 ml-1">
+                {(['incoming', 'subtitles_only'] as const).map((m) => {
+                  const activeMode = coerceSelectableDirection(interpreterConfig.direction);
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      data-testid={`live-mode-${m}`}
+                      onClick={() => switchInterpreterDirection(m)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                        activeMode === m ? 'bg-[#2563eb] text-white' : 'text-[#1d4ed8] hover:bg-[#dbeafe]'
+                      }`}
+                    >
+                      {m === 'incoming' ? 'Incoming Only' : 'Subtitles Only'}
+                    </button>
+                  );
+                })}
+              </div>
               <button
                 type="button"
                 onClick={() => setShowBetaInfoPopover((v) => !v)}
@@ -221,8 +236,8 @@ export const RecordingScreen: React.FC = () => {
                 {isInterpreterPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
                 <span>{isInterpreterPaused ? 'Resume Trans.' : 'Pause Trans.'}</span>
               </button>
-              {interpreterConfig?.enableIncomingVoice &&
-                (interpreterConfig.direction === 'incoming' || interpreterConfig.direction === 'both') && (
+              {interpreterConfig &&
+                coerceSelectableDirection(interpreterConfig.direction) === 'incoming' && (
                   <button
                     type="button"
                     onClick={toggleIncomingMute}
@@ -231,26 +246,10 @@ export const RecordingScreen: React.FC = () => {
                         ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
                         : 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]'
                     }`}
-                    title={isIncomingMuted ? 'Unmute Incoming Voice' : 'Mute Incoming Voice'}
+                    title={isIncomingMuted ? 'Unmute Translated Voice' : 'Mute Translated Voice'}
                   >
                     {isIncomingMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
-                    <span>{isIncomingMuted ? 'In Muted' : 'Mute In'}</span>
-                  </button>
-                )}
-              {interpreterConfig?.enableOutgoingVoice &&
-                (interpreterConfig.direction === 'outgoing' || interpreterConfig.direction === 'both') && (
-                  <button
-                    type="button"
-                    onClick={toggleOutgoingMute}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                      isOutgoingMuted
-                        ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
-                        : 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]'
-                    }`}
-                    title={isOutgoingMuted ? 'Unmute Outgoing Voice' : 'Mute Outgoing Voice'}
-                  >
-                    {isOutgoingMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-                    <span>{isOutgoingMuted ? 'Out Muted' : 'Mute Out'}</span>
+                    <span>{isIncomingMuted ? 'Voice Muted' : 'Mute Voice'}</span>
                   </button>
                 )}
             </>
@@ -298,7 +297,9 @@ export const RecordingScreen: React.FC = () => {
                   const dstCode = seg.targetLanguage.toUpperCase();
                   const mm = String(Math.floor(seg.startTimeMs / 60000)).padStart(2, '0');
                   const ss = String(Math.floor((seg.startTimeMs % 60000) / 1000)).padStart(2, '0');
-                  const isOriginalOnly = seg.translationStatus === 'original_only';
+                  const isOriginalOnly =
+                    seg.translationStatus === 'original_only' ||
+                    seg.translationStatus === 'not_applicable';
                   return (
                     <div
                       key={seg.segmentId}

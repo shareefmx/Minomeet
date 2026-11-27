@@ -1182,6 +1182,7 @@ pub fn run() {
             interpreter::commands::interpreter_stop_session,
             interpreter::commands::interpreter_pause_translation,
             interpreter::commands::interpreter_resume_translation,
+            interpreter::commands::interpreter_set_direction,
             interpreter::commands::interpreter_list_output_devices,
             interpreter::commands::interpreter_list_tts_voices,
             interpreter::commands::interpreter_detect_virtual_mics,

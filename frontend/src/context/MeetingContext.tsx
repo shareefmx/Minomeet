@@ -23,6 +23,8 @@ import {
   InterpreterConfig,
   InterpreterDiagnostics,
   InterpreterTranscriptSegment,
+  SelectableInterpreterMode,
+  coerceSelectableDirection,
 } from '../types/interpreter';
 import { upsertInterpreterSegment } from '../utils/interpreterTranscript';
 import { saveMeetingSummaryLanguage } from '../lib/summary-language-preferences';
@@ -119,7 +121,7 @@ interface MeetingContextType {
   cancelSummaryGeneration: () => Promise<void>;
   hasPreviousSummary: (meetingId?: string) => boolean;
   restorePreviousSummary: (meetingId?: string) => Promise<boolean>;
-  updateActiveMeeting: (updates: Partial<Meeting>, silent?: boolean, targetId?: string) => Promise<void>;
+  updateActiveMeeting: (updates: Partial<Meeting>, silent?: boolean, targetId?: string, skipPersist?: boolean) => Promise<void>;
   updateActiveSummary: (updates: Partial<MOMSummary>) => Promise<void>;
   deleteMeeting: (id: string) => Promise<void>;
   togglePinMeeting: (id: string) => Promise<void>;
@@ -175,6 +177,8 @@ interface MeetingContextType {
   toggleInterpreterPause: () => Promise<void>;
   toggleIncomingMute: () => Promise<void>;
   toggleOutgoingMute: () => Promise<void>;
+  switchInterpreterDirection: (direction: SelectableInterpreterMode) => Promise<void>;
+  updateLiveInterpreterGains: (origLevel: number, transLevel: number) => Promise<void>;
 }
 
 const MeetingContext = createContext<MeetingContextType | undefined>(undefined);
@@ -1020,33 +1024,26 @@ export const MeetingProvider: React.FC<{
     setIsOutgoingMuted(false);
 
     try {
+      const safeDir = coerceSelectableDirection(config.direction);
       const normalizedConfig: InterpreterConfig = {
         ...config,
-        enableIncomingVoice:
-          config.direction === 'both' || config.direction === 'incoming'
-            ? config.enableIncomingVoice
-            : false,
-        enableOutgoingVoice:
-          config.direction === 'both' || config.direction === 'outgoing'
-            ? config.enableOutgoingVoice
-            : false,
+        direction: safeDir,
+        enableIncomingVoice: safeDir === 'incoming' ? config.enableIncomingVoice : false,
+        enableOutgoingVoice: false,
       };
       const sid = await interpreterService.startSession(null, normalizedConfig);
       activeInterpreterSessionIdRef.current = sid;
       setInterpreterSessionId(sid);
+      setInterpreterConfig(normalizedConfig);
       setIsInterpreterActive(true);
       await startRecording('mixed', config.meetingName || undefined);
       const modeLabel =
-        config.direction === 'subtitles_only'
+        safeDir === 'subtitles_only'
           ? 'Subtitles Only'
-          : config.direction === 'incoming'
-          ? 'Incoming Voice + Subtitles'
-          : config.direction === 'outgoing'
-          ? 'Outgoing Voice + Subtitles'
-          : 'Two-Way Voice + Subtitles';
+          : 'Incoming Only (Voice + Subtitles)';
       showToast(
         'AI Interpreter (Beta) Active',
-        `${config.participantLanguage.toUpperCase()} ↔ ${config.myLanguage.toUpperCase()} (${modeLabel})`,
+        `${config.participantLanguage.toUpperCase()} \u2192 ${config.myLanguage.toUpperCase()} (${modeLabel})`,
         'success'
       );
     } catch (e: any) {
@@ -1084,6 +1081,37 @@ export const MeetingProvider: React.FC<{
     const next = !isOutgoingMuted;
     await interpreterService.setMute(undefined, next);
     setIsOutgoingMuted(next);
+  };
+
+  const switchInterpreterDirection = async (direction: SelectableInterpreterMode) => {
+    const safeDir = coerceSelectableDirection(direction);
+    await interpreterService.setDirection(safeDir);
+    setInterpreterConfig((prev) =>
+      prev
+        ? {
+            ...prev,
+            direction: safeDir,
+            enableIncomingVoice: safeDir === 'incoming',
+            enableOutgoingVoice: false,
+          }
+        : prev
+    );
+  };
+
+  const updateLiveInterpreterGains = async (origLevel: number, transLevel: number) => {
+    const cfg = interpreterConfig;
+    const master = cfg?.masterVolume ?? 1.0;
+    const ducking = cfg?.audioDucking ?? true;
+    setInterpreterConfig((prev) =>
+      prev
+        ? {
+            ...prev,
+            incomingOriginalVolume: origLevel,
+            incomingTranslatedVolume: transLevel,
+          }
+        : prev
+    );
+    await interpreterService.updateGains(origLevel, transLevel, master, ducking);
   };
 
   const startRecording = async (sourceType?: AudioCaptureMode, initialTitle?: string) => {
@@ -1558,11 +1586,16 @@ export const MeetingProvider: React.FC<{
     }
   };
 
-  const updateActiveMeeting = async (updates: Partial<Meeting>, silent?: boolean, targetId?: string) => {
+  const updateActiveMeeting = async (
+    updates: Partial<Meeting>,
+    silent?: boolean,
+    targetId?: string,
+    skipPersist?: boolean
+  ) => {
     const idToUpdate = targetId || activeMeeting?.id;
     if (!idToUpdate) return;
     try {
-      const updated = await api.updateMeeting(idToUpdate, updates);
+      const updated = skipPersist ? {} : await api.updateMeeting(idToUpdate, updates);
       setActiveMeeting(prev => prev && prev.id === idToUpdate ? { ...prev, ...updated, ...updates } : prev);
       setMeetings(prev => prev.map(m => m.id === idToUpdate ? { ...m, ...updated, ...updates } : m));
       if (!silent) {
@@ -1971,7 +2004,9 @@ export const MeetingProvider: React.FC<{
         startInterpreter,
         toggleInterpreterPause,
         toggleIncomingMute,
-        toggleOutgoingMute
+        toggleOutgoingMute,
+        switchInterpreterDirection,
+        updateLiveInterpreterGains
       }}
     >
       {children}
