@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::interpreter::languages::{find_language, language_display_name};
-use crate::interpreter::types::{is_cloud_translation_provider, ProcessingMode};
+use crate::interpreter::types::is_cloud_llm_provider;
 use crate::summary::llm_client::{generate_summary, LLMProvider};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,7 +54,6 @@ pub trait TranslationProvider: Send + Sync {
     fn is_local(&self) -> bool;
 }
 
-/// Interface for M2/M3 TTS synthesis providers (no audio output active in M1).
 #[async_trait]
 pub trait TextToSpeechProvider: Send + Sync {
     fn supports_language(&self, language: &str) -> bool;
@@ -62,7 +61,6 @@ pub trait TextToSpeechProvider: Send + Sync {
     fn is_local(&self) -> bool;
 }
 
-/// Interface for M2/M3 virtual audio routing providers.
 #[async_trait]
 pub trait AudioRoutingProvider: Send + Sync {
     fn validate_configuration(&self) -> Result<(), String>;
@@ -74,7 +72,7 @@ pub struct LlmTranslationProvider {
     pub api_key: String,
     pub endpoint: Option<String>,
     pub app_data_dir: Option<PathBuf>,
-    pub processing_mode: ProcessingMode,
+    pub allow_cloud_this_session: bool,
     client: Client,
 }
 
@@ -85,11 +83,11 @@ impl LlmTranslationProvider {
         api_key: String,
         endpoint: Option<String>,
         app_data_dir: Option<PathBuf>,
-        processing_mode: ProcessingMode,
+        allow_cloud_this_session: bool,
     ) -> Result<Self, String> {
-        if processing_mode == ProcessingMode::Local && is_cloud_translation_provider(&provider_id) {
+        if is_cloud_llm_provider(&provider_id) && !allow_cloud_this_session {
             return Err(format!(
-                "Local-Only mode blocked cloud translation provider '{}'. Never silently falling back to cloud.",
+                "Default AI '{}' is a cloud service. Refusing to send interpreter text off-device without explicit confirmation for this session.",
                 provider_id
             ));
         }
@@ -105,7 +103,7 @@ impl LlmTranslationProvider {
             api_key,
             endpoint,
             app_data_dir,
-            processing_mode,
+            allow_cloud_this_session,
             client,
         })
     }
@@ -156,7 +154,6 @@ impl TranslationProvider for LlmTranslationProvider {
             });
         }
 
-        // Avoid redundant translation (e.g., detected EN when target is EN)
         if request
             .source_language
             .eq_ignore_ascii_case(&request.target_language)
@@ -170,10 +167,8 @@ impl TranslationProvider for LlmTranslationProvider {
             });
         }
 
-        if self.processing_mode == ProcessingMode::Local
-            && is_cloud_translation_provider(&self.provider_id)
-        {
-            return Err("Blocked cloud translation call in Local-Only mode.".to_string());
+        if is_cloud_llm_provider(&self.provider_id) && !self.allow_cloud_this_session {
+            return Err("Blocked unconfirmed cloud translation call.".to_string());
         }
 
         let started = Instant::now();
@@ -224,7 +219,7 @@ impl TranslationProvider for LlmTranslationProvider {
     }
 
     fn is_local(&self) -> bool {
-        !is_cloud_translation_provider(&self.provider_id)
+        !is_cloud_llm_provider(&self.provider_id)
     }
 }
 
@@ -235,15 +230,15 @@ mod tests {
     #[test]
     fn prompt_isolates_current_segment_from_context() {
         let req = TranslationRequest {
-            text: "നമസ്കാരം".to_string(),
-            source_language: "ml".to_string(),
+            text: "Hola a todos".to_string(),
+            source_language: "es".to_string(),
             target_language: "en".to_string(),
             context_window: vec!["Previous line".to_string()],
         };
         let (sys, usr) = LlmTranslationProvider::build_prompts(&req);
         assert!(sys.contains("DO NOT translate or repeat it"));
         assert!(usr.contains("<context_reference_only>"));
-        assert!(usr.contains("<current_segment>\nനമസ്കാരം\n</current_segment>"));
+        assert!(usr.contains("<current_segment>\nHola a todos\n</current_segment>"));
     }
 
     #[tokio::test]
@@ -254,7 +249,7 @@ mod tests {
             String::new(),
             None,
             None,
-            ProcessingMode::Local,
+            false,
         )
         .unwrap();
         let res = p
@@ -271,5 +266,28 @@ mod tests {
             .unwrap();
         assert!(res.skipped_same_language);
         assert_eq!(res.translated_text, "Hello everyone");
+    }
+
+    #[test]
+    fn cloud_provider_refuses_construction_without_explicit_session_consent() {
+        let blocked = LlmTranslationProvider::new(
+            "openai".to_string(),
+            "gpt-4o-mini".to_string(),
+            "sk-stub".to_string(),
+            None,
+            None,
+            false,
+        );
+        assert!(blocked.is_err());
+
+        let allowed = LlmTranslationProvider::new(
+            "openai".to_string(),
+            "gpt-4o-mini".to_string(),
+            "sk-stub".to_string(),
+            None,
+            None,
+            true,
+        );
+        assert!(allowed.is_ok());
     }
 }

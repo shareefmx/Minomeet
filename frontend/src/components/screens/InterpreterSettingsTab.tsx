@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Languages,
   Headphones,
-  Cpu,
   ShieldCheck,
   Save,
   RotateCw,
@@ -10,75 +9,83 @@ import {
   CheckCircle2,
   Loader2,
   ExternalLink,
-  Download,
   Activity,
+  Volume2,
+  Mic,
+  Play,
 } from 'lucide-react';
 import {
+  AudioDeviceTestResult,
   DEFAULT_INTERPRETER_CONFIG,
+  FIXED_SPEECH_RECOGNITION_LABEL,
+  INTERPRETER_BETA_NOTICES,
   InterpreterConfig,
+  InterpreterDefaultAiStatus,
   InterpreterDiagnostics,
   LanguageCapability,
-  ModelCompatibilityResult,
-  ProcessingMode,
-  TranscriptionModelCapability,
   TranslationDirection,
   ValidationCheckResult,
+  VirtualMicInfo,
+  VirtualMicTestResult,
 } from '../../types/interpreter';
-import { interpreterService } from '../../services/interpreter';
+import { interpreterService, sanitizePersistedConfig } from '../../services/interpreter';
 import { useMeeting } from '../../context/MeetingContext';
 
 interface InterpreterSettingsTabProps {
-  onOpenAiModelSettings: () => void;
+  onOpenAiModelSettings?: () => void;
 }
 
-const CLOUD_PROVIDERS = ['gemini', 'openai', 'groq', 'anthropic', 'openrouter', 'custom-openai'];
-
-export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
-  onOpenAiModelSettings,
-}) => {
+export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () => {
   const { showToast } = useMeeting();
   const [config, setConfig] = useState<InterpreterConfig>(DEFAULT_INTERPRETER_CONFIG);
   const [languages, setLanguages] = useState<LanguageCapability[]>([]);
-  const [models, setModels] = useState<TranscriptionModelCapability[]>([]);
-  const [compatibility, setCompatibility] = useState<ModelCompatibilityResult | null>(null);
+  const [defaultAi, setDefaultAi] = useState<InterpreterDefaultAiStatus | null>(null);
   const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [outputDevices, setOutputDevices] = useState<string[]>([]);
+  const [virtualMicInfo, setVirtualMicInfo] = useState<VirtualMicInfo | null>(null);
   const [incomingVoices, setIncomingVoices] = useState<string[]>([]);
+  const [outgoingVoices, setOutgoingVoices] = useState<string[]>([]);
   const [validation, setValidation] = useState<ValidationCheckResult | null>(null);
   const [diagnostics, setDiagnostics] = useState<InterpreterDiagnostics | null>(null);
-  const [isDownloadingModel, setIsDownloadingModel] = useState(false);
+  const [testResult, setTestResult] = useState<AudioDeviceTestResult | VirtualMicTestResult | null>(null);
+  const [activeTest, setActiveTest] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   const loadAll = async () => {
     setIsLoading(true);
     try {
-      const [saved, langs, ins, outs, diag] = await Promise.all([
+      const [saved, langs, ai, ins, outs, vmic, diag] = await Promise.all([
         interpreterService.getSettings(),
         interpreterService.getSupportedLanguages(),
+        interpreterService.getDefaultAiStatus(),
         interpreterService.listInputDevices(),
         interpreterService.listOutputDevices(),
+        interpreterService.detectVirtualMics(),
         interpreterService.getDiagnostics(),
       ]);
-      const dir: TranslationDirection =
-        saved.direction === 'subtitles_only' ? 'subtitles_only' : 'incoming';
-      const eng = saved.transcriptionEngine || 'whisper';
-      const nextCfg: InterpreterConfig = {
+      const validCodes = new Set(langs.map((l) => l.code));
+      const safeMy = validCodes.has(saved.myLanguage) ? saved.myLanguage : 'en';
+      const safePart =
+        validCodes.has(saved.participantLanguage) && saved.participantLanguage !== safeMy
+          ? saved.participantLanguage
+          : safeMy === 'es'
+          ? 'en'
+          : 'es';
+
+      setConfig({
         ...DEFAULT_INTERPRETER_CONFIG,
-        ...saved,
+        ...sanitizePersistedConfig(saved),
         meetingName: '',
-        transcriptionEngine: eng,
-        transcriptionModelId: saved.transcriptionModelId || 'small',
-        direction: dir,
-        enableIncomingVoice: dir !== 'subtitles_only',
-        enableOutgoingVoice: false,
-      };
-      setConfig(nextCfg);
+        myLanguage: safeMy,
+        participantLanguage: safePart,
+      });
       setLanguages(langs);
+      setDefaultAi(ai);
       setInputDevices(ins);
       setOutputDevices(outs);
+      setVirtualMicInfo(vmic);
       setDiagnostics(diag);
-      setModels(await interpreterService.listModels(eng));
     } finally {
       setIsLoading(false);
     }
@@ -91,22 +98,15 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [inV, val, compat, mods] = await Promise.all([
+      const [inV, outV, val] = await Promise.all([
         interpreterService.listTtsVoices(config.myLanguage),
+        interpreterService.listTtsVoices(config.participantLanguage),
         interpreterService.validateConfig(config),
-        interpreterService.checkModelLanguageSupport(
-          config.transcriptionEngine,
-          config.transcriptionModelId,
-          config.myLanguage,
-          config.participantLanguage
-        ),
-        interpreterService.listModels(config.transcriptionEngine),
       ]);
       if (!cancelled) {
         setIncomingVoices(inV);
+        setOutgoingVoices(outV);
         setValidation(val);
-        setCompatibility(compat);
-        setModels(mods);
       }
     })();
     return () => {
@@ -117,11 +117,7 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      await interpreterService.saveSettings({
-        ...config,
-        enableOutgoingVoice: false,
-        direction: config.direction === 'subtitles_only' ? 'subtitles_only' : 'incoming',
-      });
+      await interpreterService.saveSettings(sanitizePersistedConfig(config));
       showToast('Saved', 'AI Interpreter defaults updated.', 'success');
     } catch (e: any) {
       showToast('Validation Error', e?.message || String(e), 'error');
@@ -136,35 +132,37 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
       ...DEFAULT_INTERPRETER_CONFIG,
       ...defaults,
       meetingName: '',
-      enableOutgoingVoice: false,
     });
+    setTestResult(null);
     showToast('Reset', 'Restored AI Interpreter defaults (20% / 100% / 1.0x).', 'info');
   };
 
-  const handleDownloadModel = async () => {
-    setIsDownloadingModel(true);
+  const runTest = async (label: string, fn: () => Promise<AudioDeviceTestResult | VirtualMicTestResult>) => {
+    setActiveTest(label);
+    setTestResult(null);
     try {
-      await interpreterService.downloadModel(
-        config.transcriptionEngine,
-        config.transcriptionModelId
-      );
-      setModels(await interpreterService.listModels(config.transcriptionEngine));
-      showToast('Model Ready', `${config.transcriptionModelId} downloaded and verified.`, 'success');
+      const res = await fn();
+      setTestResult(res);
     } catch (e: any) {
-      showToast('Download Error', e?.message || String(e), 'error');
+      setTestResult({
+        ok: false,
+        deviceName: null,
+        durationMs: 0,
+        peakRms: 0,
+        message: e?.message || String(e),
+      });
     } finally {
-      setIsDownloadingModel(false);
+      setActiveTest(null);
     }
   };
 
-  const needsCloudConsent =
-    config.processingMode !== 'local' &&
-    (CLOUD_PROVIDERS.includes(config.translationProvider.toLowerCase()) ||
-      config.ttsProvider === 'openai-tts');
-
-  const selectedModelMeta = models.find(
-    (m) => m.engine === config.transcriptionEngine && m.id === config.transcriptionModelId
-  );
+  const myLangCap = languages.find((l) => l.code === config.myLanguage);
+  const participantLangCap = languages.find((l) => l.code === config.participantLanguage);
+  const selectedVoiceDisplay =
+    config.incomingVoice || incomingVoices[0] || defaultAi?.localTtsSummary || 'System Voice';
+  const defaultAiDisplay = defaultAi
+    ? `${defaultAi.providerName} (${defaultAi.modelDisplayName})`
+    : 'Default AI';
 
   if (isLoading) {
     return (
@@ -179,7 +177,7 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
     <div className="space-y-4">
       {/* Header Banner */}
       <div className="border border-[#bfdbfe] bg-[#eff6ff] rounded-2xl p-4 flex items-start justify-between gap-3 flex-wrap">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="flex items-center gap-2">
             <Languages className="w-4 h-4 text-[#2563eb]" />
             <h4 className="text-sm font-bold text-[#111827]">AI Interpreter (Beta)</h4>
@@ -188,7 +186,10 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
             </span>
           </div>
           <p className="text-xs text-[#374151]">
-            Incoming-only participant translation with original bilingual transcription. Independent from global Start Recording model preferences.
+            Configure default languages, direction, local voices, mix gains, audio devices, and diagnostics.
+          </p>
+          <p className="text-[11px] font-medium text-[#1e3a8a]" data-testid="interpreter-engines-line">
+            Engines &mdash; Speech recognition: {FIXED_SPEECH_RECOGNITION_LABEL} &middot; Translation: {defaultAiDisplay} &middot; Voice: {selectedVoiceDisplay}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -198,12 +199,12 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#d6dbe2] bg-white text-xs font-semibold text-[#374151] hover:bg-[#f3f4f6] cursor-pointer"
           >
             <RotateCw className="w-3.5 h-3.5" />
-            <span>Reset Defaults</span>
+            <span>Reset</span>
           </button>
           <button
             type="button"
             onClick={handleSave}
-            disabled={isSaving || (validation !== null && !validation.valid)}
+            disabled={isSaving}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] text-white text-xs font-bold shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
           >
             {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
@@ -212,12 +213,19 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
         </div>
       </div>
 
-      {/* General & Languages */}
+      {/* Languages & Translation Direction */}
       <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-4">
-        <h4 className="text-sm font-bold text-[#111827]">General &amp; Default Mode</h4>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <h4 className="text-sm font-bold text-[#111827]">Languages &amp; Translation Direction</h4>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <label className="space-y-1">
-            <span className="block font-semibold text-[#374151]">My Language</span>
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[#374151]">My Language</span>
+              {myLangCap && !myLangCap.ttsLocalAvailable && (
+                <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-[#fffbeb] text-[#92400e] border border-[#fde68a]">
+                  Subtitles only
+                </span>
+              )}
+            </div>
             <select
               value={config.myLanguage}
               onChange={(e) => setConfig({ ...config, myLanguage: e.target.value })}
@@ -225,14 +233,21 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
             >
               {languages.map((l) => (
                 <option key={l.code} value={l.code}>
-                  {l.name} ({l.nativeName})
+                  {l.name} ({l.nativeName}){!l.ttsLocalAvailable ? ' — Subtitles only' : ''}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="space-y-1">
-            <span className="block font-semibold text-[#374151]">Participant Language</span>
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[#374151]">Participant Language</span>
+              {participantLangCap && !participantLangCap.ttsLocalAvailable && (
+                <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-[#fffbeb] text-[#92400e] border border-[#fde68a]">
+                  Subtitles only
+                </span>
+              )}
+            </div>
             <select
               value={config.participantLanguage}
               onChange={(e) => setConfig({ ...config, participantLanguage: e.target.value })}
@@ -240,144 +255,226 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
             >
               {languages.map((l) => (
                 <option key={l.code} value={l.code}>
-                  {l.name} ({l.nativeName})
+                  {l.name} ({l.nativeName}){!l.ttsLocalAvailable ? ' — Subtitles only' : ''}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="space-y-1">
-            <span className="block font-semibold text-[#374151]">Default Interpretation Mode</span>
+            <span className="block font-semibold text-[#374151]">Translation Direction</span>
             <select
-              value={config.direction === 'subtitles_only' ? 'subtitles_only' : 'incoming'}
+              value={config.direction}
               onChange={(e) => {
                 const dir = e.target.value as TranslationDirection;
                 setConfig({
                   ...config,
                   direction: dir,
-                  enableIncomingVoice: dir !== 'subtitles_only',
-                  enableOutgoingVoice: false,
+                  enableIncomingVoice: dir === 'both' || dir === 'incoming',
+                  enableOutgoingVoice: dir === 'both' || dir === 'outgoing',
                 });
               }}
               className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
             >
-              <option value="incoming">Subtitles + Voice (Incoming Participant Audio)</option>
+              <option value="both">Both (Two-Way Voice + Subtitles)</option>
+              <option value="incoming">Incoming Only</option>
+              <option value="outgoing">Outgoing Only</option>
               <option value="subtitles_only">Subtitles Only</option>
             </select>
           </label>
-
-          <label className="space-y-1">
-            <span className="block font-semibold text-[#374151]">Voice Speed (Natural 1.0x)</span>
-            <div className="flex items-center gap-3 pt-1">
-              <input
-                type="range"
-                min={75}
-                max={135}
-                step={5}
-                value={Math.round(config.voiceSpeed * 100)}
-                onChange={(e) => setConfig({ ...config, voiceSpeed: Number(e.target.value) / 100 })}
-                className="flex-1 accent-[#2563eb]"
-              />
-              <span className="font-semibold text-[#2563eb] w-12 text-right">
-                {config.voiceSpeed.toFixed(2)}x
-              </span>
-            </div>
-          </label>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-[#374151] cursor-pointer">
-          <input
-            type="checkbox"
-            checked={config.autoDetectSourceLanguage}
-            onChange={(e) => setConfig({ ...config, autoDetectSourceLanguage: e.target.checked })}
-            className="accent-[#2563eb]"
-          />
-          <span>Auto-detect spoken language per segment (when multilingual model is selected)</span>
-        </label>
-      </div>
-
-      {/* Speech Recognition Engine & Independent Model Manager */}
-      <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-4">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-[#2563eb]" />
-            <h4 className="text-sm font-bold text-[#111827]">Speech Recognition (Interpreter Only)</h4>
-          </div>
-          {selectedModelMeta && !selectedModelMeta.installed && (
-            <button
-              type="button"
-              onClick={handleDownloadModel}
-              disabled={isDownloadingModel}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#eff6ff] border border-[#bfdbfe] text-xs font-semibold text-[#1d4ed8] disabled:opacity-50 cursor-pointer"
-            >
-              {isDownloadingModel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              <span>Download Model</span>
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <label className="space-y-1">
-            <span className="block font-semibold text-[#374151]">Transcription Engine</span>
-            <select
-              value={config.transcriptionEngine}
-              onChange={(e) => {
-                const eng = e.target.value;
-                setConfig({
-                  ...config,
-                  transcriptionEngine: eng,
-                  transcriptionModelId: eng === 'parakeet' ? 'parakeet-tdt-0.6b-v3-int8' : 'small',
-                });
-              }}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-            >
-              <option value="whisper">Whisper (Multilingual)</option>
-              <option value="parakeet">Parakeet (Fast EU)</option>
-            </select>
-          </label>
-
-          <label className="space-y-1">
-            <span className="block font-semibold text-[#374151]">Transcription Model</span>
-            <select
-              value={config.transcriptionModelId}
-              onChange={(e) => setConfig({ ...config, transcriptionModelId: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-            >
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.installed ? 'Installed' : 'Not Downloaded'})
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        {compatibility && !compatibility.compatible && (
-          <div className="p-3 rounded-xl bg-[#fef2f2] border border-[#fecaca] text-xs text-[#991b1b]">
-            {compatibility.reason}{' '}
-            {compatibility.compatibleInstalled[0]
-              ? `Try ${compatibility.compatibleInstalled[0].name}.`
-              : compatibility.compatibleDownloadable[0]
-              ? `Try downloading ${compatibility.compatibleDownloadable[0].name}.`
-              : ''}
-          </div>
+        {(myLangCap?.subtitlesOnlyFallback || participantLangCap?.subtitlesOnlyFallback) && (
+          <button
+            type="button"
+            onClick={() => interpreterService.openVoiceInstallSettings()}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] hover:underline cursor-pointer"
+          >
+            <span>Missing local voice for a selected language — Install system voice</span>
+            <ExternalLink className="w-3 h-3" />
+          </button>
         )}
+
+        <p className="text-[11px] text-[#6b7280] leading-relaxed">
+          {INTERPRETER_BETA_NOTICES.languagesFooter}
+        </p>
       </div>
 
-      {/* Audio Devices, Incoming Mix & Translation Provider */}
+      {/* Voices & Audio Mix Controls */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3">
           <div className="flex items-center gap-2">
+            <Volume2 className="w-4 h-4 text-[#2563eb]" />
+            <h4 className="text-sm font-bold text-[#111827]">Local Voices, Pitch, Speed &amp; Gains</h4>
+          </div>
+
+          {/* Local Voice per Language with Preview */}
+          <div className="space-y-2 text-xs">
+            <div className="flex items-end gap-2">
+              <label className="flex-1 space-y-1">
+                <span className="font-semibold text-[#374151]">
+                  Incoming Voice ({config.myLanguage.toUpperCase()})
+                </span>
+                <select
+                  value={config.incomingVoice || ''}
+                  disabled={Boolean(myLangCap?.subtitlesOnlyFallback)}
+                  onChange={(e) => setConfig({ ...config, incomingVoice: e.target.value || null })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs disabled:bg-[#f9fafb]"
+                >
+                  <option value="">System Default Local Voice</option>
+                  {incomingVoices.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={Boolean(myLangCap?.subtitlesOnlyFallback) || activeTest !== null}
+                onClick={() =>
+                  runTest('preview-in', () =>
+                    interpreterService.testTranslatedAudio({
+                      language: config.myLanguage,
+                      voice: config.incomingVoice,
+                      outputDeviceId: config.outputDeviceId,
+                      speed: config.voiceSpeed,
+                      pitch: config.voicePitch,
+                    })
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8] font-semibold hover:bg-[#dbeafe] disabled:opacity-50 cursor-pointer"
+              >
+                <Play className="w-3 h-3" />
+                <span>Preview</span>
+              </button>
+            </div>
+
+            <div className="flex items-end gap-2">
+              <label className="flex-1 space-y-1">
+                <span className="font-semibold text-[#374151]">
+                  Outgoing Voice ({config.participantLanguage.toUpperCase()})
+                </span>
+                <select
+                  value={config.outgoingVoice || ''}
+                  disabled={Boolean(participantLangCap?.subtitlesOnlyFallback)}
+                  onChange={(e) => setConfig({ ...config, outgoingVoice: e.target.value || null })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs disabled:bg-[#f9fafb]"
+                >
+                  <option value="">System Default Local Voice</option>
+                  {outgoingVoices.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={Boolean(participantLangCap?.subtitlesOnlyFallback) || activeTest !== null}
+                onClick={() =>
+                  runTest('preview-out', () =>
+                    interpreterService.testTranslatedAudio({
+                      language: config.participantLanguage,
+                      voice: config.outgoingVoice,
+                      outputDeviceId: config.outputDeviceId,
+                      speed: config.voiceSpeed,
+                      pitch: config.voicePitch,
+                    })
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8] font-semibold hover:bg-[#dbeafe] disabled:opacity-50 cursor-pointer"
+              >
+                <Play className="w-3 h-3" />
+                <span>Preview</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 4 Gains + Master */}
+          <div className="space-y-2 text-xs pt-1">
+            {[
+              { key: 'incomingOriginalVolume' as const, label: 'Incoming Original Gain', max: 150 },
+              { key: 'incomingTranslatedVolume' as const, label: 'Incoming Translated Gain', max: 150 },
+              { key: 'outgoingOriginalVolume' as const, label: 'Outgoing Original Gain', max: 150 },
+              { key: 'outgoingTranslatedVolume' as const, label: 'Outgoing Translated Gain', max: 150 },
+              { key: 'masterVolume' as const, label: 'Master Volume', max: 150 },
+            ].map((item) => (
+              <label key={item.key} className="block space-y-0.5">
+                <div className="flex justify-between text-[#374151]">
+                  <span>{item.label}</span>
+                  <span className="font-semibold text-[#2563eb]">{Math.round(config[item.key] * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={item.max}
+                  value={Math.round(config[item.key] * 100)}
+                  onChange={(e) => setConfig({ ...config, [item.key]: Number(e.target.value) / 100 })}
+                  className="w-full accent-[#2563eb]"
+                />
+              </label>
+            ))}
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <label className="space-y-0.5">
+                <div className="flex justify-between text-[#374151]">
+                  <span>Pitch</span>
+                  <span className="font-semibold text-[#2563eb]">{config.voicePitch.toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={200}
+                  step={5}
+                  value={Math.round(config.voicePitch * 100)}
+                  onChange={(e) => setConfig({ ...config, voicePitch: Number(e.target.value) / 100 })}
+                  className="w-full accent-[#2563eb]"
+                />
+              </label>
+
+              <label className="space-y-0.5">
+                <div className="flex justify-between text-[#374151]">
+                  <span>Speed</span>
+                  <span className="font-semibold text-[#2563eb]">{config.voiceSpeed.toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={200}
+                  step={5}
+                  value={Math.round(config.voiceSpeed * 100)}
+                  onChange={(e) => setConfig({ ...config, voiceSpeed: Number(e.target.value) / 100 })}
+                  className="w-full accent-[#2563eb]"
+                />
+              </label>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-[#374151] cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={config.audioDucking}
+              onChange={(e) => setConfig({ ...config, audioDucking: e.target.checked })}
+              className="accent-[#2563eb]"
+            />
+            <span>Duck original audio while translated voice plays</span>
+          </label>
+        </div>
+
+        {/* Device Pickers & Device Tests */}
+        <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3">
+          <div className="flex items-center gap-2">
             <Headphones className="w-4 h-4 text-[#2563eb]" />
-            <h4 className="text-sm font-bold text-[#111827]">Audio Routing &amp; Mix</h4>
+            <h4 className="text-sm font-bold text-[#111827]">Audio Devices &amp; Hardware Tests</h4>
           </div>
 
           <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-[#374151]">Physical Microphone</span>
+            <span className="font-semibold text-[#374151]">Microphone</span>
             <select
               value={config.micDeviceId || ''}
               onChange={(e) => setConfig({ ...config, micDeviceId: e.target.value || null })}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs focus:outline-none focus:border-[#2563eb]"
+              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs"
             >
               <option value="">Default Microphone</option>
               {inputDevices.map((dev) => (
@@ -389,13 +486,13 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-[#374151]">Playback Device</span>
+            <span className="font-semibold text-[#374151]">Output Device (Headphones / Speakers)</span>
             <select
               value={config.outputDeviceId || ''}
               onChange={(e) => setConfig({ ...config, outputDeviceId: e.target.value || null })}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs focus:outline-none focus:border-[#2563eb]"
+              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs"
             >
-              <option value="">Default Headphones / Speakers</option>
+              <option value="">Default Output Device</option>
               {outputDevices.map((dev) => (
                 <option key={dev} value={dev}>
                   {dev}
@@ -405,171 +502,114 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <div className="flex justify-between text-[#374151]">
-              <span>Original Participant Audio Gain</span>
-              <span className="font-semibold text-[#2563eb]">
-                {Math.round(config.incomingOriginalVolume * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={Math.round(config.incomingOriginalVolume * 100)}
-              onChange={(e) =>
-                setConfig({ ...config, incomingOriginalVolume: Number(e.target.value) / 100 })
-              }
-              className="w-full accent-[#2563eb]"
-            />
-          </label>
-
-          <label className="block space-y-1 text-xs">
-            <div className="flex justify-between text-[#374151]">
-              <span>Translated Audio Gain</span>
-              <span className="font-semibold text-[#2563eb]">
-                {Math.round(config.incomingTranslatedVolume * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={150}
-              value={Math.round(config.incomingTranslatedVolume * 100)}
-              onChange={(e) =>
-                setConfig({ ...config, incomingTranslatedVolume: Number(e.target.value) / 100 })
-              }
-              className="w-full accent-[#2563eb]"
-            />
-          </label>
-        </div>
-
-        <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <h4 className="text-sm font-bold text-[#111827]">Translation &amp; Voice Synthesis</h4>
-            <button
-              type="button"
-              onClick={onOpenAiModelSettings}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] hover:underline cursor-pointer"
-            >
-              <span>Manage API Keys in Settings &rarr; AI Model</span>
-              <ExternalLink className="w-3 h-3" />
-            </button>
-          </div>
-
-          <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-[#374151]">Processing Mode</span>
+            <span className="font-semibold text-[#374151]">Virtual Microphone</span>
             <select
-              value={config.processingMode}
-              onChange={(e) => {
-                const mode = e.target.value as ProcessingMode;
-                setConfig({
-                  ...config,
-                  processingMode: mode,
-                  translationProvider:
-                    mode === 'local' && CLOUD_PROVIDERS.includes(config.translationProvider)
-                      ? 'builtin-ai'
-                      : config.translationProvider,
-                  ttsProvider: mode === 'local' ? 'native' : config.ttsProvider,
-                });
-              }}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs focus:outline-none focus:border-[#2563eb]"
+              value={config.virtualMicDeviceId || ''}
+              onChange={(e) => setConfig({ ...config, virtualMicDeviceId: e.target.value || null })}
+              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs"
             >
-              <option value="local">Local-Only (100% On-Device)</option>
-              <option value="hybrid">Hybrid (Local STT + Cloud Translation)</option>
-              <option value="cloud">Cloud-Allowed</option>
-            </select>
-          </label>
-
-          <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-[#374151]">Translation Provider</span>
-            <select
-              value={config.translationProvider}
-              onChange={(e) => setConfig({ ...config, translationProvider: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs focus:outline-none focus:border-[#2563eb]"
-            >
-              <option value="builtin-ai">Built-in Local AI (Qwen3.5)</option>
-              <option value="ollama">Ollama (Local)</option>
-              {config.processingMode !== 'local' && (
-                <>
-                  <option value="gemini">Google Gemini (Cloud)</option>
-                  <option value="openai">OpenAI (Cloud)</option>
-                  <option value="groq">Groq (Cloud)</option>
-                  <option value="anthropic">Anthropic Claude (Cloud)</option>
-                  <option value="openrouter">OpenRouter (Cloud)</option>
-                  <option value="custom-openai">Custom OpenAI Endpoint</option>
-                </>
-              )}
-            </select>
-          </label>
-
-          <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-[#374151]">
-              Voice ({config.myLanguage.toUpperCase()})
-            </span>
-            <select
-              value={config.incomingVoice || ''}
-              onChange={(e) => setConfig({ ...config, incomingVoice: e.target.value || null })}
-              className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-xs focus:outline-none focus:border-[#2563eb]"
-            >
-              <option value="">System Default Voice</option>
-              {incomingVoices.map((v) => (
-                <option key={v} value={v}>
-                  {v}
+              <option value="">Auto-detect Virtual Microphone</option>
+              {(virtualMicInfo?.detectedDevices || []).map((dev) => (
+                <option key={dev} value={dev}>
+                  {dev}
                 </option>
               ))}
             </select>
           </label>
 
-          {needsCloudConsent && (
-            <label className="flex items-start gap-2 p-2.5 rounded-xl bg-[#eff6ff] border border-[#bfdbfe] text-[11px] text-[#1e3a8a] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.cloudConsentAccepted}
-                onChange={(e) => setConfig({ ...config, cloudConsentAccepted: e.target.checked })}
-                className="mt-0.5 accent-[#2563eb]"
-              />
-              <span>Authorize sending participant speech segments to configured cloud provider.</span>
-            </label>
+          {/* 4 Hardware Device Tests */}
+          <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+            <button
+              type="button"
+              disabled={activeTest !== null}
+              onClick={() => runTest('mic', () => interpreterService.testMicrophone(config.micDeviceId))}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-[#d6dbe2] bg-white font-semibold text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50 cursor-pointer"
+            >
+              <Mic className="w-3.5 h-3.5 text-[#2563eb]" />
+              <span>{activeTest === 'mic' ? 'Testing Mic…' : 'Test Microphone'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={activeTest !== null}
+              onClick={() =>
+                runTest('speaker', () => interpreterService.testOutputDevice(config.outputDeviceId))
+              }
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-[#d6dbe2] bg-white font-semibold text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-[#2563eb]" />
+              <span>{activeTest === 'speaker' ? 'Playing…' : 'Test Speaker'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={activeTest !== null}
+              onClick={() =>
+                runTest('vmic', () =>
+                  interpreterService.runVirtualMicTest(
+                    config.virtualMicDeviceId,
+                    config.participantLanguage,
+                    config.outgoingVoice
+                  )
+                )
+              }
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-[#d6dbe2] bg-white font-semibold text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50 cursor-pointer"
+            >
+              <Activity className="w-3.5 h-3.5 text-[#2563eb]" />
+              <span>{activeTest === 'vmic' ? 'Testing…' : 'Test Virtual Mic'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={activeTest !== null || Boolean(myLangCap?.subtitlesOnlyFallback)}
+              onClick={() =>
+                runTest('translated', () =>
+                  interpreterService.testTranslatedAudio({
+                    language: config.myLanguage,
+                    voice: config.incomingVoice,
+                    outputDeviceId: config.outputDeviceId,
+                    speed: config.voiceSpeed,
+                    pitch: config.voicePitch,
+                  })
+                )
+              }
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] font-semibold text-[#1d4ed8] hover:bg-[#dbeafe] disabled:opacity-50 cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{activeTest === 'translated' ? 'Synthesizing…' : 'Test Translated Audio'}</span>
+            </button>
+          </div>
+
+          {testResult && (
+            <div
+              className={`p-2.5 rounded-xl border text-xs ${
+                testResult.ok
+                  ? 'bg-[#ecfdf5] border-[#a7f3d0] text-[#065f46]'
+                  : 'bg-[#fffbeb] border-[#fde68a] text-[#92400e]'
+              }`}
+            >
+              {testResult.message}
+            </div>
           )}
         </div>
       </div>
 
-      {/* Audio Safety & Diagnostics */}
+      {/* Storage Toggles & Latency Diagnostics */}
       <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3 text-xs text-[#374151]">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[#2563eb]" />
-            <h4 className="text-sm font-bold text-[#111827]">Audio Safety, Recording &amp; Diagnostics</h4>
+            <h4 className="text-sm font-bold text-[#111827]">Storage, Echo Protection &amp; Latency Diagnostics</h4>
           </div>
           {diagnostics && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6b7280]">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6b7280]">
               <Activity className="w-3.5 h-3.5 text-[#2563eb]" />
               <span>
-                State: {diagnostics.state} · Queue: {diagnostics.ttsQueueDepth} · Deduped: {diagnostics.duplicateEventsPrevented} · Last Trans: {diagnostics.lastTranslationLatencyMs}ms
+                State: {diagnostics.state} · Target: about 2 to 5 s · P50: {diagnostics.p50E2eLatencyMs}ms · P95: {diagnostics.p95E2eLatencyMs}ms · P99: {diagnostics.p99E2eLatencyMs}ms · Echo Suppressed: {diagnostics.echoSuppressed}
               </span>
             </span>
           )}
         </div>
-
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={config.echoCancellation}
-            onChange={(e) => setConfig({ ...config, echoCancellation: e.target.checked })}
-            className="accent-[#2563eb]"
-          />
-          <span>Acoustic Echo Cancellation (feeds playback mix reference into microphone AEC)</span>
-        </label>
-
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={config.audioDucking}
-            onChange={(e) => setConfig({ ...config, audioDucking: e.target.checked })}
-            className="accent-[#2563eb]"
-          />
-          <span>Duck original participant audio while translated TTS plays</span>
-        </label>
 
         <label className="flex items-center gap-2 cursor-pointer">
           <input
@@ -578,7 +618,27 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
             onChange={(e) => setConfig({ ...config, saveOriginalAudio: e.target.checked })}
             className="accent-[#2563eb]"
           />
-          <span>Preserve full-volume original audio &amp; generate MOM summary in My Language</span>
+          <span>Save original audio</span>
+        </label>
+
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={config.saveTranslatedAudio}
+            onChange={(e) => setConfig({ ...config, saveTranslatedAudio: e.target.checked })}
+            className="accent-[#2563eb]"
+          />
+          <span>Save translated audio</span>
+        </label>
+
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={config.echoCancellation}
+            onChange={(e) => setConfig({ ...config, echoCancellation: e.target.checked })}
+            className="accent-[#2563eb]"
+          />
+          <span>Enable echo protection (NLMS playback reference + synthetic audio guard)</span>
         </label>
       </div>
 
@@ -600,7 +660,7 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = ({
           {validation.valid && validation.warnings.length === 0 && (
             <div className="flex items-center gap-2 p-3 rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] text-[#065f46]">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>STT ({validation.sttEngine}), language compatibility, and audio routing verified.</span>
+              <span>Parakeet TDT 0.6B v3, selected languages, and local audio routing ready.</span>
             </div>
           )}
         </div>

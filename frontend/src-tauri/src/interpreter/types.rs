@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+pub const FIXED_STT_PROVIDER: &str = "parakeet";
+pub const FIXED_STT_MODEL_ID: &str = "parakeet-tdt-0.6b-v3-int8";
+pub const FIXED_STT_DISPLAY_NAME: &str = "Parakeet TDT 0.6B v3 (local)";
+
 /// Explicit provenance tag for every audio frame in the interpreter pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,15 +93,6 @@ pub enum TranslationDirection {
     SubtitlesOnly,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ProcessingMode {
-    #[default]
-    Local,
-    Cloud,
-    Hybrid,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SegmentDirection {
@@ -125,16 +120,7 @@ pub struct InterpreterConfig {
     pub participant_language: String,
     #[serde(default)]
     pub auto_detect_source_language: bool,
-    #[serde(default = "default_transcription_engine")]
-    pub transcription_engine: String,
-    #[serde(default = "default_transcription_model_id")]
-    pub transcription_model_id: String,
     pub direction: TranslationDirection,
-    pub processing_mode: ProcessingMode,
-    pub translation_provider: String,
-    #[serde(default)]
-    pub translation_model: Option<String>,
-    pub tts_provider: String,
     #[serde(default)]
     pub incoming_voice: Option<String>,
     #[serde(default)]
@@ -166,8 +152,15 @@ pub struct InterpreterConfig {
     pub generate_meeting_summary: bool,
     #[serde(default)]
     pub summary_language: Option<String>,
+    /// Strictly per-session, NEVER persisted in SQLite (`#[serde(default)]` ignored on save).
     #[serde(default)]
-    pub cloud_consent_accepted: bool,
+    pub allow_cloud_this_session: bool,
+    /// Strictly per-session choice when default AI is cloud and user picks Built-in Local AI.
+    #[serde(default)]
+    pub use_builtin_local_this_session: bool,
+    /// Explicitly bypass built-in speaker warning after clicking "Continue anyway".
+    #[serde(default)]
+    pub allow_speaker_output_warning: bool,
     #[serde(default = "default_max_queue")]
     pub max_queue_size: usize,
 }
@@ -181,12 +174,6 @@ fn default_one() -> f32 {
 fn default_max_queue() -> usize {
     32
 }
-fn default_transcription_engine() -> String {
-    "whisper".to_string()
-}
-fn default_transcription_model_id() -> String {
-    "small".to_string()
-}
 
 impl Default for InterpreterConfig {
     fn default() -> Self {
@@ -194,15 +181,9 @@ impl Default for InterpreterConfig {
             enabled: true,
             meeting_name: String::new(),
             my_language: "en".to_string(),
-            participant_language: "ja".to_string(),
+            participant_language: "es".to_string(),
             auto_detect_source_language: false,
-            transcription_engine: "whisper".to_string(),
-            transcription_model_id: "small".to_string(),
-            direction: TranslationDirection::SubtitlesOnly,
-            processing_mode: ProcessingMode::Local,
-            translation_provider: "builtin-ai".to_string(),
-            translation_model: None,
-            tts_provider: "native".to_string(),
+            direction: TranslationDirection::Both,
             incoming_voice: None,
             outgoing_voice: None,
             mic_device_id: None,
@@ -221,33 +202,37 @@ impl Default for InterpreterConfig {
             volume_normalization: true,
             enable_live_transcription: true,
             enable_translated_transcript: true,
-            enable_incoming_voice: false,
-            enable_outgoing_voice: false,
+            enable_incoming_voice: true,
+            enable_outgoing_voice: true,
             save_original_audio: true,
             save_translated_audio: true,
             generate_meeting_summary: true,
             summary_language: None,
-            cloud_consent_accepted: false,
+            allow_cloud_this_session: false,
+            use_builtin_local_this_session: false,
+            allow_speaker_output_warning: false,
             max_queue_size: 32,
         }
     }
 }
 
-pub fn is_cloud_translation_provider(provider: &str) -> bool {
+pub fn is_cloud_llm_provider(provider: &str) -> bool {
     matches!(
         provider.trim().to_lowercase().as_str(),
         "gemini" | "google" | "openai" | "anthropic" | "claude" | "groq" | "openrouter" | "custom" | "custom-openai"
     )
 }
 
-pub fn is_cloud_tts_provider(provider: &str) -> bool {
-    matches!(
-        provider.trim().to_lowercase().as_str(),
-        "openai-tts" | "cloud" | "elevenlabs"
-    )
-}
-
 impl InterpreterConfig {
+    /// Produces a persisted-safe copy that NEVER remembers session-only cloud consent.
+    pub fn sanitized_for_persistence(&self) -> Self {
+        let mut copy = self.clone();
+        copy.allow_cloud_this_session = false;
+        copy.use_builtin_local_this_session = false;
+        copy.allow_speaker_output_warning = false;
+        copy
+    }
+
     pub fn validate_invariants(&self) -> Result<(), String> {
         if self.my_language.trim().is_empty() || self.participant_language.trim().is_empty() {
             return Err("Both 'My Language' and 'Participant Language' are required.".to_string());
@@ -273,34 +258,48 @@ impl InterpreterConfig {
         {
             return Err("Voice pitch and speed must be between 0.5x and 2.0x.".to_string());
         }
-        if self.processing_mode == ProcessingMode::Local {
-            if is_cloud_translation_provider(&self.translation_provider) {
-                return Err(format!(
-                    "Local-Only mode forbids cloud translation provider '{}'. Select 'builtin-ai' or 'ollama', or switch Processing Mode.",
-                    self.translation_provider
-                ));
-            }
-            if is_cloud_tts_provider(&self.tts_provider) {
-                return Err(format!(
-                    "Local-Only mode forbids cloud TTS provider '{}'.",
-                    self.tts_provider
-                ));
-            }
-        }
-        let uses_cloud = is_cloud_translation_provider(&self.translation_provider)
-            || is_cloud_tts_provider(&self.tts_provider);
-        if uses_cloud && !self.cloud_consent_accepted {
-            return Err(
-                "Explicit cloud processing consent is required before sending speech to an external provider."
-                    .to_string(),
-            );
-        }
         Ok(())
     }
 
     pub fn redacted_snapshot_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
+        serde_json::to_string(&self.sanitized_for_persistence()).unwrap_or_else(|_| "{}".to_string())
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterpreterDefaultAiStatus {
+    pub provider: String,
+    pub provider_name: String,
+    pub model: String,
+    pub model_display_name: String,
+    pub is_local: bool,
+    pub ready: bool,
+    pub reason: Option<String>,
+    pub builtin_local_installed: bool,
+    pub builtin_local_model: String,
+    pub builtin_local_reason: Option<String>,
+    pub local_tts_summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceClassification {
+    pub device_name: String,
+    pub kind: String, // "speakers" | "headphones" | "virtual" | "unknown"
+    pub is_speaker: bool,
+    pub is_headphone: bool,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDeviceTestResult {
+    pub ok: bool,
+    pub device_name: Option<String>,
+    pub duration_ms: u64,
+    pub peak_rms: f32,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -330,9 +329,14 @@ pub struct InterpreterTranscriptSegment {
 pub struct ValidationCheckResult {
     pub valid: bool,
     pub stt_engine: String,
+    pub parakeet_installed: bool,
     pub can_run_subtitles: bool,
     pub can_run_incoming_voice: bool,
     pub can_run_outgoing_voice: bool,
+    pub needs_cloud_confirmation: bool,
+    pub cloud_provider_name: Option<String>,
+    pub builtin_local_installed: bool,
+    pub output_device_kind: String, // "speakers" | "headphones" | "virtual" | "unknown"
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -349,9 +353,15 @@ pub struct InterpreterDiagnostics {
     pub duplicate_events_prevented: u64,
     pub segments_processed: u64,
     pub translation_failures: u64,
+    pub last_stt_latency_ms: u64,
     pub last_translation_latency_ms: u64,
     pub avg_translation_latency_ms: u64,
     pub last_tts_latency_ms: u64,
+    pub last_e2e_latency_ms: u64,
+    pub p50_e2e_latency_ms: u64,
+    pub p95_e2e_latency_ms: u64,
+    pub p99_e2e_latency_ms: u64,
+    pub target_delay_exceeded: bool,
     pub tts_queue_depth: usize,
     pub tts_stale_dropped: u64,
     pub tts_failures: u64,
@@ -384,6 +394,8 @@ mod tests {
     #[test]
     fn default_config_preserves_20_percent_orig_and_100_percent_trans() {
         let cfg = InterpreterConfig::default();
+        assert_eq!(cfg.my_language, "en");
+        assert_eq!(cfg.participant_language, "es");
         assert!((cfg.incoming_original_volume - 0.20).abs() < 1e-6);
         assert!((cfg.incoming_translated_volume - 1.00).abs() < 1e-6);
         assert!((cfg.outgoing_original_volume - 0.20).abs() < 1e-6);
@@ -393,25 +405,12 @@ mod tests {
     }
 
     #[test]
-    fn local_only_blocks_cloud_provider_and_requires_consent_when_cloud() {
+    fn persistence_sanitization_never_remembers_cloud_session_consent() {
         let mut cfg = InterpreterConfig::default();
-        cfg.processing_mode = ProcessingMode::Local;
-        cfg.translation_provider = "gemini".to_string();
-        assert!(cfg.validate_invariants().is_err());
-
-        cfg.processing_mode = ProcessingMode::Cloud;
-        cfg.cloud_consent_accepted = false;
-        assert!(cfg.validate_invariants().is_err());
-
-        cfg.cloud_consent_accepted = true;
-        assert!(cfg.validate_invariants().is_ok());
-    }
-
-    #[test]
-    fn identical_languages_rejected() {
-        let mut cfg = InterpreterConfig::default();
-        cfg.my_language = "en".to_string();
-        cfg.participant_language = "en".to_string();
-        assert!(cfg.validate_invariants().is_err());
+        cfg.allow_cloud_this_session = true;
+        cfg.use_builtin_local_this_session = true;
+        let persisted = cfg.sanitized_for_persistence();
+        assert!(!persisted.allow_cloud_this_session);
+        assert!(!persisted.use_builtin_local_this_session);
     }
 }

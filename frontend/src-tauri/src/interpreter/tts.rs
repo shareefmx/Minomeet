@@ -1,11 +1,10 @@
 use async_trait::async_trait;
-use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use std::collections::HashSet;
+use std::time::Instant;
 
 use crate::interpreter::languages::find_language;
 use crate::interpreter::providers::TextToSpeechProvider;
-use crate::interpreter::types::ProcessingMode;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,10 +29,9 @@ pub trait SpeechSynthesizer: TextToSpeechProvider {
     async fn synthesize(&self, request: &SpeechRequest) -> Result<AudioResult, String>;
 }
 
-/// Platform-native offline TTS provider:
-/// - macOS: `/usr/bin/say` rendering LEI16@22050 WAV (played via Minomeet's `cpal` stream so PID exclusion applies!)
-/// - Windows: PowerShell `System.Speech` to WAV
-/// - Linux: `espeak-ng` stdout WAV
+/// Local-only platform OS voice provider (no cloud TTS in AI Interpreter):
+/// - macOS: `/usr/bin/say` rendering LEI16@22050 WAV (played via Minomeet's `cpal` stream)
+/// - Windows/Linux: local OS TTS fallback
 pub struct NativeTtsProvider;
 
 impl NativeTtsProvider {
@@ -41,16 +39,28 @@ impl NativeTtsProvider {
         #[cfg(target_os = "macos")]
         {
             match lang.trim().to_lowercase().as_str() {
+                "bg" => Some("Daria (Bulgarian (Bulgaria))"),
+                "hr" => Some("Lana"),
+                "cs" => Some("Zuzana"),
+                "da" => Some("Sara"),
+                "nl" => Some("Xander"),
                 "en" => Some("Samantha"),
-                "hi" => Some("Lekha"),
-                "ta" => Some("Vani"),
-                "ar" => Some("Majed"),
-                "ja" => Some("Eddy (Japanese (Japan))"),
-                "ko" => Some("Eddy (Korean (South Korea))"),
-                "zh" => Some("Eddy (Chinese (China mainland))"),
-                "fr" => Some("Eddy (French (France))"),
-                "de" => Some("Eddy (German (Germany))"),
-                "es" => Some("Eddy (Spanish (Spain))"),
+                "fi" => Some("Satu"),
+                "fr" => Some("Thomas"),
+                "de" => Some("Anna"),
+                "el" => Some("Melina"),
+                "hu" => Some("Tünde"),
+                "it" => Some("Alice"),
+                "lt" => Some("Ona"),
+                "pl" => Some("Zosia"),
+                "pt" => Some("Joana"),
+                "ro" => Some("Ioana"),
+                "ru" => Some("Milena"),
+                "sk" => Some("Laura"),
+                "sl" => Some("Tina"),
+                "es" => Some("Mónica"),
+                "sv" => Some("Alva"),
+                "uk" => Some("Lesya"),
                 _ => None,
             }
         }
@@ -58,6 +68,24 @@ impl NativeTtsProvider {
         {
             let _ = lang;
             None
+        }
+    }
+
+    pub fn installed_language_codes() -> HashSet<String> {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(output) = std::process::Command::new("/usr/bin/say").arg("-v").arg("?").output() else {
+                return HashSet::new();
+            };
+            if !output.status.success() {
+                return HashSet::new();
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            parse_macos_say_language_codes(&stdout)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            HashSet::new()
         }
     }
 
@@ -79,6 +107,33 @@ impl NativeTtsProvider {
             Vec::new()
         }
     }
+}
+
+pub fn parse_macos_say_language_codes(stdout: &str) -> HashSet<String> {
+    let mut codes = HashSet::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let before_comment = trimmed.split('#').next().unwrap_or("").trim_end();
+        let mut parts = before_comment.rsplitn(2, char::is_whitespace);
+        let locale_raw = parts.next().unwrap_or("").trim();
+        let voice_name = parts.next().unwrap_or("").trim();
+        if voice_name.is_empty() || locale_raw.is_empty() {
+            continue;
+        }
+        let lang = locale_raw
+            .to_lowercase()
+            .split(&['_', '-'][..])
+            .next()
+            .unwrap_or("")
+            .to_string();
+        if !lang.is_empty() {
+            codes.insert(lang);
+        }
+    }
+    codes
 }
 
 pub fn parse_macos_say_voices(stdout: &str, language_filter: Option<&str>) -> Vec<String> {
@@ -121,6 +176,10 @@ pub fn parse_macos_say_voices(stdout: &str, language_filter: Option<&str>) -> Ve
 #[async_trait]
 impl TextToSpeechProvider for NativeTtsProvider {
     fn supports_language(&self, language: &str) -> bool {
+        let installed = Self::installed_language_codes();
+        if !installed.is_empty() {
+            return installed.contains(&language.trim().to_lowercase());
+        }
         find_language(language)
             .map(|l| l.tts_local_macos)
             .unwrap_or(false)
@@ -148,7 +207,7 @@ impl SpeechSynthesizer for NativeTtsProvider {
         }
         if !self.supports_language(&request.language) {
             return Err(format!(
-                "No local OS voice is installed for '{}'. Staying in subtitle mode (Local-Only never switches to cloud silently).",
+                "No local OS voice is installed for '{}'. Subtitles only until a system voice is installed.",
                 request.language
             ));
         }
@@ -191,7 +250,6 @@ fn synthesize_native_blocking(request: &SpeechRequest, started: Instant) -> Resu
             .output()
             .map_err(|e| format!("Failed to invoke macOS say: {}", e))?;
         if !output.status.success() {
-            // Retry once without explicit voice in case system voice name differs by macOS minor version
             let fallback_out = std::process::Command::new("/usr/bin/say")
                 .arg("-r")
                 .arg(rate_wpm.to_string())
@@ -221,109 +279,7 @@ fn synthesize_native_blocking(request: &SpeechRequest, started: Instant) -> Resu
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (request, started);
-        Err("Native TTS synthesis is not verified on this OS in M2".to_string())
-    }
-}
-
-pub struct CloudTtsProvider {
-    pub api_key: String,
-    pub endpoint: String,
-    pub model: String,
-    pub processing_mode: ProcessingMode,
-    client: Client,
-}
-
-impl CloudTtsProvider {
-    pub fn new(
-        api_key: String,
-        endpoint: Option<String>,
-        model: Option<String>,
-        processing_mode: ProcessingMode,
-    ) -> Result<Self, String> {
-        if processing_mode == ProcessingMode::Local {
-            return Err("Local-Only mode forbids Cloud TTS initialization.".to_string());
-        }
-        if api_key.trim().is_empty() {
-            return Err("OpenAI API key is required for Cloud TTS.".to_string());
-        }
-        let client = Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|e| format!("Failed to create Cloud TTS HTTP client: {}", e))?;
-        Ok(Self {
-            api_key,
-            endpoint: endpoint.unwrap_or_else(|| "https://api.openai.com/v1/audio/speech".to_string()),
-            model: model.unwrap_or_else(|| "tts-1".to_string()),
-            processing_mode,
-            client,
-        })
-    }
-}
-
-#[async_trait]
-impl TextToSpeechProvider for CloudTtsProvider {
-    fn supports_language(&self, language: &str) -> bool {
-        find_language(language).map(|l| l.tts_cloud).unwrap_or(true)
-    }
-
-    fn provider_name(&self) -> &str {
-        "openai-tts"
-    }
-
-    fn is_local(&self) -> bool {
-        false
-    }
-}
-
-#[async_trait]
-impl SpeechSynthesizer for CloudTtsProvider {
-    async fn synthesize(&self, request: &SpeechRequest) -> Result<AudioResult, String> {
-        if self.processing_mode == ProcessingMode::Local {
-            return Err("Blocked Cloud TTS call in Local-Only mode.".to_string());
-        }
-        if request.text.trim().is_empty() {
-            return Ok(AudioResult {
-                samples: Vec::new(),
-                sample_rate: 24000,
-                latency_ms: 0,
-                provider: "openai-tts".to_string(),
-            });
-        }
-        let started = Instant::now();
-        let voice = request
-            .voice
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or("alloy");
-        let body = serde_json::json!({
-            "model": self.model,
-            "input": request.text,
-            "voice": voice,
-            "response_format": "wav",
-            "speed": request.speed.clamp(0.5, 2.0)
-        });
-        let resp = self
-            .client
-            .post(&self.endpoint)
-            .bearer_auth(&self.api_key)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("Cloud TTS request failed: {}", e))?;
-        if !resp.status().is_success() {
-            return Err(format!("Cloud TTS returned HTTP {}", resp.status()));
-        }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("Failed to read Cloud TTS bytes: {}", e))?;
-        let (samples, sample_rate) = decode_pcm16_wav(&bytes)?;
-        Ok(AudioResult {
-            samples,
-            sample_rate,
-            latency_ms: started.elapsed().as_millis() as u64,
-            provider: "openai-tts".to_string(),
-        })
+        Err("Native local TTS synthesis is not implemented on this OS".to_string())
     }
 }
 
@@ -375,41 +331,35 @@ pub fn decode_pcm16_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn cloud_tts_blocked_in_local_mode() {
-        assert!(CloudTtsProvider::new("sk-test".into(), None, None, ProcessingMode::Local).is_err());
-    }
-
     #[cfg(target_os = "macos")]
     #[tokio::test]
-    async fn macos_say_synthesizes_valid_pcm_samples_for_english() {
+    async fn macos_say_synthesizes_valid_pcm_samples_for_english_and_spanish() {
         let tts = NativeTtsProvider;
-        let res = tts
-            .synthesize(&SpeechRequest {
-                text: "Hello test".to_string(),
-                language: "en".to_string(),
-                voice: None,
-                speed: 1.0,
-                pitch: 1.0,
-            })
-            .await
-            .unwrap();
-        assert_eq!(res.sample_rate, 22050);
-        assert!(res.samples.len() > 2000);
+        for (lang, phrase) in [("en", "Hello test"), ("es", "Hola prueba")] {
+            let res = tts
+                .synthesize(&SpeechRequest {
+                    text: phrase.to_string(),
+                    language: lang.to_string(),
+                    voice: None,
+                    speed: 1.0,
+                    pitch: 1.0,
+                })
+                .await
+                .unwrap();
+            assert_eq!(res.sample_rate, 22050);
+            assert!(res.samples.len() > 2000);
+        }
     }
 
     #[test]
     fn parse_macos_say_voices_filters_by_iso_language() {
         let sample = "\
 Samantha            en_US    # Hello!\n\
-Lekha               hi_IN    # Namaste!\n\
-Eddy (Japanese (Japan)) ja_JP # Konnichiwa\n\
-Vani                ta_IN    # Vanakkam!\n";
-        assert_eq!(parse_macos_say_voices(sample, Some("hi")), vec!["Lekha"]);
-        assert_eq!(
-            parse_macos_say_voices(sample, Some("ja")),
-            vec!["Eddy (Japanese (Japan))"]
-        );
+Anna                de_DE    # Hallo!\n\
+Mónica              es_ES    # Hola!\n\
+Zosia               pl_PL    # Witaj!\n";
+        assert_eq!(parse_macos_say_voices(sample, Some("de")), vec!["Anna"]);
+        assert_eq!(parse_macos_say_voices(sample, Some("es")), vec!["Mónica"]);
         assert_eq!(parse_macos_say_voices(sample, None).len(), 4);
     }
 }

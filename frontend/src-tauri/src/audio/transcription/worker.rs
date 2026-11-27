@@ -489,6 +489,7 @@ pub fn start_transcription_task<R: Runtime>(
                                                 start_ms: update.start_ms.unwrap_or(0),
                                                 end_ms: update.end_ms.unwrap_or(0),
                                                 is_partial,
+                                                stt_latency_ms: latency_ms,
                                             },
                                         );
                                     }

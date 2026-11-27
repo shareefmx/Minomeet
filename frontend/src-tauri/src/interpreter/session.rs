@@ -1,4 +1,5 @@
 use chrono::Utc;
+use cpal::traits::{DeviceTrait, HostTrait};
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -8,20 +9,23 @@ use uuid::Uuid;
 
 use crate::audio::audio_processing::resample_audio;
 use crate::audio::recording_state::RecordingState;
-use crate::interpreter::languages::find_language;
-use crate::interpreter::model_manager::{check_model_language_support, normalize_engine_name};
+use crate::interpreter::languages::{find_language, has_local_voice_for_language, is_parakeet_v3_supported};
+use crate::interpreter::model_manager::get_parakeet_v3_capability;
 use crate::interpreter::pipeline::{
     spawn_interpreter_pipeline, InterpreterSegmentHook, LivePipelineHandle,
 };
 use crate::interpreter::providers::{LlmTranslationProvider, TextToSpeechProvider};
-use crate::interpreter::tts::{CloudTtsProvider, NativeTtsProvider, SpeechSynthesizer};
+use crate::interpreter::tts::{NativeTtsProvider, SpeechSynthesizer};
 use crate::interpreter::types::{
-    is_cloud_translation_provider, is_cloud_tts_provider, AudioSource, InterpreterConfig,
-    InterpreterDiagnostics, InterpreterSessionState, ProcessingMode, TranslationDirection,
-    ValidationCheckResult,
+    is_cloud_llm_provider, AudioSource, DeviceClassification, FIXED_STT_MODEL_ID,
+    FIXED_STT_PROVIDER, InterpreterConfig, InterpreterDefaultAiStatus, InterpreterDiagnostics,
+    InterpreterSessionState, TranslationDirection, ValidationCheckResult,
 };
+use crate::interpreter::virtual_mic::{is_virtual_audio_device_name, resolve_virtual_mic_device};
 use crate::state::AppState;
-use crate::summary::ai_provider_store::get_active_api_key;
+use crate::summary::ai_provider_store::{
+    check_builtin_model_ready, get_active_api_key, get_default_llm_status,
+};
 use crate::summary::keychain;
 
 /// Single atomic checked by `audio/transcription/worker.rs`.
@@ -76,7 +80,7 @@ pub fn set_playback_aec_reference_active(active: bool) {
 }
 
 pub fn is_playback_aec_reference_active() -> bool {
-    INTERPRETER_ACTIVE.load(Ordering::Relaxed) && PLAYBACK_AEC_REF_ACTIVE.load(Ordering::Relaxed)
+    INTERPRETER_ACTIVE.load(Ordering::Relaxed) && PLAYBACK_AEC_REF_ACTIVE.load(Ordering::SeqCst)
 }
 
 pub fn playback_aec_reference_frames_fed() -> u64 {
@@ -143,7 +147,7 @@ pub fn forward_outgoing_original_audio(samples: &[f32], sample_rate: u32) {
     }
 }
 
-/// Returns the configured STT language code for a given `AudioSource` ONLY when Interpreter is active.
+/// Returns configured STT language for `AudioSource` ONLY when Interpreter is active.
 pub fn stt_language_for_source(source: AudioSource) -> Option<String> {
     if !INTERPRETER_ACTIVE.load(Ordering::Relaxed) {
         return None;
@@ -174,6 +178,156 @@ pub fn forward_transcript_hook(hook: InterpreterSegmentHook) {
     }
 }
 
+/// Classifies an audio output device name (or resolves OS default output device) into
+/// `"headphones"`, `"speakers"`, `"virtual"`, or `"unknown"`.
+pub fn classify_output_device(device_name: Option<&str>) -> DeviceClassification {
+    let resolved_name = device_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            cpal::default_host()
+                .default_output_device()
+                .and_then(|d| d.name().ok())
+                .unwrap_or_else(|| "Default Output Device".to_string())
+        });
+
+    let lower = resolved_name.to_lowercase();
+    if is_virtual_audio_device_name(&resolved_name) {
+        return DeviceClassification {
+            device_name: resolved_name,
+            kind: "virtual".to_string(),
+            is_speaker: false,
+            is_headphone: false,
+            reason: "Virtual audio routing device selected.".to_string(),
+        };
+    }
+
+    const HEADPHONE_KEYWORDS: &[&str] = &[
+        "headphone",
+        "headphones",
+        "airpods",
+        "earpods",
+        "earbud",
+        "earbuds",
+        "headset",
+        "beats",
+        "buds",
+        "bose",
+        "jabra",
+        "sennheiser",
+        "wh-",
+        "wf-",
+        "bluetooth",
+        "usb audio",
+    ];
+    if HEADPHONE_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
+        return DeviceClassification {
+            device_name: resolved_name,
+            kind: "headphones".to_string(),
+            is_speaker: false,
+            is_headphone: true,
+            reason: "Headphones or headset detected — minimal risk of acoustic feedback.".to_string(),
+        };
+    }
+
+    const SPEAKER_KEYWORDS: &[&str] = &[
+        "speaker",
+        "speakers",
+        "macbook",
+        "imac",
+        "studio display",
+        "built-in",
+        "internal",
+        "hdmi",
+        "displayport",
+    ];
+    if SPEAKER_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
+        return DeviceClassification {
+            device_name: resolved_name,
+            kind: "speakers".to_string(),
+            is_speaker: true,
+            is_headphone: false,
+            reason: "Built-in speakers detected — microphone may re-capture translated audio and cause echo.".to_string(),
+        };
+    }
+
+    DeviceClassification {
+        device_name: resolved_name,
+        kind: "unknown".to_string(),
+        is_speaker: false,
+        is_headphone: false,
+        reason: "Audio output device type undetermined; headphones recommended.".to_string(),
+    }
+}
+
+pub async fn get_interpreter_default_ai_status<R: Runtime>(
+    app: &AppHandle<R>,
+) -> InterpreterDefaultAiStatus {
+    let builtin_default = "qwen3.5:4b".to_string();
+    let builtin_4b_ready = check_builtin_model_ready(app, "qwen3.5:4b").await;
+    let builtin_2b_ready = check_builtin_model_ready(app, "qwen3.5:2b").await;
+    let builtin_installed = builtin_4b_ready || builtin_2b_ready;
+    let builtin_model = if builtin_4b_ready {
+        "qwen3.5:4b".to_string()
+    } else if builtin_2b_ready {
+        "qwen3.5:2b".to_string()
+    } else {
+        builtin_default
+    };
+    let builtin_reason = if builtin_installed {
+        None
+    } else {
+        Some("Built-in Local AI model (Qwen 3.5) is not downloaded yet.".to_string())
+    };
+
+    let status_res = if let Some(app_state) = app.try_state::<AppState>() {
+        get_default_llm_status(app, app_state.db_manager.pool()).await
+    } else {
+        Err("Database not ready".to_string())
+    };
+
+    match status_res {
+        Ok(st) => {
+            let is_local = !is_cloud_llm_provider(&st.provider);
+            InterpreterDefaultAiStatus {
+                provider: st.provider,
+                provider_name: st.provider_name,
+                model: st.model,
+                model_display_name: st.model_display_name,
+                is_local,
+                ready: st.ready,
+                reason: st.reason,
+                builtin_local_installed: builtin_installed,
+                builtin_local_model: builtin_model,
+                builtin_local_reason: builtin_reason,
+                local_tts_summary: if cfg!(target_os = "macos") {
+                    "System voices (macOS say, local)".to_string()
+                } else {
+                    "System voices (local)".to_string()
+                },
+            }
+        }
+        Err(_) => InterpreterDefaultAiStatus {
+            provider: "builtin-ai".to_string(),
+            provider_name: "Built-in Neural AI (Local)".to_string(),
+            model: builtin_model.clone(),
+            model_display_name: "Qwen 3.5 (Local)".to_string(),
+            is_local: true,
+            ready: builtin_installed,
+            reason: builtin_reason.clone(),
+            builtin_local_installed: builtin_installed,
+            builtin_local_model: builtin_model,
+            builtin_local_reason: builtin_reason,
+            local_tts_summary: if cfg!(target_os = "macos") {
+                "System voices (macOS say, local)".to_string()
+            } else {
+                "System voices (local)".to_string()
+            },
+        },
+    }
+}
+
 pub async fn validate_interpreter_config<R: Runtime>(
     app: &AppHandle<R>,
     config: &InterpreterConfig,
@@ -187,155 +341,140 @@ pub async fn validate_interpreter_config<R: Runtime>(
 
     let my_lang = find_language(&config.my_language);
     let part_lang = find_language(&config.participant_language);
-    if my_lang.is_none() {
-        errors.push(format!("Unsupported 'My Language': {}", config.my_language));
-    }
-    if part_lang.is_none() {
+    if my_lang.is_none() || !is_parakeet_v3_supported(&config.my_language) {
         errors.push(format!(
-            "Unsupported 'Participant Language': {}",
+            "Unsupported 'My Language': '{}'. AI Interpreter supports only Parakeet TDT 0.6B v3 languages.",
+            config.my_language
+        ));
+    }
+    if part_lang.is_none() || !is_parakeet_v3_supported(&config.participant_language) {
+        errors.push(format!(
+            "Unsupported 'Participant Language': '{}'. AI Interpreter supports only Parakeet TDT 0.6B v3 languages.",
             config.participant_language
         ));
     }
 
-    // Determine effective interpreter STT engine & model dynamically without mutating global preferences.
-    let norm_engine = normalize_engine_name(&config.transcription_engine).unwrap_or("whisper");
-    let model_id = config.transcription_model_id.trim();
-    let compat = check_model_language_support(
-        app,
-        norm_engine,
-        if model_id.is_empty() { "small" } else { model_id },
-        &config.my_language,
-        &config.participant_language,
-    )
-    .await;
-
-    if !compat.compatible {
-        let mut msg = compat
-            .reason
-            .unwrap_or_else(|| "Selected transcription model is incompatible with chosen languages.".to_string());
-        if let Some(alt) = compat.compatible_installed.first().or_else(|| compat.compatible_downloadable.first()) {
-            msg.push_str(&format!(" Compatible alternative: {} ({}).", alt.name, alt.id));
-        }
-        errors.push(msg);
-    } else if let Some(ref sel) = compat.selected_model {
-        if !sel.installed {
-            errors.push(format!(
-                "Model '{}' ({}) is not downloaded yet. Click Download Model to install it before starting.",
-                sel.name, sel.id
-            ));
-        }
+    let parakeet_cap = get_parakeet_v3_capability().await;
+    if !parakeet_cap.installed {
+        errors.push(
+            "Speech model Parakeet TDT 0.6B v3 (INT8) is not downloaded yet. Download it before starting AI Interpreter."
+                .to_string(),
+        );
     }
 
-    let stt_provider = if norm_engine == "parakeet" {
-        "parakeet".to_string()
-    } else {
-        "whisper".to_string()
-    };
+    let default_ai = get_interpreter_default_ai_status(app).await;
+    let mut needs_cloud_confirmation = false;
+    let mut cloud_provider_name = None;
 
-    // Check translation credentials if cloud provider chosen
-    if is_cloud_translation_provider(&config.translation_provider) {
-        if let Some(app_state) = app.try_state::<AppState>() {
-            let has_key = get_active_api_key(app_state.db_manager.pool(), &config.translation_provider)
-                .await
-                .is_some()
-                || keychain::get_key(&config.translation_provider)
-                    .map(|k| !k.trim().is_empty())
-                    .unwrap_or(false);
-            if !has_key {
+    if default_ai.is_local {
+        if default_ai.provider == "builtin-ai" && !default_ai.builtin_local_installed {
+            errors.push(
+                "Built-in Local AI model is not installed yet. Download it in Settings > Summary to enable local translation."
+                    .to_string(),
+            );
+        }
+    } else {
+        cloud_provider_name = Some(default_ai.provider_name.clone());
+        if config.use_builtin_local_this_session {
+            if !default_ai.builtin_local_installed {
+                errors.push(
+                    "Built-in Local AI model is not installed yet. Download it first or allow cloud for this session."
+                        .to_string(),
+                );
+            }
+        } else if !config.allow_cloud_this_session {
+            needs_cloud_confirmation = true;
+            errors.push(format!(
+                "Your default AI is {}, a cloud service. Choose 'Use Built-in Local AI instead' or 'Allow cloud for this session'.",
+                default_ai.provider_name
+            ));
+        } else {
+            let has_key = if let Some(app_state) = app.try_state::<AppState>() {
+                get_active_api_key(app_state.db_manager.pool(), &default_ai.provider)
+                    .await
+                    .is_some()
+                    || keychain::get_key(&default_ai.provider)
+                        .map(|k| !k.trim().is_empty())
+                        .unwrap_or(false)
+            } else {
+                false
+            };
+            if !has_key && default_ai.provider != "custom-openai" {
                 errors.push(format!(
-                    "No API key configured for '{}'. Configure it in Settings > AI Model.",
-                    config.translation_provider
+                    "No API key saved for '{}'. Configure it in Settings > AI Model.",
+                    default_ai.provider_name
                 ));
             }
         }
-    } else if config.processing_mode == ProcessingMode::Local
-        && config.translation_provider == "builtin-ai"
-    {
-        let model = config
-            .translation_model
-            .clone()
-            .unwrap_or_else(|| "qwen3.5:4b".to_string());
-        if !crate::summary::ai_provider_store::check_builtin_model_ready(app, &model).await {
-            warnings.push(format!(
-                "Built-in local model '{}' is not ready yet; download it or select Ollama before starting local translation.",
-                model
-            ));
-        }
     }
 
-    // Incoming-only voice validation (never requires virtual mics or outgoing TTS)
+    let output_class = classify_output_device(config.output_device_id.as_deref());
+
     let mut can_run_incoming_voice = config.enable_incoming_voice
         && matches!(
             config.direction,
             TranslationDirection::Incoming | TranslationDirection::Both
         );
     if can_run_incoming_voice {
-        if config.tts_provider == "none" {
+        if !has_local_voice_for_language(&config.my_language) {
+            warnings.push(format!(
+                "No local OS system voice is installed for '{}'. Spoken output is disabled (Subtitles only).",
+                my_lang.map(|l| l.name).unwrap_or(&config.my_language)
+            ));
             can_run_incoming_voice = false;
-        } else if is_cloud_tts_provider(&config.tts_provider) {
-            if config.processing_mode == ProcessingMode::Local {
-                can_run_incoming_voice = false;
-            } else if keychain::get_key("openai").map(|k| k.trim().is_empty()).unwrap_or(true) {
-                warnings.push(
-                    "Cloud TTS selected, but no OpenAI API key is configured. Incoming voice will stay in subtitles mode."
-                        .to_string(),
-                );
-                can_run_incoming_voice = false;
-            }
-        } else if let Some(l) = my_lang {
-            if !l.tts_local_macos {
-                warnings.push(format!(
-                    "No local OS voice installed for {} on macOS. Incoming translation will show subtitles unless Cloud TTS is enabled.",
-                    l.name
-                ));
-                can_run_incoming_voice = false;
-            }
-        }
-        if can_run_incoming_voice && is_speaker_output_selected(config.output_device_id.as_deref()) {
+        } else if output_class.is_speaker && !config.allow_speaker_output_warning {
             warnings.push(
-                "Speaker output selected: wear headphones if possible to eliminate acoustic feedback.".to_string(),
+                "Built-in speakers selected: translated voice may be picked up by your microphone causing echo. Use headphones or click 'Continue anyway'."
+                    .to_string(),
             );
+        }
+    }
+
+    let mut can_run_outgoing_voice = config.enable_outgoing_voice
+        && matches!(
+            config.direction,
+            TranslationDirection::Outgoing | TranslationDirection::Both
+        );
+    if can_run_outgoing_voice {
+        if !has_local_voice_for_language(&config.participant_language) {
+            warnings.push(format!(
+                "No local OS system voice is installed for '{}'. Outgoing speech will be saved as subtitles only.",
+                part_lang.map(|l| l.name).unwrap_or(&config.participant_language)
+            ));
+            can_run_outgoing_voice = false;
+        } else if resolve_virtual_mic_device(config.virtual_mic_device_id.as_deref()).is_none() {
+            warnings.push(
+                "No virtual microphone device detected (e.g. BlackHole 2ch). Outgoing voice translation disabled; subtitles preserved."
+                    .to_string(),
+            );
+            can_run_outgoing_voice = false;
         }
     }
 
     ValidationCheckResult {
         valid: errors.is_empty(),
-        stt_engine: stt_provider,
+        stt_engine: FIXED_STT_PROVIDER.to_string(),
+        parakeet_installed: parakeet_cap.installed,
         can_run_subtitles: errors.is_empty(),
         can_run_incoming_voice,
-        can_run_outgoing_voice: false,
+        can_run_outgoing_voice,
+        needs_cloud_confirmation,
+        cloud_provider_name,
+        builtin_local_installed: default_ai.builtin_local_installed,
+        output_device_kind: output_class.kind,
         errors,
         warnings,
     }
 }
 
-fn is_speaker_output_selected(output_device: Option<&str>) -> bool {
-    let lower = output_device.unwrap_or("").trim().to_lowercase();
-    if lower.is_empty() {
-        return false;
-    }
-    lower.contains("speaker") && !lower.contains("headphone")
-}
-
 pub async fn start_interpreter_session<R: Runtime>(
     app: &AppHandle<R>,
     meeting_id: Option<String>,
-    mut config: InterpreterConfig,
+    config: InterpreterConfig,
 ) -> Result<String, String> {
     if crate::audio::recording_commands::is_recording_active() {
         return Err("Another recording is already running. Stop it before starting AI Interpreter.".to_string());
     }
-
-    // Enforce incoming-only architecture for all new sessions
-    config.enable_outgoing_voice = false;
-    config.direction = if config.enable_incoming_voice
-        && !matches!(config.direction, TranslationDirection::SubtitlesOnly)
-    {
-        TranslationDirection::Incoming
-    } else {
-        TranslationDirection::SubtitlesOnly
-    };
-    config.enable_incoming_voice = config.direction == TranslationDirection::Incoming;
 
     {
         let mut st = SESSION_STATE.lock().unwrap();
@@ -355,19 +494,9 @@ pub async fn start_interpreter_session<R: Runtime>(
     *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Initializing;
     let _ = app.emit("interpreter-state-changed", InterpreterSessionState::Initializing);
 
-    // Apply session-scoped STT & Mic overrides WITHOUT altering global recording/model config in DB
-    let norm_engine = normalize_engine_name(&config.transcription_engine).unwrap_or("whisper");
-    let stt_provider_key = if norm_engine == "parakeet" {
-        "parakeet".to_string()
-    } else {
-        "localWhisper".to_string()
-    };
-    let model_id = if config.transcription_model_id.trim().is_empty() {
-        "small".to_string()
-    } else {
-        config.transcription_model_id.trim().to_string()
-    };
-    *ACTIVE_STT_OVERRIDE.lock().unwrap() = Some((stt_provider_key, model_id));
+    // Fix STT strictly to Parakeet TDT 0.6B v3 INT8 for AI Interpreter without altering global DB settings
+    *ACTIVE_STT_OVERRIDE.lock().unwrap() =
+        Some((FIXED_STT_PROVIDER.to_string(), FIXED_STT_MODEL_ID.to_string()));
     *ACTIVE_MIC_OVERRIDE.lock().unwrap() = config
         .mic_device_id
         .clone()
@@ -376,38 +505,50 @@ pub async fn start_interpreter_session<R: Runtime>(
 
     let app_data_dir = app.path().app_data_dir().ok();
     let pool_opt = app.try_state::<AppState>().map(|s| s.db_manager.pool().clone());
+    let default_ai = get_interpreter_default_ai_status(app).await;
 
-    let api_key = if is_cloud_translation_provider(&config.translation_provider) {
-        if let Some(ref pool) = pool_opt {
-            get_active_api_key(pool, &config.translation_provider)
-                .await
-                .or_else(|| keychain::get_key(&config.translation_provider))
-                .unwrap_or_default()
+    let (resolved_provider, resolved_model, allow_cloud, resolved_endpoint, api_key) =
+        if default_ai.is_local {
+            (
+                default_ai.provider.clone(),
+                default_ai.model.clone(),
+                false,
+                None,
+                String::new(),
+            )
+        } else if config.use_builtin_local_this_session {
+            (
+                "builtin-ai".to_string(),
+                default_ai.builtin_local_model.clone(),
+                false,
+                None,
+                String::new(),
+            )
         } else {
-            keychain::get_key(&config.translation_provider).unwrap_or_default()
-        }
-    } else {
-        String::new()
-    };
-
-    let model = config
-        .translation_model
-        .clone()
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| match config.translation_provider.as_str() {
-            "builtin-ai" | "ollama" => "qwen3.5:4b".to_string(),
-            "gemini" | "google" => "gemini-2.5-flash".to_string(),
-            "openai" => "gpt-4o-mini".to_string(),
-            _ => "qwen3.5:4b".to_string(),
-        });
+            let key = if let Some(ref pool) = pool_opt {
+                get_active_api_key(pool, &default_ai.provider)
+                    .await
+                    .or_else(|| keychain::get_key(&default_ai.provider))
+                    .unwrap_or_default()
+            } else {
+                keychain::get_key(&default_ai.provider).unwrap_or_default()
+            };
+            (
+                default_ai.provider.clone(),
+                default_ai.model.clone(),
+                config.allow_cloud_this_session,
+                None,
+                key,
+            )
+        };
 
     let translation_provider = match LlmTranslationProvider::new(
-        config.translation_provider.clone(),
-        model,
+        resolved_provider.clone(),
+        resolved_model,
         api_key,
-        None,
+        resolved_endpoint,
         app_data_dir,
-        config.processing_mode,
+        allow_cloud,
     ) {
         Ok(p) => Arc::new(p),
         Err(e) => {
@@ -431,9 +572,9 @@ pub async fn start_interpreter_session<R: Runtime>(
         .bind(&config.my_language)
         .bind(&config.participant_language)
         .bind(format!("{:?}", config.direction).to_lowercase())
-        .bind(format!("{:?}", config.processing_mode).to_lowercase())
-        .bind(&config.translation_provider)
-        .bind(&config.tts_provider)
+        .bind(if allow_cloud { "cloud-session" } else { "local" })
+        .bind(&resolved_provider)
+        .bind("native")
         .bind(InterpreterSessionState::Interpreting.as_str())
         .bind(config.redacted_snapshot_json())
         .bind(Utc::now().to_rfc3339())
@@ -449,13 +590,14 @@ pub async fn start_interpreter_session<R: Runtime>(
     *INTERPRETER_SEGMENT_TX.lock().unwrap() = Some(tx);
     *ACTIVE_CONFIG.lock().unwrap() = Some(config.clone());
 
-    let incoming_tts = build_tts_synthesizer(
-        validation.can_run_incoming_voice,
-        &config.tts_provider,
-        config.processing_mode,
-        &config.my_language,
-    );
-    let headphone_warn = is_speaker_output_selected(config.output_device_id.as_deref());
+    let incoming_tts = build_local_tts_synthesizer(validation.can_run_incoming_voice, &config.my_language);
+    let outgoing_tts = build_local_tts_synthesizer(validation.can_run_outgoing_voice, &config.participant_language);
+    let resolved_virtual_mic = if validation.can_run_outgoing_voice {
+        resolve_virtual_mic_device(config.virtual_mic_device_id.as_deref())
+    } else {
+        None
+    };
+    let headphone_warn = classify_output_device(config.output_device_id.as_deref()).is_speaker;
 
     let handle = Arc::new(spawn_interpreter_pipeline(
         app.clone(),
@@ -464,8 +606,8 @@ pub async fn start_interpreter_session<R: Runtime>(
         config,
         translation_provider,
         incoming_tts,
-        None,
-        None,
+        outgoing_tts,
+        resolved_virtual_mic,
         headphone_warn,
         rx,
     ));
@@ -484,7 +626,7 @@ pub async fn stop_interpreter_session<R: Runtime>(app: &AppHandle<R>) -> Result<
         if matches!(*st, InterpreterSessionState::Idle | InterpreterSessionState::Completed)
             && !INTERPRETER_ACTIVE.load(Ordering::SeqCst)
         {
-            return Ok(()); // Idempotent stop
+            return Ok(());
         }
         *st = InterpreterSessionState::Stopping;
     }
@@ -617,27 +759,18 @@ pub fn update_interpreter_gains(
     Ok(())
 }
 
-fn build_tts_synthesizer(
+fn build_local_tts_synthesizer(
     enabled: bool,
-    provider: &str,
-    processing_mode: ProcessingMode,
     language: &str,
 ) -> Option<Arc<dyn SpeechSynthesizer>> {
     if !enabled {
         return None;
     }
-    if is_cloud_tts_provider(provider) {
-        let tts_key = keychain::get_key("openai").unwrap_or_default();
-        CloudTtsProvider::new(tts_key, None, None, processing_mode)
-            .ok()
-            .map(|p| Arc::new(p) as Arc<dyn SpeechSynthesizer>)
+    let native = NativeTtsProvider;
+    if native.supports_language(language) {
+        Some(Arc::new(native) as Arc<dyn SpeechSynthesizer>)
     } else {
-        let native = NativeTtsProvider;
-        if native.supports_language(language) {
-            Some(Arc::new(native) as Arc<dyn SpeechSynthesizer>)
-        } else {
-            None
-        }
+        None
     }
 }
 
@@ -664,5 +797,13 @@ mod tests {
         assert!(InterpreterSessionState::Failed.can_start());
         assert!(!InterpreterSessionState::Interpreting.can_start());
         assert!(!InterpreterSessionState::Stopping.can_start());
+    }
+
+    #[test]
+    fn device_classifier_identifies_speakers_headphones_and_virtual_devices() {
+        assert_eq!(classify_output_device(Some("MacBook Air Speakers")).kind, "speakers");
+        assert_eq!(classify_output_device(Some("External Headphones")).kind, "headphones");
+        assert_eq!(classify_output_device(Some("AirPods Pro")).kind, "headphones");
+        assert_eq!(classify_output_device(Some("BlackHole 2ch")).kind, "virtual");
     }
 }

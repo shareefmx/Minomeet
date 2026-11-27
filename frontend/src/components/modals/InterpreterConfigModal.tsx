@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   X,
   Languages,
@@ -7,25 +7,26 @@ import {
   ShieldCheck,
   Loader2,
   Headphones,
-  Volume2,
-  Mic,
+  Clock,
   Download,
-  Cpu,
-  RotateCw,
+  ExternalLink,
+  Volume2,
 } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import {
   DEFAULT_INTERPRETER_CONFIG,
+  DeviceClassification,
+  INTERPRETER_BETA_NOTICES,
   InterpreterConfig,
+  InterpreterDefaultAiStatus,
   InterpreterModelDownloadStatus,
   LanguageCapability,
-  ModelCompatibilityResult,
-  ProcessingMode,
-  TranscriptionModelCapability,
+  PARAKEET_V3_MODEL_ID,
+  SpeechModelCapability,
   TranslationDirection,
   ValidationCheckResult,
 } from '../../types/interpreter';
-import { interpreterService } from '../../services/interpreter';
+import { interpreterService, sanitizePersistedConfig } from '../../services/interpreter';
 
 interface InterpreterConfigModalProps {
   isOpen: boolean;
@@ -33,36 +34,11 @@ interface InterpreterConfigModalProps {
   onStart: (config: InterpreterConfig) => Promise<void>;
 }
 
-const CLOUD_PROVIDERS = ['gemini', 'openai', 'groq', 'anthropic', 'openrouter', 'custom-openai'];
-
 function formatBytes(bytes?: number | null): string {
   if (!bytes || bytes <= 0) return '—';
   const mb = bytes / (1024 * 1024);
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
   return `${Math.round(mb)} MB`;
-}
-
-function modelStatusLabel(status: string): string {
-  switch (status) {
-    case 'ready':
-      return 'Ready';
-    case 'installed':
-      return 'Installed';
-    case 'not_downloaded':
-      return 'Not Downloaded';
-    case 'downloading':
-      return 'Downloading';
-    case 'verifying':
-      return 'Verifying';
-    case 'incompatible':
-      return 'Incompatible';
-    case 'insufficient_storage':
-      return 'Insufficient Storage';
-    case 'download_failed':
-      return 'Download Failed';
-    default:
-      return status;
-  }
 }
 
 export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
@@ -72,20 +48,27 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
 }) => {
   const [config, setConfig] = useState<InterpreterConfig>(DEFAULT_INTERPRETER_CONFIG);
   const [languages, setLanguages] = useState<LanguageCapability[]>([]);
-  const [models, setModels] = useState<TranscriptionModelCapability[]>([]);
-  const [compatibility, setCompatibility] = useState<ModelCompatibilityResult | null>(null);
+  const [modelStatus, setModelStatus] = useState<SpeechModelCapability | null>(null);
   const [downloadStatus, setDownloadStatus] = useState<InterpreterModelDownloadStatus | null>(null);
+  const [defaultAi, setDefaultAi] = useState<InterpreterDefaultAiStatus | null>(null);
+  const [outputClass, setOutputClass] = useState<DeviceClassification | null>(null);
   const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [outputDevices, setOutputDevices] = useState<string[]>([]);
+  const [virtualMics, setVirtualMics] = useState<string[]>([]);
   const [validation, setValidation] = useState<ValidationCheckResult | null>(null);
   const [isValidating, setIsValidating] = useState(false);
+  const [isDownloadingBuiltin, setIsDownloadingBuiltin] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const outputSelectRef = useRef<HTMLSelectElement | null>(null);
 
-  const refreshModels = useCallback(async (engine?: string) => {
-    const list = await interpreterService.listModels(engine);
-    setModels(list);
-    return list;
+  const refreshRuntimeState = useCallback(async () => {
+    const [mod, ai] = await Promise.all([
+      interpreterService.getFixedModelStatus(),
+      interpreterService.getDefaultAiStatus(),
+    ]);
+    setModelStatus(mod);
+    setDefaultAi(ai);
   }, []);
 
   useEffect(() => {
@@ -93,39 +76,48 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
     let cancelled = false;
     setErrorMsg(null);
     (async () => {
-      const [saved, langs, ins, outs] = await Promise.all([
+      const [saved, langs, ins, outs, vmic, mod, ai] = await Promise.all([
         interpreterService.getSettings(),
         interpreterService.getSupportedLanguages(),
         interpreterService.listInputDevices(),
         interpreterService.listOutputDevices(),
+        interpreterService.detectVirtualMics(),
+        interpreterService.getFixedModelStatus(),
+        interpreterService.getDefaultAiStatus(),
       ]);
       if (cancelled) return;
-      const dir: TranslationDirection =
-        saved.direction === 'subtitles_only' ? 'subtitles_only' : 'incoming';
-      const eng = saved.transcriptionEngine || 'whisper';
-      const mod = saved.transcriptionModelId || (eng === 'parakeet' ? 'parakeet-tdt-0.6b-v3-int8' : 'small');
+      const validCodes = new Set(langs.map((l) => l.code));
+      const safeMyLang = validCodes.has(saved.myLanguage) ? saved.myLanguage : 'en';
+      const safePartLang =
+        validCodes.has(saved.participantLanguage) && saved.participantLanguage !== safeMyLang
+          ? saved.participantLanguage
+          : safeMyLang === 'es'
+          ? 'en'
+          : 'es';
+
       const nextCfg: InterpreterConfig = {
         ...DEFAULT_INTERPRETER_CONFIG,
-        ...saved,
+        ...sanitizePersistedConfig(saved),
         meetingName: '',
-        transcriptionEngine: eng,
-        transcriptionModelId: mod,
-        direction: dir,
-        enableIncomingVoice: dir !== 'subtitles_only',
-        enableOutgoingVoice: false,
+        myLanguage: safeMyLang,
+        participantLanguage: safePartLang,
+        allowCloudThisSession: false,
+        useBuiltinLocalThisSession: false,
+        allowSpeakerOutputWarning: false,
       };
       setConfig(nextCfg);
       setLanguages(langs);
       setInputDevices(ins);
       setOutputDevices(outs);
-      await refreshModels(eng);
+      setVirtualMics(vmic.detectedDevices);
+      setModelStatus(mod);
+      setDefaultAi(ai);
     })();
     return () => {
       cancelled = true;
     };
-  }, [isOpen, refreshModels]);
+  }, [isOpen]);
 
-  // Listen for real-time download progress events inside the popup
   useEffect(() => {
     if (!isOpen) return;
     let unlisten: (() => void) | undefined;
@@ -136,15 +128,8 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
     listen<InterpreterModelDownloadStatus>('interpreter-model-download-progress', async (ev) => {
       const st = ev.payload;
       setDownloadStatus(st);
-      if (st.status === 'completed' || st.status === 'cancelled' || st.status === 'failed' || st.status === 'insufficient_storage') {
-        await refreshModels(config.transcriptionEngine);
-        const compat = await interpreterService.checkModelLanguageSupport(
-          config.transcriptionEngine,
-          config.transcriptionModelId,
-          config.myLanguage,
-          config.participantLanguage
-        );
-        setCompatibility(compat);
+      if (['completed', 'cancelled', 'failed', 'insufficient_storage'].includes(st.status)) {
+        await refreshRuntimeState();
       }
     })
       .then((fn) => {
@@ -155,7 +140,7 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
     return () => {
       if (unlisten) unlisten();
     };
-  }, [isOpen, config.transcriptionEngine, config.transcriptionModelId, config.myLanguage, config.participantLanguage, refreshModels]);
+  }, [isOpen, refreshRuntimeState]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -163,22 +148,14 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
     setIsValidating(true);
     const timer = setTimeout(async () => {
       try {
-        const [compat, val, dl] = await Promise.all([
-          interpreterService.checkModelLanguageSupport(
-            config.transcriptionEngine,
-            config.transcriptionModelId,
-            config.myLanguage,
-            config.participantLanguage
-          ),
+        const [val, outCls, dl] = await Promise.all([
           interpreterService.validateConfig(config),
-          interpreterService.getModelDownloadStatus(
-            config.transcriptionEngine,
-            config.transcriptionModelId
-          ),
+          interpreterService.classifyOutputDevice(config.outputDeviceId),
+          interpreterService.getParakeetDownloadStatus(),
         ]);
         if (!cancelled) {
-          setCompatibility(compat);
           setValidation(val);
+          setOutputClass(outCls);
           if (dl.status !== 'idle') {
             setDownloadStatus(dl);
           }
@@ -187,7 +164,7 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
       } catch {
         if (!cancelled) setIsValidating(false);
       }
-    }, 100);
+    }, 80);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -196,83 +173,72 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
 
   if (!isOpen) return null;
 
+  const myLangCap = languages.find((l) => l.code === config.myLanguage);
+  const participantLangCap = languages.find((l) => l.code === config.participantLanguage);
+  const myLangNoVoice = myLangCap ? !myLangCap.ttsLocalAvailable : false;
+  const participantLangNoVoice = participantLangCap ? !participantLangCap.ttsLocalAvailable : false;
+
   const isSubtitlesOnly = config.direction === 'subtitles_only';
-  const wantsVoice = !isSubtitlesOnly;
+  const wantsIncomingVoice =
+    !isSubtitlesOnly && (config.direction === 'incoming' || config.direction === 'both');
+  const wantsOutgoingVoice =
+    !isSubtitlesOnly && (config.direction === 'outgoing' || config.direction === 'both');
 
-  const needsCloudConsent =
-    config.processingMode !== 'local' &&
-    (CLOUD_PROVIDERS.includes(config.translationProvider.toLowerCase()) ||
-      (wantsVoice && config.ttsProvider === 'openai-tts'));
-
-  const selectedModelMeta = models.find(
-    (m) => m.engine === config.transcriptionEngine && m.id === config.transcriptionModelId
-  );
-
-  const isDownloadingSelected =
-    downloadStatus &&
-    downloadStatus.modelId === config.transcriptionModelId &&
+  const isDownloadingParakeet =
+    downloadStatus?.modelId === PARAKEET_V3_MODEL_ID &&
     (downloadStatus.status === 'downloading' || downloadStatus.status === 'verifying');
 
-  const handleEngineChange = async (newEngine: string) => {
-    const list = await refreshModels(newEngine);
-    const preferred =
-      list.find(
-        (m) =>
-          m.installed &&
-          m.supportedLanguages.includes(config.myLanguage) &&
-          m.supportedLanguages.includes(config.participantLanguage)
-      ) || list[0];
-    setDownloadStatus(null);
-    setConfig({
-      ...config,
-      transcriptionEngine: newEngine,
-      transcriptionModelId: preferred?.id || (newEngine === 'parakeet' ? 'parakeet-tdt-0.6b-v3-int8' : 'small'),
-    });
-  };
+  const showSpeakerAmber =
+    wantsIncomingVoice &&
+    !myLangNoVoice &&
+    outputClass?.isSpeaker &&
+    !config.allowSpeakerOutputWarning;
 
-  const handleSelectAndMaybeDownload = async (
-    targetEngine: string,
-    targetModelId: string,
-    shouldDownload: boolean
-  ) => {
-    setErrorMsg(null);
-    await refreshModels(targetEngine);
-    setConfig((prev) => ({
-      ...prev,
-      transcriptionEngine: targetEngine,
-      transcriptionModelId: targetModelId,
-    }));
-    if (shouldDownload) {
-      await handleDownloadModel(targetEngine, targetModelId);
-    }
-  };
+  const showHeadphoneGreen =
+    wantsIncomingVoice && !myLangNoVoice && outputClass?.isHeadphone;
 
-  const handleDownloadModel = async (eng = config.transcriptionEngine, mod = config.transcriptionModelId) => {
+  const needsCloudChoiceUnresolved =
+    defaultAi !== null &&
+    !defaultAi.isLocal &&
+    !config.allowCloudThisSession &&
+    !config.useBuiltinLocalThisSession;
+
+  const handleDownloadParakeet = async () => {
     setErrorMsg(null);
     try {
-      await interpreterService.downloadModel(eng, mod);
-      await refreshModels(eng);
+      await interpreterService.downloadParakeetModel();
+      await refreshRuntimeState();
     } catch (e: any) {
       setErrorMsg(e?.message || String(e));
     }
   };
 
-  const handleCancelDownload = async () => {
-    await interpreterService.cancelModelDownload(
-      config.transcriptionEngine,
-      config.transcriptionModelId
-    );
-    await refreshModels(config.transcriptionEngine);
+  const handleDownloadBuiltinAi = async () => {
+    setErrorMsg(null);
+    setIsDownloadingBuiltin(true);
+    try {
+      await interpreterService.downloadBuiltinAiModel(
+        defaultAi?.builtinLocalModel || 'qwen3.5:4b'
+      );
+      await refreshRuntimeState();
+    } catch (e: any) {
+      setErrorMsg(e?.message || String(e));
+    } finally {
+      setIsDownloadingBuiltin(false);
+    }
   };
 
   const handleStart = async () => {
     setErrorMsg(null);
+    if (showSpeakerAmber) {
+      setErrorMsg('Please confirm speaker usage ("Continue anyway") or choose headphones.');
+      return;
+    }
     setIsStarting(true);
     const sanitized: InterpreterConfig = {
       ...config,
-      direction: isSubtitlesOnly ? 'subtitles_only' : 'incoming',
-      enableIncomingVoice: wantsVoice,
-      enableOutgoingVoice: false,
+      enableIncomingVoice: wantsIncomingVoice && !myLangNoVoice,
+      enableOutgoingVoice: wantsOutgoingVoice && !participantLangNoVoice,
     };
     try {
       await interpreterService.saveSettings(sanitized);
@@ -309,7 +275,7 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-[#6b7280]">
-                Incoming participant translation with original bilingual transcription
+                Real-time translated subtitles &amp; local voice interpretation
               </p>
             </div>
           </div>
@@ -324,7 +290,35 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 text-sm">
+        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5 text-sm">
+          {/* Compact Info Cards at Top (Blue / Light-Blue Palette) */}
+          <div className="space-y-2.5" data-testid="interpreter-setup-notices">
+            <div className="p-3 rounded-xl bg-[#eff6ff] border border-[#bfdbfe] text-xs space-y-1">
+              <div className="font-bold text-[#1e3a8a]">What it does</div>
+              <p className="text-[#1e40af] leading-relaxed">{INTERPRETER_BETA_NOTICES.whatItDoes}</p>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#eff6ff] border border-[#93c5fd] text-xs flex items-start gap-2.5">
+              <Headphones className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-bold text-[#1e3a8a]">Use headphones</div>
+                <p className="text-[#1e40af] leading-relaxed">{INTERPRETER_BETA_NOTICES.useHeadphones}</p>
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-[#f8fafc] border border-[#dbeafe] text-xs flex items-start gap-2">
+              <Clock className="w-3.5 h-3.5 text-[#2563eb] shrink-0 mt-0.5" />
+              <div className="space-y-0.5 text-[#334155]">
+                <div>
+                  <span className="font-semibold text-[#1e3a8a]">Beta delay:</span>{' '}
+                  {INTERPRETER_BETA_NOTICES.betaDelay}
+                </div>
+                <div className="text-[11px] text-[#64748b]">{INTERPRETER_BETA_NOTICES.disclosure}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Meeting Name */}
           <div>
             <label className="block text-xs font-semibold text-[#374151] mb-1">Meeting Name</label>
             <input
@@ -336,237 +330,211 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">My Language</label>
-              <select
-                value={config.myLanguage}
-                onChange={(e) => setConfig({ ...config, myLanguage: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-              >
-                {languages.map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.name} ({l.nativeName})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Participant Language</label>
-              <select
-                value={config.participantLanguage}
-                onChange={(e) => setConfig({ ...config, participantLanguage: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-              >
-                {languages.map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.name} ({l.nativeName})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <label className="flex items-center gap-2 text-xs text-[#374151] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={config.autoDetectSourceLanguage}
-              onChange={(e) => setConfig({ ...config, autoDetectSourceLanguage: e.target.checked })}
-              className="accent-[#2563eb]"
-            />
-            <span>Auto-detect spoken language per segment (uses multilingual model when supported)</span>
-          </label>
-
-          {/* Transcription Engine & Model Selection (Independent from Global Settings) */}
-          <div className="p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
-                <Cpu className="w-3.5 h-3.5 text-[#2563eb]" />
-                <span>Transcription Engine &amp; Model (Session Independent)</span>
-              </div>
-              {selectedModelMeta && (
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                    compatibility && !compatibility.compatible
-                      ? 'bg-[#fef2f2] text-[#991b1b] border-[#fecaca]'
-                      : selectedModelMeta.installed
-                      ? 'bg-[#ecfdf5] text-[#065f46] border-[#a7f3d0]'
-                      : 'bg-[#fffbeb] text-[#92400e] border-[#fde68a]'
-                  }`}
-                >
-                  {compatibility && !compatibility.compatible
-                    ? 'Incompatible'
-                    : modelStatusLabel(selectedModelMeta.status)}
-                </span>
-              )}
-            </div>
-
+          {/* Language Pickers (Parakeet v3 25-language intersection only) */}
+          <div className="space-y-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-[#374151] mb-1">Transcription Engine</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-[#374151]">My Language</label>
+                  {myLangNoVoice && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-[#fffbeb] text-[#92400e] border border-[#fde68a]">
+                      Subtitles only
+                    </span>
+                  )}
+                </div>
                 <select
-                  value={config.transcriptionEngine}
-                  onChange={(e) => handleEngineChange(e.target.value)}
-                  aria-label="Transcription Engine"
+                  value={config.myLanguage}
+                  onChange={(e) => setConfig({ ...config, myLanguage: e.target.value })}
+                  aria-label="My Language"
                   className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
                 >
-                  <option value="whisper">Whisper (Multilingual 99 Langs)</option>
-                  <option value="parakeet">Parakeet (Fast Streaming EU)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#374151] mb-1">Transcription Model</label>
-                <select
-                  value={config.transcriptionModelId}
-                  onChange={(e) =>
-                    setConfig({ ...config, transcriptionModelId: e.target.value })
-                  }
-                  aria-label="Transcription Model"
-                  className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-                >
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} — {modelStatusLabel(m.status)} ({formatBytes(m.downloadSizeBytes)})
+                  {languages.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.name} ({l.nativeName}){!l.ttsLocalAvailable ? ' — Subtitles only' : ''}
                     </option>
                   ))}
                 </select>
+                {myLangNoVoice && (
+                  <button
+                    type="button"
+                    onClick={() => interpreterService.openVoiceInstallSettings()}
+                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563eb] hover:underline cursor-pointer"
+                  >
+                    <span>No local voice installed — Install system voice</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-[#374151]">Participant Language</label>
+                  {participantLangNoVoice && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-[#fffbeb] text-[#92400e] border border-[#fde68a]">
+                      Subtitles only
+                    </span>
+                  )}
+                </div>
+                <select
+                  value={config.participantLanguage}
+                  onChange={(e) => setConfig({ ...config, participantLanguage: e.target.value })}
+                  aria-label="Participant Language"
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
+                >
+                  {languages.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.name} ({l.nativeName}){!l.ttsLocalAvailable ? ' — Subtitles only' : ''}
+                    </option>
+                  ))}
+                </select>
+                {participantLangNoVoice && (
+                  <button
+                    type="button"
+                    onClick={() => interpreterService.openVoiceInstallSettings()}
+                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563eb] hover:underline cursor-pointer"
+                  >
+                    <span>No local voice installed — Install system voice</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* In-Popup Incompatible Alternatives */}
-            {compatibility && !compatibility.compatible && (
-              <div className="p-3 rounded-xl bg-[#fef2f2] border border-[#fecaca] text-xs space-y-2">
-                <div className="font-semibold text-[#991b1b]">
-                  {compatibility.reason}
-                </div>
-                <div className="text-[#374151] font-medium">Compatible alternatives:</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {compatibility.compatibleInstalled.slice(0, 3).map((alt) => (
-                    <button
-                      key={`inst-${alt.id}`}
-                      type="button"
-                      onClick={() => handleSelectAndMaybeDownload(alt.engine, alt.id, false)}
-                      className="px-2.5 py-1 rounded-lg bg-[#ecfdf5] border border-[#a7f3d0] text-[#065f46] font-semibold hover:bg-[#d1fae5] cursor-pointer"
-                    >
-                      Select {alt.name} (Installed)
-                    </button>
-                  ))}
-                  {compatibility.compatibleDownloadable.slice(0, 3).map((alt) => (
-                    <button
-                      key={`dl-${alt.id}`}
-                      type="button"
-                      onClick={() => handleSelectAndMaybeDownload(alt.engine, alt.id, true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#eff6ff] border border-[#bfdbfe] text-[#1d4ed8] font-semibold hover:bg-[#dbeafe] cursor-pointer"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>Download {alt.name} ({formatBytes(alt.downloadSizeBytes)})</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Direct Download / Progress UI */}
-            {compatibility?.compatible &&
-              selectedModelMeta &&
-              !selectedModelMeta.installed &&
-              !isDownloadingSelected && (
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-[#bfdbfe] text-xs">
-                  <div>
-                    <div className="font-semibold text-[#111827]">{selectedModelMeta.name}</div>
-                    <div className="text-[#6b7280]">
-                      Required download size: {formatBytes(selectedModelMeta.downloadSizeBytes)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadModel()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] text-white font-bold shadow-xs hover:opacity-95 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download Model</span>
-                  </button>
-                </div>
-              )}
-
-            {isDownloadingSelected && downloadStatus && (
-              <div className="p-3 rounded-xl bg-white border border-[#bfdbfe] space-y-2 text-xs">
-                <div className="flex items-center justify-between font-semibold text-[#111827]">
-                  <span>
-                    {downloadStatus.status === 'verifying'
-                      ? `Verifying ${selectedModelMeta?.name || downloadStatus.modelId}...`
-                      : `Downloading ${selectedModelMeta?.name || downloadStatus.modelId}...`}
-                  </span>
-                  <span className="text-[#2563eb]">{Math.round(downloadStatus.progressPercent)}%</span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-[#e5e7eb] overflow-hidden">
-                  <div
-                    className="h-full bg-[#2563eb] transition-all"
-                    style={{ width: `${Math.min(100, Math.round(downloadStatus.progressPercent))}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-[#6b7280]">
-                  <span>
-                    {formatBytes(downloadStatus.downloadedBytes)} / {formatBytes(downloadStatus.totalBytes)}
-                    {downloadStatus.speedBytesPerSec > 0
-                      ? ` · ${(downloadStatus.speedBytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`
-                      : ''}
-                    {downloadStatus.etaSeconds != null ? ` · ~${downloadStatus.etaSeconds}s left` : ''}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCancelDownload}
-                    className="px-2 py-0.5 rounded border border-[#fecaca] bg-[#fef2f2] text-[#991b1b] font-semibold cursor-pointer"
-                  >
-                    Cancel Download
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {downloadStatus &&
-              downloadStatus.modelId === config.transcriptionModelId &&
-              (downloadStatus.status === 'failed' || downloadStatus.status === 'insufficient_storage') && (
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#fef2f2] border border-[#fecaca] text-xs text-[#991b1b]">
-                  <span>{downloadStatus.error || 'Model download failed.'}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadModel()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#fecaca] text-[#991b1b] font-semibold cursor-pointer shrink-0"
-                  >
-                    <RotateCw className="w-3 h-3" />
-                    <span>Retry</span>
-                  </button>
-                </div>
-              )}
+            <p className="text-[11px] text-[#6b7280] leading-relaxed" data-testid="beta-languages-note">
+              {INTERPRETER_BETA_NOTICES.languagesFooter}
+            </p>
           </div>
 
-          {/* Mode & Audio Devices */}
+          {/* Parakeet TDT 0.6B v3 missing check (fixed, no model switcher) */}
+          {modelStatus && !modelStatus.installed && (
+            <div className="p-3 rounded-xl bg-[#fffbeb] border border-[#fde68a] text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#92400e]">
+                  Built-in Parakeet TDT 0.6B v3 speech model is not downloaded ({formatBytes(modelStatus.downloadSizeBytes)}).
+                </span>
+                {!isDownloadingParakeet && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadParakeet}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2563eb] text-white font-semibold hover:bg-[#1d4ed8] cursor-pointer shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download</span>
+                  </button>
+                )}
+              </div>
+              {isDownloadingParakeet && downloadStatus && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-[#374151]">
+                    <span>Downloading Parakeet v3…</span>
+                    <span>{Math.round(downloadStatus.progressPercent)}%</span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-[#e5e7eb] overflow-hidden">
+                    <div
+                      className="h-full bg-[#2563eb]"
+                      style={{ width: `${Math.min(100, Math.round(downloadStatus.progressPercent))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Cloud Default AI Warning & Explicit Session-Only Choice */}
+          {defaultAi && !defaultAi.isLocal && (
+            <div
+              data-testid="cloud-ai-confirm-card"
+              className="p-3.5 rounded-xl bg-[#eff6ff] border border-[#93c5fd] text-xs space-y-2.5"
+            >
+              <div className="font-semibold text-[#1e3a8a]">
+                Your default AI is {defaultAi.providerName}, a cloud service. Interpreter text would leave this device.
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="flex-1 space-y-1">
+                  <button
+                    type="button"
+                    disabled={!defaultAi.builtinLocalInstalled}
+                    onClick={() =>
+                      setConfig({
+                        ...config,
+                        useBuiltinLocalThisSession: true,
+                        allowCloudThisSession: false,
+                      })
+                    }
+                    className={`w-full px-3 py-2 rounded-xl border text-left font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      config.useBuiltinLocalThisSession
+                        ? 'bg-[#2563eb] text-white border-[#1d4ed8]'
+                        : 'bg-white text-[#1e3a8a] border-[#bfdbfe] hover:bg-[#dbeafe]'
+                    }`}
+                  >
+                    Use Built-in Local AI instead
+                  </button>
+                  {!defaultAi.builtinLocalInstalled && (
+                    <div className="flex items-center justify-between text-[11px] text-[#6b7280] px-1">
+                      <span>{defaultAi.builtinLocalReason || 'Built-in model not installed'}</span>
+                      <button
+                        type="button"
+                        onClick={handleDownloadBuiltinAi}
+                        disabled={isDownloadingBuiltin}
+                        className="font-semibold text-[#2563eb] hover:underline cursor-pointer"
+                      >
+                        {isDownloadingBuiltin ? 'Downloading…' : 'Download'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfig({
+                      ...config,
+                      allowCloudThisSession: !config.allowCloudThisSession,
+                      useBuiltinLocalThisSession: false,
+                    })
+                  }
+                  className={`flex-1 px-3 py-2 rounded-xl border text-left font-semibold transition cursor-pointer ${
+                    config.allowCloudThisSession
+                      ? 'bg-[#2563eb] text-white border-[#1d4ed8]'
+                      : 'bg-white text-[#1e3a8a] border-[#bfdbfe] hover:bg-[#dbeafe]'
+                  }`}
+                >
+                  Allow cloud for this session
+                </button>
+              </div>
+              <div className="text-[11px] text-[#475569]">
+                Cloud permission is never saved across sessions. System voices stay local.
+              </div>
+            </div>
+          )}
+
+          {/* Direction & Audio Devices */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Interpretation Mode</label>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">Translation Direction</label>
               <select
-                value={isSubtitlesOnly ? 'subtitles_only' : 'incoming'}
+                value={config.direction}
                 onChange={(e) => {
                   const dir = e.target.value as TranslationDirection;
                   setConfig({
                     ...config,
                     direction: dir,
-                    enableIncomingVoice: dir !== 'subtitles_only',
-                    enableOutgoingVoice: false,
+                    enableIncomingVoice: dir === 'both' || dir === 'incoming',
+                    enableOutgoingVoice: dir === 'both' || dir === 'outgoing',
                   });
                 }}
-                aria-label="Interpretation Mode"
+                aria-label="Translation Direction"
                 className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
               >
-                <option value="incoming">Subtitles + Voice</option>
+                <option value="both">Both (Two-Way Voice + Subtitles)</option>
+                <option value="incoming">Incoming Only (Participant &rarr; Me)</option>
+                <option value="outgoing">Outgoing Only (Me &rarr; Virtual Mic)</option>
                 <option value="subtitles_only">Subtitles Only</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Physical Microphone</label>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">Microphone</label>
               <select
                 value={config.micDeviceId || ''}
                 onChange={(e) => setConfig({ ...config, micDeviceId: e.target.value || null })}
@@ -583,11 +551,18 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Output (Headphones / Speakers)</label>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">Output Device</label>
               <select
+                ref={outputSelectRef}
                 value={config.outputDeviceId || ''}
                 disabled={isSubtitlesOnly}
-                onChange={(e) => setConfig({ ...config, outputDeviceId: e.target.value || null })}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    outputDeviceId: e.target.value || null,
+                    allowSpeakerOutputWarning: false,
+                  })
+                }
                 aria-label="Output Device"
                 className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb] disabled:bg-[#f9fafb] disabled:text-[#9ca3af]"
               >
@@ -601,195 +576,66 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {wantsOutgoingVoice && (
             <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Processing Mode</label>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">
+                Virtual Microphone (Meeting Output)
+              </label>
               <select
-                value={config.processingMode}
-                onChange={(e) => {
-                  const mode = e.target.value as ProcessingMode;
-                  setConfig({
-                    ...config,
-                    processingMode: mode,
-                    translationProvider:
-                      mode === 'local'
-                        ? CLOUD_PROVIDERS.includes(config.translationProvider)
-                          ? 'builtin-ai'
-                          : config.translationProvider
-                        : config.translationProvider,
-                    ttsProvider: mode === 'local' ? 'native' : config.ttsProvider,
-                  });
-                }}
+                value={config.virtualMicDeviceId || ''}
+                onChange={(e) => setConfig({ ...config, virtualMicDeviceId: e.target.value || null })}
+                aria-label="Virtual Microphone"
                 className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
               >
-                <option value="local">Local-Only (100% On-Device)</option>
-                <option value="hybrid">Hybrid (Local STT + Cloud Translation)</option>
-                <option value="cloud">Cloud-Allowed</option>
+                <option value="">Auto-detect Virtual Microphone</option>
+                {virtualMics.map((dev) => (
+                  <option key={dev} value={dev}>
+                    {dev}
+                  </option>
+                ))}
               </select>
             </div>
+          )}
 
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">Translation Provider</label>
-              <select
-                value={config.translationProvider}
-                onChange={(e) => setConfig({ ...config, translationProvider: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-[#d6dbe2] bg-white text-sm focus:outline-none focus:border-[#2563eb]"
-              >
-                <option value="builtin-ai">Built-in Local AI (Qwen3.5)</option>
-                <option value="ollama">Ollama (Local)</option>
-                {config.processingMode !== 'local' && (
-                  <>
-                    <option value="gemini">Google Gemini (Cloud)</option>
-                    <option value="openai">OpenAI (Cloud)</option>
-                    <option value="groq">Groq (Cloud)</option>
-                    <option value="anthropic">Anthropic Claude (Cloud)</option>
-                    <option value="openrouter">OpenRouter (Cloud)</option>
-                    <option value="custom-openai">Custom OpenAI Endpoint</option>
-                  </>
-                )}
-              </select>
-            </div>
-          </div>
-
-          {wantsVoice && (
-            <div className="p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
-                  <Headphones className="w-3.5 h-3.5 text-[#2563eb]" />
-                  <span>Incoming Participant Voice Mix (TTS in {config.myLanguage.toUpperCase()})</span>
-                </div>
-                <select
-                  value={config.ttsProvider}
-                  onChange={(e) => setConfig({ ...config, ttsProvider: e.target.value })}
-                  aria-label="TTS Provider"
-                  className="px-2.5 py-1 rounded-lg border border-[#d6dbe2] bg-white text-xs focus:outline-none focus:border-[#2563eb]"
-                >
-                  <option value="native">macOS System Voice (Local)</option>
-                  {config.processingMode !== 'local' && (
-                    <option value="openai-tts">OpenAI TTS (Cloud)</option>
-                  )}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <label className="space-y-1">
-                  <div className="flex justify-between text-[#374151]">
-                    <span>Original Participant Gain</span>
-                    <span className="font-semibold text-[#2563eb]">
-                      {Math.round(config.incomingOriginalVolume * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(config.incomingOriginalVolume * 100)}
-                    onChange={(e) =>
-                      setConfig({ ...config, incomingOriginalVolume: Number(e.target.value) / 100 })
-                    }
-                    className="w-full accent-[#2563eb]"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <div className="flex justify-between text-[#374151]">
-                    <span>Translated Voice Gain</span>
-                    <span className="font-semibold text-[#2563eb]">
-                      {Math.round(config.incomingTranslatedVolume * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={150}
-                    value={Math.round(config.incomingTranslatedVolume * 100)}
-                    onChange={(e) =>
-                      setConfig({ ...config, incomingTranslatedVolume: Number(e.target.value) / 100 })
-                    }
-                    className="w-full accent-[#2563eb]"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <div className="flex justify-between text-[#374151]">
-                    <span>Voice Speed</span>
-                    <span className="font-semibold">{config.voiceSpeed.toFixed(2)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={75}
-                    max={135}
-                    step={5}
-                    value={Math.round(config.voiceSpeed * 100)}
-                    onChange={(e) =>
-                      setConfig({ ...config, voiceSpeed: Number(e.target.value) / 100 })
-                    }
-                    className="w-full accent-[#2563eb]"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <div className="flex justify-between text-[#374151]">
-                    <span>Voice Pitch</span>
-                    <span className="font-semibold">{config.voicePitch.toFixed(2)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={80}
-                    max={120}
-                    step={5}
-                    value={Math.round(config.voicePitch * 100)}
-                    onChange={(e) =>
-                      setConfig({ ...config, voicePitch: Number(e.target.value) / 100 })
-                    }
-                    className="w-full accent-[#2563eb]"
-                  />
-                </label>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="flex items-center gap-2 text-xs text-[#374151] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={config.echoCancellation}
-                    onChange={(e) => setConfig({ ...config, echoCancellation: e.target.checked })}
-                    className="accent-[#2563eb]"
-                  />
-                  <span>Acoustic Echo Cancellation (uses live playback mix reference)</span>
-                </label>
-                <label className="flex items-center gap-2 text-xs text-[#374151] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={config.audioDucking}
-                    onChange={(e) => setConfig({ ...config, audioDucking: e.target.checked })}
-                    className="accent-[#2563eb]"
-                  />
-                  <span>Duck original participant audio while translated TTS plays</span>
-                </label>
-              </div>
-
-              <div className="flex items-start gap-2 text-[11px] text-[#4b5563]">
-                <Volume2 className="w-3.5 h-3.5 text-[#2563eb] shrink-0 mt-0.5" />
+          {/* Speaker vs Headphones Check */}
+          {showSpeakerAmber && (
+            <div
+              data-testid="speaker-warning-banner"
+              className="p-3 rounded-xl bg-[#fffbeb] border border-[#fde68a] text-xs text-[#92400e] space-y-2"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#d97706]" />
                 <span>
-                  Use headphones so translated voice never leaks back into your mic. Remote participants keep hearing your real microphone directly; your speech is never translated.
+                  Built-in speakers ({outputClass?.deviceName}) selected. Microphone may pick up translated playback causing echo and repeated translations.
                 </span>
+              </div>
+              <div className="flex items-center gap-2 pl-6">
+                <button
+                  type="button"
+                  onClick={() => outputSelectRef.current?.focus()}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-[#fcd34d] text-[#92400e] font-semibold hover:bg-[#fef3c7] cursor-pointer"
+                >
+                  Choose another device
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfig({ ...config, allowSpeakerOutputWarning: true })}
+                  className="px-2.5 py-1 rounded-lg bg-[#d97706] text-white font-semibold hover:bg-[#b45309] cursor-pointer"
+                >
+                  Continue anyway
+                </button>
               </div>
             </div>
           )}
 
-          {needsCloudConsent && (
-            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#eff6ff] border border-[#bfdbfe] text-xs text-[#1e3a8a] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.cloudConsentAccepted}
-                onChange={(e) => setConfig({ ...config, cloudConsentAccepted: e.target.checked })}
-                className="mt-0.5 accent-[#2563eb]"
-              />
-              <span>
-                <strong>Cloud Consent Required:</strong> Authorize sending participant speech segments to{' '}
-                <strong>{config.translationProvider}</strong> for translation. Local-only mode never transmits data externally.
-              </span>
-            </label>
+          {showHeadphoneGreen && (
+            <div
+              data-testid="headphone-green-check"
+              className="flex items-center gap-2 p-2.5 rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] text-xs text-[#065f46]"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Headphones detected ({outputClass?.deviceName}) — ready for isolated voice output.</span>
+            </div>
           )}
 
           {validation && (
@@ -802,19 +648,10 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
               ))}
               {validation.warnings.map((w, idx) => (
                 <div key={idx} className="flex items-start gap-2 p-2.5 rounded-xl bg-[#fffbeb] border border-[#fde68a] text-[#92400e]">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <Volume2 className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{w}</span>
                 </div>
               ))}
-              {validation.valid && validation.warnings.length === 0 && !isValidating && (
-                <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] text-[#065f46]">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>
-                    {selectedModelMeta?.name || config.transcriptionModelId} verified for{' '}
-                    {config.myLanguage.toUpperCase()} &larr; {config.participantLanguage.toUpperCase()}.
-                  </span>
-                </div>
-              )}
             </div>
           )}
 
@@ -826,9 +663,7 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
 
           <div className="flex items-center gap-2 text-[11px] text-[#6b7280]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#2563eb]" />
-            <span>
-              Your microphone audio is saved cleanly at full quality without virtual mic routing.
-            </span>
+            <span>Acoustic echo protection &amp; synthetic audio tagging remain active throughout your session.</span>
           </div>
         </div>
 
@@ -844,7 +679,13 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
           <button
             type="button"
             onClick={handleStart}
-            disabled={isStarting || Boolean(isDownloadingSelected) || (validation !== null && !validation.valid)}
+            disabled={
+              isStarting ||
+              Boolean(isDownloadingParakeet) ||
+              needsCloudChoiceUnresolved ||
+              Boolean(showSpeakerAmber) ||
+              (validation !== null && !validation.valid && !isValidating)
+            }
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] text-white text-xs font-bold shadow-sm hover:opacity-95 disabled:opacity-50 transition cursor-pointer"
           >
             {isStarting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

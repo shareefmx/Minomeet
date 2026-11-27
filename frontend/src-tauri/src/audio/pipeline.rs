@@ -815,6 +815,10 @@ impl AudioCapture {
                 }
             }
 
+            if crate::interpreter::INTERPRETER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+                crate::interpreter::session::forward_outgoing_original_audio(&mono_data, TARGET_SAMPLE_RATE);
+            }
+
             // STEP 3: Apply EBU R128 normalization (professional loudness standard) if enabled by user
             if self.state.get_auto_gain_control() {
                 if let Ok(mut normalizer_lock) = self.normalizer.lock() {

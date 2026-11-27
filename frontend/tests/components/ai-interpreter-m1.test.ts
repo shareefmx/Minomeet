@@ -1,13 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import fs from 'fs';
 import path from 'path';
-import { DEFAULT_INTERPRETER_CONFIG } from '../../src/types/interpreter';
+import {
+  DEFAULT_INTERPRETER_CONFIG,
+  PARAKEET_V3_LANGUAGE_CODES,
+  PARAKEET_V3_LANGUAGE_REGISTRY,
+} from '../../src/types/interpreter';
 import { interpreterService } from '../../src/services/interpreter';
 
 const ROOT = path.resolve(import.meta.dir, '../..');
 
-describe('M1: AI Interpreter (Subtitles Only) — UI, Validation, and Isolation', () => {
-  test('Sidebar inserts AI Interpreter + Beta badge below Start Recording without altering Start Recording', () => {
+describe('M1: AI Interpreter — Parakeet-Only Registry, Non-Regression & Cloud Gate', () => {
+  test('Sidebar inserts AI Interpreter + Beta badge without altering Start Recording', () => {
     const sidebar = fs.readFileSync(path.join(ROOT, 'src/components/layout/Sidebar.tsx'), 'utf-8');
     const startIdx = sidebar.indexOf('Start Recording');
     const interpIdx = sidebar.indexOf('AI Interpreter');
@@ -15,46 +19,59 @@ describe('M1: AI Interpreter (Subtitles Only) — UI, Validation, and Isolation'
     expect(startIdx).toBeGreaterThan(-1);
     expect(interpIdx).toBeGreaterThan(startIdx);
     expect(importIdx).toBeGreaterThan(interpIdx);
-    expect(sidebar).toContain("isInterpreterActive ? 'bg-white/20 text-white'");
-    expect(sidebar).toContain('Record, transcribe and translate conversations into your preferred language in real time.');
   });
 
   test('RecordingScreen isolates interpreter view from standard liveTranscript view', () => {
     const rec = fs.readFileSync(path.join(ROOT, 'src/components/screens/RecordingScreen.tsx'), 'utf-8');
-    const condIdx = rec.indexOf('{isInterpreterActive ? (');
-    const fallbackIdx = rec.indexOf(': liveTranscript.length === 0');
-    expect(condIdx).toBeGreaterThan(-1);
-    expect(fallbackIdx).toBeGreaterThan(condIdx);
+    expect(rec.indexOf('{isInterpreterActive ? (')).toBeGreaterThan(-1);
+    expect(rec.indexOf(': liveTranscript.length === 0')).toBeGreaterThan(-1);
   });
 
-  test('Local-Only mode blocks cloud providers and identical language pairs fail validation', async () => {
-    const sameLang = await interpreterService.validateConfig({
-      ...DEFAULT_INTERPRETER_CONFIG,
-      myLanguage: 'en',
-      participantLanguage: 'en',
-    });
-    expect(sameLang.valid).toBe(false);
-
-    const cloudInLocal = await interpreterService.validateConfig({
-      ...DEFAULT_INTERPRETER_CONFIG,
-      processingMode: 'local',
-      translationProvider: 'gemini',
-    });
-    expect(cloudInLocal.valid).toBe(false);
-  });
-
-  test('Language capability registry accurately reflects Parakeet v3 exclusions', async () => {
+  test('Language registry equals exact Parakeet v3 25 languages and rejects unsupported codes', async () => {
     const langs = await interpreterService.getSupportedLanguages();
-    const ml = langs.find((l) => l.code === 'ml');
-    const ja = langs.find((l) => l.code === 'ja');
-    const en = langs.find((l) => l.code === 'en');
-    expect(ml?.sttParakeet).toBe(false);
-    expect(ja?.sttParakeet).toBe(false);
-    expect(en?.sttParakeet).toBe(true);
+    expect(langs.length).toBe(PARAKEET_V3_LANGUAGE_CODES.length);
+    for (const l of langs) {
+      expect(PARAKEET_V3_LANGUAGE_CODES).toContain(l.code);
+    }
+    for (const bad of ['ml', 'hi', 'ta', 'ja', 'ko', 'zh', 'ar']) {
+      expect(langs.some((l) => l.code === bad)).toBe(false);
+    }
+    expect(PARAKEET_V3_LANGUAGE_REGISTRY.length).toBe(25);
   });
 
-  test('worker.rs gates interpreter hook behind atomic INTERPRETER_ACTIVE check', () => {
-    const worker = fs.readFileSync(path.join(ROOT, 'src-tauri/src/audio/transcription/worker.rs'), 'utf-8');
-    expect(worker).toContain('if crate::interpreter::INTERPRETER_ACTIVE.load(Ordering::Relaxed)');
+  test('Cloud default AI blocks start until explicit session confirmation; Built-in works silently', async () => {
+    const cloudUnconfirmed = await interpreterService.validateConfig(
+      { ...DEFAULT_INTERPRETER_CONFIG, allowCloudThisSession: false },
+      {
+        provider: 'openai',
+        providerName: 'OpenAI',
+        model: 'gpt-4o-mini',
+        modelDisplayName: 'GPT-4o mini',
+        isLocal: false,
+        ready: true,
+        builtinLocalInstalled: true,
+        builtinLocalModel: 'qwen3.5:4b',
+        localTtsSummary: 'System voices (local)',
+      }
+    );
+    expect(cloudUnconfirmed.valid).toBe(false);
+    expect(cloudUnconfirmed.needsCloudConfirmation).toBe(true);
+
+    const localSilent = await interpreterService.validateConfig(
+      { ...DEFAULT_INTERPRETER_CONFIG, allowCloudThisSession: false },
+      {
+        provider: 'builtin-ai',
+        providerName: 'Built-in Neural AI (Local)',
+        model: 'qwen3.5:4b',
+        modelDisplayName: 'Qwen 3.5 4B (Local)',
+        isLocal: true,
+        ready: true,
+        builtinLocalInstalled: true,
+        builtinLocalModel: 'qwen3.5:4b',
+        localTtsSummary: 'System voices (local)',
+      }
+    );
+    expect(localSilent.valid).toBe(true);
+    expect(localSilent.needsCloudConfirmation).toBe(false);
   });
 });

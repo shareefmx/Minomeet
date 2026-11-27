@@ -19,7 +19,11 @@ import {
 import { api, toTauriModelName, toCanonicalModelId } from '../services/api';
 import { speechService } from '../services/speech';
 import { interpreterService } from '../services/interpreter';
-import { InterpreterConfig, InterpreterTranscriptSegment } from '../types/interpreter';
+import {
+  InterpreterConfig,
+  InterpreterDiagnostics,
+  InterpreterTranscriptSegment,
+} from '../types/interpreter';
 import { upsertInterpreterSegment } from '../utils/interpreterTranscript';
 import { saveMeetingSummaryLanguage } from '../lib/summary-language-preferences';
 import {
@@ -148,6 +152,7 @@ interface MeetingContextType {
   interpreterSessionId: string | null;
   interpreterConfig: InterpreterConfig | null;
   interpreterSegments: InterpreterTranscriptSegment[];
+  interpreterDiagnostics: InterpreterDiagnostics | null;
   isInterpreterPaused: boolean;
   isIncomingMuted: boolean;
   isOutgoingMuted: boolean;
@@ -199,6 +204,7 @@ export const MeetingProvider: React.FC<{
   const [interpreterSessionId, setInterpreterSessionId] = useState<string | null>(null);
   const [interpreterConfig, setInterpreterConfig] = useState<InterpreterConfig | null>(null);
   const [interpreterSegments, setInterpreterSegments] = useState<InterpreterTranscriptSegment[]>([]);
+  const [interpreterDiagnostics, setInterpreterDiagnostics] = useState<InterpreterDiagnostics | null>(null);
   const [isInterpreterPaused, setIsInterpreterPaused] = useState<boolean>(false);
   const [isIncomingMuted, setIsIncomingMuted] = useState<boolean>(false);
   const [isOutgoingMuted, setIsOutgoingMuted] = useState<boolean>(false);
@@ -945,6 +951,7 @@ export const MeetingProvider: React.FC<{
     if (!isInterpreterActive || !interpreterSessionId) return;
     let disposed = false;
     let unlistenTranscript: (() => void) | undefined;
+    let unlistenDiag: (() => void) | undefined;
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
@@ -966,45 +973,67 @@ export const MeetingProvider: React.FC<{
             );
           }
         );
+        const cleanupDiag = await listen<InterpreterDiagnostics>(
+          'interpreter-diagnostics',
+          (event) => {
+            if (event.payload) {
+              setInterpreterDiagnostics(event.payload);
+            }
+          }
+        );
         if (disposed) {
           cleanup();
+          cleanupDiag();
         } else {
           unlistenTranscript = cleanup;
+          unlistenDiag = cleanupDiag;
         }
       } catch {}
     })();
     return () => {
       disposed = true;
       unlistenTranscript?.();
+      unlistenDiag?.();
     };
   }, [isInterpreterActive, interpreterSessionId]);
 
   const startInterpreter = async (config: InterpreterConfig) => {
     interpreterAiErrorShownRef.current = false;
     setInterpreterSegments([]);
+    setInterpreterDiagnostics(null);
     setInterpreterConfig(config);
     setIsInterpreterPaused(false);
     setIsIncomingMuted(false);
     setIsOutgoingMuted(false);
 
     try {
-      const sanitizedMode =
-        config.direction === 'subtitles_only' ? 'subtitles_only' : 'incoming';
-      const sid = await interpreterService.startSession(null, {
+      const normalizedConfig: InterpreterConfig = {
         ...config,
-        direction: sanitizedMode,
-        enableIncomingVoice: sanitizedMode !== 'subtitles_only',
-        enableOutgoingVoice: false,
-      });
+        enableIncomingVoice:
+          config.direction === 'both' || config.direction === 'incoming'
+            ? config.enableIncomingVoice
+            : false,
+        enableOutgoingVoice:
+          config.direction === 'both' || config.direction === 'outgoing'
+            ? config.enableOutgoingVoice
+            : false,
+      };
+      const sid = await interpreterService.startSession(null, normalizedConfig);
       activeInterpreterSessionIdRef.current = sid;
       setInterpreterSessionId(sid);
       setIsInterpreterActive(true);
       await startRecording('mixed', config.meetingName || undefined);
       const modeLabel =
-        sanitizedMode === 'subtitles_only' ? 'Subtitles Only' : 'Subtitles + Voice';
+        config.direction === 'subtitles_only'
+          ? 'Subtitles Only'
+          : config.direction === 'incoming'
+          ? 'Incoming Voice + Subtitles'
+          : config.direction === 'outgoing'
+          ? 'Outgoing Voice + Subtitles'
+          : 'Two-Way Voice + Subtitles';
       showToast(
         'AI Interpreter (Beta) Active',
-        `${config.participantLanguage.toUpperCase()} → ${config.myLanguage.toUpperCase()} (${modeLabel})`,
+        `${config.participantLanguage.toUpperCase()} ↔ ${config.myLanguage.toUpperCase()} (${modeLabel})`,
         'success'
       );
     } catch (e: any) {
@@ -1013,6 +1042,7 @@ export const MeetingProvider: React.FC<{
       setIsInterpreterActive(false);
       setIsIncomingMuted(false);
       setIsOutgoingMuted(false);
+      setInterpreterDiagnostics(null);
       await interpreterService.stopSession().catch(() => {});
       const parsed = parseAiError(e?.message || String(e));
       notifyAiError({
@@ -1838,6 +1868,7 @@ export const MeetingProvider: React.FC<{
         interpreterSessionId,
         interpreterConfig,
         interpreterSegments,
+        interpreterDiagnostics,
         isInterpreterPaused,
         isIncomingMuted,
         isOutgoingMuted,

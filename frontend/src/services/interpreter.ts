@@ -1,13 +1,19 @@
 import {
+  AudioDeviceTestResult,
   DEFAULT_INTERPRETER_CONFIG,
-  FALLBACK_LANGUAGES,
+  DeviceClassification,
+  FIXED_SPEECH_RECOGNITION_LABEL,
   InterpreterConfig,
+  InterpreterDefaultAiStatus,
   InterpreterDiagnostics,
   InterpreterModelDownloadStatus,
   InterpreterTranscriptSegment,
   LanguageCapability,
   ModelCompatibilityResult,
-  TranscriptionModelCapability,
+  PARAKEET_V3_LANGUAGE_CODES,
+  PARAKEET_V3_LANGUAGE_REGISTRY,
+  PARAKEET_V3_MODEL_ID,
+  SpeechModelCapability,
   ValidationCheckResult,
   VirtualMicInfo,
   VirtualMicTestResult,
@@ -27,172 +33,171 @@ async function invokeCmd<T>(cmd: string, args?: Record<string, any>): Promise<T>
   throw new Error(`Tauri runtime unavailable for ${cmd}`);
 }
 
-const STORAGE_KEY = 'minomeet_interpreter_settings_v1';
+const STORAGE_KEY = 'minomeet_interpreter_settings_v2';
 
-const PARAKEET_V3_LANGS = [
-  'bg', 'cs', 'da', 'de', 'el', 'en', 'es', 'et', 'fi', 'fr', 'hr', 'hu', 'it', 'lt', 'lv',
-  'mt', 'nl', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'sv', 'uk',
-];
+export function classifyOutputDeviceName(name?: string | null): DeviceClassification {
+  const clean = (name || '').trim() || 'Default Output Device';
+  const lower = clean.toLowerCase();
+  if (/blackhole|vb-audio|vb-cable|cable input|loopback|soundflower|virtual/.test(lower)) {
+    return {
+      deviceName: clean,
+      kind: 'virtual',
+      isSpeaker: false,
+      isHeadphone: false,
+      reason: 'Virtual audio routing device selected.',
+    };
+  }
+  if (/headphone|airpods|earpods|earbud|headset|beats|buds|bose|jabra|sennheiser|bluetooth|usb audio/.test(lower)) {
+    return {
+      deviceName: clean,
+      kind: 'headphones',
+      isSpeaker: false,
+      isHeadphone: true,
+      reason: 'Headphones or headset detected — minimal acoustic feedback risk.',
+    };
+  }
+  if (/speaker|macbook|imac|studio display|built-in|internal|hdmi|displayport/.test(lower)) {
+    return {
+      deviceName: clean,
+      kind: 'speakers',
+      isSpeaker: true,
+      isHeadphone: false,
+      reason: 'Built-in speakers detected — microphone may re-capture translated audio and cause echo.',
+    };
+  }
+  return {
+    deviceName: clean,
+    kind: 'unknown',
+    isSpeaker: false,
+    isHeadphone: false,
+    reason: 'Output device type undetermined; headphones recommended.',
+  };
+}
 
-const WHISPER_LANGS = FALLBACK_LANGUAGES.map((l) => l.code);
-
-const FALLBACK_MODELS: TranscriptionModelCapability[] = [
-  {
-    id: 'small',
-    name: 'Whisper Small (Multilingual)',
-    engine: 'whisper',
-    supportedLanguages: WHISPER_LANGS,
-    multilingual: true,
-    supportsLanguageDetection: true,
-    supportsStreaming: false,
-    installed: true,
-    status: 'installed',
-    compatibleWithCurrentPlatform: true,
-    downloadSizeBytes: 466 * 1024 * 1024,
-    accuracy: 'Good',
-    speed: 'Medium',
-    description: 'Balanced multilingual speech recognition model.',
-  },
-  {
-    id: 'base',
-    name: 'Whisper Base (Multilingual)',
-    engine: 'whisper',
-    supportedLanguages: WHISPER_LANGS,
-    multilingual: true,
-    supportsLanguageDetection: true,
-    supportsStreaming: false,
-    installed: true,
-    status: 'installed',
-    compatibleWithCurrentPlatform: true,
-    downloadSizeBytes: 142 * 1024 * 1024,
-    accuracy: 'Good',
-    speed: 'Fast',
-    description: 'Fast multilingual model.',
-  },
-  {
-    id: 'large-v3-turbo',
-    name: 'Whisper Large V3 Turbo (Multilingual)',
-    engine: 'whisper',
-    supportedLanguages: WHISPER_LANGS,
-    multilingual: true,
-    supportsLanguageDetection: true,
-    supportsStreaming: false,
-    installed: false,
-    status: 'not_downloaded',
-    compatibleWithCurrentPlatform: true,
-    downloadSizeBytes: 1549 * 1024 * 1024,
-    accuracy: 'High',
-    speed: 'Medium',
-    description: 'High accuracy multilingual model.',
-  },
-  {
-    id: 'parakeet-tdt-0.6b-v3-int8',
-    name: 'Parakeet TDT 0.6B v3 (25 European Languages)',
-    engine: 'parakeet',
-    supportedLanguages: PARAKEET_V3_LANGS,
-    multilingual: true,
-    supportsLanguageDetection: false,
-    supportsStreaming: true,
-    installed: true,
-    status: 'installed',
-    compatibleWithCurrentPlatform: true,
-    downloadSizeBytes: 670 * 1024 * 1024,
-    accuracy: 'High',
-    speed: 'Ultra Fast',
-    description: 'Streaming INT8 model for 25 European languages.',
-  },
-];
+export function sanitizePersistedConfig(config: InterpreterConfig): InterpreterConfig {
+  return {
+    ...config,
+    allowCloudThisSession: false,
+    useBuiltinLocalThisSession: false,
+    allowSpeakerOutputWarning: false,
+  };
+}
 
 export const interpreterService = {
   async getSupportedLanguages(): Promise<LanguageCapability[]> {
-    if (!isTauri()) return FALLBACK_LANGUAGES;
+    if (!isTauri()) return PARAKEET_V3_LANGUAGE_REGISTRY;
     try {
       return await invokeCmd<LanguageCapability[]>('interpreter_get_supported_languages');
     } catch {
-      return FALLBACK_LANGUAGES;
+      return PARAKEET_V3_LANGUAGE_REGISTRY;
     }
   },
 
-  async listModels(engine?: string): Promise<TranscriptionModelCapability[]> {
+  async getFixedModelStatus(): Promise<SpeechModelCapability> {
     if (!isTauri()) {
-      return engine ? FALLBACK_MODELS.filter((m) => m.engine === engine) : FALLBACK_MODELS;
+      return {
+        id: PARAKEET_V3_MODEL_ID,
+        name: FIXED_SPEECH_RECOGNITION_LABEL,
+        engine: 'parakeet',
+        supportedLanguages: [...PARAKEET_V3_LANGUAGE_CODES],
+        multilingual: true,
+        supportsLanguageDetection: true,
+        supportsStreaming: true,
+        installed: true,
+        status: 'installed',
+        compatibleWithCurrentPlatform: true,
+        downloadSizeBytes: 670 * 1024 * 1024,
+        accuracy: 'High',
+        speed: 'Ultra Fast (INT8)',
+        description: 'Fixed built-in speech recognition model for 25 European languages.',
+      };
     }
-    return await invokeCmd<TranscriptionModelCapability[]>('interpreter_list_models', {
-      engine: engine ?? null,
-    });
+    return await invokeCmd<SpeechModelCapability>('interpreter_get_model_status');
   },
 
-  async getModelCapabilities(): Promise<TranscriptionModelCapability[]> {
-    if (!isTauri()) return FALLBACK_MODELS;
-    return await invokeCmd<TranscriptionModelCapability[]>('interpreter_get_model_capabilities');
-  },
-
-  async checkModelLanguageSupport(
-    engine: string,
-    modelId: string,
+  async checkLanguageSupport(
     myLanguage: string,
     participantLanguage: string
   ): Promise<ModelCompatibilityResult> {
     if (!isTauri()) {
-      const selected =
-        FALLBACK_MODELS.find((m) => m.engine === engine && m.id === modelId) || null;
-      const supportsPair = (m: TranscriptionModelCapability) =>
-        m.supportedLanguages.includes(myLanguage) &&
-        m.supportedLanguages.includes(participantLanguage);
-      const compatible = selected ? supportsPair(selected) : false;
-      const compatAll = FALLBACK_MODELS.filter(supportsPair);
+      const ok =
+        PARAKEET_V3_LANGUAGE_CODES.includes(myLanguage) &&
+        PARAKEET_V3_LANGUAGE_CODES.includes(participantLanguage);
       return {
-        compatible,
-        reason: compatible
-          ? null
-          : `${selected?.name || modelId} does not support ${myLanguage}/${participantLanguage}.`,
-        selectedModel: selected,
-        compatibleInstalled: compatAll.filter((m) => m.installed),
-        compatibleDownloadable: compatAll.filter((m) => !m.installed),
+        compatible: ok,
+        reason: ok ? null : 'Language pair is not in Parakeet TDT 0.6B v3.',
+        selectedModel: await this.getFixedModelStatus(),
       };
     }
-    return await invokeCmd<ModelCompatibilityResult>('interpreter_check_model_language_support', {
-      engine,
-      modelId,
+    return await invokeCmd<ModelCompatibilityResult>('interpreter_check_language_support', {
       myLanguage,
       participantLanguage,
     });
   },
 
-  async downloadModel(engine: string, modelId: string): Promise<void> {
+  async downloadParakeetModel(): Promise<void> {
     if (!isTauri()) return;
-    await invokeCmd('interpreter_download_model', { engine, modelId });
+    await invokeCmd('interpreter_download_parakeet_model');
   },
 
-  async cancelModelDownload(engine: string, modelId: string): Promise<void> {
+  async cancelParakeetDownload(): Promise<void> {
     if (!isTauri()) return;
-    await invokeCmd('interpreter_cancel_model_download', { engine, modelId });
+    await invokeCmd('interpreter_cancel_parakeet_download');
   },
 
-  async getModelDownloadStatus(
-    engine: string,
-    modelId: string
-  ): Promise<InterpreterModelDownloadStatus> {
+  async getParakeetDownloadStatus(): Promise<InterpreterModelDownloadStatus> {
     if (!isTauri()) {
       return {
-        engine,
-        modelId,
+        engine: 'parakeet',
+        modelId: PARAKEET_V3_MODEL_ID,
         status: 'idle',
         progressPercent: 0,
         downloadedBytes: 0,
-        totalBytes: 0,
+        totalBytes: 670 * 1024 * 1024,
         speedBytesPerSec: 0,
       };
     }
-    return await invokeCmd<InterpreterModelDownloadStatus>('interpreter_get_model_download_status', {
-      engine,
-      modelId,
-    });
+    return await invokeCmd<InterpreterModelDownloadStatus>('interpreter_get_parakeet_download_status');
   },
 
-  async verifyModelIntegrity(engine: string, modelId: string): Promise<boolean> {
-    if (!isTauri()) return true;
-    return await invokeCmd<boolean>('interpreter_verify_model_integrity', { engine, modelId });
+  async getDefaultAiStatus(): Promise<InterpreterDefaultAiStatus> {
+    if (!isTauri()) {
+      return {
+        provider: 'builtin-ai',
+        providerName: 'Built-in Neural AI (Local)',
+        model: 'qwen3.5:4b',
+        modelDisplayName: 'Qwen 3.5 4B (Local)',
+        isLocal: true,
+        ready: true,
+        builtinLocalInstalled: true,
+        builtinLocalModel: 'qwen3.5:4b',
+        localTtsSummary: 'System voices (macOS say, local)',
+      };
+    }
+    return await invokeCmd<InterpreterDefaultAiStatus>('interpreter_get_default_ai_status');
+  },
+
+  async downloadBuiltinAiModel(model = 'qwen3.5:4b'): Promise<void> {
+    if (!isTauri()) return;
+    await invokeCmd('builtin_ai_download_model', { model });
+  },
+
+  async classifyOutputDevice(deviceName?: string | null): Promise<DeviceClassification> {
+    if (!isTauri()) {
+      return classifyOutputDeviceName(deviceName);
+    }
+    try {
+      return await invokeCmd<DeviceClassification>('interpreter_classify_output_device', {
+        deviceName: deviceName ?? null,
+      });
+    } catch {
+      return classifyOutputDeviceName(deviceName);
+    }
+  },
+
+  async openVoiceInstallSettings(): Promise<void> {
+    if (!isTauri()) return;
+    await invokeCmd('interpreter_open_voice_install_settings');
   },
 
   async listInputDevices(): Promise<string[]> {
@@ -212,50 +217,79 @@ export const interpreterService = {
     }
   },
 
-  async validateConfig(config: InterpreterConfig): Promise<ValidationCheckResult> {
+  async validateConfig(
+    config: InterpreterConfig,
+    stubDefaultAi?: InterpreterDefaultAiStatus
+  ): Promise<ValidationCheckResult> {
     if (!isTauri()) {
       const errors: string[] = [];
+      const warnings: string[] = [];
       if (config.myLanguage === config.participantLanguage) {
         errors.push('My Language and Participant Language must be different.');
       }
-      if (
-        config.processingMode === 'local' &&
-        ['gemini', 'google', 'openai', 'anthropic', 'claude', 'groq', 'openrouter', 'custom', 'custom-openai'].includes(
-          config.translationProvider.toLowerCase()
-        )
-      ) {
-        errors.push('Local-Only mode forbids cloud translation providers.');
+      if (!PARAKEET_V3_LANGUAGE_CODES.includes(config.myLanguage)) {
+        errors.push(`Unsupported language: ${config.myLanguage}`);
       }
-      const compat = await this.checkModelLanguageSupport(
-        config.transcriptionEngine || 'whisper',
-        config.transcriptionModelId || 'small',
-        config.myLanguage,
-        config.participantLanguage
-      );
-      if (!compat.compatible && compat.reason) {
-        errors.push(compat.reason);
+      if (!PARAKEET_V3_LANGUAGE_CODES.includes(config.participantLanguage)) {
+        errors.push(`Unsupported language: ${config.participantLanguage}`);
       }
-      const myLang = FALLBACK_LANGUAGES.find((l) => l.code === config.myLanguage);
-      const wantsIncomingVoice =
-        config.enableIncomingVoice && config.direction !== 'subtitles_only';
-      const ttsCloud = config.ttsProvider.toLowerCase().includes('openai');
-      const warnings: string[] = [];
-      let canRunIncomingVoice = false;
-      if (wantsIncomingVoice) {
-        if (ttsCloud && config.processingMode === 'local') {
-          errors.push('Local-Only mode forbids cloud TTS providers.');
-        } else if (!ttsCloud && myLang && !myLang.ttsLocalMacos) {
-          warnings.push(`No local voice installed for ${myLang.name}; falling back to subtitles.`);
-        } else {
-          canRunIncomingVoice = errors.length === 0;
+
+      const ai = stubDefaultAi ?? (await this.getDefaultAiStatus());
+      let needsCloudConfirmation = false;
+      let cloudProviderName: string | null = null;
+
+      if (!ai.isLocal) {
+        cloudProviderName = ai.providerName;
+        if (config.useBuiltinLocalThisSession) {
+          if (!ai.builtinLocalInstalled) {
+            errors.push('Built-in Local AI model is not installed yet.');
+          }
+        } else if (!config.allowCloudThisSession) {
+          needsCloudConfirmation = true;
+          errors.push(
+            `Your default AI is ${ai.providerName}, a cloud service. Confirm before starting.`
+          );
         }
+      } else if (ai.provider === 'builtin-ai' && !ai.builtinLocalInstalled) {
+        errors.push('Built-in Local AI model is not installed yet.');
       }
+
+      const myLang = PARAKEET_V3_LANGUAGE_REGISTRY.find((l) => l.code === config.myLanguage);
+      const partLang = PARAKEET_V3_LANGUAGE_REGISTRY.find(
+        (l) => l.code === config.participantLanguage
+      );
+      const outputClass = classifyOutputDeviceName(config.outputDeviceId);
+
+      let canRunIncomingVoice =
+        config.enableIncomingVoice &&
+        (config.direction === 'incoming' || config.direction === 'both');
+      if (canRunIncomingVoice && myLang && !myLang.ttsLocalAvailable) {
+        canRunIncomingVoice = false;
+        warnings.push(`No local OS voice installed for ${myLang.name}; subtitles only.`);
+      }
+      if (canRunIncomingVoice && outputClass.isSpeaker && !config.allowSpeakerOutputWarning) {
+        warnings.push('Built-in speakers selected; use headphones to avoid echo.');
+      }
+
+      let canRunOutgoingVoice =
+        config.enableOutgoingVoice &&
+        (config.direction === 'outgoing' || config.direction === 'both');
+      if (canRunOutgoingVoice && partLang && !partLang.ttsLocalAvailable) {
+        canRunOutgoingVoice = false;
+        warnings.push(`No local OS voice installed for ${partLang.name}; subtitles only.`);
+      }
+
       return {
         valid: errors.length === 0,
-        sttEngine: config.transcriptionEngine || 'whisper',
+        sttEngine: 'parakeet',
+        parakeetInstalled: true,
         canRunSubtitles: errors.length === 0,
         canRunIncomingVoice,
-        canRunOutgoingVoice: false,
+        canRunOutgoingVoice,
+        needsCloudConfirmation,
+        cloudProviderName,
+        builtinLocalInstalled: ai.builtinLocalInstalled,
+        outputDeviceKind: outputClass.kind,
         errors,
         warnings,
       };
@@ -267,7 +301,9 @@ export const interpreterService = {
     if (!isTauri()) {
       try {
         const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
-        return raw ? { ...DEFAULT_INTERPRETER_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_INTERPRETER_CONFIG };
+        if (!raw) return { ...DEFAULT_INTERPRETER_CONFIG };
+        const parsed = JSON.parse(raw);
+        return sanitizePersistedConfig({ ...DEFAULT_INTERPRETER_CONFIG, ...parsed });
       } catch {
         return { ...DEFAULT_INTERPRETER_CONFIG };
       }
@@ -276,13 +312,14 @@ export const interpreterService = {
   },
 
   async saveSettings(config: InterpreterConfig): Promise<void> {
+    const safeCfg = sanitizePersistedConfig(config);
     if (!isTauri()) {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(safeCfg));
       }
       return;
     }
-    await invokeCmd('interpreter_save_settings', { config });
+    await invokeCmd('interpreter_save_settings', { config: safeCfg });
   },
 
   async resetSettings(): Promise<InterpreterConfig> {
@@ -332,7 +369,9 @@ export const interpreterService = {
 
   async getSessionSegments(meetingId: string): Promise<InterpreterTranscriptSegment[]> {
     if (!isTauri()) return [];
-    return await invokeCmd<InterpreterTranscriptSegment[]>('interpreter_get_session_segments', { meetingId });
+    return await invokeCmd<InterpreterTranscriptSegment[]>('interpreter_get_session_segments', {
+      meetingId,
+    });
   },
 
   async getDiagnostics(): Promise<InterpreterDiagnostics> {
@@ -345,9 +384,15 @@ export const interpreterService = {
         duplicateEventsPrevented: 0,
         segmentsProcessed: 0,
         translationFailures: 0,
+        lastSttLatencyMs: 0,
         lastTranslationLatencyMs: 0,
         avgTranslationLatencyMs: 0,
         lastTtsLatencyMs: 0,
+        lastE2eLatencyMs: 0,
+        p50E2eLatencyMs: 0,
+        p95E2eLatencyMs: 0,
+        p99E2eLatencyMs: 0,
+        targetDelayExceeded: false,
         ttsQueueDepth: 0,
         ttsStaleDropped: 0,
         ttsFailures: 0,
@@ -363,12 +408,67 @@ export const interpreterService = {
   },
 
   async listOutputDevices(): Promise<string[]> {
-    if (!isTauri()) return ['Default Headphones / Speakers'];
+    if (!isTauri()) return ['MacBook Air Speakers', 'External Headphones'];
     try {
       return await invokeCmd<string[]>('interpreter_list_output_devices');
     } catch {
       return [];
     }
+  },
+
+  async testMicrophone(micDeviceId?: string | null): Promise<AudioDeviceTestResult> {
+    if (!isTauri()) {
+      return {
+        ok: true,
+        deviceName: micDeviceId || 'Default Microphone',
+        durationMs: 400,
+        peakRms: 0.05,
+        message: 'Stub microphone test active.',
+      };
+    }
+    return await invokeCmd<AudioDeviceTestResult>('interpreter_test_microphone', {
+      micDeviceId: micDeviceId ?? null,
+    });
+  },
+
+  async testOutputDevice(outputDeviceId?: string | null): Promise<AudioDeviceTestResult> {
+    if (!isTauri()) {
+      return {
+        ok: true,
+        deviceName: outputDeviceId || 'Default Output Device',
+        durationMs: 350,
+        peakRms: 0.14,
+        message: 'Stub speaker/headphone chime test played.',
+      };
+    }
+    return await invokeCmd<AudioDeviceTestResult>('interpreter_test_output_device', {
+      outputDeviceId: outputDeviceId ?? null,
+    });
+  },
+
+  async testTranslatedAudio(params: {
+    language: string;
+    voice?: string | null;
+    outputDeviceId?: string | null;
+    speed?: number;
+    pitch?: number;
+  }): Promise<AudioDeviceTestResult> {
+    if (!isTauri()) {
+      return {
+        ok: true,
+        deviceName: params.outputDeviceId || 'Default Output Device',
+        durationMs: 900,
+        peakRms: 0.18,
+        message: 'Stub translated audio preview completed.',
+      };
+    }
+    return await invokeCmd<AudioDeviceTestResult>('interpreter_test_translated_audio', {
+      language: params.language,
+      voice: params.voice ?? null,
+      outputDeviceId: params.outputDeviceId ?? null,
+      speed: params.speed ?? 1.0,
+      pitch: params.pitch ?? 1.0,
+    });
   },
 
   async detectVirtualMics(): Promise<VirtualMicInfo> {
