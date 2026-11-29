@@ -794,6 +794,30 @@ export const ImportAudioModal: React.FC = () => {
               })}
             </div>
 
+            {/* Runtime Failure Card (when active import fails, e.g. missing Audio tools) */}
+            {modalState === 'failed' && inlineError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 flex-none text-red-500 mt-0.5" />
+                <div className="flex-1 space-y-1">
+                  <p className="text-[11px] leading-relaxed text-red-700">{inlineError}</p>
+                  {inlineError.includes('Audio converter needed') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeModal('import');
+                        setSettingsTab('general');
+                        setCurrentScreen('settings');
+                      }}
+                      className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563eb] hover:text-[#1d4ed8] underline cursor-pointer"
+                    >
+                      <span>Open Settings to download Audio tools</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Footer Actions */}
             <div className="flex items-center justify-between pt-3 border-t border-[#f1f3f5]">
               <div className="flex items-center gap-1.5 text-[11px] text-[#6b7280]">
@@ -904,6 +928,20 @@ export const ImportAudioModal: React.FC = () => {
                   <div className="flex-1 space-y-1">
                     <p className="font-bold">Validation or Import Error</p>
                     <p className="text-[11px] leading-relaxed text-red-600">{inlineError}</p>
+                    {inlineError.includes('Audio converter needed') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeModal('import');
+                          setSettingsTab('general');
+                          setCurrentScreen('settings');
+                        }}
+                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563eb] hover:text-[#1d4ed8] underline cursor-pointer"
+                      >
+                        <span>Open Settings to download Audio tools</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
                   <button
                     type="button"

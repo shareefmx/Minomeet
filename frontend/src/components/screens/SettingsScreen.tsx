@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
+import { AudioToolsSettingsCard } from '../settings/AudioToolsCard';
 import { useAppVersion } from '../../hooks/useAppVersion';
 import { REPO_URL, GITHUB_REPO, GITHUB_OWNER } from '../../config/app';
 import { api, toCanonicalModelId } from '../../services/api';
@@ -4098,6 +4099,9 @@ if (!settings) return null;
         {/* 7. GENERAL TAB */}
         {settingsTab === 'general' && (
           <div className="space-y-4">
+            {/* Audio Tools Card */}
+            <AudioToolsSettingsCard />
+
             {/* Desktop Notifications Card */}
             <div className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3">
               <div className="flex items-center justify-between pb-2.5 border-b border-[#f3f4f6]">

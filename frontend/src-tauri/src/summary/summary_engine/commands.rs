@@ -175,6 +175,7 @@ pub async fn builtin_ai_download_model<R: Runtime>(
         .await
     {
         Ok(_) => {
+            crate::summary::ai_provider_store::clear_cached_health_state();
             let model_size_mb = get_model_by_name(&model_name)
                 .map(|m| m.size_mb as f64)
                 .unwrap_or(2614.0);
@@ -190,6 +191,7 @@ pub async fn builtin_ai_download_model<R: Runtime>(
                     "status": "completed"
                 }),
             );
+            let _ = app.emit("ai-settings-changed", ());
             Ok(())
         },
         Err(e) => {
@@ -251,7 +253,8 @@ pub async fn builtin_ai_cancel_download<R: Runtime>(
 
 /// Delete a corrupted or available model file
 #[tauri::command]
-pub async fn builtin_ai_delete_model(
+pub async fn builtin_ai_delete_model<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, ModelManagerState>,
     model_name: String,
 ) -> Result<(), String> {
@@ -266,7 +269,11 @@ pub async fn builtin_ai_delete_model(
     manager
         .delete_model(&model_name)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+
+    crate::summary::ai_provider_store::clear_cached_health_state();
+    let _ = app.emit("ai-settings-changed", ());
+    Ok(())
 }
 
 /// Check if a model is ready to use

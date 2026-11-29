@@ -302,11 +302,14 @@ export const MeetingProvider: React.FC<{
   };
 
   const startCalendarSignIn = async (provider: 'google' | 'microsoft') => {
+    const isProdBuild = process.env.NODE_ENV === 'production';
     if (provider === 'google' && !calendarProvidersConfig.googleConfigured) {
       setCalendarSignInState({
         status: 'error',
         provider,
-        error: 'Google sign-in is not configured. Add MINOMEET_GOOGLE_CLIENT_ID to your environment or .env file.'
+        error: isProdBuild
+          ? 'This build has no Google sign-in configured'
+          : 'Google sign-in is not configured. Add MINOMEET_GOOGLE_CLIENT_ID to your environment or .env file.'
       });
       return;
     }
@@ -314,7 +317,9 @@ export const MeetingProvider: React.FC<{
       setCalendarSignInState({
         status: 'error',
         provider,
-        error: 'Microsoft sign-in is not configured. Add MINOMEET_MICROSOFT_CLIENT_ID to your environment or .env file.'
+        error: isProdBuild
+          ? 'This build has no Microsoft sign-in configured'
+          : 'Microsoft sign-in is not configured. Add MINOMEET_MICROSOFT_CLIENT_ID to your environment or .env file.'
       });
       return;
     }

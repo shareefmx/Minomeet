@@ -445,6 +445,27 @@ pub fn has_video_stream(path: &Path) -> bool {
     false
 }
 
+/// Verify FFmpeg is available before inspecting or converting media that requires it.
+pub(crate) fn ensure_ffmpeg_for_media<F>(path: &Path, resolver: F) -> Result<()>
+where
+    F: FnOnce() -> Option<PathBuf>,
+{
+    let is_mp4 = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("mp4"))
+        .unwrap_or(false);
+    if (is_mp4 || has_video_stream(path) || super::decoder::needs_ffmpeg_conversion(path))
+        && resolver().is_none()
+    {
+        return Err(anyhow!(
+            "{}",
+            crate::audio::ffmpeg::AUDIO_CONVERTER_NEEDED_MESSAGE
+        ));
+    }
+    Ok(())
+}
+
 /// Check if an audio/video file contains an audio stream
 pub fn has_audio_stream(path: &Path) -> bool {
     if let Some(ffmpeg_path) = crate::audio::ffmpeg::find_ffmpeg_path() {
@@ -473,7 +494,7 @@ pub fn has_audio_stream(path: &Path) -> bool {
 /// Extract media duration using FFmpeg
 pub fn extract_duration_with_ffmpeg(path: &Path) -> Result<f64> {
     let ffmpeg_path = crate::audio::ffmpeg::find_ffmpeg_path()
-        .ok_or_else(|| anyhow!("FFmpeg not found"))?;
+        .ok_or_else(|| anyhow!("{}", crate::audio::ffmpeg::AUDIO_CONVERTER_NEEDED_MESSAGE))?;
 
     let path_str = path.to_str().ok_or_else(|| anyhow!("Invalid path"))?;
     let mut cmd = std::process::Command::new(ffmpeg_path);
@@ -530,12 +551,12 @@ pub fn extract_audio_from_video_cancellable(
     cancellation_token: &Arc<AtomicBool>,
     child_pid_slot: &Arc<Mutex<Option<u32>>>,
 ) -> Result<()> {
+    let ffmpeg_path = crate::audio::ffmpeg::find_ffmpeg_path()
+        .ok_or_else(|| anyhow!("{}", crate::audio::ffmpeg::AUDIO_CONVERTER_NEEDED_MESSAGE))?;
+
     if !has_audio_stream(source_path) {
         return Err(anyhow!("This video has no audio track"));
     }
-
-    let ffmpeg_path = crate::audio::ffmpeg::find_ffmpeg_path()
-        .ok_or_else(|| anyhow!("FFmpeg not found. Required to convert video to audio."))?;
 
     let source_str = source_path
         .to_str()
@@ -653,6 +674,8 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
             MAX_FILE_SIZE_BYTES / (1024 * 1024 * 1024)
         ));
     }
+
+    ensure_ffmpeg_for_media(path, crate::audio::ffmpeg::find_ffmpeg_path)?;
 
     let is_video = has_video_stream(path);
     if is_video && !has_audio_stream(path) {
@@ -792,6 +815,8 @@ async fn run_import_pipeline<R: Runtime>(
     if !source.exists() {
         return Err(anyhow!("Source file not found: {}", source.display()));
     }
+
+    ensure_ffmpeg_for_media(&source, crate::audio::ffmpeg::find_ffmpeg_path)?;
 
     let is_video = has_video_stream(&source);
     if is_video && !has_audio_stream(&source) {
@@ -2739,5 +2764,28 @@ mod tests {
         );
         assert!(res.is_err());
         assert!(res.unwrap_err().to_string().contains("cancelled"));
+    }
+
+    #[test]
+    fn test_ensure_ffmpeg_for_media_reports_missing_and_allows_wav() {
+        let missing_resolver = || None;
+        let present_resolver = || Some(PathBuf::from("/mock/ffmpeg"));
+
+        // WAV does not require ffmpeg
+        assert!(ensure_ffmpeg_for_media(Path::new("meeting.wav"), missing_resolver).is_ok());
+
+        // Video and ffmpeg-only formats return clear Audio converter needed message when missing
+        for file in ["meeting.mp4", "recording.mkv", "clip.mov"] {
+            let err = ensure_ffmpeg_for_media(Path::new(file), missing_resolver)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("Audio converter needed"),
+                "Expected 'Audio converter needed' for {}, got: {}",
+                file,
+                err
+            );
+            assert!(ensure_ffmpeg_for_media(Path::new(file), present_resolver).is_ok());
+        }
     }
 }

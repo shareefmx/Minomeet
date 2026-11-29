@@ -201,12 +201,18 @@ pub async fn calendar_start_sign_in(
     match prov.as_str() {
         "google" => {
             if !google::is_configured() {
-                return Err("Google Calendar is not configured. Set MINOMEET_GOOGLE_CLIENT_ID and MINOMEET_GOOGLE_CLIENT_SECRET.".to_string());
+                return Err(google::missing_oauth_config_error(
+                    "Google",
+                    "Set MINOMEET_GOOGLE_CLIENT_ID and MINOMEET_GOOGLE_CLIENT_SECRET.",
+                ));
             }
         }
         "microsoft" => {
             if !microsoft::is_configured() {
-                return Err("Microsoft Outlook is not configured. Set MINOMEET_MICROSOFT_CLIENT_ID.".to_string());
+                return Err(google::missing_oauth_config_error(
+                    "Microsoft",
+                    "Set MINOMEET_MICROSOFT_CLIENT_ID.",
+                ));
             }
         }
         _ => return Err(format!("Unsupported provider: {}", provider)),

@@ -1,377 +1,339 @@
-// ============================================================================
-// FFmpeg Binary Bundling
-// ============================================================================
-// Download and bundle FFmpeg binaries at build-time to eliminate runtime download delays
+use flate2::read::GzDecoder;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::env;
+use std::fs::{self};
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
-/// Download and bundle FFmpeg binary for current target platform
-/// Checks cache first, downloads only if missing or corrupted
-pub fn ensure_ffmpeg_binary() {
-    let target = std::env::var("TARGET")
-        .or_else(|_| std::env::var("HOST"))
-        .expect("Neither TARGET nor HOST environment variable set");
+const MANIFEST_JSON: &str = include_str!("../ffmpeg-sources.json");
 
-    println!(
-        "cargo:warning=🎬 Checking FFmpeg binary for target: {}",
-        target
-    );
-
-    let binary_name = if target.contains("windows") {
-        format!("ffmpeg-{}.exe", target)
-    } else {
-        format!("ffmpeg-{}", target)
-    };
-
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
-        .expect("CARGO_MANIFEST_DIR environment variable not set");
-    let binaries_dir = std::path::PathBuf::from(&manifest_dir).join("binaries");
-    let binary_path = binaries_dir.join(&binary_name);
-
-    // Cache check: Skip download if binary exists and works
-    if binary_path.exists() {
-        println!(
-            "cargo:warning=🔍 Found cached FFmpeg binary: {}",
-            binary_name
-        );
-        if verify_ffmpeg_binary(&binary_path) {
-            println!(
-                "cargo:warning=✅ FFmpeg binary already cached and verified: {}",
-                binary_name
-            );
-            return;
-        } else {
-            println!("cargo:warning=⚠️  Cached FFmpeg binary appears corrupted, re-downloading...");
-            let _ = std::fs::remove_file(&binary_path);
-        }
-    }
-
-    println!(
-        "cargo:warning=📥 FFmpeg binary not found, downloading for {}",
-        target
-    );
-
-    // Create binaries directory if it doesn't exist
-    if !binaries_dir.exists() {
-        std::fs::create_dir_all(&binaries_dir).expect("Failed to create binaries directory");
-    }
-
-    // Download and extract
-    match download_and_extract_ffmpeg(&target, &binary_path) {
-        Ok(()) => {
-            println!(
-                "cargo:warning=✅ FFmpeg binary downloaded successfully: {}",
-                binary_name
-            );
-
-            // Verify downloaded binary works
-            if !verify_ffmpeg_binary(&binary_path) {
-                panic!("⚠️  Downloaded FFmpeg binary verification failed!");
-            }
-        }
-        Err(e) => {
-            panic!("⚠️  Failed to download FFmpeg: {}", e);
-        }
-    }
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfmpegManifest {
+    pub targets: HashMap<String, FfmpegTargetSpec>,
 }
 
-/// Download FFmpeg from platform-specific URL and extract to target location
-fn download_and_extract_ffmpeg(
-    target: &str,
-    output_path: &std::path::PathBuf,
-) -> Result<(), String> {
-    use std::io::Write;
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfmpegTargetSpec {
+    pub url: String,
+    pub archive_type: String,
+    pub archive_sha256: String,
+    pub binary_sha256: Option<String>,
+    pub sidecar_name: String,
+    pub runtime_binary_name: String,
+    pub version: String,
+    pub license: String,
+}
+
+/// Ensures an LGPL static FFmpeg binary matching `TARGET` exists in `binaries/`
+/// for Tauri `externalBin` bundling without modifying valid existing files.
+pub fn ensure_ffmpeg_binary() {
+    println!("cargo:rerun-if-changed=ffmpeg-sources.json");
+    println!("cargo:rerun-if-env-changed=SKIP_FFMPEG_DOWNLOAD");
+    println!("cargo:rerun-if-env-changed=TARGET");
+
+    if env::var("SKIP_FFMPEG_DOWNLOAD").is_ok() {
+        println!("cargo:warning=SKIP_FFMPEG_DOWNLOAD is set; skipping FFmpeg sidecar check");
+        return;
+    }
+
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
+    let target_triple = env::var("TARGET").expect("TARGET not set");
+    let host_triple = env::var("HOST").unwrap_or_else(|_| target_triple.clone());
+
+    let binaries_dir = PathBuf::from(&manifest_dir).join("binaries");
+    ensure_ffmpeg_binary_in(&binaries_dir, &target_triple, &host_triple)
+        .unwrap_or_else(|err| panic!("Failed to provision LGPL FFmpeg for {}: {}", target_triple, err));
+}
+
+pub fn load_manifest() -> FfmpegManifest {
+    serde_json::from_str(MANIFEST_JSON).expect("Failed to parse ffmpeg-sources.json")
+}
+
+pub fn ensure_ffmpeg_binary_in(
+    binaries_dir: &Path,
+    target_triple: &str,
+    host_triple: &str,
+) -> Result<PathBuf, String> {
+    let manifest = load_manifest();
+    let spec = manifest.targets.get(target_triple).ok_or_else(|| {
+        format!(
+            "No pinned LGPL FFmpeg build configured in ffmpeg-sources.json for target '{}'",
+            target_triple
+        )
+    })?;
+
+    ensure_ffmpeg_binary_with_spec(binaries_dir, spec, host_triple == target_triple)
+}
+
+pub fn ensure_ffmpeg_binary_with_spec(
+    binaries_dir: &Path,
+    spec: &FfmpegTargetSpec,
+    verify_version: bool,
+) -> Result<PathBuf, String> {
+    let binary_path = binaries_dir.join(&spec.sidecar_name);
+    let stamp_path = binaries_dir.join(format!("{}.sha256", spec.sidecar_name));
+
+    if binary_matches_pinned_spec(&binary_path, &stamp_path, spec) {
+        let already_exec = is_executable(&binary_path);
+        let version_ok = !verify_version || verify_ffmpeg_binary(&binary_path);
+        if already_exec && version_ok {
+            // Completely idempotent fast path: do NOT write, copy, chmod, or touch.
+            return Ok(binary_path);
+        }
+        if !already_exec && version_ok {
+            ensure_executable_permissions_if_needed(&binary_path);
+            if !verify_version || verify_ffmpeg_binary(&binary_path) {
+                return Ok(binary_path);
+            }
+        }
+    }
 
     println!(
-        "cargo:warning=🌐 Fetching FFmpeg download URL for {}",
-        target
+        "cargo:warning=Downloading pinned {} FFmpeg {} ({})...",
+        spec.license, spec.version, spec.sidecar_name
     );
 
-    // Get platform-specific download URL
-    let url = get_ffmpeg_url_for_target(target)?;
+    fs::create_dir_all(binaries_dir).map_err(|err| {
+        format!(
+            "Failed to create binaries directory {}: {}",
+            binaries_dir.display(),
+            err
+        )
+    })?;
 
-    println!("cargo:warning=⬇️  Downloading from: {}", url);
+    download_and_verify_ffmpeg(&binary_path, &stamp_path, spec)?;
 
-    // Download with timeout (using reqwest from build-dependencies)
+    ensure_executable_permissions_if_needed(&binary_path);
+    if verify_version && !verify_ffmpeg_binary(&binary_path) {
+        return Err(format!(
+            "Downloaded FFmpeg sidecar {} failed `-version` verification",
+            binary_path.display()
+        ));
+    }
+
+    Ok(binary_path)
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn binary_matches_pinned_spec(
+    binary_path: &Path,
+    stamp_path: &Path,
+    spec: &FfmpegTargetSpec,
+) -> bool {
+    if !binary_path.is_file() {
+        return false;
+    }
+    if let Some(expected_bin_hash) = &spec.binary_sha256 {
+        if let Ok(bytes) = fs::read(binary_path) {
+            return sha256_hex(&bytes) == *expected_bin_hash;
+        }
+        return false;
+    }
+    if let Ok(stamp) = fs::read_to_string(stamp_path) {
+        return stamp.trim() == spec.archive_sha256;
+    }
+    false
+}
+
+fn download_and_verify_ffmpeg(
+    dest_path: &Path,
+    stamp_path: &Path,
+    spec: &FfmpegTargetSpec,
+) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(600)) // 10 min timeout for large downloads
+        .timeout(std::time::Duration::from_secs(300))
         .build()
-        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
     let response = client
-        .get(&url)
+        .get(&spec.url)
         .send()
-        .map_err(|e| format!("Failed to download: {}", e))?;
+        .map_err(|e| format!("Network request to {} failed: {}", spec.url, e))?;
 
     if !response.status().is_success() {
-        return Err(format!("HTTP error: {}", response.status()));
+        return Err(format!(
+            "HTTP {} while downloading {}",
+            response.status(),
+            spec.url
+        ));
     }
 
-    let total_size = response.content_length().unwrap_or(0);
-    println!(
-        "cargo:warning=📦 Download size: {:.1} MB",
-        total_size as f64 / 1_048_576.0
-    );
+    let archive_bytes = response
+        .bytes()
+        .map_err(|e| format!("Failed reading response bytes: {}", e))?;
 
-    // Download to temp file
-    let temp_dir = std::env::temp_dir();
-    let archive_filename = url.split('/').next_back().unwrap_or("ffmpeg-archive");
-    let archive_path = temp_dir.join(format!("ffmpeg-build-{}-{}", target, archive_filename));
-
-    {
-        let mut file = std::fs::File::create(&archive_path)
-            .map_err(|e| format!("Failed to create temp file: {}", e))?;
-
-        let content = response
-            .bytes()
-            .map_err(|e| format!("Failed to read response: {}", e))?;
-
-        file.write_all(&content)
-            .map_err(|e| format!("Failed to write archive: {}", e))?;
+    let actual_archive_sha = sha256_hex(&archive_bytes);
+    if actual_archive_sha != spec.archive_sha256 {
+        return Err(format!(
+            "SHA256 checksum mismatch for {} (expected {}, got {})",
+            spec.url, spec.archive_sha256, actual_archive_sha
+        ));
     }
 
-    println!("cargo:warning=📦 Downloaded to: {:?}", archive_path);
-    println!("cargo:warning=📂 Extracting FFmpeg binary...");
+    let binary_bytes = extract_binary_from_archive(&archive_bytes, spec)?;
+    if let Some(expected_bin_hash) = &spec.binary_sha256 {
+        let actual_bin_sha = sha256_hex(&binary_bytes);
+        if actual_bin_sha != *expected_bin_hash {
+            return Err(format!(
+                "Extracted binary SHA256 mismatch (expected {}, got {})",
+                expected_bin_hash, actual_bin_sha
+            ));
+        }
+    }
 
-    // Extract binary (platform-specific)
-    extract_ffmpeg_from_archive(&archive_path, target, output_path)?;
+    // Only write and rename if the destination does not exist or content actually differs
+    let needs_write = match fs::read(dest_path) {
+        Ok(existing) => existing != binary_bytes,
+        Err(_) => true,
+    };
 
-    // Cleanup archive
-    let _ = std::fs::remove_file(&archive_path);
+    if needs_write {
+        let file_name = dest_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("ffmpeg");
+        let tmp_path = dest_path.with_file_name(format!(".{}.tmp", file_name));
+        fs::write(&tmp_path, &binary_bytes).map_err(|e| {
+            format!(
+                "Failed writing temporary binary {}: {}",
+                tmp_path.display(),
+                e
+            )
+        })?;
+        fs::rename(&tmp_path, dest_path)
+            .map_err(|e| format!("Failed installing binary {}: {}", dest_path.display(), e))?;
+    }
 
-    println!("cargo:warning=✨ Extraction complete");
+    let expected_stamp = format!("{}\n", spec.archive_sha256);
+    if fs::read_to_string(stamp_path).ok().as_deref() != Some(expected_stamp.as_str()) {
+        let _ = fs::write(stamp_path, expected_stamp);
+    }
 
     Ok(())
 }
 
-/// Get FFmpeg download URL for specific target triple
-fn get_ffmpeg_url_for_target(target: &str) -> Result<String, String> {
-    // Platform-specific URLs
-    let url = if target.contains("windows") {
-        // Windows
-        "https://github.com/Zackriya-Solutions/ffmpeg-binaries/releases/download/0.0.1/ffmpeg-8.0.1-essentials_build.zip"
-    } else if target.contains("apple") {
-        if target.contains("aarch64") {
-            // Apple Silicon (M1/M2/M3)
-            "https://github.com/Zackriya-Solutions/ffmpeg-binaries/releases/download/0.0.1/ffmpeg80arm.zip"
-        } else {
-            // Intel Mac
-            "https://github.com/Zackriya-Solutions/ffmpeg-binaries/releases/download/0.0.1/ffmpeg-8.0.1.zip"
+fn extract_binary_from_archive(
+    archive_bytes: &[u8],
+    spec: &FfmpegTargetSpec,
+) -> Result<Vec<u8>, String> {
+    match spec.archive_type.as_str() {
+        "gz" => {
+            let mut decoder = GzDecoder::new(Cursor::new(archive_bytes));
+            let mut out = Vec::new();
+            decoder
+                .read_to_end(&mut out)
+                .map_err(|e| format!("Failed decompressing .gz archive: {}", e))?;
+            Ok(out)
         }
-    } else if target.contains("linux") {
-        if target.contains("aarch64") || target.contains("arm") {
-            // Linux ARM64
-            "https://github.com/Zackriya-Solutions/ffmpeg-binaries/releases/download/0.0.1/ffmpeg-release-arm64-static.tar.xz"
-        } else {
-            // Linux x86_64
-            "https://github.com/Zackriya-Solutions/ffmpeg-binaries/releases/download/0.0.1/ffmpeg-release-amd64-static.tar.xz"
+        "zip" => {
+            let mut archive = zip::ZipArchive::new(Cursor::new(archive_bytes))
+                .map_err(|e| format!("Failed opening .zip archive: {}", e))?;
+            for idx in 0..archive.len() {
+                let mut file = archive
+                    .by_index(idx)
+                    .map_err(|e| format!("Failed reading zip entry {}: {}", idx, e))?;
+                if file.is_dir() {
+                    continue;
+                }
+                let matches_name = Path::new(file.name())
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    == Some(spec.runtime_binary_name.as_str());
+                if matches_name {
+                    let mut out = Vec::new();
+                    file.read_to_end(&mut out)
+                        .map_err(|e| format!("Failed reading {} from zip: {}", file.name(), e))?;
+                    return Ok(out);
+                }
+            }
+            Err(format!(
+                "Binary '{}' not found inside zip archive",
+                spec.runtime_binary_name
+            ))
         }
-    } else {
-        return Err(format!("Unsupported target platform: {}", target));
-    };
-
-    Ok(url.to_string())
+        "tar.xz" => {
+            let xz_decoder = xz2::read::XzDecoder::new(Cursor::new(archive_bytes));
+            let mut archive = tar::Archive::new(xz_decoder);
+            let entries = archive
+                .entries()
+                .map_err(|e| format!("Failed reading tar.xz entries: {}", e))?;
+            for entry in entries {
+                let mut entry = entry.map_err(|e| format!("Invalid tar entry: {}", e))?;
+                if !entry.header().entry_type().is_file() {
+                    continue;
+                }
+                let entry_path = entry
+                    .path()
+                    .map_err(|e| format!("Invalid path in tar archive: {}", e))?;
+                let matches_name = entry_path.file_name().and_then(|n| n.to_str())
+                    == Some(spec.runtime_binary_name.as_str());
+                if matches_name {
+                    let mut out = Vec::new();
+                    entry
+                        .read_to_end(&mut out)
+                        .map_err(|e| format!("Failed reading binary from tar.xz: {}", e))?;
+                    return Ok(out);
+                }
+            }
+            Err(format!(
+                "Binary '{}' not found inside tar.xz archive",
+                spec.runtime_binary_name
+            ))
+        }
+        other => Err(format!("Unsupported FFmpeg archive type '{}'", other)),
+    }
 }
 
-/// Extract FFmpeg binary from downloaded archive (handles ZIP and TAR.XZ)
-fn extract_ffmpeg_from_archive(
-    archive_path: &std::path::Path,
-    target: &str,
-    output_path: &std::path::PathBuf,
-) -> Result<(), String> {
-    let extract_dir = std::env::temp_dir().join(format!("ffmpeg-extract-{}", target));
-
-    // Clean old extraction directory
-    let _ = std::fs::remove_dir_all(&extract_dir);
-    std::fs::create_dir_all(&extract_dir)
-        .map_err(|e| format!("Failed to create extract dir: {}", e))?;
-
-    // Determine archive format from extension
-    let archive_str = archive_path.to_string_lossy();
-
-    if archive_str.ends_with(".zip") {
-        extract_zip(archive_path, &extract_dir)?;
-    } else if archive_str.ends_with(".tar.xz") || archive_str.ends_with(".txz") {
-        extract_tar_xz(archive_path, &extract_dir)?;
-    } else {
-        return Err(format!("Unsupported archive format: {}", archive_str));
-    }
-
-    // Find extracted FFmpeg binary (platform-specific locations)
-    let ffmpeg_binary = find_ffmpeg_in_extracted_dir(&extract_dir, target)?;
-
-    println!("cargo:warning=📋 Found FFmpeg at: {:?}", ffmpeg_binary);
-
-    // Copy to target location
-    std::fs::copy(&ffmpeg_binary, output_path)
-        .map_err(|e| format!("Failed to copy binary to binaries/: {}", e))?;
-
-    // Set executable permissions on Unix systems
+fn is_executable(binary_path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(output_path)
-            .map_err(|e| format!("Failed to get metadata: {}", e))?
-            .permissions();
-        perms.set_mode(0o755); // rwxr-xr-x
-        std::fs::set_permissions(output_path, perms)
-            .map_err(|e| format!("Failed to set executable permissions: {}", e))?;
-        println!("cargo:warning=🔐 Set executable permissions");
+        fs::metadata(binary_path)
+            .map(|meta| (meta.permissions().mode() & 0o111) != 0)
+            .unwrap_or(false)
     }
-
-    // Cleanup extraction directory
-    let _ = std::fs::remove_dir_all(&extract_dir);
-
-    Ok(())
-}
-
-/// Extract ZIP archive (Windows, macOS)
-fn extract_zip(
-    archive_path: &std::path::Path,
-    extract_dir: &std::path::Path,
-) -> Result<(), String> {
-    let file =
-        std::fs::File::open(archive_path).map_err(|e| format!("Failed to open ZIP: {}", e))?;
-
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("Failed to read ZIP archive: {}", e))?;
-
-    for i in 0..archive.len() {
-        let mut file = archive
-            .by_index(i)
-            .map_err(|e| format!("Failed to read ZIP entry {}: {}", i, e))?;
-
-        // Use enclosed_name() to prevent Zip Slip path traversal attacks
-        let outpath = match file.enclosed_name() {
-            Some(name) => extract_dir.join(name),
-            None => {
-                // Skip entries with path traversal sequences (e.g., "../")
-                println!(
-                    "cargo:warning=⚠️  Skipping suspicious ZIP entry: {}",
-                    file.name()
-                );
-                continue;
-            }
-        };
-
-        if file.is_dir() {
-            // Directory
-            std::fs::create_dir_all(&outpath)
-                .map_err(|e| format!("Failed to create directory: {}", e))?;
-        } else {
-            // File
-            if let Some(parent) = outpath.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create parent directory: {}", e))?;
-            }
-
-            let mut outfile = std::fs::File::create(&outpath)
-                .map_err(|e| format!("Failed to create output file: {}", e))?;
-
-            std::io::copy(&mut file, &mut outfile)
-                .map_err(|e| format!("Failed to extract file: {}", e))?;
-        }
-
-        // Set Unix permissions if available
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if let Some(mode) = file.unix_mode() {
-                std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode)).ok();
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// Extract TAR.XZ archive (Linux)
-fn extract_tar_xz(
-    archive_path: &std::path::Path,
-    extract_dir: &std::path::Path,
-) -> Result<(), String> {
-    let file =
-        std::fs::File::open(archive_path).map_err(|e| format!("Failed to open TAR.XZ: {}", e))?;
-
-    // Decompress XZ
-    let decompressor = xz2::read::XzDecoder::new(file);
-
-    // Extract TAR
-    let mut archive = tar::Archive::new(decompressor);
-    archive
-        .unpack(extract_dir)
-        .map_err(|e| format!("Failed to extract TAR: {}", e))?;
-
-    Ok(())
-}
-
-/// Find FFmpeg binary in extracted directory (handles nested structures)
-fn find_ffmpeg_in_extracted_dir(
-    extract_dir: &std::path::Path,
-    target: &str,
-) -> Result<std::path::PathBuf, String> {
-    let executable_name = if target.contains("windows") {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-
-    // Search patterns (in priority order)
-    let search_patterns = [
-        extract_dir.join(executable_name),             // Flat: ffmpeg
-        extract_dir.join("bin").join(executable_name), // Nested: bin/ffmpeg
-    ];
-
-    // Try direct paths first
-    for pattern in &search_patterns {
-        if pattern.exists() && pattern.is_file() {
-            return Ok(pattern.clone());
-        }
-    }
-
-    // Recursive search for nested directories (e.g., ffmpeg-6.0-full_build/bin/ffmpeg.exe)
-    for entry in
-        std::fs::read_dir(extract_dir).map_err(|e| format!("Failed to read extract dir: {}", e))?
+    #[cfg(not(unix))]
     {
-        let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
-        let path = entry.path();
+        binary_path.is_file()
+    }
+}
 
-        if path.is_dir() {
-            // Check bin/ subdirectory
-            let bin_path = path.join("bin").join(executable_name);
-            if bin_path.exists() && bin_path.is_file() {
-                return Ok(bin_path);
-            }
-
-            // Check root of subdirectory
-            let root_path = path.join(executable_name);
-            if root_path.exists() && root_path.is_file() {
-                return Ok(root_path);
+fn ensure_executable_permissions_if_needed(binary_path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(binary_path) {
+            let mode = meta.permissions().mode();
+            if (mode & 0o111) == 0 {
+                let mut perms = meta.permissions();
+                perms.set_mode(mode | 0o755);
+                let _ = fs::set_permissions(binary_path, perms);
             }
         }
     }
-
-    Err(format!(
-        "FFmpeg binary '{}' not found in extracted archive",
-        executable_name
-    ))
+    #[cfg(not(unix))]
+    {
+        let _ = binary_path;
+    }
 }
 
-/// Verify FFmpeg binary is functional (runs -version successfully)
-fn verify_ffmpeg_binary(path: &std::path::PathBuf) -> bool {
-    match std::process::Command::new(path).arg("-version").output() {
-        Ok(output) => {
-            if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                if let Some(version_line) = stdout.lines().next() {
-                    println!(
-                        "cargo:warning=✅ FFmpeg verification passed: {}",
-                        version_line
-                    );
-                }
-                true
-            } else {
-                false
-            }
+fn verify_ffmpeg_binary(binary_path: &Path) -> bool {
+    match Command::new(binary_path).arg("-version").output() {
+        Ok(output) if output.status.success() => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            !stdout.contains("--enable-gpl") && !stdout.is_empty()
         }
-        Err(_) => false,
+        _ => false,
     }
 }

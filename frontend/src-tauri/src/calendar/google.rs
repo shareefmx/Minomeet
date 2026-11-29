@@ -28,6 +28,8 @@ pub fn load_from_env_file(key: &str) -> Option<String> {
                 candidate_paths.push(dir.join(".env.local"));
                 candidate_paths.push(dir.join("frontend").join(".env"));
                 candidate_paths.push(dir.join("frontend").join(".env.local"));
+                candidate_paths.push(dir.join("frontend").join("src-tauri").join(".env"));
+                candidate_paths.push(dir.join("src-tauri").join(".env"));
                 curr = dir.parent();
             } else {
                 break;
@@ -44,6 +46,8 @@ pub fn load_from_env_file(key: &str) -> Option<String> {
                 candidate_paths.push(dir.join(".env.local"));
                 candidate_paths.push(dir.join("frontend").join(".env"));
                 candidate_paths.push(dir.join("frontend").join(".env.local"));
+                candidate_paths.push(dir.join("frontend").join("src-tauri").join(".env"));
+                candidate_paths.push(dir.join("src-tauri").join(".env"));
                 curr = dir.parent();
             } else {
                 break;
@@ -65,42 +69,110 @@ pub fn load_from_env_file(key: &str) -> Option<String> {
 
     for path in &candidate_paths {
         if let Ok(content) = std::fs::read_to_string(path) {
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if trimmed.starts_with('#') || !trimmed.contains('=') {
-                    continue;
-                }
-                let mut parts = trimmed.splitn(2, '=');
-                if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
-                    if k.trim() == key {
-                        let unquoted = v.trim().trim_matches('"').trim_matches('\'').trim();
-                        if !unquoted.is_empty() {
-                            return Some(unquoted.to_string());
-                        }
-                    }
-                }
+            if let Some(found) = parse_env_value(&content, key) {
+                return Some(found);
             }
         }
     }
     None
 }
 
+pub(crate) fn non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn parse_env_value(content: &str, key: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let trimmed = trimmed.strip_prefix("export ").map(str::trim).unwrap_or(trimmed);
+        let Some((k, v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if k.trim() == key {
+            let unquoted = v.trim().trim_matches('"').trim_matches('\'').trim();
+            if !unquoted.is_empty() {
+                return Some(unquoted.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn resolve_config_value(
+    primary_key: &str,
+    legacy_key: &str,
+    compiled_primary: Option<&str>,
+    compiled_legacy: Option<&str>,
+) -> Option<String> {
+    resolve_config_value_with(
+        |k| std::env::var(k).ok(),
+        compiled_primary,
+        compiled_legacy,
+        load_from_env_file,
+        primary_key,
+        legacy_key,
+    )
+}
+
+pub(crate) fn resolve_config_value_with<FEnv, FFile>(
+    env_lookup: FEnv,
+    compiled_primary: Option<&str>,
+    compiled_legacy: Option<&str>,
+    file_lookup: FFile,
+    primary_key: &str,
+    legacy_key: &str,
+) -> Option<String>
+where
+    FEnv: Fn(&str) -> Option<String>,
+    FFile: Fn(&str) -> Option<String>,
+{
+    env_lookup(primary_key)
+        .and_then(|v| non_empty(Some(&v)))
+        .or_else(|| env_lookup(legacy_key).and_then(|v| non_empty(Some(&v))))
+        .or_else(|| non_empty(compiled_primary))
+        .or_else(|| non_empty(compiled_legacy))
+        .or_else(|| file_lookup(primary_key).and_then(|v| non_empty(Some(&v))))
+        .or_else(|| file_lookup(legacy_key).and_then(|v| non_empty(Some(&v))))
+}
+
+pub(crate) fn missing_oauth_config_error(provider: &str, dev_detail: &str) -> String {
+    missing_oauth_config_error_for_mode(provider, dev_detail, cfg!(debug_assertions))
+}
+
+pub(crate) fn missing_oauth_config_error_for_mode(
+    provider: &str,
+    dev_detail: &str,
+    is_dev: bool,
+) -> String {
+    if is_dev {
+        format!("{} sign-in is not configured. {}", provider, dev_detail)
+    } else {
+        format!("This build has no {} sign-in configured", provider)
+    }
+}
+
 pub fn get_client_id() -> Option<String> {
-    std::env::var("MINOMEET_GOOGLE_CLIENT_ID")
-        .or_else(|_| std::env::var("GOOGLE_CLIENT_ID"))
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| load_from_env_file("MINOMEET_GOOGLE_CLIENT_ID"))
-        .or_else(|| load_from_env_file("GOOGLE_CLIENT_ID"))
+    resolve_config_value(
+        "MINOMEET_GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_ID",
+        option_env!("MINOMEET_GOOGLE_CLIENT_ID"),
+        option_env!("GOOGLE_CLIENT_ID"),
+    )
 }
 
 pub fn get_client_secret() -> Option<String> {
-    std::env::var("MINOMEET_GOOGLE_CLIENT_SECRET")
-        .or_else(|_| std::env::var("GOOGLE_CLIENT_SECRET"))
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| load_from_env_file("MINOMEET_GOOGLE_CLIENT_SECRET"))
-        .or_else(|| load_from_env_file("GOOGLE_CLIENT_SECRET"))
+    resolve_config_value(
+        "MINOMEET_GOOGLE_CLIENT_SECRET",
+        "GOOGLE_CLIENT_SECRET",
+        option_env!("MINOMEET_GOOGLE_CLIENT_SECRET"),
+        option_env!("GOOGLE_CLIENT_SECRET"),
+    )
 }
 
 pub fn is_configured() -> bool {
@@ -112,7 +184,9 @@ pub fn build_redirect_uri(port: u16) -> String {
 }
 
 pub fn build_auth_url(redirect_uri: &str, state: &str, pkce: &PkcePair) -> Result<String, String> {
-    let client_id = get_client_id().ok_or_else(|| "Google Client ID not configured. Please set MINOMEET_GOOGLE_CLIENT_ID.".to_string())?;
+    let client_id = get_client_id().ok_or_else(|| {
+        missing_oauth_config_error("Google", "Please set MINOMEET_GOOGLE_CLIENT_ID.")
+    })?;
     build_auth_url_for_client(&client_id, redirect_uri, state, pkce)
 }
 
@@ -160,7 +234,9 @@ pub async fn exchange_code_for_tokens(
     code_verifier: &str,
     redirect_uri: &str,
 ) -> Result<(StoredTokens, CalendarAccount), String> {
-    let client_id = get_client_id().ok_or_else(|| "Google Client ID not configured.".to_string())?;
+    let client_id = get_client_id().ok_or_else(|| {
+        missing_oauth_config_error("Google", "Please set MINOMEET_GOOGLE_CLIENT_ID.")
+    })?;
     let client_secret = get_client_secret().unwrap_or_default();
 
     let mut params = HashMap::new();
@@ -243,7 +319,12 @@ pub async fn refresh_access_token(
 ) -> Result<StoredTokens, RefreshError> {
     let client_id = match get_client_id() {
         Some(id) => id,
-        None => return Err(RefreshError::Transient("Google Client ID not configured.".to_string())),
+        None => {
+            return Err(RefreshError::Transient(missing_oauth_config_error(
+                "Google",
+                "Please set MINOMEET_GOOGLE_CLIENT_ID.",
+            )))
+        }
     };
     let client_secret = get_client_secret().unwrap_or_default();
 
@@ -686,5 +767,115 @@ mod tests {
         assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
         assert_eq!(params.get("access_type").map(String::as_str), Some("offline"));
         assert_eq!(params.get("prompt").map(String::as_str), Some("consent"));
+    }
+
+    #[test]
+    fn test_resolve_config_value_precedence_and_missing() {
+        let missing = resolve_config_value_with(
+            |_| None,
+            None,
+            None,
+            |_| None,
+            "MINOMEET_GOOGLE_CLIENT_ID",
+            "GOOGLE_CLIENT_ID",
+        );
+        assert_eq!(missing, None);
+
+        let blank_ignored = resolve_config_value_with(
+            |_| Some("   ".to_string()),
+            Some(""),
+            None,
+            |_| Some("\n".to_string()),
+            "MINOMEET_GOOGLE_CLIENT_ID",
+            "GOOGLE_CLIENT_ID",
+        );
+        assert_eq!(blank_ignored, None);
+
+        let from_compiled = resolve_config_value_with(
+            |_| None,
+            Some("compiled-client-id"),
+            None,
+            |_| Some("file-client-id".to_string()),
+            "MINOMEET_GOOGLE_CLIENT_ID",
+            "GOOGLE_CLIENT_ID",
+        );
+        assert_eq!(from_compiled.as_deref(), Some("compiled-client-id"));
+
+        let env_overrides_compiled = resolve_config_value_with(
+            |k| {
+                if k == "MINOMEET_GOOGLE_CLIENT_ID" {
+                    Some("runtime-env-id".to_string())
+                } else {
+                    None
+                }
+            },
+            Some("compiled-client-id"),
+            None,
+            |_| None,
+            "MINOMEET_GOOGLE_CLIENT_ID",
+            "GOOGLE_CLIENT_ID",
+        );
+        assert_eq!(env_overrides_compiled.as_deref(), Some("runtime-env-id"));
+
+        let from_file_fallback = resolve_config_value_with(
+            |_| None,
+            None,
+            None,
+            |k| {
+                if k == "MINOMEET_GOOGLE_CLIENT_ID" {
+                    Some("dotenv-client-id".to_string())
+                } else {
+                    None
+                }
+            },
+            "MINOMEET_GOOGLE_CLIENT_ID",
+            "GOOGLE_CLIENT_ID",
+        );
+        assert_eq!(from_file_fallback.as_deref(), Some("dotenv-client-id"));
+    }
+
+    #[test]
+    fn test_missing_oauth_config_error_formats_release_and_dev() {
+        let release_google = missing_oauth_config_error_for_mode(
+            "Google",
+            "Set MINOMEET_GOOGLE_CLIENT_ID and MINOMEET_GOOGLE_CLIENT_SECRET.",
+            false,
+        );
+        assert_eq!(release_google, "This build has no Google sign-in configured");
+        assert!(!release_google.contains("MINOMEET_"));
+
+        let release_ms = missing_oauth_config_error_for_mode(
+            "Microsoft",
+            "Set MINOMEET_MICROSOFT_CLIENT_ID.",
+            false,
+        );
+        assert_eq!(release_ms, "This build has no Microsoft sign-in configured");
+        assert!(!release_ms.contains("MINOMEET_"));
+
+        let dev_google = missing_oauth_config_error_for_mode(
+            "Google",
+            "Set MINOMEET_GOOGLE_CLIENT_ID and MINOMEET_GOOGLE_CLIENT_SECRET.",
+            true,
+        );
+        assert!(dev_google.contains("MINOMEET_GOOGLE_CLIENT_ID"));
+    }
+
+    #[test]
+    fn test_parse_env_value_handles_export_and_quotes() {
+        let content = r#"
+# comment
+MINOMEET_GOOGLE_CLIENT_ID=""
+export MINOMEET_MICROSOFT_CLIENT_ID="abc-123"
+MINOMEET_MICROSOFT_TENANT_ID='common'
+"#;
+        assert_eq!(parse_env_value(content, "MINOMEET_GOOGLE_CLIENT_ID"), None);
+        assert_eq!(
+            parse_env_value(content, "MINOMEET_MICROSOFT_CLIENT_ID").as_deref(),
+            Some("abc-123")
+        );
+        assert_eq!(
+            parse_env_value(content, "MINOMEET_MICROSOFT_TENANT_ID").as_deref(),
+            Some("common")
+        );
     }
 }

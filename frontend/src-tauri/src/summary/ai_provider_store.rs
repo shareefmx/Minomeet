@@ -803,7 +803,23 @@ pub async fn get_default_llm_status_from_pool(
         }
     };
 
-    let health = get_cached_health_state();
+    let mut health = get_cached_health_state();
+    if norm == "builtin-ai"
+        && is_builtin_ready
+        && health.last_ok == Some(false)
+        && health
+            .last_error
+            .as_deref()
+            .map(|e| {
+                let lower = e.to_ascii_lowercase();
+                lower.contains("not installed") || lower.contains("missing")
+            })
+            .unwrap_or(false)
+    {
+        // Live disk check confirmed the model is now installed; heal the stale pre-download cache.
+        health = set_cached_health_state(true, None);
+    }
+
     if ready && health.last_ok == Some(false) {
         if let Some(ref herr) = health.last_error {
             if !herr.trim().is_empty() {
@@ -1274,5 +1290,39 @@ mod tests {
             assert!(!serialized.contains("AIza"));
             assert!(!serialized.contains("sk-"));
         }
+    }
+
+    #[tokio::test]
+    async fn test_builtin_model_ready_clears_stale_not_installed_health_cache() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE settings (
+                id TEXT PRIMARY KEY,
+                provider TEXT,
+                model TEXT,
+                whisperModel TEXT,
+                ollamaEndpoint TEXT
+            );",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query("INSERT INTO settings (id, provider, model) VALUES ('1', 'builtin-ai', 'qwen3.5:4b')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // Simulate startup/post-save health check running while model download was still in progress
+        set_cached_health_state(false, Some("Built-in model not installed".to_string()));
+
+        // Once disk check reports the model is ready, status must become ready and heal the stale cache
+        let status = get_default_llm_status_from_pool(&pool, true).await.unwrap();
+        assert_eq!(status.ready, true);
+        assert_eq!(status.reason, None);
+        assert_eq!(status.last_ok, Some(true));
+        assert_eq!(status.last_error, None);
+
+        clear_cached_health_state();
     }
 }

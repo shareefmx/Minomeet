@@ -615,7 +615,43 @@ jobs:
         uses: actions/cache@v4
         with:
           path: frontend/src-tauri/binaries/ffmpeg-*
-          key: ${{ runner.os }}-ffmpeg-${{ hashFiles('frontend/src-tauri/build.rs', 'frontend/src-tauri/build/ffmpeg.rs') }}    
+          key: ${{ runner.os }}-ffmpeg-${{ inputs.target }}-${{ hashFiles('frontend/src-tauri/ffmpeg-sources.json', 'scripts/fetch-ffmpeg.mjs', 'frontend/src-tauri/build/ffmpeg.rs') }}
+
+      - name: Fetch and Verify LGPL FFmpeg Sidecar
+        shell: bash
+        run: node scripts/fetch-ffmpeg.mjs --target ${{ inputs.target }}
+
+      - name: Verify build.rs Idempotency (FFmpeg mtime Unchanged Across Two Runs)
+        shell: bash
+        run: |
+          cd frontend/src-tauri
+          SIDE_BIN=$(find binaries -maxdepth 1 -type f -name "ffmpeg-${{ inputs.target }}*" ! -name "*.sha256" | head -n 1)
+          test -n "$SIDE_BIN"
+          cargo check --message-format=short
+          TS1=$(stat -c '%Y:%Z' "$SIDE_BIN" 2>/dev/null || stat -f '%m:%c' "$SIDE_BIN")
+          touch build.rs
+          cargo check --message-format=short
+          TS2=$(stat -c '%Y:%Z' "$SIDE_BIN" 2>/dev/null || stat -f '%m:%c' "$SIDE_BIN")
+          echo "FFmpeg timestamps before=$TS1 after=$TS2"
+          test "$TS1" = "$TS2"
+          cargo test --test build_idempotency
+
+      - name: Check OAuth Secrets for Release Build
+        if: inputs.release-id != ''
+        shell: bash
+        env:
+          MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
+          MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
+          MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
+        run: |
+          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_GOOGLE_CLIENT_SECRET MINOMEET_MICROSOFT_CLIENT_ID MINOMEET_MICROSOFT_TENANT_ID; do
+            val="${!var:-}"
+            if [ -z "${val//[[:space:]]/}" ]; then
+              echo "::error::Missing or empty release secret: $var"
+              exit 1
+            fi
+          done
       - name: Cache Windows ONNX Runtime
         if: contains(inputs.platform, 'windows')
         uses: actions/cache@v4
@@ -651,6 +687,11 @@ jobs:
           # Supabase configuration (for online license verification)
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          # Calendar Integration OAuth (compiled in via option_env!)
+          MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
+          MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
+          MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
         with:
           projectPath: frontend
           includeUpdaterJson: ${{ inputs.release-id == '' }}

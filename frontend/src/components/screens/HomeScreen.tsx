@@ -161,16 +161,30 @@ export const HomeScreen: React.FC = () => {
     window.addEventListener('ai-settings-changed', handleChanged);
 
     let unmounted = false;
-    let unlistenTauri: (() => void) | undefined;
+    const unlisteners: Array<() => void> = [];
     import('@tauri-apps/api/event')
-      .then(({ listen }) =>
-        listen('ai-settings-changed', () => {
-          if (!unmounted) refreshDefaultLlm();
-        })
-      )
-      .then((fn) => {
-        if (unmounted) fn();
-        else unlistenTauri = fn;
+      .then(async ({ listen }) => {
+        const entries = await Promise.all([
+          listen('ai-settings-changed', () => {
+            if (!unmounted) refreshDefaultLlm();
+          }),
+          listen('ai-health-updated', () => {
+            if (!unmounted) refreshDefaultLlm();
+          }),
+          listen<{ status?: string }>('builtin-ai-download-progress', (event) => {
+            if (
+              !unmounted &&
+              (event.payload?.status === 'completed' || event.payload?.status === 'ready')
+            ) {
+              refreshDefaultLlm();
+            }
+          }),
+        ]);
+        if (unmounted) {
+          entries.forEach((fn) => fn());
+        } else {
+          unlisteners.push(...entries);
+        }
       })
       .catch(() => {});
 
@@ -178,7 +192,7 @@ export const HomeScreen: React.FC = () => {
       unmounted = true;
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('ai-settings-changed', handleChanged);
-      if (unlistenTauri) unlistenTauri();
+      unlisteners.forEach((fn) => fn());
     };
   }, [refreshDefaultLlm]);
 

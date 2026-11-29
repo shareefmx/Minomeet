@@ -669,12 +669,25 @@ pub fn run() {
         .manage(audio::init_system_audio_state())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
         .manage(calendar::CalendarState::new())
+        .manage(audio::ffmpeg::FfmpegStatusState::default())
         .setup(|_app| {
             let verbose = cfg!(debug_assertions)
                 || std::env::var("MINOMEET_DEBUG_LOG")
                     .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
                     .unwrap_or(false);
             let app_data_dir = _app.path().app_data_dir().ok();
+            if let Some(ref dir) = app_data_dir {
+                audio::ffmpeg::init_app_data_dir(dir.clone());
+            }
+            {
+                use tauri::Emitter;
+                let handle = _app.handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let state = handle.state::<audio::ffmpeg::FfmpegStatusState>();
+                    let checked = audio::ffmpeg::run_startup_ffmpeg_check(&state);
+                    let _ = handle.emit("ffmpeg-download-progress", &checked);
+                });
+            }
             match split_startup_logger(_app.handle(), app_data_dir, verbose) {
                 Ok(((level, logger), persistent)) => {
                     if tauri_plugin_log::attach_logger(level, logger).is_err() || !persistent {
@@ -1147,6 +1160,12 @@ pub fn run() {
             audio::import::import_start,
             audio::import::import_cancel,
             audio::import::import_status,
+            // FFmpeg runtime check & Audio tools installer commands
+            audio::ffmpeg::get_ffmpeg_status,
+            audio::ffmpeg::recheck_ffmpeg_status,
+            audio::ffmpeg::download_ffmpeg_tool,
+            audio::ffmpeg::pause_ffmpeg_download,
+            audio::ffmpeg::cancel_ffmpeg_download,
             // Calendar & Meetings commands
             calendar::commands::calendar_get_providers_config,
             calendar::commands::calendar_start_sign_in,

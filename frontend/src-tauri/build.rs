@@ -4,6 +4,9 @@ mod ffmpeg;
 mod onnxruntime;
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    load_oauth_env();
+
     // GPU Acceleration Detection and Build Guidance
     detect_and_report_gpu_capabilities();
 
@@ -91,5 +94,56 @@ fn detect_and_report_gpu_capabilities() {
     if !cfg!(feature = "cuda") && !cfg!(feature = "vulkan") && !cfg!(feature = "hipblas") && !cfg!(feature = "openblas") && target_os != "macos" {
         println!("cargo:warning=📊 Performance: CPU-only builds are significantly slower than GPU/BLAS builds");
         println!("cargo:warning=📚 See README.md for GPU/BLAS setup instructions");
+    }
+}
+
+fn load_oauth_env() {
+    const OAUTH_KEYS: [&str; 4] = [
+        "MINOMEET_GOOGLE_CLIENT_ID",
+        "MINOMEET_GOOGLE_CLIENT_SECRET",
+        "MINOMEET_MICROSOFT_CLIENT_ID",
+        "MINOMEET_MICROSOFT_TENANT_ID",
+    ];
+
+    for key in OAUTH_KEYS {
+        println!("cargo:rerun-if-env-changed={}", key);
+    }
+
+    let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let env_path = std::path::Path::new(&manifest_dir).join(".env");
+    if env_path.exists() {
+        println!("cargo:rerun-if-changed=.env");
+    }
+    let Ok(contents) = std::fs::read_to_string(&env_path) else {
+        return;
+    };
+
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").map(str::trim).unwrap_or(line);
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        if !OAUTH_KEYS.contains(&key) {
+            continue;
+        }
+        let val = v.trim().trim_matches('"').trim_matches('\'');
+        if val.is_empty() {
+            continue;
+        }
+        let already_set = std::env::var(key)
+            .ok()
+            .filter(|existing| !existing.trim().is_empty())
+            .is_some();
+        if !already_set {
+            // Never log values; rustc embeds them for option_env!()
+            println!("cargo:rustc-env={}={}", key, val);
+        }
     }
 }

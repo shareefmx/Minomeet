@@ -264,7 +264,7 @@ fn normalize_audio_samples(mut samples: Vec<f32>) -> Vec<f32> {
 }
 
 /// Check if a file extension requires ffmpeg pre-conversion
-fn needs_ffmpeg_conversion(path: &Path) -> bool {
+pub(crate) fn needs_ffmpeg_conversion(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .map(|ext| FFMPEG_ONLY_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
@@ -280,14 +280,7 @@ fn convert_to_wav_with_ffmpeg(
     progress_callback: Option<&ProgressCallback>,
 ) -> Result<tempfile::TempPath> {
     let ffmpeg_path = find_ffmpeg_path().ok_or_else(|| {
-        anyhow!(
-            "FFmpeg not found. FFmpeg is required to decode .{} files. \
-             It will be downloaded automatically on next launch, or install it manually.",
-            input_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("this format")
-        )
+        anyhow!("{}", super::ffmpeg::AUDIO_CONVERTER_NEEDED_MESSAGE)
     })?;
 
     // Create temp file in the same directory as the input to avoid cross-device issues

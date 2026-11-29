@@ -9,8 +9,34 @@ concurrency:
   cancel-in-progress: false  # Don't cancel releases, fail instead
 
 jobs:
+  # STEP 0: Fail fast if OAuth release secrets are missing or empty
+  verify-release-config:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify OAuth Secrets Are Set
+        shell: bash
+        env:
+          MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
+          MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
+          MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
+        run: |
+          missing=0
+          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_GOOGLE_CLIENT_SECRET MINOMEET_MICROSOFT_CLIENT_ID MINOMEET_MICROSOFT_TENANT_ID; do
+            val="${!var:-}"
+            if [ -z "${val//[[:space:]]/}" ]; then
+              echo "::error::Missing or empty release secret: $var"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Release build aborted because required OAuth secrets are empty."
+            exit 1
+          fi
+
   # STEP 1: Create draft release first
   create-release:
+    needs: verify-release-config
     permissions:
       contents: write
     runs-on: ubuntu-latest

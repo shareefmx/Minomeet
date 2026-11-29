@@ -139,8 +139,21 @@ const STORAGE_KEYS = {
   DRAFT: 'minomeet_unsaved_draft'
 };
 
-function isTauri(): boolean {
+export function isTauri(): boolean {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+}
+
+export interface FfmpegRuntimeStatus {
+  ffmpegOk: boolean;
+  resolvedPath: string | null;
+  source: 'sidecar' | 'appData' | null;
+  version: string | null;
+  isLgpl: boolean | null;
+  status: 'idle' | 'downloading' | 'paused' | 'verifying' | 'ready' | 'error';
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  error: string | null;
 }
 
 // Default fallback templates
@@ -3116,14 +3129,17 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   },
 
   async getTranscriptionEngineStatus(): Promise<TranscriptionEngineStatus> {
-    const { models, activeModel } = await this.getTranscriptionModels();
+    const [{ models, activeModel }, ffmpegStatus] = await Promise.all([
+      this.getTranscriptionModels(),
+      this.getFfmpegStatus()
+    ]);
     const downloaded = models.filter(m => m.status === 'downloaded').length;
     return {
       pythonInstalled: true,
       pythonVersion: '3.12',
       whisperInstalled: true,
       torchInstalled: true,
-      ffmpegInstalled: true,
+      ffmpegInstalled: ffmpegStatus.ffmpegOk,
       activeModelId: activeModel ? activeModel.id : '',
       modelsDir: 'Application Data / Models',
       totalModelsDownloaded: downloaded
@@ -4386,5 +4402,53 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       }
     }
     window.open(url, '_blank', 'noopener,noreferrer');
+  },
+
+  async getFfmpegStatus(): Promise<FfmpegRuntimeStatus> {
+    if (isTauri()) {
+      try {
+        return await invoke<FfmpegRuntimeStatus>('get_ffmpeg_status');
+      } catch (e) {
+        console.warn('Failed to get ffmpeg status:', e);
+      }
+    }
+    return {
+      ffmpegOk: true,
+      resolvedPath: null,
+      source: 'sidecar',
+      version: null,
+      isLgpl: true,
+      status: 'ready',
+      progress: 100,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      error: null
+    };
+  },
+
+  async recheckFfmpegStatus(): Promise<FfmpegRuntimeStatus> {
+    if (isTauri()) {
+      return await invoke<FfmpegRuntimeStatus>('recheck_ffmpeg_status');
+    }
+    return this.getFfmpegStatus();
+  },
+
+  async downloadFfmpegTool(): Promise<FfmpegRuntimeStatus> {
+    if (isTauri()) {
+      return await invoke<FfmpegRuntimeStatus>('download_ffmpeg_tool');
+    }
+    return this.getFfmpegStatus();
+  },
+
+  async pauseFfmpegDownload(): Promise<void> {
+    if (isTauri()) {
+      await invoke('pause_ffmpeg_download');
+    }
+  },
+
+  async cancelFfmpegDownload(): Promise<void> {
+    if (isTauri()) {
+      await invoke('cancel_ffmpeg_download');
+    }
   }
 };

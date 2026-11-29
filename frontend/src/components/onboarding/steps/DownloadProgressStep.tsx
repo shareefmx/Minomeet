@@ -7,6 +7,7 @@ import { Mic, Sparkles, Check, Loader2, RotateCw, XCircle, Download } from 'luci
 import { motion, AnimatePresence } from 'framer-motion';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { AIProviderConnector } from '../shared/AIProviderConnector';
+import { AudioToolsWizardRow, useAudioTools } from '@/components/settings/AudioToolsCard';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 import { api } from '@/services/api';
 import { toast } from 'sonner';
@@ -58,6 +59,8 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
 
   const [isMac, setIsMac] = useState(true);
   const [isCompleting, setIsCompleting] = useState(false);
+  const [audioToolsSkipped, setAudioToolsSkipped] = useState(false);
+  const audioTools = useAudioTools();
 
   const targetSummaryModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
   const expectedSummaryMb = getSummaryModelSizeMb(targetSummaryModel) || 2614.0;
@@ -670,6 +673,16 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
             errorMessage={apiErrorMessage}
           />
         )}
+
+        <AudioToolsWizardRow
+          status={audioTools.status}
+          loaded={audioTools.loaded}
+          skipped={audioToolsSkipped}
+          onDownload={audioTools.startDownload}
+          onPause={audioTools.pauseDownload}
+          onCancel={audioTools.cancelDownload}
+          onSkip={() => setAudioToolsSkipped(true)}
+        />
 
         {/* Old Info Message Banner (LOCAL mode only when Transcription is downloaded) */}
         <AnimatePresence>

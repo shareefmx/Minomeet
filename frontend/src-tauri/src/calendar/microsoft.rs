@@ -9,22 +9,22 @@ use super::normalization::{extract_join_url_from_text, sanitize_join_url};
 use super::oauth::PkcePair;
 
 pub fn get_client_id() -> Option<String> {
-    std::env::var("MINOMEET_MICROSOFT_CLIENT_ID")
-        .or_else(|_| std::env::var("MICROSOFT_CLIENT_ID"))
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| super::google::load_from_env_file("MINOMEET_MICROSOFT_CLIENT_ID"))
-        .or_else(|| super::google::load_from_env_file("MICROSOFT_CLIENT_ID"))
+    super::google::resolve_config_value(
+        "MINOMEET_MICROSOFT_CLIENT_ID",
+        "MICROSOFT_CLIENT_ID",
+        option_env!("MINOMEET_MICROSOFT_CLIENT_ID"),
+        option_env!("MICROSOFT_CLIENT_ID"),
+    )
 }
 
 pub fn get_tenant() -> String {
-    std::env::var("MINOMEET_MICROSOFT_TENANT_ID")
-        .or_else(|_| std::env::var("MICROSOFT_TENANT_ID"))
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| super::google::load_from_env_file("MINOMEET_MICROSOFT_TENANT_ID"))
-        .or_else(|| super::google::load_from_env_file("MICROSOFT_TENANT_ID"))
-        .unwrap_or_else(|| "common".to_string())
+    super::google::resolve_config_value(
+        "MINOMEET_MICROSOFT_TENANT_ID",
+        "MICROSOFT_TENANT_ID",
+        option_env!("MINOMEET_MICROSOFT_TENANT_ID"),
+        option_env!("MICROSOFT_TENANT_ID"),
+    )
+    .unwrap_or_else(|| "common".to_string())
 }
 
 pub fn is_configured() -> bool {
@@ -49,7 +49,12 @@ pub fn build_redirect_uri(port: u16) -> String {
 }
 
 pub fn build_auth_url(redirect_uri: &str, state: &str, pkce: &PkcePair) -> Result<String, String> {
-    let client_id = get_client_id().ok_or_else(|| "Microsoft Client ID not configured. Please set MINOMEET_MICROSOFT_CLIENT_ID.".to_string())?;
+    let client_id = get_client_id().ok_or_else(|| {
+        super::google::missing_oauth_config_error(
+            "Microsoft",
+            "Please set MINOMEET_MICROSOFT_CLIENT_ID.",
+        )
+    })?;
     let tenant = get_tenant();
 
     let client_id_prefix = if client_id.len() >= 8 {
@@ -122,7 +127,12 @@ pub async fn exchange_code_for_tokens(
     redirect_uri: &str,
 ) -> Result<(StoredTokens, CalendarAccount), String> {
     log::info!("Exchanging authorization code with Microsoft using redirect_uri: {}", redirect_uri);
-    let client_id = get_client_id().ok_or_else(|| "Microsoft Client ID not configured.".to_string())?;
+    let client_id = get_client_id().ok_or_else(|| {
+        super::google::missing_oauth_config_error(
+            "Microsoft",
+            "Please set MINOMEET_MICROSOFT_CLIENT_ID.",
+        )
+    })?;
 
     let mut params = HashMap::new();
     params.insert("client_id", client_id.as_str());

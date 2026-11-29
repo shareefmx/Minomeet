@@ -52,6 +52,7 @@ models/*.bin
 *.mov
 !tests/fixtures/**
 tests/fixtures/*.extracted.wav
+frontend/src-tauri/binaries/*.sha256
 
 # IDEs & editors
 .idea/

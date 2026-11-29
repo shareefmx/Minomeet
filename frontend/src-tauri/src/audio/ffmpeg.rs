@@ -1,283 +1,947 @@
-use ffmpeg_sidecar::{
-    command::ffmpeg_is_installed,
-    download::{check_latest_version, download_ffmpeg_package, ffmpeg_download_url, unpack_ffmpeg},
-    paths::sidecar_dir,
-    version::ffmpeg_version,
-};
-use log::{debug, error};
-use once_cell::sync::Lazy;
-use std::path::PathBuf;
-use which::which;
+use flate2::read::GzDecoder;
+use futures_util::StreamExt;
+use log::{info, warn};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Cursor, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State};
 
-#[cfg(not(windows))]
-const EXECUTABLE_NAME: &str = "ffmpeg";
+pub const AUDIO_CONVERTER_NEEDED_MESSAGE: &str =
+    "Audio converter needed. Download Audio tools in Settings to import video and this audio format.";
 
-#[cfg(windows)]
-const EXECUTABLE_NAME: &str = "ffmpeg.exe";
+const MANIFEST_JSON: &str = include_str!("../../ffmpeg-sources.json");
 
-static FFMPEG_PATH: Lazy<Option<PathBuf>> = Lazy::new(find_ffmpeg_path_internal);
+static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init_app_data_dir(path: PathBuf) {
+    let _ = APP_DATA_DIR.set(path);
+}
+
+pub fn get_app_data_dir() -> Option<PathBuf> {
+    APP_DATA_DIR
+        .get()
+        .cloned()
+        .or_else(|| dirs::data_dir().map(|d| d.join("ai.minomeet.desktop")))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfmpegManifest {
+    pub targets: HashMap<String, FfmpegTargetSpec>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfmpegTargetSpec {
+    pub url: String,
+    pub archive_type: String,
+    pub archive_sha256: String,
+    pub binary_sha256: Option<String>,
+    pub sidecar_name: String,
+    pub runtime_binary_name: String,
+    pub version: String,
+    pub license: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FfmpegSource {
+    Sidecar,
+    AppData,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfmpegRuntimeStatus {
+    pub ffmpeg_ok: bool,
+    pub resolved_path: Option<String>,
+    pub source: Option<FfmpegSource>,
+    pub version: Option<String>,
+    pub is_lgpl: Option<bool>,
+    pub status: String, // "idle" | "downloading" | "paused" | "verifying" | "ready" | "error"
+    pub progress: u8,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub error: Option<String>,
+}
+
+impl Default for FfmpegRuntimeStatus {
+    fn default() -> Self {
+        Self {
+            ffmpeg_ok: false,
+            resolved_path: None,
+            source: None,
+            version: None,
+            is_lgpl: None,
+            status: "idle".to_string(),
+            progress: 0,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            error: None,
+        }
+    }
+}
+
+pub struct FfmpegStatusState {
+    pub status: Arc<RwLock<FfmpegRuntimeStatus>>,
+    pub cancel_flag: Arc<AtomicBool>,
+    pub pause_flag: Arc<AtomicBool>,
+    pub is_downloading: Arc<AtomicBool>,
+}
+
+impl Default for FfmpegStatusState {
+    fn default() -> Self {
+        Self {
+            status: Arc::new(RwLock::new(FfmpegRuntimeStatus::default())),
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            pause_flag: Arc::new(AtomicBool::new(false)),
+            is_downloading: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FfmpegDownloadOutcome {
+    Installed(PathBuf),
+    Paused { downloaded_bytes: u64, total_bytes: u64 },
+    Cancelled,
+}
+
+pub fn load_ffmpeg_manifest() -> Result<FfmpegManifest, String> {
+    serde_json::from_str(MANIFEST_JSON)
+        .map_err(|e| format!("Invalid ffmpeg-sources.json manifest: {}", e))
+}
+
+pub fn current_target_triple() -> &'static str {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "aarch64-apple-darwin"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "x86_64-apple-darwin"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "x86_64-pc-windows-msvc"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "x86_64-unknown-linux-gnu"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "aarch64-unknown-linux-gnu"
+    }
+}
+
+pub fn current_target_spec() -> Result<FfmpegTargetSpec, String> {
+    let manifest = load_ffmpeg_manifest()?;
+    let triple = current_target_triple();
+    manifest
+        .targets
+        .get(triple)
+        .cloned()
+        .ok_or_else(|| format!("No LGPL FFmpeg configuration for target '{}'", triple))
+}
+
+pub fn runtime_binary_filename() -> &'static str {
+    if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    }
+}
+
+fn sidecar_binary_filename() -> String {
+    format!("ffmpeg-{}", current_target_triple())
+        + if cfg!(windows) { ".exe" } else { "" }
+}
+
+/// Pure single-source resolver checking:
+/// 1. Bundled sidecar next to the executable (or macOS `.app/Contents/Resources`)
+/// 2. User-downloaded copy under `<app_data_dir>/ffmpeg/ffmpeg[.exe]`
+///
+/// Never checks hardcoded system paths (`/opt/homebrew`, `PATH`, or `~/.local/bin`).
+pub fn resolve_ffmpeg_path_in(
+    exe_dir: Option<&Path>,
+    app_data_dir: Option<&Path>,
+) -> Option<(PathBuf, FfmpegSource)> {
+    let bin_name = runtime_binary_filename();
+    let triple_name = sidecar_binary_filename();
+
+    if let Some(dir) = exe_dir {
+        let mut sidecar_candidates = vec![dir.join(bin_name), dir.join(&triple_name)];
+
+        #[cfg(target_os = "macos")]
+        if let Some(contents_dir) = dir.parent() {
+            let resources = contents_dir.join("Resources");
+            sidecar_candidates.push(resources.join(bin_name));
+            sidecar_candidates.push(resources.join("binaries").join(bin_name));
+            sidecar_candidates.push(resources.join("binaries").join(&triple_name));
+        }
+
+        for candidate in sidecar_candidates {
+            if candidate.is_file() {
+                return Some((candidate, FfmpegSource::Sidecar));
+            }
+        }
+    }
+
+    if let Some(data_dir) = app_data_dir {
+        let app_data_bin = data_dir.join("ffmpeg").join(bin_name);
+        if app_data_bin.is_file() {
+            return Some((app_data_bin, FfmpegSource::AppData));
+        }
+    }
+
+    None
+}
+
+/// Resolves the active FFmpeg executable path via the single resolver.
+/// In debug/test cargo runs where `target/debug` does not copy `externalBin`,
+/// falls back to the manifest `binaries/ffmpeg-<triple>` sidecar after checking
+/// the executable directory and `app_data_dir`.
+pub fn resolve_ffmpeg_with_source() -> Option<(PathBuf, FfmpegSource)> {
+    let current_exe = std::env::current_exe().ok();
+    let exe_dir = current_exe.as_deref().and_then(|p| p.parent());
+    let app_data = get_app_data_dir();
+
+    if let Some(found) = resolve_ffmpeg_path_in(exe_dir, app_data.as_deref()) {
+        return Some(found);
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    {
+        let dev_sidecar = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("binaries")
+            .join(sidecar_binary_filename());
+        if dev_sidecar.is_file() {
+            return Some((dev_sidecar, FfmpegSource::Sidecar));
+        }
+    }
+
+    None
+}
 
 pub fn find_ffmpeg_path() -> Option<PathBuf> {
-    FFMPEG_PATH.as_ref().map(|p| p.clone())
+    resolve_ffmpeg_with_source().map(|(path, _)| path)
 }
 
-fn find_ffmpeg_path_internal() -> Option<PathBuf> {
-    debug!("Starting search for ffmpeg executable");
-
-    // ============================================================
-    // PRIORITY 1: Bundled Binary & Sidecars (Production & Dev)
-    // ============================================================
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    let sidecar_name = "ffmpeg-aarch64-apple-darwin";
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    let sidecar_name = "ffmpeg-x86_64-apple-darwin";
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    let sidecar_name = "ffmpeg-x86_64-pc-windows-msvc.exe";
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    let sidecar_name = "ffmpeg-x86_64-unknown-linux-gnu";
-    #[cfg(not(any(
-        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
-        all(target_os = "windows", target_arch = "x86_64"),
-        all(target_os = "linux", target_arch = "x86_64")
-    )))]
-    let sidecar_name = EXECUTABLE_NAME;
-
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_folder) = exe_path.parent() {
-            // Check bare executable name
-            let bundled = exe_folder.join(EXECUTABLE_NAME);
-            if bundled.exists() && bundled.is_file() {
-                debug!("Found bundled ffmpeg: {:?}", bundled);
-                return Some(bundled);
-            }
-            // Check sidecar triple name
-            let sidecar_bin = exe_folder.join(sidecar_name);
-            if sidecar_bin.exists() && sidecar_bin.is_file() {
-                debug!("Found sidecar ffmpeg: {:?}", sidecar_bin);
-                return Some(sidecar_bin);
-            }
-        }
+pub fn verify_ffmpeg_executable(path: &Path) -> Result<(String, bool), String> {
+    if !path.is_file() {
+        return Err(format!("FFmpeg binary not found at {}", path.display()));
     }
 
-    // Check dev-mode binaries folders
-    if let Ok(cwd) = std::env::current_dir() {
-        let dev_candidates = [
-            cwd.join("binaries").join(sidecar_name),
-            cwd.join("binaries").join(EXECUTABLE_NAME),
-            cwd.join("src-tauri").join("binaries").join(sidecar_name),
-            cwd.join("src-tauri").join("binaries").join(EXECUTABLE_NAME),
-            cwd.join("frontend").join("src-tauri").join("binaries").join(sidecar_name),
-            cwd.join("frontend").join("src-tauri").join("binaries").join(EXECUTABLE_NAME),
-        ];
-        for candidate in &dev_candidates {
-            if candidate.exists() && candidate.is_file() {
-                debug!("Found ffmpeg in dev binaries folder: {:?}", candidate);
-                return Some(candidate.clone());
-            }
-        }
-    }
+    let mut cmd = Command::new(path);
+    cmd.arg("-version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
 
-    // Check well-known macOS system paths
-    #[cfg(target_os = "macos")]
+    #[cfg(target_os = "windows")]
     {
-        for path_str in &["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"] {
-            let p = PathBuf::from(path_str);
-            if p.exists() && p.is_file() {
-                debug!("Found ffmpeg at known system location: {:?}", p);
-                return Some(p);
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed executing ffmpeg -version: {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "ffmpeg -version exited with {}: {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let version = stdout
+        .lines()
+        .next()
+        .unwrap_or("ffmpeg")
+        .trim()
+        .to_string();
+    let is_lgpl = !stdout.contains("--enable-gpl");
+
+    Ok((version, is_lgpl))
+}
+
+pub fn evaluate_ffmpeg_runtime(
+    resolved: Option<(PathBuf, FfmpegSource)>,
+) -> FfmpegRuntimeStatus {
+    match resolved {
+        Some((path, source)) => match verify_ffmpeg_executable(&path) {
+            Ok((version, is_lgpl)) => FfmpegRuntimeStatus {
+                ffmpeg_ok: true,
+                resolved_path: Some(path.to_string_lossy().into_owned()),
+                source: Some(source),
+                version: Some(version),
+                is_lgpl: Some(is_lgpl),
+                status: "ready".to_string(),
+                progress: 100,
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                error: None,
+            },
+            Err(err) => {
+                warn!("FFmpeg binary {} failed runtime check: {}", path.display(), err);
+                FfmpegRuntimeStatus {
+                    ffmpeg_ok: false,
+                    resolved_path: Some(path.to_string_lossy().into_owned()),
+                    source: Some(source),
+                    version: None,
+                    is_lgpl: None,
+                    status: "idle".to_string(),
+                    progress: 0,
+                    downloaded_bytes: 0,
+                    total_bytes: 0,
+                    error: Some(err),
+                }
             }
-        }
+        },
+        None => FfmpegRuntimeStatus::default(),
     }
+}
 
-    // ============================================================
-    // PRIORITY 2: Fallback to Existing Logic
-    // ============================================================
-
-    // Check if `ffmpeg` is in the PATH environment variable
-    if let Ok(path) = which(EXECUTABLE_NAME) {
-        debug!("Found ffmpeg in PATH: {:?}", path);
-        return Some(path);
+pub fn run_startup_ffmpeg_check(state: &FfmpegStatusState) -> FfmpegRuntimeStatus {
+    let status = evaluate_ffmpeg_runtime(resolve_ffmpeg_with_source());
+    info!(
+        "FFmpeg startup check: ffmpeg_ok={}, source={:?}, version={:?}",
+        status.ffmpeg_ok, status.source, status.version
+    );
+    if let Ok(mut guard) = state.status.write() {
+        *guard = status.clone();
     }
-    debug!("ffmpeg not found in PATH");
+    status
+}
 
-    // Check in $HOME/.local/bin on macOS
-    #[cfg(target_os = "macos")]
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn ensure_executable_permissions(binary_path: &Path) {
+    #[cfg(unix)]
     {
-        if let Ok(home) = std::env::var("HOME") {
-            let local_bin = PathBuf::from(home).join(".local").join("bin");
-            debug!("Checking $HOME/.local/bin: {:?}", local_bin);
-            let ffmpeg_in_local_bin = local_bin.join(EXECUTABLE_NAME);
-            if ffmpeg_in_local_bin.exists() {
-                debug!("Found ffmpeg in $HOME/.local/bin: {:?}", ffmpeg_in_local_bin);
-                return Some(ffmpeg_in_local_bin);
-            }
-            debug!("ffmpeg not found in $HOME/.local/bin");
-        }
-    }
-
-    // Check in current working directory
-    if let Ok(cwd) = std::env::current_dir() {
-        debug!("Current working directory: {:?}", cwd);
-        let ffmpeg_in_cwd = cwd.join(EXECUTABLE_NAME);
-        if ffmpeg_in_cwd.is_file() && ffmpeg_in_cwd.exists() {
-            debug!(
-                "Found ffmpeg in current working directory: {:?}",
-                ffmpeg_in_cwd
-            );
-            return Some(ffmpeg_in_cwd);
-        }
-        debug!("ffmpeg not found in current working directory");
-    }
-
-    // Check in the same folder as the executable
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_folder) = exe_path.parent() {
-            debug!("Executable folder: {:?}", exe_folder);
-
-            // Platform-specific checks
-            #[cfg(target_os = "macos")]
-            {
-                let resources_folder = exe_folder.join("../Resources");
-                debug!("Resources folder: {:?}", resources_folder);
-                let ffmpeg_in_resources = resources_folder.join(EXECUTABLE_NAME);
-                if ffmpeg_in_resources.exists() {
-                    debug!(
-                        "Found ffmpeg in Resources folder: {:?}",
-                        ffmpeg_in_resources
-                    );
-                    return Some(ffmpeg_in_resources);
-                }
-                debug!("ffmpeg not found in Resources folder");
-            }
-
-            #[cfg(target_os = "linux")]
-            {
-                let lib_folder = exe_folder.join("lib");
-                debug!("Lib folder: {:?}", lib_folder);
-                let ffmpeg_in_lib = lib_folder.join(EXECUTABLE_NAME);
-                if ffmpeg_in_lib.exists() {
-                    debug!("Found ffmpeg in lib folder: {:?}", ffmpeg_in_lib);
-                    return Some(ffmpeg_in_lib);
-                }
-                debug!("ffmpeg not found in lib folder");
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(file) = File::open(binary_path) {
+            if let Ok(meta) = file.metadata() {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = fs::set_permissions(binary_path, perms);
             }
         }
     }
-
-    debug!("ffmpeg not found. installing...");
-
-    if let Err(error) = handle_ffmpeg_installation() {
-        error!("failed to install ffmpeg: {}", error);
-        return None;
-    }
-
-    if let Ok(path) = which(EXECUTABLE_NAME) {
-        debug!("found ffmpeg after installation: {:?}", path);
-        return Some(path);
-    }
-
-    let installation_dir = sidecar_dir().map_err(|e| e.to_string()).unwrap();
-    let ffmpeg_in_installation = installation_dir.join(EXECUTABLE_NAME);
-    if ffmpeg_in_installation.is_file() {
-        debug!("found ffmpeg in directory: {:?}", ffmpeg_in_installation);
-        return Some(ffmpeg_in_installation);
-    }
-
-    // Windows often has nested structure like ffmpeg-6.0-full_build/bin/ffmpeg.exe
-    #[cfg(windows)]
+    #[cfg(not(unix))]
     {
-        debug!("Searching for nested ffmpeg in {:?}", installation_dir);
-        if let Ok(entries) = std::fs::read_dir(&installation_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    // Check bin/ffmpeg.exe
-                    let bin_ffmpeg = path.join("bin").join(EXECUTABLE_NAME);
-                    if bin_ffmpeg.exists() {
-                        debug!("found ffmpeg in nested bin: {:?}", bin_ffmpeg);
-                        return Some(bin_ffmpeg);
-                    }
-                    // Check root of subdir
-                    let root_ffmpeg = path.join(EXECUTABLE_NAME);
-                    if root_ffmpeg.exists() {
-                        debug!("found ffmpeg in nested root: {:?}", root_ffmpeg);
-                        return Some(root_ffmpeg);
-                    }
+        let _ = binary_path;
+    }
+}
+
+fn extract_binary_from_archive(
+    archive_bytes: &[u8],
+    spec: &FfmpegTargetSpec,
+) -> Result<Vec<u8>, String> {
+    match spec.archive_type.as_str() {
+        "gz" => {
+            let mut decoder = GzDecoder::new(Cursor::new(archive_bytes));
+            let mut out = Vec::new();
+            decoder
+                .read_to_end(&mut out)
+                .map_err(|e| format!("Failed decompressing Audio tools archive: {}", e))?;
+            Ok(out)
+        }
+        "zip" => {
+            let mut archive = zip::ZipArchive::new(Cursor::new(archive_bytes))
+                .map_err(|e| format!("Failed opening Audio tools zip archive: {}", e))?;
+            for idx in 0..archive.len() {
+                let mut file = archive
+                    .by_index(idx)
+                    .map_err(|e| format!("Failed reading zip entry: {}", e))?;
+                if file.is_dir() {
+                    continue;
+                }
+                let matches_name = Path::new(file.name())
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    == Some(spec.runtime_binary_name.as_str());
+                if matches_name {
+                    let mut out = Vec::new();
+                    file.read_to_end(&mut out)
+                        .map_err(|e| format!("Failed extracting Audio tools binary: {}", e))?;
+                    return Ok(out);
                 }
             }
+            Err(format!(
+                "Could not find '{}' inside downloaded zip archive",
+                spec.runtime_binary_name
+            ))
+        }
+        "tar.xz" => {
+            let xz_decoder = xz2::read::XzDecoder::new(Cursor::new(archive_bytes));
+            let mut archive = tar::Archive::new(xz_decoder);
+            let entries = archive
+                .entries()
+                .map_err(|e| format!("Failed reading Audio tools tar.xz archive: {}", e))?;
+            for entry in entries {
+                let mut entry = entry.map_err(|e| format!("Invalid archive entry: {}", e))?;
+                if !entry.header().entry_type().is_file() {
+                    continue;
+                }
+                let entry_path = entry
+                    .path()
+                    .map_err(|e| format!("Invalid archive path: {}", e))?;
+                let matches_name = entry_path.file_name().and_then(|n| n.to_str())
+                    == Some(spec.runtime_binary_name.as_str());
+                if matches_name {
+                    let mut out = Vec::new();
+                    entry
+                        .read_to_end(&mut out)
+                        .map_err(|e| format!("Failed reading Audio tools binary: {}", e))?;
+                    return Ok(out);
+                }
+            }
+            Err(format!(
+                "Could not find '{}' inside downloaded tar.xz archive",
+                spec.runtime_binary_name
+            ))
+        }
+        other => Err(format!("Unsupported archive type '{}'", other)),
+    }
+}
+
+pub async fn download_and_install_ffmpeg_from_spec<FProgress>(
+    spec: &FfmpegTargetSpec,
+    ffmpeg_dir: &Path,
+    cancel_flag: &AtomicBool,
+    pause_flag: &AtomicBool,
+    mut on_progress: FProgress,
+) -> Result<FfmpegDownloadOutcome, String>
+where
+    FProgress: FnMut(u64, u64),
+{
+    fs::create_dir_all(ffmpeg_dir)
+        .map_err(|e| format!("Failed creating Audio tools directory: {}", e))?;
+
+    let part_path = ffmpeg_dir.join(format!("{}.part", spec.runtime_binary_name));
+    let dest_path = ffmpeg_dir.join(&spec.runtime_binary_name);
+
+    let existing_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("Failed creating download client: {}", e))?;
+
+    let mut request = client.get(&spec.url);
+    if existing_len > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
+    }
+
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Network error downloading Audio tools: {}", e))?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        let _ = fs::remove_file(&part_path);
+        return Err("Partial download state expired; please retry download.".to_string());
+    }
+    if !status.is_success() {
+        return Err(format!("Download failed with HTTP status {}", status));
+    }
+
+    let is_resumed = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0;
+    let mut downloaded = if is_resumed { existing_len } else { 0 };
+    let total_bytes = if is_resumed {
+        response
+            .content_length()
+            .map(|len| existing_len + len)
+            .unwrap_or(existing_len)
+    } else {
+        response.content_length().unwrap_or(0)
+    };
+
+    let mut part_file = if is_resumed {
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&part_path)
+            .map_err(|e| format!("Failed opening partial download file: {}", e))?
+    } else {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&part_path)
+            .map_err(|e| format!("Failed creating partial download file: {}", e))?
+    };
+
+    on_progress(downloaded, total_bytes);
+
+    let mut stream = response.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        if cancel_flag.load(Ordering::SeqCst) {
+            drop(part_file);
+            let _ = fs::remove_file(&part_path);
+            return Ok(FfmpegDownloadOutcome::Cancelled);
+        }
+        if pause_flag.load(Ordering::SeqCst) {
+            let _ = part_file.flush();
+            return Ok(FfmpegDownloadOutcome::Paused {
+                downloaded_bytes: downloaded,
+                total_bytes,
+            });
+        }
+
+        let chunk = chunk_res.map_err(|e| format!("Download stream interrupted: {}", e))?;
+        part_file
+            .write_all(&chunk)
+            .map_err(|e| format!("Failed writing Audio tools download: {}", e))?;
+        downloaded += chunk.len() as u64;
+        on_progress(downloaded, total_bytes);
+    }
+
+    part_file
+        .flush()
+        .map_err(|e| format!("Failed flushing downloaded Audio tools archive: {}", e))?;
+    drop(part_file);
+
+    if cancel_flag.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(&part_path);
+        return Ok(FfmpegDownloadOutcome::Cancelled);
+    }
+
+    let archive_bytes = fs::read(&part_path)
+        .map_err(|e| format!("Failed reading downloaded archive: {}", e))?;
+    let actual_sha = sha256_hex(&archive_bytes);
+    if actual_sha != spec.archive_sha256 {
+        let _ = fs::remove_file(&part_path);
+        return Err(format!(
+            "Checksum verification failed for Audio tools archive (expected {}, got {})",
+            spec.archive_sha256, actual_sha
+        ));
+    }
+
+    let binary_bytes = extract_binary_from_archive(&archive_bytes, spec)?;
+    if let Some(expected_bin_sha) = &spec.binary_sha256 {
+        let actual_bin_sha = sha256_hex(&binary_bytes);
+        if actual_bin_sha != *expected_bin_sha {
+            let _ = fs::remove_file(&part_path);
+            return Err(format!(
+                "Checksum verification failed for Audio tools binary (expected {}, got {})",
+                expected_bin_sha, actual_bin_sha
+            ));
         }
     }
 
-    error!("ffmpeg not found even after installation");
-    None // Return None if ffmpeg is not found
+    let tmp_bin = ffmpeg_dir.join(format!("{}.tmp", spec.runtime_binary_name));
+    fs::write(&tmp_bin, &binary_bytes)
+        .map_err(|e| format!("Failed writing Audio tools binary: {}", e))?;
+    ensure_executable_permissions(&tmp_bin);
+    fs::rename(&tmp_bin, &dest_path)
+        .map_err(|e| format!("Failed installing Audio tools binary: {}", e))?;
+    let _ = fs::remove_file(&part_path);
+
+    verify_ffmpeg_executable(&dest_path)?;
+
+    Ok(FfmpegDownloadOutcome::Installed(dest_path))
 }
 
-fn handle_ffmpeg_installation() -> Result<(), anyhow::Error> {
-    if ffmpeg_is_installed() {
-        debug!("ffmpeg is already installed");
-        return Ok(());
+fn emit_status(app: &AppHandle, state: &FfmpegStatusState, status: FfmpegRuntimeStatus) {
+    if let Ok(mut guard) = state.status.write() {
+        *guard = status.clone();
     }
-
-    debug!("ffmpeg not found. installing...");
-    match check_latest_version() {
-        Ok(version) => debug!("latest version: {}", version),
-        Err(e) => debug!("skipping version check due to error: {e}"),
-    }
-
-    let download_url = ffmpeg_download_url()?;
-    let destination = get_ffmpeg_install_dir()?;
-
-    debug!("downloading from: {:?}", download_url);
-    let archive_path = download_ffmpeg_package(download_url, &destination)?;
-    debug!("downloaded package: {:?}", archive_path);
-
-    debug!("extracting...");
-    unpack_ffmpeg(&archive_path, &destination)?;
-
-    let version = ffmpeg_version()?;
-
-    debug!("done! installed ffmpeg version {}", version);
-    Ok(())
+    let _ = app.emit("ffmpeg-download-progress", &status);
 }
 
-#[cfg(target_os = "macos")]
-fn get_ffmpeg_install_dir() -> Result<PathBuf, anyhow::Error> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("couldn't find home directory"))?;
+#[tauri::command]
+pub fn get_ffmpeg_status(state: State<'_, FfmpegStatusState>) -> FfmpegRuntimeStatus {
+    state
+        .status
+        .read()
+        .map(|s| s.clone())
+        .unwrap_or_default()
+}
 
-    let local_bin = home.join(".local").join("bin");
+#[tauri::command]
+pub fn recheck_ffmpeg_status(
+    app: AppHandle,
+    state: State<'_, FfmpegStatusState>,
+) -> FfmpegRuntimeStatus {
+    if let Ok(app_dir) = app.path().app_data_dir() {
+        init_app_data_dir(app_dir);
+    }
+    let updated = run_startup_ffmpeg_check(&state);
+    let _ = app.emit("ffmpeg-download-progress", &updated);
+    updated
+}
 
-    // Create directory if it doesn't exist
-    if !local_bin.exists() {
-        debug!("creating .local/bin directory");
-        std::fs::create_dir_all(&local_bin)?;
+#[tauri::command]
+pub async fn download_ffmpeg_tool(
+    app: AppHandle,
+    state: State<'_, FfmpegStatusState>,
+) -> Result<FfmpegRuntimeStatus, String> {
+    if state
+        .is_downloading
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Audio tools download is already in progress.".to_string());
+    }
 
-        // Check both .bashrc and .zshrc
-        let shell_configs = vec![
-            home.join(".bashrc"),
-            home.join(".bash_profile"), // macOS often uses .bash_profile instead of .bashrc
-            home.join(".zshrc"),
-        ];
+    state.cancel_flag.store(false, Ordering::SeqCst);
+    state.pause_flag.store(false, Ordering::SeqCst);
 
-        for config in shell_configs {
-            if config.exists() {
-                let content = std::fs::read_to_string(&config)?;
-                if !content.contains(".local/bin") {
-                    debug!("adding .local/bin to PATH in {:?}", config);
-                    std::fs::write(
-                        config,
-                        format!("{}\nexport PATH=\"$HOME/.local/bin:$PATH\"\n", content),
-                    )?;
-                }
+    struct DownloadGuard(Arc<AtomicBool>);
+    impl Drop for DownloadGuard {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = DownloadGuard(state.is_downloading.clone());
+
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Could not resolve app data directory: {}", e))?;
+    init_app_data_dir(app_data_dir.clone());
+
+    let spec = current_target_spec()?;
+    let ffmpeg_dir = app_data_dir.join("ffmpeg");
+
+    emit_status(
+        &app,
+        &state,
+        FfmpegRuntimeStatus {
+            ffmpeg_ok: false,
+            resolved_path: None,
+            source: None,
+            version: None,
+            is_lgpl: None,
+            status: "downloading".to_string(),
+            progress: 0,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            error: None,
+        },
+    );
+
+    let mut last_percent = 255u8;
+    let outcome = download_and_install_ffmpeg_from_spec(
+        &spec,
+        &ffmpeg_dir,
+        &state.cancel_flag,
+        &state.pause_flag,
+        |downloaded, total| {
+            let pct = if total > 0 {
+                ((downloaded as f64 / total as f64) * 100.0).min(99.0) as u8
+            } else {
+                0
+            };
+            if pct != last_percent || downloaded == total {
+                last_percent = pct;
+                emit_status(
+                    &app,
+                    &state,
+                    FfmpegRuntimeStatus {
+                        ffmpeg_ok: false,
+                        resolved_path: None,
+                        source: None,
+                        version: None,
+                        is_lgpl: None,
+                        status: "downloading".to_string(),
+                        progress: pct,
+                        downloaded_bytes: downloaded,
+                        total_bytes: total,
+                        error: None,
+                    },
+                );
             }
+        },
+    )
+    .await;
+
+    match outcome {
+        Ok(FfmpegDownloadOutcome::Installed(_)) => {
+            let verified = run_startup_ffmpeg_check(&state);
+            emit_status(&app, &state, verified.clone());
+            Ok(verified)
+        }
+        Ok(FfmpegDownloadOutcome::Paused {
+            downloaded_bytes,
+            total_bytes,
+        }) => {
+            let pct = if total_bytes > 0 {
+                ((downloaded_bytes as f64 / total_bytes as f64) * 100.0).min(99.0) as u8
+            } else {
+                0
+            };
+            let paused_status = FfmpegRuntimeStatus {
+                ffmpeg_ok: false,
+                resolved_path: None,
+                source: None,
+                version: None,
+                is_lgpl: None,
+                status: "paused".to_string(),
+                progress: pct,
+                downloaded_bytes,
+                total_bytes,
+                error: None,
+            };
+            emit_status(&app, &state, paused_status.clone());
+            Ok(paused_status)
+        }
+        Ok(FfmpegDownloadOutcome::Cancelled) => {
+            let idle = FfmpegRuntimeStatus::default();
+            emit_status(&app, &state, idle.clone());
+            Ok(idle)
+        }
+        Err(err) => {
+            let err_status = FfmpegRuntimeStatus {
+                ffmpeg_ok: false,
+                resolved_path: None,
+                source: None,
+                version: None,
+                is_lgpl: None,
+                status: "error".to_string(),
+                progress: 0,
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                error: Some(err.clone()),
+            };
+            emit_status(&app, &state, err_status);
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub fn pause_ffmpeg_download(state: State<'_, FfmpegStatusState>) {
+    state.pause_flag.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn cancel_ffmpeg_download(app: AppHandle, state: State<'_, FfmpegStatusState>) {
+    state.cancel_flag.store(true, Ordering::SeqCst);
+    state.pause_flag.store(false, Ordering::SeqCst);
+    if !state.is_downloading.load(Ordering::SeqCst) {
+        if let Ok(app_dir) = app.path().app_data_dir() {
+            let part_path = app_dir
+                .join("ffmpeg")
+                .join(format!("{}.part", runtime_binary_filename()));
+            let _ = fs::remove_file(part_path);
+        }
+        emit_status(&app, &state, FfmpegRuntimeStatus::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use tempfile::TempDir;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    fn create_fake_executable(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        #[cfg(windows)]
+        {
+            fs::write(path, b"@echo ffmpeg version 8.1.3-lgpl\r\n").unwrap();
+        }
+        #[cfg(not(windows))]
+        {
+            fs::write(path, "#!/bin/sh\necho 'ffmpeg version 8.1.2'\n").unwrap();
+            ensure_executable_permissions(path);
         }
     }
 
-    Ok(local_bin)
-}
+    #[test]
+    fn test_resolver_prefers_sidecar_over_app_data_and_handles_missing() {
+        let temp = TempDir::new().unwrap();
+        let exe_dir = temp.path().join("exe");
+        let app_data = temp.path().join("app_data");
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::create_dir_all(&app_data).unwrap();
 
-// For other platforms, keep your existing installation directory logic
-#[cfg(not(target_os = "macos"))]
-fn get_ffmpeg_install_dir() -> Result<PathBuf, anyhow::Error> {
-    // Your existing logic for other platforms
-    sidecar_dir().map_err(|e| anyhow::anyhow!(e))
+        // Missing in both locations
+        assert_eq!(resolve_ffmpeg_path_in(Some(&exe_dir), Some(&app_data)), None);
+        let missing_eval = evaluate_ffmpeg_runtime(None);
+        assert!(!missing_eval.ffmpeg_ok);
+
+        // App-data only
+        let app_data_bin = app_data.join("ffmpeg").join(runtime_binary_filename());
+        create_fake_executable(&app_data_bin);
+        assert_eq!(
+            resolve_ffmpeg_path_in(Some(&exe_dir), Some(&app_data)),
+            Some((app_data_bin.clone(), FfmpegSource::AppData))
+        );
+
+        // Sidecar added -> wins over app-data
+        let sidecar_bin = exe_dir.join(runtime_binary_filename());
+        create_fake_executable(&sidecar_bin);
+        assert_eq!(
+            resolve_ffmpeg_path_in(Some(&exe_dir), Some(&app_data)),
+            Some((sidecar_bin, FfmpegSource::Sidecar))
+        );
+    }
+
+    #[test]
+    fn test_manifest_lists_all_five_lgpl_targets() {
+        let manifest = load_ffmpeg_manifest().unwrap();
+        for triple in [
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "x86_64-pc-windows-msvc",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+        ] {
+            let spec = manifest
+                .targets
+                .get(triple)
+                .unwrap_or_else(|| panic!("missing manifest target {}", triple));
+            assert!(spec.license.starts_with("LGPL"));
+            assert_eq!(spec.archive_sha256.len(), 64);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_download_rejects_bad_checksum() {
+        let temp = TempDir::new().unwrap();
+        let payload = b"corrupted payload";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.write_all(payload).await;
+            }
+        });
+
+        let spec = FfmpegTargetSpec {
+            url: format!("http://{}/ffmpeg.gz", addr),
+            archive_type: "gz".to_string(),
+            archive_sha256: "0".repeat(64),
+            binary_sha256: None,
+            sidecar_name: runtime_binary_filename().to_string(),
+            runtime_binary_name: runtime_binary_filename().to_string(),
+            version: "8.1.2".to_string(),
+            license: "LGPL-2.1".to_string(),
+        };
+
+        let cancel = AtomicBool::new(false);
+        let pause = AtomicBool::new(false);
+        let err = download_and_install_ffmpeg_from_spec(
+            &spec,
+            temp.path(),
+            &cancel,
+            &pause,
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+
+        assert!(err.contains("Checksum verification failed"));
+        assert!(!temp.path().join(runtime_binary_filename()).exists());
+    }
+
+    #[tokio::test]
+    async fn test_download_resumes_from_part_file_with_range_header() {
+        let temp = TempDir::new().unwrap();
+        let script_bytes = b"#!/bin/sh\necho 'ffmpeg version 8.1.2'\n";
+
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(script_bytes).unwrap();
+        let gz_bytes = encoder.finish().unwrap();
+        let split = gz_bytes.len() / 2;
+
+        // Pre-write first half as .part
+        let part_path = temp
+            .path()
+            .join(format!("{}.part", runtime_binary_filename()));
+        fs::write(&part_path, &gz_bytes[..split]).unwrap();
+
+        let archive_sha = sha256_hex(&gz_bytes);
+        let binary_sha = sha256_hex(script_bytes);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let remaining = gz_bytes[split..].to_vec();
+        let total = gz_bytes.len();
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(
+                    req.contains(&format!("bytes={}-", split))
+                        || req.to_ascii_lowercase().contains(&format!("range: bytes={}-", split)),
+                    "Expected Range header, got:\n{}",
+                    req
+                );
+                let header = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    split,
+                    total - 1,
+                    total,
+                    remaining.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = socket.write_all(&remaining).await;
+            }
+        });
+
+        let spec = FfmpegTargetSpec {
+            url: format!("http://{}/ffmpeg.gz", addr),
+            archive_type: "gz".to_string(),
+            archive_sha256: archive_sha,
+            binary_sha256: Some(binary_sha),
+            sidecar_name: runtime_binary_filename().to_string(),
+            runtime_binary_name: runtime_binary_filename().to_string(),
+            version: "8.1.2".to_string(),
+            license: "LGPL-2.1".to_string(),
+        };
+
+        let cancel = AtomicBool::new(false);
+        let pause = AtomicBool::new(false);
+        let outcome = download_and_install_ffmpeg_from_spec(
+            &spec,
+            temp.path(),
+            &cancel,
+            &pause,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+
+        let expected_dest = temp.path().join(runtime_binary_filename());
+        assert_eq!(outcome, FfmpegDownloadOutcome::Installed(expected_dest.clone()));
+        assert!(expected_dest.exists());
+        assert!(!part_path.exists());
+    }
 }
