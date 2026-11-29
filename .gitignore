@@ -9,10 +9,11 @@ Cargo.lock.bak
 *.rs.bk
 
 # Next.js & Frontend build outputs
-.next/
-out/
-dist/
-build/
+/frontend/.next/
+/frontend/out/
+/frontend/dist/
+/frontend/build/
+frontend/src-tauri/gen/
 coverage/
 test-results/
 playwright-report/
@@ -49,6 +50,8 @@ models/*.bin
 *.mp3
 *.mp4
 *.mov
+!tests/fixtures/**
+tests/fixtures/*.extracted.wav
 
 # IDEs & editors
 .idea/
