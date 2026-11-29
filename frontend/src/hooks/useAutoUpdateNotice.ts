@@ -13,72 +13,138 @@ export interface UpdateNoticeData {
   publishedAt?: string;
 }
 
-// Session-level tracker to ensure notice is shown at most once per session
-let sessionChecked = false;
+export interface StartupUpdateCheckDeps {
+  checkUpdate: (opts: { currentVersion: string; force: boolean }) => Promise<UpdateCheckResult>;
+  sendDesktopNotification?: (notice: UpdateNoticeData) => Promise<void>;
+  notifyOnStartup: boolean;
+  notificationsEnabled: boolean;
+  isSetupWizardActive: boolean;
+  currentVersion: string;
+  sessionTracker: { checked: boolean };
+}
+
+export async function runStartupUpdateCheck(
+  deps: StartupUpdateCheckDeps
+): Promise<UpdateNoticeData | null> {
+  if (!deps.notifyOnStartup || deps.isSetupWizardActive || deps.sessionTracker.checked) {
+    return null;
+  }
+
+  deps.sessionTracker.checked = true;
+
+  try {
+    const res = await deps.checkUpdate({
+      currentVersion: deps.currentVersion,
+      force: false,
+    });
+
+    if (res.status === 'update_available' && res.hasUpdate && res.latestVersion) {
+      const notice: UpdateNoticeData = {
+        version: res.latestVersion,
+        currentVersion: deps.currentVersion,
+        releaseName: res.releaseName || `Minomeet ${res.latestVersion}`,
+        releaseUrl: res.releaseUrl,
+        releaseNotes: res.releaseNotes || '',
+        publishedAt: res.publishedAt,
+      };
+
+      if (deps.notificationsEnabled && deps.sendDesktopNotification) {
+        try {
+          await deps.sendDesktopNotification(notice);
+        } catch {
+          // Silently ignore desktop notification failures
+        }
+      }
+
+      return notice;
+    }
+  } catch {
+    // Offline, timeout, 403, 404, or malformed response: stay completely silent on startup
+  }
+
+  return null;
+}
+
+// Session-level tracker to ensure startup check runs at most once per session
+const sessionChecked = { checked: false };
+
+export function resetAutoUpdateNoticeSessionForTests() {
+  sessionChecked.checked = false;
+}
+
+function detectSetupWizardActive(): boolean {
+  if (typeof document !== 'undefined' && document.querySelector('.onboarding-flow')) {
+    return true;
+  }
+  if (typeof localStorage !== 'undefined') {
+    const completed = localStorage.getItem('minomeet_first_time_setup_completed');
+    if (completed === 'false') return true;
+  }
+  return false;
+}
+
+async function sendTauriUpdateNotification(notice: UpdateNoticeData): Promise<void> {
+  const { isPermissionGranted, requestPermission, sendNotification } = await import(
+    '@tauri-apps/plugin-notification'
+  );
+  let granted = await isPermissionGranted();
+  if (!granted) {
+    const perm = await requestPermission();
+    granted = perm === 'granted';
+  }
+  if (granted) {
+    const cleanNew = String(notice.version).replace(/^v/i, '');
+    const cleanCur = String(notice.currentVersion).replace(/^v/i, '');
+    sendNotification({
+      title: 'Minomeet Update Available',
+      body: `Update available: v${cleanNew} (you have v${cleanCur})`,
+    });
+  }
+}
 
 export function useAutoUpdateNotice() {
   const { settings } = useMeeting();
-  const { version: currentVersion } = useAppVersion();
+  const { version: currentVersion, loading: versionLoading } = useAppVersion();
   const [notice, setNotice] = useState<UpdateNoticeData | null>(null);
   const autoHideTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
-    // 1. Only proceed if setting is ON (default ON unless explicitly false)
+    if (versionLoading) return;
+
     if (settings?.notifyOnStartup === false) {
       setNotice(null);
       return;
     }
 
-    // 2. Only run once at app start per session
-    if (sessionChecked) return;
-    sessionChecked = true;
+    if (detectSetupWizardActive() || sessionChecked.checked) {
+      return;
+    }
 
-    // 3. Delay 3 seconds after UI is ready, never blocking startup
+    let cancelled = false;
+
+    // Delay 3 seconds after UI & runtime version are ready, never blocking startup
     const timer = setTimeout(async () => {
-      try {
-        const res: UpdateCheckResult = await api.checkUpdate({
-          currentVersion,
-          force: false
-        });
+      if (cancelled || detectSetupWizardActive()) return;
+      const found = await runStartupUpdateCheck({
+        checkUpdate: (opts) => api.checkUpdate(opts),
+        sendDesktopNotification: sendTauriUpdateNotification,
+        notifyOnStartup: settings?.notifyOnStartup !== false,
+        notificationsEnabled: settings?.notifications !== false,
+        isSetupWizardActive: detectSetupWizardActive(),
+        currentVersion,
+        sessionTracker: sessionChecked,
+      });
 
-        // If newer version found, show update notice toast
-        if (res.status === 'update_available' && res.hasUpdate && res.latestVersion) {
-          setNotice({
-            version: res.latestVersion,
-            currentVersion,
-            releaseName: res.releaseName || `Minomeet ${res.latestVersion}`,
-            releaseUrl: res.releaseUrl,
-            releaseNotes: res.releaseNotes || '',
-            publishedAt: res.publishedAt
-          });
-
-          // Send desktop notification only if global Notifications setting is ON
-          if (settings?.notifications !== false) {
-            try {
-              const { isPermissionGranted, requestPermission, sendNotification } = await import('@tauri-apps/plugin-notification');
-              let granted = await isPermissionGranted();
-              if (!granted) {
-                const perm = await requestPermission();
-                granted = perm === 'granted';
-              }
-              if (granted) {
-                sendNotification({
-                  title: 'Minomeet Update Available',
-                  body: `Minomeet ${res.latestVersion} is available (you have ${currentVersion}).`
-                });
-              }
-            } catch {
-              // Silently fallback if notification plugin is unavailable
-            }
-          }
-        }
-      } catch {
-        // Offline or any error: stay silent, no crash, no toast
+      if (!cancelled && found) {
+        setNotice(found);
       }
     }, 3000);
 
-    return () => clearTimeout(timer);
-  }, [settings?.notifyOnStartup, currentVersion]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [settings?.notifyOnStartup, settings?.notifications, currentVersion, versionLoading]);
 
   // Auto-hide after 12 seconds
   useEffect(() => {
@@ -102,13 +168,12 @@ export function useAutoUpdateNotice() {
   };
 
   const handleLater = () => {
-    // Dismiss notice for this session
     setNotice(null);
   };
 
   return {
     notice,
     handleView,
-    handleLater
+    handleLater,
   };
 }

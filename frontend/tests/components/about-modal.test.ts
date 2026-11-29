@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { compareSemver, isNewerVersion } from '../../src/utils/semver';
+import { formatDisplayVersion } from '../../src/hooks/useAppVersion';
+import { runStartupUpdateCheck } from '../../src/hooks/useAutoUpdateNotice';
 import {
   GITHUB_OWNER,
   GITHUB_REPO,
@@ -275,6 +279,192 @@ describe('Live GitHub Update Check Service', () => {
     const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
     expect(result.status).toBe('up_to_date');
     expect(result.hasUpdate).toBe(false);
+  });
+
+  it('handles older remote tag cleanly with hasUpdate=false', async () => {
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: 'v0.1.22',
+        name: 'Minomeet v0.1.22',
+        html_url: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.22',
+        published_at: '2026-11-22T20:00:00Z',
+        body: ''
+      })
+    });
+
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
+    expect(result.status).toBe('up_to_date');
+    expect(result.hasUpdate).toBe(false);
+  });
+
+  it('handles request timeout (AbortError) as offline silently', async () => {
+    (globalThis as any).fetch = async () => {
+      const err = new Error('The operation was aborted due to timeout');
+      err.name = 'AbortError';
+      throw err;
+    };
+
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
+    expect(result.status).toBe('offline');
+    expect(result.hasUpdate).toBe(false);
+  });
+
+  it('handles malformed JSON response gracefully', async () => {
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token < in JSON');
+      }
+    });
+
+    const result = await api.checkUpdate({ currentVersion: '0.1.23', force: true });
+    expect(result.status).toBe('error');
+    expect(result.hasUpdate).toBe(false);
+    expect(result.errorMessage).toContain('Invalid');
+  });
+});
+
+describe('Startup Update Notice Gating, Session Guard & Notifications', () => {
+  it('runs at most once per session even if triggered repeatedly', async () => {
+    let networkCalls = 0;
+    const sessionTracker = { checked: false };
+
+    const first = await runStartupUpdateCheck({
+      checkUpdate: async () => {
+        networkCalls++;
+        return {
+          status: 'update_available',
+          currentVersion: '0.1.23',
+          latestVersion: 'v0.1.24',
+          hasUpdate: true,
+          releaseUrl: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.24',
+          repoUrl: 'https://github.com/shareefmx/Minomeet',
+          lastCheckedTime: '12:00'
+        };
+      },
+      sendDesktopNotification: async () => {},
+      notifyOnStartup: true,
+      notificationsEnabled: true,
+      isSetupWizardActive: false,
+      currentVersion: '0.1.23',
+      sessionTracker,
+    });
+
+    const second = await runStartupUpdateCheck({
+      checkUpdate: async () => {
+        networkCalls++;
+        return {
+          status: 'up_to_date',
+          currentVersion: '0.1.23',
+          latestVersion: 'v0.1.23',
+          hasUpdate: false,
+          releaseUrl: 'https://github.com/shareefmx/Minomeet/releases',
+          repoUrl: 'https://github.com/shareefmx/Minomeet',
+          lastCheckedTime: '12:01'
+        };
+      },
+      sendDesktopNotification: async () => {},
+      notifyOnStartup: true,
+      notificationsEnabled: true,
+      isSetupWizardActive: false,
+      currentVersion: '0.1.23',
+      sessionTracker,
+    });
+
+    expect(networkCalls).toBe(1);
+    expect(first?.version).toBe('v0.1.24');
+    expect(second).toBeNull();
+  });
+
+  it('makes zero network calls when notifyOnStartup toggle is OFF or inside setup wizard', async () => {
+    let networkCalls = 0;
+    const checkUpdate = async () => {
+      networkCalls++;
+      return {
+        status: 'update_available' as const,
+        currentVersion: '0.1.23',
+        latestVersion: 'v0.1.24',
+        hasUpdate: true,
+        releaseUrl: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.24',
+        repoUrl: 'https://github.com/shareefmx/Minomeet',
+        lastCheckedTime: '12:00'
+      };
+    };
+
+    const offResult = await runStartupUpdateCheck({
+      checkUpdate,
+      notifyOnStartup: false,
+      notificationsEnabled: true,
+      isSetupWizardActive: false,
+      currentVersion: '0.1.23',
+      sessionTracker: { checked: false },
+    });
+    expect(offResult).toBeNull();
+    expect(networkCalls).toBe(0);
+
+    const wizardResult = await runStartupUpdateCheck({
+      checkUpdate,
+      notifyOnStartup: true,
+      notificationsEnabled: true,
+      isSetupWizardActive: true,
+      currentVersion: '0.1.23',
+      sessionTracker: { checked: false },
+    });
+    expect(wizardResult).toBeNull();
+    expect(networkCalls).toBe(0);
+  });
+
+  it('suppresses desktop notification when notifications setting is OFF while still showing card', async () => {
+    let desktopNotificationsSent = 0;
+    const result = await runStartupUpdateCheck({
+      checkUpdate: async () => ({
+        status: 'update_available',
+        currentVersion: '0.1.23',
+        latestVersion: 'v0.1.24',
+        hasUpdate: true,
+        releaseUrl: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.24',
+        repoUrl: 'https://github.com/shareefmx/Minomeet',
+        lastCheckedTime: '12:00'
+      }),
+      sendDesktopNotification: async () => {
+        desktopNotificationsSent++;
+      },
+      notifyOnStartup: true,
+      notificationsEnabled: false,
+      isSetupWizardActive: false,
+      currentVersion: '0.1.23',
+      sessionTracker: { checked: false },
+    });
+
+    expect(result).not.toBeNull();
+    expect(result?.version).toBe('v0.1.24');
+    expect(desktopNotificationsSent).toBe(0);
+  });
+
+  it('formats dev suffix in dev builds and clean semver in production builds', () => {
+    expect(formatDisplayVersion('0.1.23', true)).toBe('v0.1.23-dev');
+    expect(formatDisplayVersion('0.1.23', false)).toBe('v0.1.23');
+    expect(formatDisplayVersion('v0.1.24', true)).toBe('v0.1.24-dev');
+  });
+
+  it('wires notifyOnStartup toggle cleanly in both AboutModal and SettingsScreen General tab', () => {
+    const aboutModalCode = readFileSync(
+      resolve(__dirname, '../../src/components/modals/AboutModal.tsx'),
+      'utf8'
+    );
+    const settingsCode = readFileSync(
+      resolve(__dirname, '../../src/components/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    expect(aboutModalCode).toContain('Notify me about new versions on startup');
+    expect(aboutModalCode).toContain('notifyOnStartup');
+    const generalIdx = settingsCode.indexOf('{/* 7. GENERAL TAB */}');
+    const notifyIdx = settingsCode.indexOf('Notify me about new versions on startup', generalIdx);
+    expect(generalIdx).toBeGreaterThan(0);
+    expect(notifyIdx).toBeGreaterThan(generalIdx);
   });
 });
 

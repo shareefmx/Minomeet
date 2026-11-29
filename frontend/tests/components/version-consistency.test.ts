@@ -39,4 +39,28 @@ describe('Version Consistency Across Minomeet Desktop', () => {
     const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$/);
   });
+
+  it('contains zero hard-coded app version literals inside frontend/src (outside changelog.json)', () => {
+    const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    const currentVersion = String(pkg.version).trim();
+    const srcDir = path.join(rootDir, 'frontend/src');
+    const violations: string[] = [];
+
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name)) {
+          const content = fs.readFileSync(full, 'utf8');
+          if (content.includes(currentVersion)) {
+            violations.push(path.relative(rootDir, full));
+          }
+        }
+      }
+    };
+
+    walk(srcDir);
+    expect(violations).toEqual([]);
+  });
 });

@@ -1,24 +1,20 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { invoke } from '@tauri-apps/api/core';
-import { getVersion } from '@tauri-apps/api/app';
 import Image from 'next/image';
 import { AppLogo } from "./common/AppLogo";
 import AnalyticsConsentSwitch from "./AnalyticsConsentSwitch";
 import { UpdateDialog } from "./UpdateDialog";
 import { updateService, UpdateInfo } from '@/services/updateService';
+import { useAppVersion } from '@/hooks/useAppVersion';
 import { Button } from './ui/button';
 import { Loader2, CheckCircle2, Sparkles, Shield, Cpu, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
 export function About() {
-    const [currentVersion, setCurrentVersion] = useState<string>('0.1.23');
+    const { displayVersion } = useAppVersion();
     const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
     const [isChecking, setIsChecking] = useState(false);
     const [showUpdateDialog, setShowUpdateDialog] = useState(false);
-
-    useEffect(() => {
-        getVersion().then(setCurrentVersion).catch(console.error);
-    }, []);
 
     const handleContactClick = async () => {
         try {
@@ -58,7 +54,7 @@ export function About() {
                     />
                 </div>
                 <h1 className="text-xl font-bold text-gray-900 dark:text-white">Minomeet AI</h1>
-                <span className="text-xs text-blue-600 font-semibold bg-blue-50 dark:bg-blue-900/40 px-2 py-0.5 rounded-full">v{currentVersion}</span>
+                <span className="text-xs text-blue-600 font-semibold bg-blue-50 dark:bg-blue-900/40 px-2 py-0.5 rounded-full">{displayVersion}</span>
                 <p className="text-sm text-gray-600 dark:text-gray-300 mt-2 max-w-sm mx-auto">
                     Autonomous On-Device & Cloud Meeting Intelligence. Private audio capture and neural transcription.
                 </p>

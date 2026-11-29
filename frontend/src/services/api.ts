@@ -18,6 +18,7 @@ import { AI_PROVIDERS_CONFIG, getEffectiveModelForAgent, isNonChatOrTranscriptio
 import { DEFAULT_MOM_TEMPLATES, migrateTemplates, isBuiltInTemplateId, normalizeSections, resolveActiveTemplate } from '../utils/momTemplates';
 import { LATEST_RELEASE_API, RELEASES_URL, REPO_URL } from '../config/app';
 import { isNewerVersion } from '../utils/semver';
+import packageJson from '../../package.json';
 
 export interface AudioFileInfo {
   path: string;
@@ -2771,7 +2772,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     const settings = await this.getSettings();
     const templates = await this.getTemplates();
     const backup = {
-      version: '0.1.23',
+      version: packageJson.version,
       exportedAt: new Date().toISOString(),
       app: 'Minomeet AI Meeting Assistant',
       totalMeetings: meetings.length,
@@ -3236,7 +3237,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         } catch {}
       }
     }
-    if (!currentVersion) currentVersion = '0.1.23';
+    if (!currentVersion) currentVersion = packageJson.version;
 
     const CACHE_KEY = 'minomeet_update_check_cache';
     const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -3274,7 +3275,33 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       clearTimeout(timeoutId);
 
       if (res.status === 200) {
-        const data = await res.json();
+        let data: any;
+        try {
+          data = await res.json();
+        } catch {
+          return {
+            status: 'error',
+            currentVersion,
+            latestVersion: currentVersion,
+            hasUpdate: false,
+            releaseUrl: RELEASES_URL,
+            repoUrl: REPO_URL,
+            lastCheckedTime,
+            errorMessage: 'Invalid release response from GitHub'
+          };
+        }
+        if (!data || typeof data !== 'object') {
+          return {
+            status: 'error',
+            currentVersion,
+            latestVersion: currentVersion,
+            hasUpdate: false,
+            releaseUrl: RELEASES_URL,
+            repoUrl: REPO_URL,
+            lastCheckedTime,
+            errorMessage: 'Invalid release response from GitHub'
+          };
+        }
 
         // Stage 3: Ignore draft and prerelease releases
         if (data.draft || data.prerelease) {

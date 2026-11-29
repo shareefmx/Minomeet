@@ -76,43 +76,49 @@ function compareSemver(v1, v2) {
   return 0;
 }
 
-// 2. Determine target tag to verify
-// Can come from CLI argument, env vars (RELEASE_TAG, GITHUB_REF_NAME, TAG), or git describe
+// 2. Determine target tag / latest version tag to verify
+// Can come from CLI argument, env vars (RELEASE_TAG, GITHUB_REF_NAME, TAG), or latest v* git tag
 let targetTag = process.argv[2] || process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME || process.env.TAG;
 
 if (!targetTag) {
   try {
-    const gitTag = execSync('git describe --tags --exact-match 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null')
+    const latestVersionTag = execSync("git tag -l 'v*' --sort=-v:refname")
       .toString()
-      .trim();
-    if (gitTag) targetTag = gitTag;
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .find(Boolean);
+    if (latestVersionTag) targetTag = latestVersionTag;
   } catch {}
 }
 
-if (targetTag) {
-  const cleanTag = targetTag.replace(/^v/i, '');
-  const cmp = compareSemver(cleanTag, fileVersion);
-
-  if (cmp < 0) {
-    console.error(`❌ Tag version mismatch: release tag (v${cleanTag}) is LESS than repository version (v${fileVersion})! Tag version must be >= file version.`);
-    process.exit(1);
-  }
-
-  console.log(`✅ Release tag v${cleanTag} is valid (>= repository version v${fileVersion}).`);
-} else {
-  console.log(`ℹ️ No release tag specified to check against (target files are consistent at v${fileVersion}).`);
+if (!targetTag) {
+  console.error('❌ No git version tag (v*) found to verify against repository version!');
+  process.exit(1);
 }
 
-// 3. Verify CHANGELOG if exists
-if (existsSync(changelogPath)) {
-  const changelog = readFileSync(changelogPath, 'utf8');
-  const changelogSectionRegex = new RegExp(`##\\s*\\[${fileVersion.replace(/\./g, '\\.')}\\]`, 'm');
-  if (!changelogSectionRegex.test(changelog)) {
-    console.warn(`⚠️ Warning: CHANGELOG.md lacks a section header for [${fileVersion}].`);
-  } else {
-    console.log(`✅ CHANGELOG.md entry present for v${fileVersion}.`);
-  }
+const cleanTag = targetTag.replace(/^v/i, '');
+const cmp = compareSemver(cleanTag, fileVersion);
+
+if (cmp !== 0) {
+  console.error(`❌ Tag version mismatch: latest/target tag (v${cleanTag}) differs from repository version (v${fileVersion})!`);
+  process.exit(1);
 }
 
+console.log(`✅ Release tag v${cleanTag} matches repository version v${fileVersion}.`);
+
+// 3. Verify CHANGELOG.md exists and contains section for fileVersion
+if (!existsSync(changelogPath)) {
+  console.error(`❌ CHANGELOG.md is missing at ${changelogPath}`);
+  process.exit(1);
+}
+
+const changelog = readFileSync(changelogPath, 'utf8');
+const changelogSectionRegex = new RegExp(`##\\s*\\[${fileVersion.replace(/\./g, '\\.')}\\]`, 'm');
+if (!changelogSectionRegex.test(changelog)) {
+  console.error(`❌ CHANGELOG.md lacks a section header for [${fileVersion}].`);
+  process.exit(1);
+}
+
+console.log(`✅ CHANGELOG.md entry present for v${fileVersion}.`);
 console.log(`✅ All release verifications passed for v${fileVersion}.`);
 process.exit(0);

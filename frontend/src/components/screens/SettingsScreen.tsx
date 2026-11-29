@@ -4135,6 +4135,20 @@ if (!settings) return null;
                   label="Desktop Notifications"
                 />
               </div>
+
+              <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] gap-4">
+                <div>
+                  <div className="text-xs font-bold text-[#111827]">Notify me about new versions on startup</div>
+                  <p className="text-[11px] text-[#6b7280] mt-0.5">
+                    Check GitHub Releases once at startup (at most once every 6 hours) and show a quiet notice if an update is available.
+                  </p>
+                </div>
+                <Toggle
+                  checked={settings?.notifyOnStartup !== false}
+                  onChange={(checked) => updateSettings({ notifyOnStartup: checked })}
+                  label="Notify me about new versions on startup"
+                />
+              </div>
             </div>
 
             {/* Meeting Naming Preferences Card */}

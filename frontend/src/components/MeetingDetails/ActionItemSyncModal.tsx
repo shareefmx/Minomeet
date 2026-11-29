@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import packageJson from '../../../package.json';
 import {
   Dialog,
   DialogContent,
@@ -228,7 +229,7 @@ export function ActionItemSyncModal({
     try {
       const payload = {
         source: 'Minomeet AI Desktop',
-        version: '0.1.23',
+        version: packageJson.version,
         event: 'meeting.action_items_exported',
         meeting_id: meetingId,
         meeting_title: meetingTitle,

@@ -39,7 +39,7 @@ const GithubIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' })
 );
 
 export const AboutModal: React.FC = () => {
-  const { modals, closeModal, showToast, settings } = useMeeting();
+  const { modals, closeModal, showToast, settings, updateSettings } = useMeeting();
   const { version: appVersion, displayVersion } = useAppVersion();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
@@ -158,7 +158,7 @@ export const AboutModal: React.FC = () => {
           {/* Badges & Tagline Row */}
           <div className="flex items-center justify-center gap-2 mt-2 flex-wrap">
             <span className="text-xs font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 px-2.5 py-0.5 rounded-lg border border-blue-200/80 dark:border-blue-800/80">
-              v{displayVersion || appVersion} Release
+              {displayVersion || `v${appVersion}`} Release
             </span>
             <span className="text-xs font-semibold text-gray-500 dark:text-neutral-400">
               Autonomous On-Device & Cloud AI
@@ -188,13 +188,15 @@ export const AboutModal: React.FC = () => {
                     ? `Checking github.com/${GITHUB_OWNER}/${GITHUB_REPO}…`
                     : hasChecked && updateInfo
                     ? updateInfo.status === 'update_available'
-                      ? `Update available: ${updateInfo.latestVersion}`
+                      ? `Update available: v${String(updateInfo.latestVersion || '').replace(/^v/i, '')}`
                       : updateInfo.status === 'up_to_date'
                       ? `Up to date (v${updateInfo.currentVersion})`
                       : updateInfo.status === 'offline'
-                      ? updateInfo.errorMessage
+                      ? `Offline — ${updateInfo.errorMessage || 'Cannot reach GitHub'}`
                       : updateInfo.status === 'rate_limited'
-                      ? 'GitHub API limit reached'
+                      ? 'Rate limited — GitHub API limit reached'
+                      : updateInfo.status === 'not_found'
+                      ? 'No releases found on GitHub'
                       : updateInfo.errorMessage || `Repository: ${GITHUB_OWNER}/${GITHUB_REPO}`
                     : `Repository: ${GITHUB_OWNER}/${GITHUB_REPO}`}
                 </div>
@@ -243,6 +245,23 @@ export const AboutModal: React.FC = () => {
               )}
             </div>
           )}
+
+          {/* Startup Update Check Preference */}
+          <div className="mt-2.5 pt-2.5 border-t border-gray-100 dark:border-neutral-700/80 flex items-center justify-between gap-3">
+            <span className="text-[11px] font-medium text-gray-600 dark:text-neutral-300">
+              Notify me about new versions on startup
+            </span>
+            <label className="relative inline-flex items-center cursor-pointer flex-none">
+              <input
+                type="checkbox"
+                aria-label="Notify me about new versions on startup"
+                checked={Boolean(settings?.notifyOnStartup !== false)}
+                onChange={(e) => updateSettings({ notifyOnStartup: e.target.checked })}
+                className="sr-only peer"
+              />
+              <div className="w-7 h-4 bg-gray-200 dark:bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-[#2563eb]" />
+            </label>
+          </div>
         </div>
 
         {/* 3. Quick Navigation Buttons (3 equal buttons in 1 row) */}

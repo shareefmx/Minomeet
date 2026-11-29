@@ -128,11 +128,12 @@ describe('STAGE 3: Update Notice Toast and Release Verification', () => {
     expect(apiContent).toContain('MINOMEET_ALLOW_MAJOR_UPGRADE');
   });
 
-  it('scripts/verify-release.mjs exists and validates semver tag >= file version', () => {
+  it('scripts/verify-release.mjs exists and validates exact tag and CHANGELOG match', () => {
     expect(existsSync(verifyReleasePath)).toBe(true);
     const scriptContent = readFileSync(verifyReleasePath, 'utf8');
     expect(scriptContent).toContain('compareSemver');
-    expect(scriptContent).toContain('Tag version must be >= file version');
+    expect(scriptContent).toContain('differs from repository version');
+    expect(scriptContent).toContain('CHANGELOG.md lacks a section header');
   });
 });
 

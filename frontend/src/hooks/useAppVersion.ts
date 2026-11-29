@@ -2,15 +2,21 @@ import { useState, useEffect } from 'react';
 import packageJson from '../../package.json';
 
 export interface AppVersionState {
-  version: string;        // e.g. "0.1.23"
-  displayVersion: string; // e.g. "v0.1.23 (dev, c154ad4)" or "v0.1.23"
+  version: string;
+  displayVersion: string;
   isDev: boolean;
   gitCommit: string;
   loading: boolean;
 }
 
+export function formatDisplayVersion(version: string, isDev: boolean): string {
+  const clean = String(version || '').replace(/^v/i, '').trim();
+  if (!clean) return isDev ? 'v0.0.0-dev' : 'v0.0.0';
+  return isDev ? `v${clean}-dev` : `v${clean}`;
+}
+
 export function useAppVersion(): AppVersionState {
-  const [version, setVersion] = useState<string>(packageJson.version || '0.1.23');
+  const [version, setVersion] = useState<string>(packageJson.version || '0.0.0');
   const [loading, setLoading] = useState(true);
 
   const gitCommit = process.env.NEXT_PUBLIC_GIT_COMMIT || '';
@@ -42,7 +48,7 @@ export function useAppVersion(): AppVersionState {
     };
   }, []);
 
-  const displayVersion = `v${version}`;
+  const displayVersion = formatDisplayVersion(version, isDev);
 
   return {
     version,
