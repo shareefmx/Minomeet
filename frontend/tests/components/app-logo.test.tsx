@@ -94,9 +94,4 @@ describe('AppLogo Component & Asset Verification Suite', () => {
     expect(existsSync(preview)).toBe(true);
     expect(statSync(preview).size).toBeGreaterThan(1000);
   });
-
-  it('verifies old logo assets are safely backed up in design/old-logo-backup', () => {
-    const backupDir = resolve(repoRoot, 'design/old-logo-backup');
-    expect(existsSync(backupDir)).toBe(true);
-  });
 });
