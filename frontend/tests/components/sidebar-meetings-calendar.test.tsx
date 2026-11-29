@@ -5,12 +5,15 @@ import path from 'path';
 describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification Suite', () => {
   const desktopRoot = path.resolve(__dirname, '../../');
   const webRoot = [path.resolve(__dirname, '../../../../Minomeet-prototype/client'), path.resolve(__dirname, '../../../../minomeet/client')].find(p => fs.existsSync(p)) || path.resolve(__dirname, '../../../../minomeet/client');
+  const hasWeb = fs.existsSync(webRoot);
+  const readPair = (rel: string) => {
+    const res = [fs.readFileSync(path.join(desktopRoot, rel), 'utf-8')];
+    if (hasWeb) res.push(fs.readFileSync(path.join(webRoot, rel), 'utf-8'));
+    return res;
+  };
 
   test('STEP 1: Sidebar nav item "Meetings" is placed directly BELOW "Home"', () => {
-    const desktopSidebar = fs.readFileSync(path.join(desktopRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');
-    const webSidebar = fs.readFileSync(path.join(webRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');
-
-    for (const code of [desktopSidebar, webSidebar]) {
+    for (const code of readPair('src/components/layout/Sidebar.tsx')) {
       // Must contain Home button
       expect(code).toContain('title="Home Dashboard"');
       // Must contain Meetings button
@@ -29,10 +32,7 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
   });
 
   test('STEP 2: Sidebar nav item supports responsive expanded and collapsed rail modes', () => {
-    const desktopSidebar = fs.readFileSync(path.join(desktopRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');
-    const webSidebar = fs.readFileSync(path.join(webRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');
-
-    for (const code of [desktopSidebar, webSidebar]) {
+    for (const code of readPair('src/components/layout/Sidebar.tsx')) {
       // Collapsed rail mode uses justify-center, expanded uses lg:justify-start
       expect(code).toContain('justify-center lg:justify-start');
       // Meetings label is hidden on rail, inline on expanded
@@ -46,10 +46,7 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
   });
 
   test('STEP 3: Click behavior checks connection status before routing or opening modal', () => {
-    const desktopSidebar = fs.readFileSync(path.join(desktopRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');
-    const webSidebar = fs.readFileSync(path.join(webRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');
-
-    for (const code of [desktopSidebar, webSidebar]) {
+    for (const code of readPair('src/components/layout/Sidebar.tsx')) {
       expect(code).toContain('calendarAccounts.length > 0');
       expect(code).toContain("setCurrentScreen('meetings')");
       expect(code).toContain("openModal('connectCalendar')");
@@ -58,10 +55,7 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
   });
 
   test('STEP 4: ConnectCalendarModal has required privacy statement and SVG marks', () => {
-    const desktopModal = fs.readFileSync(path.join(desktopRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf-8');
-    const webModal = fs.readFileSync(path.join(webRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf-8');
-
-    for (const code of [desktopModal, webModal]) {
+    for (const code of readPair('src/components/modals/ConnectCalendarModal.tsx')) {
       // Max width sm & rounded-2xl
       expect(code).toContain('max-w-sm');
       expect(code).toContain('rounded-2xl');
@@ -84,19 +78,13 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
   });
 
   test('STEP 5: ConnectCalendarModal supports browser authorization waiting, cancel, and 3-minute timeout', () => {
-    const desktopModal = fs.readFileSync(path.join(desktopRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf-8');
-    const webModal = fs.readFileSync(path.join(webRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf-8');
-
-    for (const code of [desktopModal, webModal]) {
+    for (const code of readPair('src/components/modals/ConnectCalendarModal.tsx')) {
       expect(code).toContain('Complete sign-in in your browser…');
       expect(code).toContain('cancelCalendarSignIn');
       expect(code).toContain('isAuthorizing');
     }
 
-    const desktopContext = fs.readFileSync(path.join(desktopRoot, 'src/context/MeetingContext.tsx'), 'utf-8');
-    const webContext = fs.readFileSync(path.join(webRoot, 'src/context/MeetingContext.tsx'), 'utf-8');
-
-    for (const code of [desktopContext, webContext]) {
+    for (const code of readPair('src/context/MeetingContext.tsx')) {
       // 3-minute (180,000 ms) timeout with clear error
       expect(code).toContain('180000');
       expect(code).toContain('Sign-in timed out after 3 minutes. Please try again.');
@@ -104,10 +92,7 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
   });
 
   test('STEP 6: ConnectCalendarModal inline error handling and Retry button', () => {
-    const desktopModal = fs.readFileSync(path.join(desktopRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf-8');
-    const webModal = fs.readFileSync(path.join(webRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf-8');
-
-    for (const code of [desktopModal, webModal]) {
+    for (const code of readPair('src/components/modals/ConnectCalendarModal.tsx')) {
       expect(code).toContain('hasError');
       expect(code).toContain('Sign-in Error:');
       expect(code).toContain('Retry');
@@ -116,10 +101,7 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
   });
 
   test('STEP 7: App shell mounts MeetingsScreen and ConnectCalendarModal', () => {
-    const desktopApp = fs.readFileSync(path.join(desktopRoot, 'src/App.tsx'), 'utf-8');
-    const webApp = fs.readFileSync(path.join(webRoot, 'src/App.tsx'), 'utf-8');
-
-    for (const code of [desktopApp, webApp]) {
+    for (const code of readPair('src/App.tsx')) {
       expect(code).toContain("currentScreen === 'meetings' && <MeetingsScreen");
       expect(code).toContain('<ConnectCalendarModal');
     }

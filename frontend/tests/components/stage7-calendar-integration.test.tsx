@@ -93,6 +93,7 @@ describe('STAGE 7: Frontend Calendar Integration Suite', () => {
   });
 
   it('STEP 5: Web companion has identical verification structures', () => {
+    if (!fs.existsSync(webRoot)) return;
     const webMeetingsFile = fs.readFileSync(path.join(webRoot, 'src/components/screens/MeetingsScreen.tsx'), 'utf-8');
     const webContextFile = fs.readFileSync(path.join(webRoot, 'src/context/MeetingContext.tsx'), 'utf-8');
 

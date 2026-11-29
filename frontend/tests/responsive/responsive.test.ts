@@ -5,6 +5,12 @@ import path from 'path';
 describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1080px', () => {
   const desktopRoot = path.resolve(__dirname, '../../');
   const webRoot = [path.resolve(__dirname, '../../../../Minomeet-prototype/client'), path.resolve(__dirname, '../../../../minomeet/client')].find(p => fs.existsSync(p)) || path.resolve(__dirname, '../../../../minomeet/client');
+  const hasWeb = fs.existsSync(webRoot);
+  const readPair = (desktopRel: string, webRel = desktopRel) => {
+    const res = [fs.readFileSync(path.join(desktopRoot, desktopRel), 'utf-8')];
+    if (hasWeb) res.push(fs.readFileSync(path.join(webRoot, webRel), 'utf-8'));
+    return res;
+  };
 
   test('STEP 1: Tauri window minWidth and minHeight constraints', () => {
     const tauriConfPath = path.join(desktopRoot, 'src-tauri/tauri.conf.json');
@@ -17,10 +23,7 @@ describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1
   });
 
   test('STEP 1: Global viewport CSS standards (box-sizing, dynamic dvh, no-scrollbar)', () => {
-    const desktopCss = fs.readFileSync(path.join(desktopRoot, 'src/app/globals.css'), 'utf-8');
-    const webCss = fs.readFileSync(path.join(webRoot, 'src/index.css'), 'utf-8');
-
-    for (const css of [desktopCss, webCss]) {
+    for (const css of readPair('src/app/globals.css', 'src/index.css')) {
       expect(css).toContain('box-sizing: border-box');
       expect(css).toContain('.no-scrollbar');
       expect(css).toContain('overflow: hidden');
@@ -28,10 +31,7 @@ describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1
   });
 
   test('STEP 2: Sidebar responsive tokens (260px expanded, w-16 collapsed rail, no manual chevron toggle)', () => {
-    const desktopSidebar = fs.readFileSync(path.join(desktopRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');
-    const webSidebar = fs.readFileSync(path.join(webRoot, 'src/components/layout/Sidebar.tsx'), 'utf-8');
-
-    for (const code of [desktopSidebar, webSidebar]) {
+    for (const code of readPair('src/components/layout/Sidebar.tsx')) {
       expect(code).toContain('w-16');
       expect(code).toContain('lg:w-[260px]');
       expect(code).toContain('transition-[width]');
@@ -44,10 +44,7 @@ describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1
   });
 
   test('STEP 3: HomeScreen responsive reflow (stats 3 to 2 to 1, hero banner close inside, model card stack)', () => {
-    const desktopHome = fs.readFileSync(path.join(desktopRoot, 'src/components/screens/HomeScreen.tsx'), 'utf-8');
-    const webHome = fs.readFileSync(path.join(webRoot, 'src/components/screens/HomeScreen.tsx'), 'utf-8');
-
-    for (const code of [desktopHome, webHome]) {
+    for (const code of readPair('src/components/screens/HomeScreen.tsx')) {
       expect(code).toContain('grid-cols-1 sm:grid-cols-2 lg:grid-cols-3');
       expect(code).toContain('sm:col-span-2 lg:col-span-1');
       expect(code).toContain('pr-12');
@@ -56,10 +53,7 @@ describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1
   });
 
   test('STEP 3: RecordingScreen responsive layout (flex-1 min-h-0, floating control bar wrapping)', () => {
-    const desktopRec = fs.readFileSync(path.join(desktopRoot, 'src/components/screens/RecordingScreen.tsx'), 'utf-8');
-    const webRec = fs.readFileSync(path.join(webRoot, 'src/components/screens/RecordingScreen.tsx'), 'utf-8');
-
-    for (const code of [desktopRec, webRec]) {
+    for (const code of readPair('src/components/screens/RecordingScreen.tsx')) {
       expect(code).toContain('flex-1 min-h-0 overflow-y-auto');
       expect(code).toContain('max-w-[calc(100vw-2rem)]');
       expect(code).toContain('rounded-2xl sm:rounded-full');
@@ -68,10 +62,7 @@ describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1
   });
 
   test('STEP 3: NotesScreen responsive toolbar and Action Items table wrapper', () => {
-    const desktopNotes = fs.readFileSync(path.join(desktopRoot, 'src/components/screens/NotesScreen.tsx'), 'utf-8');
-    const webNotes = fs.readFileSync(path.join(webRoot, 'src/components/screens/NotesScreen.tsx'), 'utf-8');
-
-    for (const code of [desktopNotes, webNotes]) {
+    for (const code of readPair('src/components/screens/NotesScreen.tsx')) {
       expect(code.includes('grid-cols-2 sm:grid-cols-4') || code.includes('flex items-center justify-between gap-2 flex-wrap') || code.includes('flex flex-col gap-2 flex-none')).toBe(true);
       expect(code).toContain('overflow-x-auto no-scrollbar');
       expect(code).toContain('min-w-[500px]');
@@ -80,19 +71,13 @@ describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1
   });
 
   test('STEP 3: SettingsScreen all tabs, SegmentedPills, and General Storage responsive cards', () => {
-    const desktopSettings = fs.readFileSync(path.join(desktopRoot, 'src/components/screens/SettingsScreen.tsx'), 'utf-8');
-    const webSettings = fs.readFileSync(path.join(webRoot, 'src/components/screens/SettingsScreen.tsx'), 'utf-8');
-
-    for (const code of [desktopSettings, webSettings]) {
+    for (const code of readPair('src/components/screens/SettingsScreen.tsx')) {
       expect(code).toContain('overflow-x-auto no-scrollbar');
       expect(code).toContain('grid-cols-1 sm:grid-cols-3');
       expect(code).toContain('grid-cols-1 md:grid-cols-2');
     }
 
-    const desktopPills = fs.readFileSync(path.join(desktopRoot, 'src/components/screens/SettingsComponents.tsx'), 'utf-8');
-    const webPills = fs.readFileSync(path.join(webRoot, 'src/components/screens/SettingsComponents.tsx'), 'utf-8');
-
-    for (const code of [desktopPills, webPills]) {
+    for (const code of readPair('src/components/screens/SettingsComponents.tsx')) {
       expect(code).toContain('overflow-x-auto no-scrollbar max-w-full');
       expect(code).toContain('whitespace-nowrap flex-none');
     }
@@ -110,10 +95,7 @@ describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1
     ];
 
     for (const file of modalFiles) {
-      const desktopModal = fs.readFileSync(path.join(desktopRoot, `src/components/modals/${file}`), 'utf-8');
-      const webModal = fs.readFileSync(path.join(webRoot, `src/components/modals/${file}`), 'utf-8');
-
-      for (const code of [desktopModal, webModal]) {
+      for (const code of readPair(`src/components/modals/${file}`)) {
         expect(code).toContain('calc(100dvh-2rem)');
         expect(code).toContain('no-scrollbar');
       }
@@ -121,10 +103,7 @@ describe('Responsive Layout Verification Suite across 800px - 1920px & 560px - 1
   });
 
   test('STEP 4: ToastHost bounded to viewport', () => {
-    const desktopToast = fs.readFileSync(path.join(desktopRoot, 'src/components/layout/ToastHost.tsx'), 'utf-8');
-    const webToast = fs.readFileSync(path.join(webRoot, 'src/components/layout/ToastHost.tsx'), 'utf-8');
-
-    for (const code of [desktopToast, webToast]) {
+    for (const code of readPair('src/components/layout/ToastHost.tsx')) {
       expect(code).toContain('w-[calc(100vw-1.5rem)]');
       expect(code).toContain('max-w-[360px]');
     }

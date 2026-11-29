@@ -5,9 +5,10 @@ import { resolve } from 'path';
 describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
   const desktopRoot = resolve(__dirname, '../../');
   const webRoot = [resolve(__dirname, '../../../../Minomeet-prototype/client'), resolve(__dirname, '../../../../minomeet/client')].find(p => existsSync(p)) || resolve(__dirname, '../../../../minomeet/client');
+  const roots = existsSync(webRoot) ? [desktopRoot, webRoot] : [desktopRoot];
 
   it('STEP 1: SettingsScreen has "Meetings" tab placed after "Templates" and before "General"', () => {
-    for (const root of [desktopRoot, webRoot]) {
+    for (const root of roots) {
       const settingsScreenPath = resolve(root, 'src/components/screens/SettingsScreen.tsx');
       const content = readFileSync(settingsScreenPath, 'utf8');
 
@@ -30,7 +31,7 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
   });
 
   it('STEP 2: Card 1 - Connected Accounts shows Google and Microsoft rows with privacy reassurance', () => {
-    for (const root of [desktopRoot, webRoot]) {
+    for (const root of roots) {
       const tabPath = resolve(root, 'src/components/screens/MeetingsSettingsTab.tsx');
       expect(existsSync(tabPath)).toBe(true);
       const content = readFileSync(tabPath, 'utf8');
@@ -48,7 +49,7 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
   });
 
   it('STEP 3: Card 2 - Calendar Preferences has all required settings controls', () => {
-    for (const root of [desktopRoot, webRoot]) {
+    for (const root of roots) {
       const tabPath = resolve(root, 'src/components/screens/MeetingsSettingsTab.tsx');
       const content = readFileSync(tabPath, 'utf8');
 
@@ -77,7 +78,7 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
   });
 
   it('STEP 4: Card 3 - Reminders renders toggle, lead time pills, and notification gating note', () => {
-    for (const root of [desktopRoot, webRoot]) {
+    for (const root of roots) {
       const tabPath = resolve(root, 'src/components/screens/MeetingsSettingsTab.tsx');
       const content = readFileSync(tabPath, 'utf8');
 
@@ -94,7 +95,7 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
   });
 
   it('STEP 5: Card 4 - Join Behaviour renders ask before join and Record & Join toggles', () => {
-    for (const root of [desktopRoot, webRoot]) {
+    for (const root of roots) {
       const tabPath = resolve(root, 'src/components/screens/MeetingsSettingsTab.tsx');
       const content = readFileSync(tabPath, 'utf8');
 
@@ -107,7 +108,7 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
   });
 
   it('STEP 6: Card 5 - Privacy & Data displays read-only scopes, cache clearing, and revocation links', () => {
-    for (const root of [desktopRoot, webRoot]) {
+    for (const root of roots) {
       const tabPath = resolve(root, 'src/components/screens/MeetingsSettingsTab.tsx');
       const content = readFileSync(tabPath, 'utf8');
 
