@@ -587,8 +587,9 @@ export const NotesScreen: React.FC = () => {
             const byId = new Map<string, any>(
               payload.partial_segments.map((s: any) => [s.id, s])
             );
+            const scopedPrefix = `${latestMeeting.id}:`;
             const updatedTranscript = (latestMeeting.transcript || []).map((line) => {
-              const hit = byId.get(line.id);
+              const hit = byId.get(line.id) || byId.get(`${scopedPrefix}${line.id}`);
               if (hit && hit.changed) {
                 return {
                   ...line,
@@ -607,10 +608,24 @@ export const NotesScreen: React.FC = () => {
     } catch (_) {}
 
     try {
-      const result = await api.enhanceTranscript(meetingSnap.id);
+      let result;
+      try {
+        result = await api.enhanceTranscript(meetingSnap.id);
+      } catch (firstErr: any) {
+        const parsedFirst = parseAiError(firstErr);
+        const errText = `${parsedFirst.code} ${parsedFirst.message}`.toLowerCase();
+        if (errText.includes('empty_transcript') || errText.includes('no segments')) {
+          // Recover older meetings whose SQLite transcripts rollback due to prior seg_1 key collision
+          await api.syncMeetingTranscriptToDb(meetingSnap);
+          result = await api.enhanceTranscript(meetingSnap.id);
+        } else {
+          throw firstErr;
+        }
+      }
       const full = await api.getMeeting(meetingSnap.id);
-      if (full && full.transcript) {
+      if (full && full.transcript && full.transcript.length > 0) {
         updateActiveMeeting({ transcript: full.transcript }, true, meetingSnap.id, true);
+        api.updateLocalMeetingCache(meetingSnap.id, { transcript: full.transcript });
       }
       enhanceOp.commitComplete(`Enhanced ${result.changedCount} lines`);
       setIsEnhancing(false);
@@ -622,7 +637,7 @@ export const NotesScreen: React.FC = () => {
       setShowRegeneratePrompt(true);
       if (settings?.notifications !== false) {
         const suffix = result.partialTimeout
-          ? 'Partial chunks saved (hit 60s timeout).'
+          ? 'Partial chunks saved (hit timeout).'
           : 'Original text kept.';
         showToast('Transcript Enhanced', `${result.changedCount} lines improved. ${suffix}`, 'success');
       }
@@ -665,8 +680,9 @@ export const NotesScreen: React.FC = () => {
     try {
       await api.revertTranscript(activeMeeting.id);
       const full = await api.getMeeting(activeMeeting.id);
-      if (full && full.transcript) {
+      if (full && full.transcript && full.transcript.length > 0) {
         updateActiveMeeting({ transcript: full.transcript }, true, activeMeeting.id, true);
+        api.updateLocalMeetingCache(activeMeeting.id, { transcript: full.transcript });
       }
       setEnhanceReview(null);
       showToast('Enhance Reverted', 'Original transcript restored.', 'info');
@@ -688,6 +704,7 @@ export const NotesScreen: React.FC = () => {
           enhanced: false
         };
         updateActiveMeeting({ transcript: updated }, true, activeMeeting.id, true);
+        api.updateLocalMeetingCache(activeMeeting.id, { transcript: updated });
         showToast('Line Reverted', 'Restored original text.', 'info');
       }
     } catch (err: any) {

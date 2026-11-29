@@ -8,18 +8,24 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
-// Get the command (dev or build)
+// Get the command (dev or build) and optional explicit GPU feature override
 const command = process.argv[2];
 if (!command || !['dev', 'build'].includes(command)) {
-  console.error('Usage: node tauri-auto.js [dev|build]');
+  console.error('Usage: node tauri-auto.js [dev|build] [feature]');
   process.exit(1);
 }
+
+const explicitFeature = process.argv[3] && !process.argv[3].startsWith('-') ? process.argv[3] : '';
+const extraArgs = process.argv.slice(explicitFeature ? 4 : 3);
 
 // Detect GPU feature
 let feature = '';
 
-// Check for environment variable override first
-if (process.env.TAURI_GPU_FEATURE) {
+// Check for explicit script argument or environment variable override first
+if (explicitFeature) {
+  feature = explicitFeature;
+  console.log(`🔧 Using explicit GPU feature: ${feature}`);
+} else if (process.env.TAURI_GPU_FEATURE) {
   feature = process.env.TAURI_GPU_FEATURE;
   console.log(`🔧 Using forced GPU feature from environment: ${feature}`);
 } else {
@@ -49,6 +55,14 @@ if (platform === 'linux' && feature === 'cuda') {
 
 // Build the tauri command
 let tauriCmd = `tauri ${command}`;
+const hasUserConfigOverride = extraArgs.some((arg) => arg === '-c' || arg === '--config');
+if (command === 'build' && !process.env.TAURI_SIGNING_PRIVATE_KEY && !hasUserConfigOverride) {
+  tauriCmd += ` --config '${JSON.stringify({ bundle: { createUpdaterArtifacts: false } })}'`;
+  console.log('ℹ️ TAURI_SIGNING_PRIVATE_KEY not set: skipping updater artifact signing for local build');
+}
+if (extraArgs.length > 0) {
+  tauriCmd += ` ${extraArgs.join(' ')}`;
+}
 if (feature && feature !== 'none') {
   tauriCmd += ` -- --features ${feature}`;
   console.log(`🚀 Running: tauri ${command} with features: ${feature}`);

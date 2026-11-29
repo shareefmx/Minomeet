@@ -881,6 +881,53 @@ export const api = {
     return enrichedSummary;
   },
 
+  async updateLocalMeetingCache(id: string, updates: Partial<Meeting>): Promise<void> {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.MEETINGS);
+      if (!raw) return;
+      const list: Meeting[] = JSON.parse(raw);
+      const idx = list.findIndex(m => m.id === id);
+      if (idx === -1) return;
+      list[idx] = {
+        ...list[idx],
+        ...updates,
+        updatedAt: new Date().toISOString()
+      };
+      localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(list));
+    } catch (e) {
+      console.warn('[API] updateLocalMeetingCache error:', e);
+    }
+  },
+
+  async syncMeetingTranscriptToDb(meeting: Meeting): Promise<void> {
+    if (!isTauri() || !meeting?.transcript || meeting.transcript.length === 0) return;
+    let durSecs = 0;
+    if (meeting.duration) {
+      const parts = meeting.duration.split(':').map(Number);
+      if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+        durSecs = parts[0] * 60 + parts[1];
+      } else if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+        durSecs = parts[0] * 3600 + parts[1] * 60 + parts[2];
+      }
+    }
+    await invoke<any>('api_save_transcript', {
+      meetingTitle: meeting.title || 'Meeting',
+      transcripts: meeting.transcript.map((t, idx) => ({
+        id: t.id || `t-${idx}`,
+        text: t.text || '',
+        timestamp: t.time || '00:00',
+        speaker: t.speaker || '',
+        audio_start_time: (t as any).audio_start_time ?? idx * 2.0,
+        audio_end_time: (t as any).audio_end_time ?? (idx + 1) * 2.0,
+        duration: 2.0,
+      })),
+      folderPath: meeting.audioPath || null,
+      id: meeting.id,
+      duration: durSecs > 0 ? durSecs : null,
+    });
+  },
+
   async updateMeeting(id: string, updates: Partial<Meeting>): Promise<Meeting> {
     if (isTauri()) {
       if (updates.title) {

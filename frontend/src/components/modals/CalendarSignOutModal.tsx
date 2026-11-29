@@ -10,7 +10,7 @@ export const CalendarSignOutModal: React.FC = () => {
     calendarAccounts,
     signOutCalendarAccount,
     showToast,
-    openModal,
+    setCurrentScreen,
     refreshCalendarAccounts
   } = useMeeting();
 
@@ -44,7 +44,9 @@ export const CalendarSignOutModal: React.FC = () => {
           await api.signOutAllCalendar();
           await refreshCalendarAccounts();
           showToast('Signed out of all accounts', 'Calendar disconnected', 'info');
-          openModal('connectCalendar');
+          closeModal('connectCalendar');
+          closeModal('calendarSignOut');
+          setCurrentScreen('home');
         } else {
           await signOutCalendarAccount(selectedTarget);
         }

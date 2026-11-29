@@ -72,8 +72,21 @@ describe('STAGE 5: Multi-Account and Sign Out Verification Suite', () => {
       expect(content).toContain('prevAccounts');
       expect(content).toContain('setCalendarAccounts(remaining)');
       expect(content).toContain('setCalendarAccounts(prevAccounts)');
-      expect(content).toContain('openModal(\'connectCalendar\')');
       expect(content).toContain('Signed out of');
+      if (root === desktopRoot) {
+        expect(content).toContain("closeModal('connectCalendar')");
+        expect(content).toContain("closeModal('calendarSignOut')");
+        expect(content).toContain("setCurrentScreen('home')");
+      } else {
+        expect(content).toContain("openModal('connectCalendar')");
+      }
     }
+
+    const modalContent = readFileSync(resolve(desktopRoot, 'src/components/modals/CalendarSignOutModal.tsx'), 'utf8');
+    expect(modalContent).toContain("setCurrentScreen('home')");
+    expect(modalContent).not.toContain("openModal('connectCalendar')");
+
+    const settingsTabContent = readFileSync(resolve(desktopRoot, 'src/components/screens/MeetingsSettingsTab.tsx'), 'utf8');
+    expect(settingsTabContent).toContain("setCurrentScreen('home')");
   });
 });

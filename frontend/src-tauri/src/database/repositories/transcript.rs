@@ -6,6 +6,22 @@ use uuid::Uuid;
 
 pub struct TranscriptsRepository;
 
+/// Scopes a segment ID with `meeting_id` so reusing worker IDs (`seg_1`, `t-0`) across meetings
+/// never hits `UNIQUE constraint failed: transcripts.id`.
+pub fn scope_transcript_id(meeting_id: &str, raw_id: &str, idx: usize) -> String {
+    let raw = raw_id.trim();
+    if raw.is_empty() {
+        format!("transcript-{}-{}", Uuid::new_v4(), idx)
+    } else {
+        let prefix = format!("{}:", meeting_id);
+        if raw.starts_with(&prefix) {
+            raw.to_string()
+        } else {
+            format!("{}{}", prefix, raw)
+        }
+    }
+}
+
 impl TranscriptsRepository {
     /// Saves a new meeting and its associated transcript segments.
     /// This function uses a transaction to ensure that either both the meeting
@@ -100,11 +116,7 @@ impl TranscriptsRepository {
 
         // 2. Save each transcript segment with audio timing fields
         for (idx, segment) in transcripts.iter().enumerate() {
-            let transcript_id = if !segment.id.trim().is_empty() {
-                segment.id.clone()
-            } else {
-                format!("transcript-{}-{}", Uuid::new_v4(), idx)
-            };
+            let transcript_id = scope_transcript_id(&meeting_id, &segment.id, idx);
             let seg_start = segment.audio_start_time.unwrap_or(idx as f64 * 2.0);
             let seg_end = segment.audio_end_time.unwrap_or((idx + 1) as f64 * 2.0);
             let seg_dur = segment.duration.unwrap_or(2.0);
@@ -217,5 +229,58 @@ impl TranscriptsRepository {
             }
             None => transcript.chars().take(200).collect(), // Fallback to the start of the transcript
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    #[tokio::test]
+    async fn save_transcript_scopes_reused_segment_ids_across_meetings_without_unique_collision() {
+        let pool = SqlitePoolOptions::new().connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let segs = vec![
+            TranscriptSegment {
+                id: "seg_1".to_string(),
+                text: "First line".to_string(),
+                timestamp: "00:01".to_string(),
+                audio_start_time: Some(0.0),
+                audio_end_time: Some(2.0),
+                duration: Some(2.0),
+                speaker: Some("You".to_string()),
+            },
+            TranscriptSegment {
+                id: "seg_2".to_string(),
+                text: "Second line".to_string(),
+                timestamp: "00:03".to_string(),
+                audio_start_time: Some(2.0),
+                audio_end_time: Some(4.0),
+                duration: Some(2.0),
+                speaker: Some("Remote".to_string()),
+            },
+        ];
+
+        let m1 = TranscriptsRepository::save_transcript(&pool, "M1", &segs, None, Some("mtg-1"), Some(4.0))
+            .await
+            .unwrap();
+        let m2 = TranscriptsRepository::save_transcript(&pool, "M2", &segs, None, Some("mtg-2"), Some(4.0))
+            .await
+            .unwrap();
+
+        let (c1,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+            .bind(&m1)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let (c2,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+            .bind(&m2)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(c1, 2);
+        assert_eq!(c2, 2);
     }
 }

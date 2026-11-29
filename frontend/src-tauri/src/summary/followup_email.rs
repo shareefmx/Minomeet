@@ -240,33 +240,49 @@ pub fn build_followup_email_prompt(
     variant_seed: i64,
 ) -> (String, String) {
     let tone_norm = tone.trim().to_lowercase();
-    let tone_guide = match tone_norm.as_str() {
-        "concise" => "Concise executive style: crisp sentences, zero fluff, straight to outcomes and owners.",
-        "action-oriented" => "Action-oriented style: lead with owners, concrete tasks, and due dates cleanly.",
-        _ => "Warm, polite, professional style appropriate for internal teams and external stakeholders.",
+    let (tone_guide, style_structure, word_range) = match tone_norm.as_str() {
+        "concise" => (
+            "Concise executive style: crisp sentences, zero pleasantries or fluff, straight to key outcomes and owners.",
+            "Greeting (`Hi team,`) -> blank line -> 1 crisp outcome sentence -> blank line -> 2 to 3 tight `- ` bullets covering top decisions/owners only -> blank line -> brief sign-off (`Best,\\nTeam`).",
+            "55 to 95 words",
+        ),
+        "action-oriented" => (
+            "Action-oriented style: execution-first coordination emphasizing concrete tasks, owners, and due dates.",
+            "Greeting (`Hi team,`) -> blank line -> 1 direct sentence introducing action items & timelines -> blank line -> `- [Owner] Task — Due: Date` checklist bullets -> blank line -> brief blocker check-in closing -> blank line -> direct sign-off (`Thanks,\\nTeam`).",
+            "75 to 135 words",
+        ),
+        _ => (
+            "Warm, polite, professional style appropriate for internal teams and external stakeholders.",
+            "Greeting (using participant names if known, else `Hi team,`) -> blank line -> 1 polite thank-you & purpose sentence -> blank line -> 2 to 4 `- ` bullets covering key decisions & action items (Owner, Due) -> blank line -> polite closing sentence -> blank line -> formal sign-off (`Best regards,\\nTeam`).",
+            "90 to 150 words",
+        ),
     };
 
     let variation_hint = match variant_seed.abs() % 4 {
-        0 => "Variant #1: balanced opening acknowledging collaboration before bulleting outcomes.",
-        1 => "Variant #2: fresh opening sentence and different subject phrasing focused on decisions reached.",
-        2 => "Variant #3: forward-looking framing opening directly with alignment and immediate next steps.",
-        _ => "Variant #4: brief thank-you opening paired with owner-first outcome bullets.",
+        0 => "Variant #1: balanced opening acknowledging alignment before listing outcomes.",
+        1 => "Variant #2: fresh opening sentence and subject phrasing highlighting decisions reached.",
+        2 => "Variant #3: forward-looking opening focused immediately on coordination and next steps.",
+        _ => "Variant #4: brief appreciation opening paired with owner-first outcome bullets.",
     };
 
     let system_prompt = format!(
-        "You draft brief, polished post-meeting follow-up emails.\n\
+        "You draft cleanly formatted post-meeting follow-up emails matched to the requested email style.\n\
         Strictly follow ALL rules:\n\
         1. Output ONLY valid JSON in exact format: {{\"subject\":\"...\",\"body\":\"...\"}}\n\
         2. Write in {language}.\n\
-        3. Subject must be concise and strictly under 70 characters.\n\
-        4. Body must be 80 to 150 words (hard limit 180 words).\n\
-        5. Structure: Greeting, 1 sentence on meeting purpose, 2 to 4 short bullet points (`- ...`) covering key decisions & action items with owner and due date, 1 short closing sentence, and a clean sign-off.\n\
-        6. NO section headings (never write 'Executive Summary:', 'Key Decisions:', 'Action Items:', or markdown `#`/`**`).\n\
-        7. NEVER copy raw transcript dialogue, timestamps, or full MOM prose.\n\
-        8. NEVER invent people, dates, or facts not present in the input.\n\
-        9. {tone_guide}\n\
-        10. {variation_hint}",
+        3. Subject must match the {style_name} style, be concise, and stay strictly under 70 characters.\n\
+        4. Body length must be {word_range} (hard limit 180 words).\n\
+        5. Exact email layout & formatting for `{style_name}` style: {style_structure}\n\
+        6. Separate Greeting, Opening, Bullet list, Closing line, and Sign-off with real blank lines (`\\n\\n`) inside the JSON `body` string so it reads like a real formatted email, never a wall of text.\n\
+        7. NO section headings (never write 'Executive Summary:', 'Key Decisions:', 'Action Items:', or markdown `#`/`**`).\n\
+        8. NEVER copy raw transcript dialogue, timestamps, or full MOM prose.\n\
+        9. NEVER invent people, dates, or facts not present in the input.\n\
+        10. Style tone: {tone_guide}\n\
+        11. {variation_hint}",
         language = if language.trim().is_empty() { "English" } else { language.trim() },
+        style_name = if tone_norm.is_empty() { "professional" } else { &tone_norm },
+        word_range = word_range,
+        style_structure = style_structure,
         tone_guide = tone_guide,
         variation_hint = variation_hint,
     );
@@ -336,30 +352,73 @@ pub fn truncate_subject_under_70(subject: &str) -> String {
 }
 
 pub fn clean_email_body(raw_body: &str) -> String {
+    clean_email_body_for_tone(raw_body, "professional")
+}
+
+/// Normalizes markdown/whitespace, enforces blank-line separation around greeting/bullets/sign-off,
+/// and applies style-appropriate closing structure without raw markdown noise.
+pub fn clean_email_body_for_tone(raw_body: &str, tone: &str) -> String {
     let md_heading_re = Regex::new(r"(?m)^\s*#{1,6}\s+").unwrap();
     let named_heading_re = Regex::new(
         r"(?im)^\s*(Executive Summary|Key Decisions|Action Items|Next Steps|Summary of Discussions|Meeting Overview)\s*:\s*$"
     ).unwrap();
+    let bullet_norm_re = Regex::new(r"(?m)^[ \t]*(?:•|\*)[ \t]+").unwrap();
     let multi_blank_re = Regex::new(r"\n{3,}").unwrap();
 
-    let mut body = raw_body.replace("**", "").replace("__", "");
+    let mut body = raw_body
+        .replace("\\r\\n", "\n")
+        .replace("\\n", "\n")
+        .replace("\r\n", "\n")
+        .replace("**", "")
+        .replace("__", "");
     body = md_heading_re.replace_all(&body, "").to_string();
     body = named_heading_re.replace_all(&body, "").to_string();
-    body = body.replace("\r\n", "\n");
-    body = multi_blank_re.replace_all(body.trim(), "\n\n").to_string();
+    body = bullet_norm_re.replace_all(&body, "- ").to_string();
 
-    // Hard enforce <= 180 words by trimming excess words cleanly
+    // Ensure proper blank lines between greeting -> paragraph, paragraphs -> bullets, bullets -> closing
+    let raw_lines: Vec<String> = body.lines().map(|l| l.trim_end().to_string()).collect();
+    let mut formatted_lines: Vec<String> = Vec::with_capacity(raw_lines.len() + 4);
+    for (idx, line) in raw_lines.iter().enumerate() {
+        let t = line.trim();
+        let is_bullet = t.starts_with("- ");
+        let prev_nonempty = formatted_lines.iter().rev().find(|l| !l.trim().is_empty()).cloned();
+        let prev_is_blank = formatted_lines.last().is_some_and(|l| l.trim().is_empty());
+        let prev_was_bullet = prev_nonempty.as_deref().is_some_and(|p| p.trim().starts_with("- "));
+
+        if !t.is_empty() && idx > 0 && !prev_is_blank {
+            let prev_str = formatted_lines.last().map(|s| s.trim()).unwrap_or("");
+            let prev_is_greeting = (prev_str.starts_with("Hi ")
+                || prev_str.starts_with("Hello ")
+                || prev_str.starts_with("Dear "))
+                && (prev_str.ends_with(',') || prev_str.ends_with(':'));
+            if prev_is_greeting || (is_bullet && !prev_was_bullet) || (!is_bullet && prev_was_bullet) {
+                formatted_lines.push(String::new());
+            }
+        }
+        formatted_lines.push(line.clone());
+    }
+    body = multi_blank_re
+        .replace_all(formatted_lines.join("\n").trim(), "\n\n")
+        .to_string();
+
+    let default_signoff = match tone.trim().to_lowercase().as_str() {
+        "concise" => "Best,\nTeam",
+        "action-oriented" => "Thanks,\nTeam",
+        _ => "Best regards,\nTeam",
+    };
+
+    // Hard enforce <= 180 words by trimming excess lines cleanly while preserving sign-off
     let words: Vec<&str> = body.split_whitespace().collect();
     if words.len() > 180 {
         let mut kept_lines = Vec::new();
         let mut running = 0usize;
         for line in body.lines() {
             let line_words = line.split_whitespace().count();
-            if running + line_words <= 172 {
+            if running + line_words <= 170 {
                 kept_lines.push(line.to_string());
                 running += line_words;
             } else if running < 155 {
-                let remaining = 172usize.saturating_sub(running);
+                let remaining = 170usize.saturating_sub(running);
                 let partial: Vec<&str> = line.split_whitespace().take(remaining).collect();
                 if !partial.is_empty() {
                     kept_lines.push(format!("{}...", partial.join(" ")));
@@ -370,29 +429,52 @@ pub fn clean_email_body(raw_body: &str) -> String {
             }
         }
         body = kept_lines.join("\n").trim().to_string();
-        if !body.to_lowercase().contains("best") && !body.to_lowercase().contains("regards") {
-            body.push_str("\n\nBest regards,\nTeam");
-        }
+    }
+
+    let lower = body.to_lowercase();
+    let has_signoff = lower.contains("best regards")
+        || lower.contains("regards,")
+        || lower.contains("best,")
+        || lower.contains("thanks,")
+        || lower.contains("sincerely,");
+    if !has_signoff && !body.is_empty() {
+        body.push_str("\n\n");
+        body.push_str(default_signoff);
     }
 
     body
 }
 
 pub fn parse_followup_email_json(raw: &str) -> Option<(String, String)> {
-    let trimmed = raw.trim();
-    let json_slice = if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+    parse_followup_email_json_for_tone(raw, "professional")
+}
+
+pub fn parse_followup_email_json_for_tone(raw: &str, tone: &str) -> Option<(String, String)> {
+    let think_re = Regex::new(r"(?is)<think>.*?</think>").unwrap();
+    let stripped = think_re.replace_all(raw, "");
+    let mut cleaned = stripped.trim();
+    if cleaned.starts_with("```") {
+        if let Some(idx) = cleaned.find('\n') {
+            cleaned = &cleaned[idx + 1..];
+        }
+        if let Some(idx) = cleaned.rfind("```") {
+            cleaned = &cleaned[..idx];
+        }
+        cleaned = cleaned.trim();
+    }
+    let json_slice = if let (Some(start), Some(end)) = (cleaned.find('{'), cleaned.rfind('}')) {
         if start <= end {
-            &trimmed[start..=end]
+            &cleaned[start..=end]
         } else {
-            trimmed
+            cleaned
         }
     } else {
-        trimmed
+        cleaned
     };
 
     let parsed: RawEmailJson = serde_json::from_str(json_slice).ok()?;
     let subject = truncate_subject_under_70(parsed.subject.as_deref()?);
-    let body = clean_email_body(parsed.body.as_deref()?);
+    let body = clean_email_body_for_tone(parsed.body.as_deref()?, tone);
     if subject.is_empty() || body.is_empty() {
         return None;
     }
@@ -461,19 +543,28 @@ pub fn build_structured_fallback_email(
 
     let closing = if tone_norm == "action-oriented" {
         "Please flag any blockers or timeline adjustments as soon as possible so we stay on track."
+    } else if tone_norm == "concise" {
+        "Let me know if any priorities need adjustment."
     } else {
         "Please let me know if anything needs clarification or adjustment before our next sync."
     };
 
+    let signoff = match tone_norm.as_str() {
+        "concise" => "Best,\nTeam",
+        "action-oriented" => "Thanks,\nTeam",
+        _ => "Best regards,\nTeam",
+    };
+
     let body = format!(
-        "{}\n\n{}\n\n{}\n\n{}\n\nBest regards,\nTeam",
+        "{}\n\n{}\n\n{}\n\n{}\n\n{}",
         greeting,
         purpose,
         bullets.join("\n"),
-        closing
+        closing,
+        signoff
     );
 
-    (subject, clean_email_body(&body))
+    (subject, clean_email_body_for_tone(&body, &tone_norm))
 }
 
 #[tauri::command]
@@ -612,8 +703,8 @@ pub async fn api_generate_followup_email<R: Runtime>(
         &user_prompt,
         ollama_endpoint,
         custom_endpoint,
-        Some(512),
-        Some(0.45),
+        Some(900),
+        Some(0.4),
         Some(0.9),
         app_data_dir.as_ref(),
         None,
@@ -625,12 +716,12 @@ pub async fn api_generate_followup_email<R: Runtime>(
 
     match first_attempt {
         Ok(comp) => {
-            parsed_result = parse_followup_email_json(&comp.content);
+            parsed_result = parse_followup_email_json_for_tone(&comp.content, &tone_val);
             if parsed_result.is_none() {
                 // Retry once with strict JSON enforcement
                 let retry_prompt = format!(
-                    "{}\n\nIMPORTANT: Your previous response was not valid JSON. Reply ONLY with a single JSON object {{\"subject\":\"...\",\"body\":\"...\"}} with subject under 70 characters and body 80-150 words.",
-                    user_prompt
+                    "{}\n\nIMPORTANT: Your previous response was not valid JSON. Reply ONLY with a single JSON object {{\"subject\":\"...\",\"body\":\"...\"}} with subject under 70 characters and clean paragraph breaks (\\n\\n) for the `{}` style.",
+                    user_prompt, tone_val
                 );
                 if let Ok(comp2) = generate_summary(
                     &client,
@@ -641,7 +732,7 @@ pub async fn api_generate_followup_email<R: Runtime>(
                     &retry_prompt,
                     ollama_endpoint,
                     custom_endpoint,
-                    Some(512),
+                    Some(900),
                     Some(0.25),
                     Some(0.9),
                     app_data_dir.as_ref(),
@@ -649,7 +740,7 @@ pub async fn api_generate_followup_email<R: Runtime>(
                 )
                 .await
                 {
-                    parsed_result = parse_followup_email_json(&comp2.content);
+                    parsed_result = parse_followup_email_json_for_tone(&comp2.content, &tone_val);
                 }
                 if parsed_result.is_none() {
                     last_err_str = Some("AI returned malformed email JSON after retry.".to_string());
@@ -729,12 +820,42 @@ mod tests {
         assert!(input.transcript_excerpt.is_none());
 
         let (sys, user) = build_followup_email_prompt(&input, "professional", "English", 0);
-        assert!(sys.contains("80 to 150 words"));
+        assert!(sys.contains("90 to 150 words"));
         assert!(user.contains("Q4 Rollout Sync"));
         assert!(user.contains("D-01: Approve Q4 rollout budget"));
         assert!(user.contains("Publish migration guide"));
         assert!(!user.contains("TRANSCRIPT_CHATTER_SHOULD_NOT_BE_IN_PROMPT"));
         assert!(!user.contains("RAW_PROSE_DO_NOT_PASTE"));
+    }
+
+    #[test]
+    fn style_prompts_and_formatting_enforce_proper_email_layout_and_strip_think() {
+        let input = StructuredEmailInput {
+            title: "Sprint Sync".to_string(),
+            date: "2026-11-28".to_string(),
+            participants: vec!["Maya".to_string()],
+            decisions: vec!["Ship v0.1.24 on Monday".to_string()],
+            action_items: vec![StructuredActionItem {
+                owner: "Maya".to_string(),
+                task: "Finalize release notes".to_string(),
+                due: "Sunday".to_string(),
+            }],
+            open_questions: vec![],
+            next_steps: vec![],
+            has_summary: true,
+            transcript_excerpt: None,
+        };
+
+        let (sys_con, _) = build_followup_email_prompt(&input, "concise", "English", 0);
+        let (sys_act, _) = build_followup_email_prompt(&input, "action-oriented", "English", 0);
+        assert!(sys_con.contains("55 to 95 words"));
+        assert!(sys_act.contains("[Owner] Task"));
+
+        let raw_with_think = "<think>drafting {\"subject\":\"ignored\"} cleanly</think>\n```json\n{\"subject\":\"Action items: Sprint Sync\",\"body\":\"Hi Maya,\\nThanks for meeting.\\n• Maya: Finalize notes\\nPlease flag blockers.\"}\n```";
+        let (subj, body) = parse_followup_email_json_for_tone(raw_with_think, "action-oriented").unwrap();
+        assert_eq!(subj, "Action items: Sprint Sync");
+        assert!(body.contains("Hi Maya,\n\nThanks for meeting.\n\n- Maya: Finalize notes\n\nPlease flag blockers."));
+        assert!(body.contains("Thanks,\nTeam"));
     }
 
     #[test]

@@ -189,9 +189,11 @@ describe('AI Interpreter Mode Simplification, Audio Levels & Portal Dropdown', (
     expect(modal).toContain('flex-1 min-h-0 overflow-y-auto');
   });
 
-  test('NotesScreen Enhance refreshes default LLM status live, skips concurrent DB overwrites, and renders my-language bilingual transcript cleanly', () => {
+  test('NotesScreen Enhance refreshes default LLM status live, recovers empty DB transcripts, and renders my-language bilingual transcript cleanly', () => {
     const notes = fs.readFileSync(path.join(ROOT, 'src/components/screens/NotesScreen.tsx'), 'utf-8');
     expect(notes).toContain('await api.getDefaultLlm()');
+    expect(notes).toContain('syncMeetingTranscriptToDb');
+    expect(notes).toContain('updateLocalMeetingCache');
     expect(notes).toContain('updateActiveMeeting({ transcript: updatedTranscript }, true, latestMeeting.id, true)');
     expect(notes).toContain('updateActiveMeeting({ transcript: full.transcript }, true, meetingSnap.id, true)');
     expect(notes).toContain("seg.translationStatus === 'not_applicable'");

@@ -28,7 +28,8 @@ export const MeetingsSettingsTab: React.FC = () => {
     startCalendarSignIn,
     signOutCalendarAccount,
     refreshCalendarAccounts,
-    openModal
+    openModal,
+    setCurrentScreen
   } = useMeeting();
 
   const [isClearingCache, setIsClearingCache] = useState<boolean>(false);
@@ -85,6 +86,7 @@ export const MeetingsSettingsTab: React.FC = () => {
       await refreshCalendarAccounts();
       showToast('Calendar Reset', 'Signed out of all accounts and deleted all calendar data', 'info');
       setConfirmSignOutAll(false);
+      setCurrentScreen('home');
     } catch (err: any) {
       showToast('Sign Out Error', err?.message || 'Failed to sign out all accounts', 'error');
     } finally {

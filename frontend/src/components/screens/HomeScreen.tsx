@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { resolveDefaultLlmCardState } from '../../utils/defaultLlmCard';
 import { api, DefaultLlmStatus } from '../../services/api';
+import { TodayMeetingsSection } from './TodayMeetingsSection';
 import {
   Mic,
   Upload,
@@ -182,6 +183,17 @@ export const HomeScreen: React.FC = () => {
   }, [refreshDefaultLlm]);
 
   const llmCard = resolveDefaultLlmCardState(defaultLlm, loadingDefaultLlm);
+
+  const welcomeOverviewButton = !showWelcomeHero ? (
+    <button
+      onClick={() => setShowWelcomeHero(true)}
+      className="text-xs font-semibold text-[#1d4ed8] hover:text-[#1e40af] flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-[#eff6ff] hover:bg-[#dbeafe] border border-[#bfdbfe] transition cursor-pointer"
+      title="Show welcome banner again"
+    >
+      <Sparkles className="w-3.5 h-3.5 text-[#2563eb]" />
+      <span>Welcome Overview</span>
+    </button>
+  ) : null;
 
   return (
     <div className="flex-1 overflow-y-auto no-scrollbar p-4 sm:p-6 lg:p-8 bg-gradient-to-b from-white via-[#fcfdff] to-[#f8fafd]">
@@ -420,6 +432,9 @@ export const HomeScreen: React.FC = () => {
           </div>
         </div>
 
+        {/* Quick Today's Meetings Section */}
+        <TodayMeetingsSection headerAction={welcomeOverviewButton} />
+
         {/* Recent Meetings Section */}
         <div>
           <div className="flex items-center justify-between mb-4">
@@ -428,16 +443,7 @@ export const HomeScreen: React.FC = () => {
               <span>Recent Meeting Minutes</span>
             </h2>
             <div className="flex items-center gap-3">
-              {!showWelcomeHero && (
-                <button
-                  onClick={() => setShowWelcomeHero(true)}
-                  className="text-xs font-semibold text-[#1d4ed8] hover:text-[#1e40af] flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-[#eff6ff] hover:bg-[#dbeafe] border border-[#bfdbfe] transition cursor-pointer"
-                  title="Show welcome banner again"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#2563eb]" />
-                  <span>Welcome Overview</span>
-                </button>
-              )}
+              {settings?.calendarPreferences?.meetingsEnabled === false && welcomeOverviewButton}
               {meetings.length > 0 && (
                 <span className="text-xs text-[#6b7280]">Showing {meetings.slice(0, 4).length} of {meetings.length}</span>
               )}

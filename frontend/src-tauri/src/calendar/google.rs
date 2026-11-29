@@ -113,12 +113,20 @@ pub fn build_redirect_uri(port: u16) -> String {
 
 pub fn build_auth_url(redirect_uri: &str, state: &str, pkce: &PkcePair) -> Result<String, String> {
     let client_id = get_client_id().ok_or_else(|| "Google Client ID not configured. Please set MINOMEET_GOOGLE_CLIENT_ID.".to_string())?;
+    build_auth_url_for_client(&client_id, redirect_uri, state, pkce)
+}
 
+pub fn build_auth_url_for_client(
+    client_id: &str,
+    redirect_uri: &str,
+    state: &str,
+    pkce: &PkcePair,
+) -> Result<String, String> {
     let mut url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
         .map_err(|e| format!("Failed to parse Google auth URL: {}", e))?;
 
     url.query_pairs_mut()
-        .append_pair("client_id", &client_id)
+        .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect_uri)
         .append_pair("response_type", "code")
         .append_pair("scope", "https://www.googleapis.com/auth/calendar.readonly openid email profile")
@@ -126,7 +134,8 @@ pub fn build_auth_url(redirect_uri: &str, state: &str, pkce: &PkcePair) -> Resul
         .append_pair("code_challenge", &pkce.code_challenge)
         .append_pair("code_challenge_method", "S256")
         .append_pair("access_type", "offline")
-        .append_pair("prompt", "consent");
+        .append_pair("prompt", "consent")
+        .append_pair("hl", "en");
 
     Ok(url.to_string())
 }
@@ -643,5 +652,39 @@ mod tests {
         }"#;
         let token_data: GoogleTokenResponse = serde_json::from_str(no_rt_json).unwrap();
         assert!(token_data.refresh_token.is_none());
+    }
+
+    #[test]
+    fn test_build_auth_url_forces_english_and_preserves_client_id_and_calendar_scope() {
+        let pkce = PkcePair {
+            code_verifier: "verifier_123".to_string(),
+            code_challenge: "challenge_456".to_string(),
+        };
+        let url_str = build_auth_url_for_client(
+            "123456-test.apps.googleusercontent.com",
+            "http://127.0.0.1:43210/oauth/callback",
+            "state_xyz",
+            &pkce,
+        )
+        .unwrap();
+        let parsed = Url::parse(&url_str).unwrap();
+        let params: std::collections::HashMap<String, String> = parsed
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+
+        assert_eq!(parsed.host_str(), Some("accounts.google.com"));
+        assert_eq!(
+            params.get("client_id").map(String::as_str),
+            Some("123456-test.apps.googleusercontent.com")
+        );
+        assert_eq!(params.get("hl").map(String::as_str), Some("en"));
+        assert_eq!(
+            params.get("scope").map(String::as_str),
+            Some("https://www.googleapis.com/auth/calendar.readonly openid email profile")
+        );
+        assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
+        assert_eq!(params.get("access_type").map(String::as_str), Some("offline"));
+        assert_eq!(params.get("prompt").map(String::as_str), Some("consent"));
     }
 }

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
 import { CalendarEvent } from '../../types/meeting';
+import { formatCalendarEventTime } from '../../utils/calendarHelpers';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -337,21 +338,8 @@ export const MeetingsScreen: React.FC = () => {
     return `${m}m`;
   };
 
-  const formatEventTime = (isoString: string) => {
-    try {
-      const d = new Date(isoString);
-      const fmt = settings?.calendarPreferences?.timeFormat;
-      if (fmt === '24h') {
-        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-      }
-      if (fmt === '12h') {
-        return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
-      }
-      return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    } catch {
-      return isoString;
-    }
-  };
+  const formatEventTime = (isoString: string) =>
+    formatCalendarEventTime(isoString, settings?.calendarPreferences?.timeFormat);
 
   // Warnings
   const reconnectNeededAccounts = calendarAccounts.filter(a => a.status === 'reconnect_needed');

@@ -560,7 +560,7 @@ export const FollowUpEmailModal: React.FC = () => {
                     hasUserEditedRef.current = true;
                     setBody(e.target.value);
                   }}
-                  className="w-full p-3.5 text-xs text-[#374151] dark:text-neutral-200 font-mono leading-relaxed bg-white dark:bg-neutral-800 border border-[#d6dbe2] dark:border-neutral-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#2563eb] resize-none"
+                  className="w-full p-3.5 text-sm text-[#1f2937] dark:text-neutral-200 font-sans leading-relaxed bg-white dark:bg-neutral-800 border border-[#d6dbe2] dark:border-neutral-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#2563eb] resize-none whitespace-pre-wrap"
                 />
               </div>
             </>

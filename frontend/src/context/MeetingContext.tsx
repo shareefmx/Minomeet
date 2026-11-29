@@ -372,7 +372,9 @@ export const MeetingProvider: React.FC<{
       await api.signOutCalendar(accountId);
       showToast(`Signed out of ${email}`, 'Account disconnected', 'info');
       if (remaining.length === 0) {
-        openModal('connectCalendar');
+        closeModal('connectCalendar');
+        closeModal('calendarSignOut');
+        setCurrentScreen('home');
       }
     } catch (err: any) {
       // Rollback on failure

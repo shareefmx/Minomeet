@@ -726,8 +726,6 @@ pub async fn transcript_enhance<R: Runtime>(
     }
 
     let total_segments = transcripts.len();
-    let max_chunk_segments = options.and_then(|o| o.batch_size).unwrap_or(40).clamp(10, 50);
-
     let provider = LLMProvider::from_str(&llm_status.provider).map_err(|e| EnhanceError {
         code: "unsupported_provider".into(),
         message: e,
@@ -748,10 +746,15 @@ pub async fn transcript_enhance<R: Runtime>(
     }
 
     let is_local = llm_status.provider == "builtin-ai" || llm_status.provider == "ollama";
-    // Local sidecar / Ollama serves requests cleanly one at a time without stdin/stdout interleaving
+    // Local sidecar / Ollama serves smaller chunks faster and without stdin/stdout interleaving
     let concurrency = if is_local { 1 } else { 4 };
+    let max_chunk_segments = options
+        .and_then(|o| o.batch_size)
+        .unwrap_or(if is_local { 8 } else { 40 })
+        .clamp(4, 50);
+    let max_chunk_tokens = if is_local { 450 } else { 1800 };
     let per_chunk_timeout = Duration::from_secs(if is_local { 45 } else { 20 });
-    let hard_job_timeout = Duration::from_secs(60);
+    let hard_job_timeout = Duration::from_secs(if is_local { 180 } else { 90 });
     let fast_model = resolve_fast_enhance_model(&llm_status.provider, &llm_status.model);
 
     let http_client = reqwest::Client::builder()
@@ -916,12 +919,28 @@ pub async fn transcript_enhance<R: Runtime>(
         );
     }
 
+    // Use short numeric aliases ("1", "2", ...) for the LLM prompt so long scoped IDs
+    // never consume extra tokens or get altered by small local models.
+    let mut alias_to_real_id: HashMap<String, String> = HashMap::with_capacity(llm_queue.len());
+    let aliased_queue: Vec<EnhanceSegmentItem> = llm_queue
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let alias = (i + 1).to_string();
+            alias_to_real_id.insert(alias.clone(), item.id.clone());
+            EnhanceSegmentItem {
+                id: alias,
+                text: item.text.clone(),
+            }
+        })
+        .collect();
+
     // 5. Parallel chunk execution for segments needing LLM cleanup
-    let raw_chunks = chunk_segments_for_enhance(&llm_queue, max_chunk_segments, 1800);
+    let raw_chunks = chunk_segments_for_enhance(&aliased_queue, max_chunk_segments, max_chunk_tokens);
     let indexed_chunks: Vec<(usize, Vec<EnhanceSegmentItem>)> =
         raw_chunks.iter().cloned().enumerate().collect();
 
-    let system_prompt = "Transcript cleanup assistant. Fix punctuation, capitalization, spelling, and clear speech-to-text typos ONLY. Preserve meaning, numbers, names, and segment IDs. Output strict JSON array ONLY: [{\"id\":\"...\",\"text\":\"...\"}].";
+    let system_prompt = "Transcript cleanup assistant. Clean raw speech-to-text segments in their original language (never translate). Fix punctuation, capitalization, spelling, homophones, and speech recognition typos ONLY. Preserve original meaning, numbers, names, and short segment IDs. No commentary or thinking blocks. Output strict JSON array ONLY: [{\"id\":\"1\",\"text\":\"...\"}].";
 
     let mut orig_by_id: HashMap<String, (String, String)> = HashMap::new();
     for seg in &transcripts {
@@ -1025,10 +1044,14 @@ pub async fn transcript_enhance<R: Runtime>(
                     let mut stream_updates: Vec<EnhanceSegmentResult> = Vec::new();
                     if let Some(chunk) = raw_chunks.get(outcome.chunk_index) {
                         for item in chunk {
-                            if final_map.contains_key(&item.id) {
+                            let real_id = alias_to_real_id
+                                .get(&item.id)
+                                .cloned()
+                                .unwrap_or_else(|| item.id.clone());
+                            if final_map.contains_key(&real_id) {
                                 continue;
                             }
-                            let Some((orig, pre)) = orig_by_id.get(&item.id) else {
+                            let Some((orig, pre)) = orig_by_id.get(&real_id) else {
                                 continue;
                             };
                             let seg_res = match map.get(&item.id) {
@@ -1037,7 +1060,7 @@ pub async fn transcript_enhance<R: Runtime>(
                                         cache.insert(cache_key(&fast_model, pre), enh.clone());
                                         changed_count += 1;
                                         EnhanceSegmentResult {
-                                            id: item.id.clone(),
+                                            id: real_id.clone(),
                                             original_text: orig.clone(),
                                             enhanced_text: enh.clone(),
                                             changed: true,
@@ -1047,7 +1070,7 @@ pub async fn transcript_enhance<R: Runtime>(
                                     Err(reason) => {
                                         kept_original_count += 1;
                                         EnhanceSegmentResult {
-                                            id: item.id.clone(),
+                                            id: real_id.clone(),
                                             original_text: orig.clone(),
                                             enhanced_text: orig.clone(),
                                             changed: false,
@@ -1056,7 +1079,7 @@ pub async fn transcript_enhance<R: Runtime>(
                                     }
                                 },
                                 Some(_) => EnhanceSegmentResult {
-                                    id: item.id.clone(),
+                                    id: real_id.clone(),
                                     original_text: orig.clone(),
                                     enhanced_text: orig.clone(),
                                     changed: false,
@@ -1065,7 +1088,7 @@ pub async fn transcript_enhance<R: Runtime>(
                                 None => {
                                     kept_original_count += 1;
                                     EnhanceSegmentResult {
-                                        id: item.id.clone(),
+                                        id: real_id.clone(),
                                         original_text: orig.clone(),
                                         enhanced_text: orig.clone(),
                                         changed: false,
@@ -1077,7 +1100,7 @@ pub async fn transcript_enhance<R: Runtime>(
                             if seg_res.changed {
                                 stream_updates.push(seg_res.clone());
                             }
-                            final_map.insert(item.id.clone(), seg_res);
+                            final_map.insert(real_id, seg_res);
                         }
                     }
 
