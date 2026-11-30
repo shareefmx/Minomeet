@@ -1,0 +1,12 @@
+%% Title: System context
+%% Caption: The desktop webview talks to the Rust process over Tauri IPC; Rust owns local resources and selected external integrations.
+flowchart LR
+  Person[Meeting user] --> UI[frontend/src/App.tsx]
+  UI --> IPC[Tauri invoke and event IPC]
+  IPC --> Native[frontend/src-tauri/src/lib.rs app_lib]
+  Native --> Local[SQLite, audio folders, downloaded models]
+  Native --> OS[Audio devices, permissions, notifications]
+  Native --> Model[Local Whisper, Parakeet, llama-helper]
+  Native --> AI[OpenAI, Anthropic, Gemini, Groq, OpenRouter, Ollama]
+  Native --> Calendar[Google Calendar and Microsoft Graph]
+  UI --> Hook[Optional action-item webhook]

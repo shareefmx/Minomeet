@@ -11,7 +11,7 @@ use super::recording_state::{RecordingState, DeviceType};
 use super::capture::{AudioCaptureBackend, get_current_backend};
 
 #[cfg(target_os = "macos")]
-use super::capture::CoreAudioCapture;
+use super::capture::{CoreAudioCapture, CoreAudioStopHandle};
 
 #[cfg(target_os = "linux")]
 use super::capture::pulse_enumerator::PulseListError;
@@ -19,8 +19,50 @@ use super::capture::pulse_enumerator::PulseListError;
 use super::capture::{find_sink_by_name, find_source_by_name, list_pulse_sources, PulseCapture};
 #[cfg(target_os = "linux")]
 use super::devices::discovery::linux_device_query;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 use std::sync::atomic::AtomicBool;
+
+#[cfg(target_os = "macos")]
+pub struct CoreAudioTaskHandle {
+    stop_handle: CoreAudioStopHandle,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+#[cfg(target_os = "macos")]
+impl CoreAudioTaskHandle {
+    pub fn signal_stop(&self) {
+        self.stop_handle.stop();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+    }
+
+    pub async fn stop(mut self) {
+        self.stop_handle.stop();
+        if let Some(mut task_handle) = self.task.take() {
+            info!("Stopping Core Audio task...");
+            if tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                &mut task_handle,
+            )
+            .await
+            .is_err()
+            {
+                warn!("Core Audio task did not exit within 500ms; aborting");
+                task_handle.abort();
+                let _ = task_handle.await;
+            }
+            info!("Core Audio task stopped");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for CoreAudioTaskHandle {
+    fn drop(&mut self) {
+        self.signal_stop();
+    }
+}
 
 /// Stream backend implementation
 pub enum StreamBackend {
@@ -28,9 +70,7 @@ pub enum StreamBackend {
     Cpal(Stream),
     /// Core Audio direct implementation (macOS only)
     #[cfg(target_os = "macos")]
-    CoreAudio {
-        task: Option<tokio::task::JoinHandle<()>>,
-    },
+    CoreAudio(CoreAudioTaskHandle),
     /// Native PipeWire/PulseAudio implementation (Linux only)
     #[cfg(target_os = "linux")]
     Pulse {
@@ -212,6 +252,7 @@ impl AudioStream {
             })?;
 
         let sample_rate = core_stream.sample_rate();
+        let stop_handle = core_stream.stop_handle();
         info!("✅ Stream: Core Audio stream created with sample rate: {} Hz", sample_rate);
 
         // Create audio capture processor for pipeline integration
@@ -273,9 +314,10 @@ impl AudioStream {
 
         Ok(Self {
             device: device.clone(),
-            backend: StreamBackend::CoreAudio {
+            backend: StreamBackend::CoreAudio(CoreAudioTaskHandle {
+                stop_handle,
                 task: Some(task),
-            },
+            }),
         })
     }
 
@@ -597,13 +639,16 @@ impl AudioStream {
     /// normal shutdown path must use `stop().await` instead.
     pub fn signal_stop_only(&self) {
         match &self.backend {
+            StreamBackend::Cpal(stream) => {
+                let _ = stream.pause();
+            }
+            #[cfg(target_os = "macos")]
+            StreamBackend::CoreAudio(handle) => {
+                handle.signal_stop();
+            }
             #[cfg(target_os = "linux")]
             StreamBackend::Pulse { should_stop, .. } => {
                 should_stop.store(true, std::sync::atomic::Ordering::Release);
-            }
-            _ => {
-                // CPAL/CoreAudio backends clean themselves up through their own
-                // Drop implementations; no explicit signal is needed here.
             }
         }
     }
@@ -626,16 +671,8 @@ impl AudioStream {
                 drop(stream);
             }
             #[cfg(target_os = "macos")]
-            StreamBackend::CoreAudio { task } => {
-                // Abort the processing task and wait briefly for cleanup
-                if let Some(task_handle) = task {
-                    info!("Aborting Core Audio task...");
-                    task_handle.abort();
-                    // Give the runtime a moment to clean up the aborted task
-                    // This helps ensure Arc references in the closure are dropped
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                    info!("Core Audio task aborted");
-                }
+            StreamBackend::CoreAudio(handle) => {
+                handle.stop().await;
             }
             #[cfg(target_os = "linux")]
             StreamBackend::Pulse { task, worker_error, .. } => {
@@ -1109,5 +1146,151 @@ pub(super) mod linux_clock_tests {
         let resumed = linux_sample_timestamp(15.0, 240000, 10.0);
         assert_eq!(resumed, 10.0);
         assert!((linux_sample_timestamp(15.0, 240480, 10.0) - resumed - 0.01).abs() < 1e-9);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_teardown_tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use tokio::sync::Notify;
+
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn core_audio_task_handle_stop_awaits_task_drop() {
+        let should_stop = Arc::new(AtomicBool::new(false));
+        let stop_handle = super::super::capture::core_audio::CoreAudioStopHandle::for_test(
+            should_stop.clone(),
+        );
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = DropFlag(dropped.clone());
+        let task = tokio::spawn(async move {
+            let _guard = guard;
+            while !should_stop.load(Ordering::Acquire) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+
+        let handle = CoreAudioTaskHandle {
+            stop_handle,
+            task: Some(task),
+        };
+        handle.stop().await;
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "CoreAudio task resources must be dropped before stop() returns"
+        );
+    }
+
+    #[tokio::test]
+    async fn core_audio_task_handle_drop_signals_and_aborts() {
+        let should_stop = Arc::new(AtomicBool::new(false));
+        let stop_handle = super::super::capture::core_audio::CoreAudioStopHandle::for_test(
+            should_stop.clone(),
+        );
+        let notify = Arc::new(Notify::new());
+        let notify_clone = notify.clone();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = DropFlag(dropped.clone());
+        let task = tokio::spawn(async move {
+            let _guard = guard;
+            notify_clone.notify_one();
+            std::future::pending::<()>().await;
+        });
+        notify.notified().await;
+
+        let handle = CoreAudioTaskHandle {
+            stop_handle,
+            task: Some(task),
+        };
+        drop(handle);
+        assert!(should_stop.load(Ordering::Acquire));
+        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "Dropping CoreAudioTaskHandle without stop() must still terminate the task"
+        );
+    }
+
+    #[tokio::test]
+    async fn cpal_input_stream_releases_recording_state_on_stop() {
+        use cpal::traits::{DeviceTrait, HostTrait};
+
+        let host = cpal::default_host();
+        let Some(dev) = host.default_input_device() else {
+            return;
+        };
+        let Ok(name) = dev.name() else {
+            return;
+        };
+        let audio_device = Arc::new(AudioDevice::new(name, super::super::devices::DeviceType::Input));
+        let state = RecordingState::new();
+        let weak_state = Arc::downgrade(&state);
+
+        let stream = AudioStream::create_cpal_stream(
+            audio_device,
+            state,
+            DeviceType::Microphone,
+            None,
+        )
+        .await
+        .expect("create_cpal_stream for microphone");
+
+        stream.stop().await.expect("stop cpal microphone stream");
+        assert!(
+            weak_state.upgrade().is_none(),
+            "RecordingState captured by CPAL callbacks must be released immediately on stop"
+        );
+    }
+
+    #[tokio::test]
+    async fn non_default_cpal_input_stream_releases_callbacks_via_disconnect_listener_fix() {
+        use cpal::traits::{DeviceTrait, HostTrait};
+
+        let host = cpal::default_host();
+        let Ok(mut inputs) = host.input_devices() else {
+            return;
+        };
+        let Some(dev) = inputs.next() else {
+            return;
+        };
+        let Ok(config) = dev.default_input_config() else {
+            return;
+        };
+        let audio_device = Arc::new(AudioDevice::new(
+            dev.name().unwrap_or_else(|_| "input".to_string()),
+            super::super::devices::DeviceType::Input,
+        ));
+        let state = RecordingState::new();
+        let weak_state = Arc::downgrade(&state);
+
+        let capture = AudioCapture::new(
+            audio_device.clone(),
+            state,
+            config.sample_rate().0,
+            config.channels(),
+            DeviceType::Microphone,
+            None,
+        );
+        let raw_stream = AudioStream::build_stream(&dev, &config, capture)
+            .expect("build_stream on enumerated non-default cpal input");
+        raw_stream.play().expect("play raw cpal stream");
+
+        let wrapped = AudioStream {
+            device: audio_device,
+            backend: StreamBackend::Cpal(raw_stream),
+        };
+        wrapped.stop().await.expect("stop wrapped stream");
+        assert!(
+            weak_state.upgrade().is_none(),
+            "Non-default CPAL input stream leaked StreamInner / RecordingState across stop"
+        );
     }
 }

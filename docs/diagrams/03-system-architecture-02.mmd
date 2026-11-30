@@ -1,0 +1,20 @@
+%% Title: Desktop containers and data stores
+%% Caption: Static Next output is hosted inside the Tauri webview; native Rust code accesses SQLite, files, audio APIs, and bundled tools.
+flowchart TB
+  subgraph App[Minomeet desktop process boundary]
+    Webview[Next.js static export in Tauri WebView]
+    Rust[app_lib Rust commands and services]
+    DB[(SQLite meeting_minutes.sqlite)]
+    Files[(Recordings, model files, preferences)]
+    Whisper[whisper-rs and ONNX Runtime]
+    Llama[llama-helper sidecar]
+    FFmpeg[ffmpeg sidecar]
+    Webview <-->|invoke / event| Rust
+    Rust --> DB
+    Rust --> Files
+    Rust --> Whisper
+    Rust --> Llama
+    Rust --> FFmpeg
+  end
+  Rust --> AudioOS[CPAL and platform audio backends]
+  Rust --> Remote[Provider and calendar HTTPS endpoints]

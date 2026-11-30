@@ -1,0 +1,17 @@
+%% Title: Notes and Enhance sequence
+%% Caption: User edits or requests Enhance; Rust emits progress, stores original text, and returns a result that can be reverted.
+sequenceDiagram
+  actor User
+  participant UI as NotesScreen.tsx
+  participant Rust as transcript_enhance.rs
+  participant LLM as selected AI provider
+  participant DB as transcripts table
+  User->>UI: Edit notes/transcript or click Enhance
+  UI->>Rust: transcript_enhance
+  Rust->>DB: read transcript segments and preserve originals
+  Rust->>LLM: improve selected text chunks
+  LLM-->>Rust: enhanced segments
+  Rust-->>UI: transcript_enhance_progress
+  Rust->>DB: save enhanced text and timestamps
+  User->>UI: Undo/revert
+  UI->>Rust: meeting_transcript_revert or transcript_segment_revert

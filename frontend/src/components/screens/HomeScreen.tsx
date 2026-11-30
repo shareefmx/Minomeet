@@ -241,7 +241,7 @@ export const HomeScreen: React.FC = () => {
 
               <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                 <button
-                  onClick={() => startRecording()}
+                  onClick={() => { void startRecording().catch(() => {}); }}
                   className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-white text-[#1e3a8a] font-bold text-xs sm:text-sm shadow-md hover:bg-blue-50 transition active:scale-95 cursor-pointer"
                 >
                   <Mic className="w-4 h-4 text-[#e2564c]" />
@@ -475,7 +475,7 @@ export const HomeScreen: React.FC = () => {
               </p>
               <div className="flex items-center gap-3">
                 <button
-                  onClick={() => startRecording()}
+                  onClick={() => { void startRecording().catch(() => {}); }}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
                 >
                   <Mic className="w-3.5 h-3.5" />

@@ -1,0 +1,12 @@
+%% Title: Interpreter architecture
+%% Caption: Interpreter UI configures a native session; Parakeet handles speech, translation provider produces translated text, TTS/mixer routes audio, and SQLite stores session segments.
+flowchart LR
+  UI[InterpreterConfigModal.tsx and interpreter.ts] --> Cmd[interpreter_start_session]
+  Cmd --> Session[interpreter/session.rs]
+  Session --> STT[Parakeet model manager]
+  STT --> Pipeline[interpreter/pipeline.rs]
+  Pipeline --> Translate[interpreter/providers.rs]
+  Translate --> TTS[interpreter/tts.rs and tts_queue.rs]
+  TTS --> Mixer[interpreter/mixer.rs and audio output]
+  Pipeline --> DB[(interpreter_sessions / interpreter_segments)]
+  Pipeline --> Events[interpreter-transcript / interpreter-state-changed]

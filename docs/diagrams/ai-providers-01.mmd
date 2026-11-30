@@ -1,0 +1,11 @@
+%% Title: AI provider architecture
+%% Caption: Provider selection flows through the unified provider store; local providers stay local and hosted providers use provider HTTPS APIs.
+flowchart LR
+  UI[ModelSettingsModal.tsx] --> Config[utils/aiModelConfig.ts]
+  Config --> Cmd[ai_provider_save / ai_provider_test]
+  Cmd --> Store[summary/ai_provider_store.rs]
+  Store --> DB[(settings table: provider/model/endpoint)]
+  Store --> Keychain[summary/keychain.rs]
+  Store --> Client[summary/llm_client.rs]
+  Client --> Local[Built-in model or Ollama]
+  Client --> Cloud[OpenAI / Anthropic / Gemini / Groq / OpenRouter / custom endpoint]

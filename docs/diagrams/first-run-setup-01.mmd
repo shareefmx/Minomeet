@@ -1,0 +1,10 @@
+%% Title: First-run setup architecture
+%% Caption: Onboarding uses frontend step state and native model/database commands; permissions are queried through Tauri.
+flowchart LR
+  UI[OnboardingFlow.tsx and OnboardingContext.tsx] --> DB[check_first_launch and get_onboarding_status]
+  UI --> Model[builtin_ai_get_recommended_model and parakeet_download_model]
+  Model --> DL[summary_engine and parakeet_engine]
+  DL --> Disk[(app_data models directory)]
+  UI --> Perm[PermissionsStep.tsx]
+  Perm --> Audio[trigger_microphone_permission and screen capture commands]
+  DB --> SQLite[(meeting_minutes.sqlite)]

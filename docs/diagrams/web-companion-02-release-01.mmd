@@ -1,0 +1,22 @@
+%% Title: Download page release flow
+%% Caption: Build-time rendering supplies an initial release result; the browser can reuse a six-hour cache or refresh from GitHub.
+sequenceDiagram
+  participant Build as Next static render
+  participant Page as DownloadPage
+  participant API as GitHub Releases API
+  participant Browser as DownloadCard
+  participant Store as localStorage
+  Build->>Page: render page
+  Page->>API: fetchLatestRelease, timeout 5s
+  API-->>Page: release JSON or network/error fallback
+  Page->>Page: select trusted Apple Silicon DMG
+  Page-->>Browser: initialRelease in static markup
+  Browser->>Store: read cache key and timestamp
+  alt cache younger than 6 hours
+    Store-->>Browser: cached ReleasePickResult
+  else no valid cache
+    Browser->>API: fetchLatestRelease
+    API-->>Browser: validated release metadata or fallback
+    Browser->>Store: save successful fresh result
+  end
+  Browser-->>Browser: render release details or GitHub fallback

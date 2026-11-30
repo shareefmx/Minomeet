@@ -1,0 +1,16 @@
+%% Title: Ask Meetings sequence
+%% Caption: The user selects scope and asks a question; native retrieval builds context and sends it to the selected model.
+sequenceDiagram
+  actor User
+  participant UI as AskMeetingsModal.tsx
+  participant Rust as summary/ask_ai.rs
+  participant DB as SQLite repositories
+  participant LLM as llm_client.rs
+  User->>UI: Select meeting scope and ask
+  UI->>Rust: api_ask_meetings_ai
+  Rust->>DB: load matching meetings/transcripts
+  DB-->>Rust: transcript context
+  Rust->>LLM: prompt with question and context
+  LLM-->>Rust: answer with citations
+  Rust-->>UI: answer and source references
+  UI->>UI: append conversation history

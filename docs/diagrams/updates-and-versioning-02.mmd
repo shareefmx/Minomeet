@@ -1,0 +1,17 @@
+%% Title: Update check sequence
+%% Caption: On startup or user request, the frontend checks latest GitHub release metadata, applies notice rules, and optionally delegates installation to the updater plugin.
+sequenceDiagram
+  actor User
+  participant UI as UpdateCheckProvider
+  participant Service as updateService.ts
+  participant GitHub as GitHub releases API
+  participant Native as Tauri updater plugin
+  User->>UI: Startup or check updates
+  UI->>Service: check latest version
+  Service->>GitHub: GET latest release metadata
+  GitHub-->>Service: version and release data
+  Service->>UI: update notice decision
+  UI-->>User: show notice/dialog if eligible
+  opt Install update
+    UI->>Native: check/download/install signed update
+  end

@@ -1,0 +1,14 @@
+%% Title: Transcription model lifecycle
+%% Caption: The frontend model status union includes download, pause, installed, and error values; the backend validates and loads model files.
+stateDiagram-v2
+  [*] --> NotDownloaded
+  NotDownloaded --> Downloading: download model
+  Downloading --> Paused: pause/cancel with resumable state
+  Paused --> Downloading: retry/resume
+  Downloading --> Downloaded: verify succeeds
+  Downloading --> Error: download/verification failure
+  Error --> Downloading: retry
+  Downloaded --> Loaded: load model
+  Loaded --> Downloaded: unload or switch model
+  Downloaded --> NotDownloaded: delete model
+  Loaded --> NotDownloaded: unload and delete

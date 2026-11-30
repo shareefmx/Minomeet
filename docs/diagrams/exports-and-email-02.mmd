@@ -1,0 +1,19 @@
+%% Title: Exports and email sequence
+%% Caption: The user chooses an export or email action; the frontend renders local files or requests an email body and opens a selected mail client.
+sequenceDiagram
+  actor User
+  participant UI as NotesScreen.tsx
+  participant Export as services/export.ts
+  participant Rust as followup_email.rs
+  participant Provider as selected AI provider
+  participant Mail as mailLinks.ts
+  User->>UI: Choose Markdown, Word, PDF, or Print
+  UI->>Export: render from meeting/summary data
+  Export-->>User: download or print document
+  User->>UI: Generate follow-up email
+  UI->>Rust: api_generate_followup_email
+  Rust->>Provider: generate draft from meeting context
+  Provider-->>Rust: subject and body
+  Rust-->>UI: draft email
+  UI->>Mail: build Gmail/Outlook/mailto link
+  Mail-->>User: open external mail client

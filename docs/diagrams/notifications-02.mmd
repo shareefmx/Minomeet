@@ -1,0 +1,15 @@
+%% Title: Notification sequence
+%% Caption: The frontend reads preferences, requests consent/permission as needed, then emits a toast or native notification for the event.
+sequenceDiagram
+  participant Feature as Recording / AI / Calendar feature
+  participant UI as MeetingContext or AiErrorToastHost
+  participant Rust as notifications commands/manager
+  participant OS as Desktop notification plugin
+  Feature-->>UI: event or error
+  UI->>UI: check mute and notification preferences
+  opt Desktop notification enabled
+    UI->>Rust: show_notification
+    Rust->>OS: send notification
+    OS-->>User: display notification
+  end
+  UI-->>User: render in-app toast

@@ -21,7 +21,7 @@ pub use system::{
 };
 
 #[cfg(target_os = "macos")]
-pub use core_audio::{CoreAudioCapture, CoreAudioStream};
+pub use core_audio::{CoreAudioCapture, CoreAudioStopHandle, CoreAudioStream};
 
 #[cfg(target_os = "linux")]
 pub use pulse_linux::{

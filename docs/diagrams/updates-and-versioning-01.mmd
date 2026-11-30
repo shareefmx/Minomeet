@@ -1,0 +1,9 @@
+%% Title: Updates architecture
+%% Caption: Frontend checks the GitHub latest-release API for notices; Tauri updater plugin uses a signed manifest endpoint for installation updates.
+flowchart LR
+  UI[UpdateCheckProvider and SettingsScreen] --> Check[updateService.ts / api.github.com]
+  Check --> Notice[UpdateNoticeToast / UpdateDialog]
+  UI --> Native[Tauri updater plugin]
+  Native --> Manifest[GitHub latest.json manifest]
+  Manifest --> Artifact[platform package and signature]
+  UI --> Local[(lastCheckedAt / lastSeenLatest / dismissedVersion)]

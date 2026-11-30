@@ -1,0 +1,12 @@
+%% Title: AI provider status
+%% Caption: ProviderCredential exposes not-configured, testing, loading, connected, invalid, and error UI states.
+stateDiagram-v2
+  [*] --> not_configured
+  not_configured --> testing: test connection
+  testing --> connected: request succeeds
+  testing --> invalid: auth/model mismatch
+  testing --> error: transport or provider failure
+  connected --> testing: re-test or model change
+  invalid --> testing: update credentials
+  error --> testing: retry
+  connected --> not_configured: clear provider

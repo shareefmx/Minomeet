@@ -1,0 +1,13 @@
+%% Title: Transcription model architecture
+%% Caption: The model manager UI calls Whisper/Parakeet commands; Rust downloads and validates files in app-data before loading.
+flowchart LR
+  UI[WhisperModelManager and ParakeetModelManager] --> API[services/api.ts]
+  API --> W[whisper_download_model / whisper_load_model]
+  API --> P[parakeet_download_model / parakeet_load_model]
+  W --> WE[whisper_engine/whisper_engine.rs]
+  P --> PE[parakeet_engine/parakeet_engine.rs]
+  WE --> Disk[(app_data/models)]
+  PE --> Disk
+  WE --> HF[huggingface.co]
+  PE --> HF
+  API --> Status[model status and readiness]

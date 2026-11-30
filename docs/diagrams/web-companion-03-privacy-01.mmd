@@ -1,0 +1,11 @@
+%% Title: Web companion privacy boundary
+%% Caption: The static website exchanges only public release metadata with GitHub in its release flow; local browser storage holds the cache.
+flowchart LR
+  Browser[Visitor browser] -->|GET static pages| Site[Static Next.js site]
+  Site -->|public release metadata| GitHubAPI[GitHub Releases API]
+  GitHubAPI -->|release JSON| Browser
+  Browser -->|public release cache| Local[(localStorage)]
+  Browser -->|user click| Asset[GitHub release or installer host]
+  Browser -->|user click| Mail[Mail client via mailto]
+  Policy[Privacy and terms copy] --> Site
+  Site -. no site account or meeting upload endpoint found .-> Data[No site meeting-data store found]

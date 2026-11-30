@@ -105,7 +105,7 @@ interface MeetingContextType {
   selectMeeting: (meeting: Meeting, options?: { keepNameModal?: boolean }) => void;
   startRecording: (sourceType?: AudioCaptureMode, initialTitle?: string) => Promise<void>;
   stopRecording: () => Promise<void>;
-  cancelRecording: () => void;
+  cancelRecording: () => Promise<void>;
   generateMom: (
     meetingId: string,
     templateIdOrName?: string,
@@ -1121,11 +1121,29 @@ export const MeetingProvider: React.FC<{
     await interpreterService.updateGains(origLevel, transLevel, master, ducking);
   };
 
+  const recordingStartInFlightRef = useRef(false);
+  const recordingStopInFlightRef = useRef(false);
+  const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const clearRecordingTimer = () => {
+    if (timerIntervalRef.current) {
+      clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    if (timerInterval) {
+      clearInterval(timerInterval);
+    }
+    setTimerInterval(null);
+  };
+
   const startRecording = async (sourceType?: AudioCaptureMode, initialTitle?: string) => {
+    if (recordingStartInFlightRef.current || recordingStopInFlightRef.current) {
+      return;
+    }
+    recordingStartInFlightRef.current = true;
     setPendingMeetingTitle(initialTitle || null);
     const chosenSource = sourceType || settings?.defaultAudioSource || 'mixed';
     setAudioSource(chosenSource);
-    speechService.setAudioSource(chosenSource).catch(() => {});
     liveReducerRef.current = createInitialLiveTranscriptState();
     setLiveTranscript([]);
     setInterimTranscript('');
@@ -1135,66 +1153,87 @@ export const MeetingProvider: React.FC<{
     setCurrentScreen('recording');
     closeAllModals();
 
+    clearRecordingTimer();
     const interval = setInterval(() => {
       if (!speechService.getIsPaused()) {
         setRecordingTimer(t => t + 1);
       }
     }, 1000);
+    timerIntervalRef.current = interval;
     setTimerInterval(interval);
 
-    const captureRes = await speechService.startCapture(
-      (line, meta) => {
-        const next = reduceSegmentFinal(liveReducerRef.current, {
-          segmentId: line.id,
-          sequenceId: line.sequenceId ?? 0,
-          text: line.text,
-          time: line.time,
-          startMs: line.startMs,
-          endMs: line.endMs,
-          replaced: meta?.replaced,
-        });
-        liveReducerRef.current = next;
-        setLiveTranscript(next.lines);
-        setInterimLine(next.partial);
-        setInterimTranscript(next.partial ? next.partial.text : '');
-      },
-      chosenSource,
-      undefined,
-      (interim, meta) => {
-        if (settings?.liveCaptions === false) return;
-        if (!interim && !meta) {
-          return;
+    let captureRes: { success: boolean; hasSystemAudio: boolean };
+    try {
+      await speechService.setAudioSource(chosenSource).catch(() => {});
+      captureRes = await speechService.startCapture(
+        (line, meta) => {
+          const next = reduceSegmentFinal(liveReducerRef.current, {
+            segmentId: line.id,
+            sequenceId: line.sequenceId ?? 0,
+            text: line.text,
+            time: line.time,
+            startMs: line.startMs,
+            endMs: line.endMs,
+            replaced: meta?.replaced,
+          });
+          liveReducerRef.current = next;
+          setLiveTranscript(next.lines);
+          setInterimLine(next.partial);
+          setInterimTranscript(next.partial ? next.partial.text : '');
+        },
+        chosenSource,
+        undefined,
+        (interim, meta) => {
+          if (settings?.liveCaptions === false) return;
+          if (!interim && !meta) {
+            return;
+          }
+          const segId = meta?.segmentId || 'live-interim';
+          const seq = meta?.sequenceId ?? 0;
+          const next = meta?.opened
+            ? reduceSegmentOpen(liveReducerRef.current, {
+                segmentId: segId,
+                sequenceId: seq,
+                displayTime: meta.time,
+              })
+            : reduceSegmentPartial(liveReducerRef.current, {
+                segmentId: segId,
+                sequenceId: seq,
+                text: interim,
+                time: meta?.time,
+              });
+          liveReducerRef.current = next;
+          setInterimLine(next.partial);
+          setInterimTranscript(next.partial ? next.partial.text : interim);
+        },
+        {
+          sourceType: chosenSource,
+          deviceId: settings?.selectedMicDeviceId,
+          systemDeviceId: settings?.selectedSystemDeviceId,
+          noiseSuppression: settings?.noiseSuppression,
+          echoCancellation: settings?.echoCancellation,
+          autoGainControl: settings?.autoGainControl,
+          audioFormat: settings?.audioFormat,
+          audioBitrate: settings?.audioBitrate,
+          sampleRate: settings?.sampleRate
         }
-        const segId = meta?.segmentId || 'live-interim';
-        const seq = meta?.sequenceId ?? 0;
-        const next = meta?.opened
-          ? reduceSegmentOpen(liveReducerRef.current, {
-              segmentId: segId,
-              sequenceId: seq,
-              displayTime: meta.time,
-            })
-          : reduceSegmentPartial(liveReducerRef.current, {
-              segmentId: segId,
-              sequenceId: seq,
-              text: interim,
-              time: meta?.time,
-            });
-        liveReducerRef.current = next;
-        setInterimLine(next.partial);
-        setInterimTranscript(next.partial ? next.partial.text : interim);
-      },
-      {
-        sourceType: chosenSource,
-        deviceId: settings?.selectedMicDeviceId,
-        systemDeviceId: settings?.selectedSystemDeviceId,
-        noiseSuppression: settings?.noiseSuppression,
-        echoCancellation: settings?.echoCancellation,
-        autoGainControl: settings?.autoGainControl,
-        audioFormat: settings?.audioFormat,
-        audioBitrate: settings?.audioBitrate,
-        sampleRate: settings?.sampleRate
-      }
-    );
+      );
+    } catch (err: any) {
+      clearRecordingTimer();
+      setIsRecording(false);
+      setCurrentScreen('home');
+      showToast('Failed to start recording', err?.message || 'Could not start microphone capture', 'error');
+      throw err;
+    } finally {
+      recordingStartInFlightRef.current = false;
+    }
+
+    if (!captureRes?.success) {
+      clearRecordingTimer();
+      setIsRecording(false);
+      setCurrentScreen('home');
+      return;
+    }
 
     if (chosenSource === 'mixed') {
       if (captureRes?.hasSystemAudio) {
@@ -1211,20 +1250,26 @@ export const MeetingProvider: React.FC<{
   };
 
   const stopRecording = async () => {
-    if (timerInterval) {
-      clearInterval(timerInterval);
-      setTimerInterval(null);
+    if (recordingStopInFlightRef.current) {
+      return;
     }
-    const audioBlob = await speechService.stopCapture();
-    if (isInterpreterActive) {
-      await interpreterService.stopSession().catch((e) => {
-        console.warn('Interpreter stop error:', e);
-      });
-      setIsInterpreterActive(false);
-      setIsInterpreterPaused(false);
-      setIsIncomingMuted(false);
-      setIsOutgoingMuted(false);
-      setInterpreterSessionId(null);
+    recordingStopInFlightRef.current = true;
+    clearRecordingTimer();
+    let audioBlob: Blob | null = null;
+    try {
+      audioBlob = await speechService.stopCapture();
+      if (isInterpreterActive) {
+        await interpreterService.stopSession().catch((e) => {
+          console.warn('Interpreter stop error:', e);
+        });
+        setIsInterpreterActive(false);
+        setIsInterpreterPaused(false);
+        setIsIncomingMuted(false);
+        setIsOutgoingMuted(false);
+        setInterpreterSessionId(null);
+      }
+    } finally {
+      recordingStopInFlightRef.current = false;
     }
     setIsRecording(false);
     setInterimTranscript('');
@@ -1351,21 +1396,12 @@ export const MeetingProvider: React.FC<{
     }
   };
 
-  const cancelRecording = () => {
-    if (timerInterval) {
-      clearInterval(timerInterval);
-      setTimerInterval(null);
+  const cancelRecording = async () => {
+    if (recordingStopInFlightRef.current) {
+      return;
     }
-    speechService.stopCapture();
-    if (isInterpreterActive) {
-      activeInterpreterSessionIdRef.current = null;
-      setIsInterpreterActive(false);
-      setIsInterpreterPaused(false);
-      setIsIncomingMuted(false);
-      setIsOutgoingMuted(false);
-      setInterpreterSessionId(null);
-      interpreterService.stopSession().catch(() => {});
-    }
+    recordingStopInFlightRef.current = true;
+    clearRecordingTimer();
     liveReducerRef.current = createInitialLiveTranscriptState();
     setIsRecording(false);
     setLiveTranscript([]);
@@ -1373,6 +1409,20 @@ export const MeetingProvider: React.FC<{
     setInterimLine(null);
     setRecordingTimer(0);
     setCurrentScreen('home');
+    try {
+      await speechService.stopCapture();
+      if (isInterpreterActive) {
+        activeInterpreterSessionIdRef.current = null;
+        setIsInterpreterActive(false);
+        setIsInterpreterPaused(false);
+        setIsIncomingMuted(false);
+        setIsOutgoingMuted(false);
+        setInterpreterSessionId(null);
+        await interpreterService.stopSession().catch(() => {});
+      }
+    } finally {
+      recordingStopInFlightRef.current = false;
+    }
     showToast('Recording cancelled', '', 'info');
   };
 

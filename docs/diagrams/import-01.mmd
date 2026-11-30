@@ -1,0 +1,12 @@
+%% Title: Import architecture
+%% Caption: The import dialog starts a native job that validates media, uses FFmpeg when required, decodes/resamples, transcribes, then persists results.
+flowchart LR
+  UI[ImportAudioModal.tsx and useImportAudio.ts] --> Cmd[select_and_validate_audio_command / start_import_audio_command]
+  Cmd --> Job[audio/import.rs ImportJob]
+  Job --> FFmpeg[ffmpeg sidecar when extraction is needed]
+  Job --> Decoder[audio/decoder.rs and Symphonia]
+  Job --> VAD[audio/vad.rs]
+  VAD --> STT[Parakeet or Whisper engine]
+  STT --> DB[(meetings and transcripts tables)]
+  Job --> Folder[(meeting folder and metadata.json)]
+  Job --> Events[import-progress / import-complete / import-error]

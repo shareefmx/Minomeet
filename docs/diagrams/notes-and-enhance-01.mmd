@@ -1,0 +1,11 @@
+%% Title: Notes and Enhance architecture
+%% Caption: Notes UI edits BlockNote content and invokes enhancement; native code stores originals, enhanced text, and progress.
+flowchart LR
+  UI[NotesScreen.tsx and BlockNote Editor] --> Editor[transcript and summary editor state]
+  UI --> Cmd[transcript_enhance]
+  Cmd --> Rust[summary/transcript_enhance.rs]
+  Rust --> LLM[summary/llm_client.rs]
+  LLM --> Provider[local or configured AI provider]
+  Rust --> DB[(transcripts.original_text / enhanced / enhanced_at)]
+  Rust --> Events[transcript_enhance_progress]
+  UI --> Revert[meeting_transcript_revert / transcript_segment_revert]

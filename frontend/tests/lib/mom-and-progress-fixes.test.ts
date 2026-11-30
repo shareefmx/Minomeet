@@ -4,6 +4,10 @@ import path from 'node:path';
 import { renderMomDocumentHtml, renderMomDocumentMarkdown } from '../../src/utils/momDocumentRenderer';
 import { BUILT_IN_TEMPLATES } from '../../src/utils/momTemplates';
 import { formatElapsedMs } from '../../src/components/ui/OperationProgressBar';
+import {
+  calculateUniformSummaryProgress,
+  estimateSummaryGenerationMs,
+} from '../../src/utils/summaryProgress';
 import type { Meeting } from '../../src/types/meeting';
 
 const FRONTEND_ROOT = path.resolve(__dirname, '../..');
@@ -150,10 +154,51 @@ describe('Item 5 & 7: Shared Progress Sync, Naming Hold & Cancellable Import', (
     expect(importSrc).toContain('activeJobIdRef.current = jobId');
     expect(importSrc).not.toContain('disabled={isCancelling}');
 
-    // NotesScreen uses classic animated shimmer MOM progress bar + Import uses synced OperationProgressBar
-    expect(notesSrc).toContain('setTimeout(advanceFallback, 900)');
+    // NotesScreen uses uniform generation-time 1..99 animation without sudden stage percentage jumps
+    expect(notesSrc).toContain('calculateUniformSummaryProgress');
     expect(notesSrc).toContain('animate-shimmer');
+    expect(notesSrc).not.toContain('setSummaryProgress((prev) => Math.max(prev, 72))');
     expect(opBarSrc).toContain('progress-indeterminate-shimmer');
     expect(opBarSrc).toContain('Taking longer than expected (30s+)');
+  });
+
+  it('advances summary progress uniformly from 1 to 99 at constant speed based on generation time', () => {
+    const estMs = 20_000;
+    const p0 = calculateUniformSummaryProgress(0, estMs);
+    const p25 = calculateUniformSummaryProgress(5_000, estMs);
+    const p50 = calculateUniformSummaryProgress(10_000, estMs);
+    const p75 = calculateUniformSummaryProgress(15_000, estMs);
+    const p100 = calculateUniformSummaryProgress(20_000, estMs);
+    const pOver = calculateUniformSummaryProgress(26_000, estMs);
+
+    expect(p0).toBe(1);
+    expect(p25).toBe(25);
+    expect(p50).toBe(49);
+    expect(p75).toBe(73);
+    // Step increments across equal 5s intervals remain uniform (24% per quarter)
+    expect(p50 - p25).toBe(p25 - p0);
+    expect(p75 - p50).toBe(p50 - p25);
+    expect(p100).toBe(98);
+    expect(pOver).toBe(99);
+
+    // Estimated duration uses previous generation time or local/cloud history scaling
+    expect(
+      estimateSummaryGenerationMs({
+        provider: 'builtin-ai',
+        modelId: 'qwen3.5:4b',
+        transcriptChars: 3_000,
+        previousMeetingGenMs: 18_500,
+      })
+    ).toBe(18_500);
+    expect(
+      estimateSummaryGenerationMs({
+        provider: 'builtin-ai',
+        modelId: 'qwen3.5:4b',
+        transcriptChars: 2_000,
+        history: {
+          'builtin-ai:qwen3.5:4b': { durationMs: 24_000, transcriptChars: 1_000, updatedAt: Date.now() },
+        },
+      })
+    ).toBe(48_000);
   });
 });

@@ -1,0 +1,11 @@
+%% Title: Ask Meetings architecture
+%% Caption: The modal chooses meeting scope, native code retrieves context and calls the selected provider, then returns answer/citations.
+flowchart LR
+  UI[AskMeetingsModal.tsx] --> Cmd[api_ask_meetings_ai]
+  Cmd --> Retrieve[summary/ask_ai.rs]
+  Retrieve --> DB[(meetings and transcripts SQLite)]
+  Retrieve --> Prompt[scope and cited transcript context]
+  Prompt --> LLM[summary/llm_client.rs]
+  LLM --> Provider[local or selected cloud provider]
+  Provider --> Answer[answer and citation payload]
+  Answer --> UI

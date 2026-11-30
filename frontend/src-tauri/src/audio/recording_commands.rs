@@ -103,7 +103,6 @@ fn register_transcript_update_listener<R: Runtime>(app: &AppHandle<R>) {
 // Simple recording state tracking
 static IS_RECORDING: AtomicBool = AtomicBool::new(false);
 
-#[cfg(target_os = "linux")]
 static START_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(target_os = "linux")]
@@ -498,10 +497,8 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         capture_mode
     );
 
-    #[cfg(target_os = "linux")]
     let start_generation = START_GENERATION.load(Ordering::SeqCst);
     let engine_lifecycle_guard = super::common::acquire_engine_lifecycle_lock().await;
-    #[cfg(target_os = "linux")]
     if START_GENERATION.load(Ordering::SeqCst) != start_generation { return Err("Recording startup cancelled".into()); }
 
     // Check if already recording
@@ -677,7 +674,6 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         .await
         .map_err(|error| map_recording_start_error(&app, error))?;
 
-    #[cfg(target_os = "linux")]
     if START_GENERATION.load(Ordering::SeqCst) != start_generation {
         manager.cleanup_without_save().await;
         return Err("Recording startup cancelled".into());
@@ -765,10 +761,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         capture_mode
     );
 
-    #[cfg(target_os = "linux")]
     let start_generation = START_GENERATION.load(Ordering::SeqCst);
     let engine_lifecycle_guard = super::common::acquire_engine_lifecycle_lock().await;
-    #[cfg(target_os = "linux")]
     if START_GENERATION.load(Ordering::SeqCst) != start_generation { return Err("Recording startup cancelled".into()); }
 
     // Check if already recording
@@ -935,7 +929,6 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         .await
         .map_err(|error| map_recording_start_error(&app, error))?;
 
-    #[cfg(target_os = "linux")]
     if START_GENERATION.load(Ordering::SeqCst) != start_generation {
         manager.cleanup_without_save().await;
         return Err("Recording startup cancelled".into());
@@ -1022,10 +1015,10 @@ async fn stop_recording_for_session<R: Runtime>(
             IS_RECORDING.load(Ordering::SeqCst),
             |m| expected_session.map_or(true, |s| Arc::ptr_eq(m.get_state(), s)),
         )?;
-        // Manual idle Stop still cancels pending Linux startup; stale automatic Stop must not.
-        #[cfg(target_os = "linux")]
+        // Manual idle Stop still cancels pending startup; stale automatic Stop must not.
         if admission.is_ok() || (expected_session.is_none() && matches!(&admission, Err(StopOutcome::NotActive))) {
             START_GENERATION.fetch_add(1, Ordering::SeqCst);
+            #[cfg(target_os = "linux")]
             if let Some(cancel) = START_CANCEL.lock().unwrap().as_ref() {
                 cancel.store(true, Ordering::SeqCst);
             }
@@ -1071,7 +1064,17 @@ async fn stop_recording_for_session<R: Runtime>(
         Err(e) => {
             error!("❌ Failed to stop audio streams: {}", e);
             #[cfg(not(target_os = "linux"))]
-            return Err(format!("Failed to stop audio streams: {}", e));
+            {
+                if let Some(mut manager) = manager_for_cleanup {
+                    manager.cleanup_without_save().await;
+                }
+                if let Some(task_handle) = TRANSCRIPTION_TASK.lock().unwrap().take() {
+                    task_handle.abort();
+                }
+                IS_RECORDING.store(false, Ordering::SeqCst);
+                crate::tray::update_tray_menu(&app);
+                return Err(format!("Failed to stop audio streams: {}", e));
+            }
             #[cfg(target_os = "linux")]
             let _ = app.emit("linux-audio-notice", serde_json::json!({"error": true,
                 "message": format!("Some queued audio could not be preserved: {}. Saving the available recording.", e)}));

@@ -1,0 +1,11 @@
+%% Title: Live transcript segment lifecycle
+%% Caption: Partial revisions can be superseded by a final result; reducer ignores stale sequence updates.
+stateDiagram-v2
+  [*] --> Open: segment-open
+  Open --> Partial: segment-partial
+  Partial --> Partial: newer partial sequence
+  Partial --> Final: final transcript-update
+  Open --> Final: final transcript-update
+  Partial --> Superseded: newer final or segment ID replacement
+  Final --> [*]
+  Superseded --> [*]

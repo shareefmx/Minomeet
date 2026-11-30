@@ -1,0 +1,14 @@
+%% Title: Enhancement states
+%% Caption: Enhance operations may be queued, progressing, completed, cancelled, or failed; transcript edits also have an unsaved state in the UI.
+stateDiagram-v2
+  [*] --> Editing
+  Editing --> Unsaved: local edit
+  Unsaved --> Saving: save changes
+  Saving --> Editing: save succeeded
+  Editing --> Enhancing: transcript_enhance
+  Enhancing --> Completed: all work done
+  Enhancing --> Partial: safe fallback/partial result
+  Enhancing --> Cancelled: cancel_transcript_enhance
+  Enhancing --> Error: fatal provider or database error
+  Completed --> Editing: revert or edit
+  Partial --> Editing: review result

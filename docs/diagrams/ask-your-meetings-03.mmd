@@ -1,0 +1,10 @@
+%% Title: Ask Meetings UI states
+%% Caption: The modal has transient loading/error/result states and a conversation history for the current UI session.
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Loading: submit question
+  Loading --> Answered: provider result
+  Loading --> Error: retrieval/provider error
+  Answered --> Loading: follow-up question
+  Error --> Loading: retry
+  Answered --> Idle: clear/close conversation

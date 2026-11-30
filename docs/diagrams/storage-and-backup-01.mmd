@@ -1,0 +1,11 @@
+%% Title: Storage and backup architecture
+%% Caption: Settings calls native storage scans, folder reconciliation, database integrity, backup JSON helpers, and purge logic.
+flowchart LR
+  UI[SettingsScreen.tsx General tab] --> API[services/api.ts]
+  API --> Scan[api_scan_storage / api_get_storage_stats]
+  Scan --> Files[recordings and app_data/models]
+  Scan --> DB[(SQLite integrity and meeting count)]
+  API --> Orphan[api_scan_orphan_folders / api_import_orphan_folder]
+  API --> Trash[api_trash_orphan_folders]
+  API --> Backup[exportBackup / restoreBackup JSON]
+  API --> Purge[purgeRecordings(days)]

@@ -1,0 +1,17 @@
+%% Title: AI provider sequence
+%% Caption: The user configures a provider, native code validates and saves the model/endpoint, stores a key when supported, then tests health.
+sequenceDiagram
+  actor User
+  participant UI as ModelSettingsModal.tsx
+  participant Rust as ai_provider_store.rs
+  participant DB as SQLite settings
+  participant Secret as Keychain helper
+  participant Provider as selected provider endpoint
+  User->>UI: Select provider/model and enter key
+  UI->>Rust: ai_provider_save
+  Rust->>DB: save provider, model, endpoint
+  Rust->>Secret: set_key when a new key is provided
+  UI->>Rust: ai_provider_test
+  Rust->>Provider: provider-specific test request
+  Provider-->>Rust: health/model response
+  Rust-->>UI: masked key and status

@@ -1,0 +1,21 @@
+%% Title: Calendar connection sequence
+%% Caption: The user starts sign-in; native code launches the provider auth URL, validates the loopback callback, exchanges tokens, and fetches events.
+sequenceDiagram
+  actor User
+  participant UI as ConnectCalendarModal.tsx
+  participant Rust as calendar/commands.rs
+  participant Loop as oauth.rs loopback listener
+  participant Provider as Google or Microsoft OAuth
+  participant Store as token_store.rs
+  User->>UI: Connect account
+  UI->>Rust: calendar_start_sign_in
+  Rust->>Loop: create PKCE verifier/state and callback listener
+  Rust->>Provider: open authorization URL
+  Provider-->>Loop: redirect with code and state
+  Loop->>Rust: validate state and return code
+  Rust->>Provider: exchange code and fetch profile
+  Rust->>Store: persist access/refresh tokens
+  Rust-->>UI: calendar-sign-in-result / account status
+  UI->>Rust: calendar_fetch_events
+  Rust->>Provider: fetch calendar window
+  Rust->>UI: cached event response

@@ -1,0 +1,21 @@
+%% Title: Import job states
+%% Caption: The Rust import stage enum includes failed and cancelled terminal states and emits completion/error events.
+stateDiagram-v2
+  [*] --> Validating
+  Validating --> Extracting: media requires extraction
+  Validating --> Decoding: audio input
+  Extracting --> Decoding: FFmpeg success
+  Decoding --> Transcribing: audio decoded
+  Transcribing --> Saving: segments complete
+  Saving --> Completed: database/folder save succeeds
+  Validating --> Failed: unsupported or invalid file
+  Extracting --> Failed: FFmpeg error
+  Decoding --> Failed: decode error
+  Transcribing --> Failed: model error
+  Validating --> Cancelled: cancellation
+  Extracting --> Cancelled: cancellation
+  Decoding --> Cancelled: cancellation
+  Transcribing --> Cancelled: cancellation
+  Completed --> [*]
+  Failed --> [*]
+  Cancelled --> [*]

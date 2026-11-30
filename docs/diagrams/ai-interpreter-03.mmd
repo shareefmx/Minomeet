@@ -1,0 +1,14 @@
+%% Title: Interpreter session states
+%% Caption: Native session events include initializing, interpreting, stopping, completed, and failed states; pause is a separate translation control.
+stateDiagram-v2
+  [*] --> Initializing: interpreter_start_session
+  Initializing --> Interpreting: audio pipeline ready
+  Initializing --> Failed: validation/start failure
+  Interpreting --> Paused: interpreter_pause_translation
+  Paused --> Interpreting: interpreter_resume_translation
+  Interpreting --> Stopping: interpreter_stop_session
+  Paused --> Stopping: interpreter_stop_session
+  Stopping --> Completed: cleanup finished
+  Interpreting --> Failed: pipeline failure
+  Completed --> [*]
+  Failed --> [*]

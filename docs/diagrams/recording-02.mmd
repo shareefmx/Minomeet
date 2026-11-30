@@ -1,0 +1,21 @@
+%% Title: Recording sequence
+%% Caption: User starts a session, receives capture/transcript events, can pause/resume, and stops into final save and cleanup.
+sequenceDiagram
+  actor User
+  participant UI as RecordingControls.tsx
+  participant Speech as speech.ts
+  participant Rust as audio/recording_commands.rs
+  participant Capture as audio/capture
+  participant Save as recording_saver.rs
+  User->>UI: Start recording
+  UI->>Speech: startRecordingWithDevices
+  Speech->>Rust: start_recording_with_devices_and_meeting
+  Rust->>Capture: open selected audio streams
+  Capture-->>UI: recording-started / speech-detected
+  User->>UI: Pause or resume
+  UI->>Rust: pause_recording / resume_recording
+  Rust-->>UI: recording-paused / recording-resumed
+  User->>UI: Stop
+  UI->>Rust: stop_recording
+  Rust->>Save: flush audio and checkpoint data
+  Save-->>UI: recording-saved / recording-stopped

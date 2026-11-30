@@ -1,0 +1,17 @@
+%% Title: Transcription model sequence
+%% Caption: The UI checks availability, downloads the selected model with progress, validates it, then loads and saves the active transcript configuration.
+sequenceDiagram
+  participant UI as TranscriptSettings.tsx
+  participant API as services/api.ts
+  participant Rust as model command modules
+  participant HF as Hugging Face
+  participant Disk as app_data/models
+  UI->>API: refresh model list/readiness
+  API->>Rust: whisper_get_available_models / parakeet_get_available_models
+  UI->>Rust: whisper_download_model or parakeet_download_model
+  Rust->>HF: download pinned model URL
+  HF-->>Rust: model bytes
+  Rust->>Disk: verify and store files
+  Rust-->>UI: model-download-progress / completion event
+  UI->>Rust: whisper_load_model or parakeet_load_model
+  UI->>Rust: api_save_transcript_config

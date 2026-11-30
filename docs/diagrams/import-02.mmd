@@ -1,0 +1,20 @@
+%% Title: Import sequence
+%% Caption: The user selects a file, the backend validates and transcribes it, and import events update the UI until the meeting is saved.
+sequenceDiagram
+  actor User
+  participant UI as ImportAudioModal.tsx
+  participant Hook as useImportAudio.ts
+  participant Job as audio/import.rs
+  participant Media as FFmpeg / decoder
+  participant STT as Parakeet or Whisper
+  participant DB as SQLite
+  User->>UI: Choose media file
+  UI->>Hook: validate and start import
+  Hook->>Job: start_import_audio_command or import_start
+  Job->>Media: inspect/extract/decode/resample
+  Media-->>Job: audio samples and metadata
+  Job->>STT: transcribe VAD segments
+  STT-->>Job: transcript segments
+  Job->>DB: persist meeting and transcripts
+  Job-->>UI: import-progress then import-complete / import-error
+  User->>Job: cancel_import_command or import_cancel

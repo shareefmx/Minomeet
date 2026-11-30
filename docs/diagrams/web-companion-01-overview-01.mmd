@@ -1,0 +1,12 @@
+%% Title: Web companion architecture
+%% Caption: Next.js builds a static site; release-aware components read public GitHub metadata and cache it in the visitor's browser.
+flowchart LR
+  Source[site.config, app routes, components] --> Build[Next.js output export]
+  Build --> Static[(out/ static files)]
+  Static --> Browser[Visitor browser]
+  Browser --> UI[Home, Download, Changelog]
+  UI --> Cache[(localStorage release cache)]
+  UI --> ReleaseLib[src/lib/releases.ts]
+  ReleaseLib --> GH[GitHub Releases API]
+  UI --> Assets[GitHub release and installer links]
+  Config[siteUrl and basePath env] --> Build
