@@ -5,7 +5,9 @@
 <h1 align="center">Minomeet</h1>
 <p align="center">Meetings in. Minutes out.</p>
 
-<p align="center">Minomeet AI is a privacy-first desktop app that records meetings, transcribes them on your device and writes structured minutes.</p>
+## Introduction
+
+Minomeet AI is a privacy-first desktop app that records meetings, transcribes them on your device, and writes structured minutes.
 
 <p align="center">
   <a href="https://github.com/shareefmx/Minomeet/releases/latest">Download</a> |
@@ -22,32 +24,36 @@
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/shareefmx/Minomeet/release.yml?branch=main&label=release%20workflow" alt="Release workflow status" /></a>
 </p>
 
+## Why Minomeet?
+
+Record, transcribe, review, and follow up from one desktop app. Recordings and meeting records stay on your device, and no meeting bot joins calls.
+
 ## Features
 
-- Record microphone and system audio with pause and resume.
+- Record, pause, and resume meetings; create transcripts and summaries, draft follow-up emails, and ask AI questions about saved meetings.
 - Import audio and video files for transcription.
 - Transcribe on-device with Parakeet or Whisper models.
 - Generate meeting minutes with five built-in or custom templates.
 - Edit notes and transcripts, and enhance transcript text.
-- Ask questions across saved meetings.
-- Draft follow-up emails from meeting notes.
-- Export to Markdown, Word, PDF, or print, and view Google or Microsoft calendar events.
+- Export to Markdown, Word, PDF, or print.
+- View Google or Microsoft calendar events.
+- Use the Beta AI Interpreter for incoming translation or subtitles-only sessions.
 
 ## Privacy
 
 - Recordings, transcripts, notes, and downloaded models are stored locally.
-- Selected text can be sent to a configured cloud AI provider; calendar sync, model downloads, update checks, and user-configured action-item webhooks also make network requests.
+- Selected text can be sent to a configured cloud AI provider. Calendar sync, model downloads, update checks, and configured action-item webhooks also make network requests.
 - No meeting bot joins calls.
 
 ## Download
 
-The latest GitHub release is `v0.1.23`. It currently has no published assets.
+The latest GitHub release is `v0.1.23`. It has no published assets.
 
 | Platform | Latest release asset |
 |---|---|
-| macOS (Apple Silicon) | None |
-| Windows | None |
-| Linux | None |
+| macOS (Apple Silicon) | Not published in v0.1.23 |
+| Windows | Not published in v0.1.23 |
+| Linux | Not published in v0.1.23 |
 
 No installer published yet. See [GitHub Releases](https://github.com/shareefmx/Minomeet/releases).
 
@@ -61,16 +67,28 @@ No installer published yet. See [GitHub Releases](https://github.com/shareefmx/M
 
 Prerequisites: Node.js 20 and pnpm 9.15.9 from CI; Rust 1.77 minimum from the manifest (CI uses 1.99.1); Xcode Command Line Tools on macOS. The repository does not pin an Xcode version.
 
-Run from the repository root:
+Run from the repository root. Lines beginning with `#` are shell comments; the shell ignores them.
 
 ```sh
+# Move into the frontend project
 cd frontend
+# Install frontend dependencies
 pnpm install
+# Run the macOS app in development mode with Metal
 pnpm tauri:dev:metal
+# Build the macOS app with Metal
 pnpm tauri:build:metal
 ```
 
-OAuth client ID variables for calendar sign-in: `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`.
+Calendar OAuth client IDs are optional for end users installing a packaged app. They are used to configure calendar sign-in in custom builds: `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`.
+
+## System architecture
+
+The app uses a Tauri desktop shell, a Next.js frontend, and a Rust backend. The native app entry and command registration are in [`frontend/src-tauri/src/lib.rs`](frontend/src-tauri/src/lib.rs). See the [system architecture guide](docs/03-system-architecture.md) and [Tauri commands and events](docs/05-tauri-commands-and-events.md).
+
+## Future
+
+AI Interpreter is marked Beta in Settings. The current selectable modes are incoming translation and subtitles-only. The planned direction is live two-way interpretation: choose your language and the other speaker's language, then translate speech in both directions with an AI model. Language support and behavior remain part of the Beta.
 
 ## Tech stack
 
