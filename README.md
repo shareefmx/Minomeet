@@ -80,7 +80,7 @@ pnpm tauri:dev:metal
 pnpm tauri:build:metal
 ```
 
-Calendar OAuth client IDs are optional for end users installing a packaged app. They are used to configure calendar sign-in in custom builds: `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`.
+Calendar sign-in is optional. To enable it in a custom build, configure the provider's client ID: `MINOMEET_GOOGLE_CLIENT_ID` for Google or `MINOMEET_MICROSOFT_CLIENT_ID` for Microsoft. Users installing a prebuilt app do not set these build variables.
 
 ## System architecture
 
