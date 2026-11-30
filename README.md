@@ -30,7 +30,7 @@ Record, transcribe, review, and follow up from one desktop app. Recordings and m
 
 ## Features
 
-- Record, pause, and resume meetings; create transcripts and summaries, draft follow-up emails, and ask AI questions about saved meetings.
+- Capture every meeting, turn it into a transcript and clear minutes, draft a follow-up email in one click, and ask questions across your past meetings.
 - Import audio and video files for transcription.
 - Transcribe on-device with Parakeet or Whisper models.
 - Generate meeting minutes with five built-in or custom templates.
