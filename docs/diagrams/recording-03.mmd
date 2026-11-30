@@ -1,0 +1,14 @@
+%% Title: Recording states
+%% Caption: Recording commands expose running, paused, stopping, saved, and error transitions.
+stateDiagram-v2
+  [*] --> Starting: start_recording_with_devices_and_meeting
+  Starting --> Recording: recording-started
+  Starting --> Error: recording-error
+  Recording --> Paused: pause_recording
+  Paused --> Recording: resume_recording
+  Recording --> Stopping: stop_recording
+  Paused --> Stopping: stop_recording
+  Stopping --> Saved: recording-saved
+  Stopping --> Error: save/capture failure
+  Saved --> [*]
+  Error --> [*]

@@ -1,0 +1,11 @@
+%% Title: Calendar architecture
+%% Caption: The UI calls calendar commands; Rust performs loopback OAuth/PKCE, stores tokens, fetches provider events, and caches them in SQLite.
+flowchart LR
+  UI[MeetingsScreen.tsx] --> Cmd[calendar_start_sign_in / calendar_fetch_events]
+  Cmd --> OAuth[calendar/oauth.rs loopback listener]
+  OAuth --> Google[Google OAuth and Calendar API]
+  OAuth --> MS[Microsoft identity and Graph]
+  Cmd --> Store[calendar/token_store.rs]
+  Store --> Secret[(encrypted token file or system keychain)]
+  Cmd --> DB[(calendar_accounts and calendar_events_cache)]
+  DB --> UI

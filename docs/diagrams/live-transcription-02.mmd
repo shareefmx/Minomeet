@@ -1,0 +1,15 @@
+%% Title: Live transcription sequence
+%% Caption: The native worker sends open, partial, and final segment updates; the frontend reconciles updates by segment ID and sequence.
+sequenceDiagram
+  participant Capture as audio capture
+  participant Cutter as segment_cutter.rs
+  participant Worker as transcription/worker.rs
+  participant STT as Parakeet or Whisper
+  participant UI as speech.ts and liveTranscriptReducer.ts
+  Capture->>Cutter: audio frames and source changes
+  Cutter->>Worker: SegmentWork partial/final
+  Worker->>STT: transcribe segment samples
+  STT-->>Worker: text and confidence
+  Worker-->>UI: segment-open / segment-partial / transcript-update
+  UI->>UI: reducer merges by segmentId and sequenceId
+  Worker->>UI: transcript error/warning if processing fails

@@ -1,0 +1,16 @@
+%% Title: Storage operation states
+%% Caption: Storage actions have transient scan, verify, purge, export, restore, and orphan-confirmation UI states.
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Scanning: verify or scan storage
+  Scanning --> Verified: integrity and stats returned
+  Scanning --> Error: inspection failure
+  Idle --> Exporting: exportBackup
+  Exporting --> Idle: JSON download
+  Idle --> Restoring: choose JSON file
+  Restoring --> Idle: parsed and merged
+  Restoring --> Error: invalid JSON or merge failure
+  Idle --> Purging: Run Auto-Purge Now
+  Purging --> Idle: completion message
+  Idle --> ConfirmTrash: select orphan folders
+  ConfirmTrash --> Idle: trash or cancel

@@ -1,0 +1,12 @@
+%% Title: Update notice states
+%% Caption: The UI tracks the last check, latest seen version, and dismissed version to avoid repeating a dismissed notice.
+stateDiagram-v2
+  [*] --> NotChecked
+  NotChecked --> Checking: check on startup or request
+  Checking --> UpToDate: no newer version
+  Checking --> Notice: newer version and notice eligible
+  Checking --> Error: request failed
+  Notice --> Dismissed: dismiss version
+  Notice --> Installing: choose update
+  Installing --> Updated: install/restart succeeds
+  Error --> Checking: retry

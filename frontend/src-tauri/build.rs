@@ -112,38 +112,49 @@ fn load_oauth_env() {
     let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") else {
         return;
     };
-    let env_path = std::path::Path::new(&manifest_dir).join(".env");
-    if env_path.exists() {
-        println!("cargo:rerun-if-changed=.env");
-    }
-    let Ok(contents) = std::fs::read_to_string(&env_path) else {
-        return;
-    };
+    let manifest_path = std::path::Path::new(&manifest_dir);
+    let candidates = [
+        (".env", manifest_path.join(".env")),
+        ("../.env", manifest_path.join("../.env")),
+        ("../../.env", manifest_path.join("../../.env")),
+    ];
 
-    for raw_line in contents.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
+    let mut emitted_keys = std::collections::HashSet::new();
+    for (rel_path, env_path) in candidates {
+        if !env_path.exists() {
             continue;
         }
-        let line = line.strip_prefix("export ").map(str::trim).unwrap_or(line);
-        let Some((k, v)) = line.split_once('=') else {
+        println!("cargo:rerun-if-changed={}", rel_path);
+        let Ok(contents) = std::fs::read_to_string(&env_path) else {
             continue;
         };
-        let key = k.trim();
-        if !OAUTH_KEYS.contains(&key) {
-            continue;
-        }
-        let val = v.trim().trim_matches('"').trim_matches('\'');
-        if val.is_empty() {
-            continue;
-        }
-        let already_set = std::env::var(key)
-            .ok()
-            .filter(|existing| !existing.trim().is_empty())
-            .is_some();
-        if !already_set {
-            // Never log values; rustc embeds them for option_env!()
-            println!("cargo:rustc-env={}={}", key, val);
+
+        for raw_line in contents.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let line = line.strip_prefix("export ").map(str::trim).unwrap_or(line);
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            if !OAUTH_KEYS.contains(&key) || emitted_keys.contains(key) {
+                continue;
+            }
+            let val = v.trim().trim_matches('"').trim_matches('\'');
+            if val.is_empty() {
+                continue;
+            }
+            let already_set = std::env::var(key)
+                .ok()
+                .filter(|existing| !existing.trim().is_empty())
+                .is_some();
+            if !already_set {
+                // Never log values; rustc embeds them for option_env!()
+                println!("cargo:rustc-env={}={}", key, val);
+                emitted_keys.insert(key.to_string());
+            }
         }
     }
 }

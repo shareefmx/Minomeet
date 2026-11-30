@@ -1,0 +1,11 @@
+%% Title: Recording architecture
+%% Caption: RecordingControls calls recording services; Rust owns capture, transcription workers, checkpoint saving, and meeting files.
+flowchart LR
+  UI[RecordingControls.tsx] --> Service[recordingService.ts and speech.ts]
+  Service --> Cmd[start_recording_with_devices_and_meeting]
+  Cmd --> Capture[audio/recording_commands.rs and audio/capture]
+  Capture --> Worker[audio/transcription/worker.rs]
+  Capture --> Saver[audio/recording_saver.rs and incremental_saver.rs]
+  Worker --> DB[(transcripts in SQLite)]
+  Saver --> Disk[(meeting folder and checkpoints)]
+  Capture --> Devices[CPAL microphone/system capture]

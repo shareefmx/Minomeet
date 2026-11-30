@@ -1,0 +1,11 @@
+%% Title: Settings architecture
+%% Caption: SettingsScreen updates frontend settings and selectively synchronizes recording, transcript, provider, calendar, and timing values to Rust.
+flowchart LR
+  UI[SettingsScreen.tsx and tab components] --> API[services/api.ts updateSettings]
+  API --> LS[(minomeet_settings_store localStorage)]
+  API --> Provider[ai_provider_save]
+  API --> Rec[get/set_recording_preferences]
+  API --> Trans[api_save_transcript_config and live timing]
+  Provider --> DB[(SQLite settings and transcript_settings)]
+  Rec --> Store[(recording_preferences.json)]
+  UI --> Cal[calendar and interpreter commands]

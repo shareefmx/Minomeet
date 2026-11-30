@@ -1,0 +1,11 @@
+%% Title: Security and data boundaries
+%% Caption: The webview calls privileged native commands; user data stays in local stores unless a configured provider, calendar, or webhook flow sends it out.
+flowchart LR
+  Webview[React UI in Tauri webview] -->|invoke / events| Native[Rust Tauri process]
+  Native -->|read/write| Local[(SQLite, recordings, models, Tauri Store)]
+  Native -->|audio permissions| OS[Operating system audio APIs]
+  Native -->|configured prompt and transcript| LLM[Selected LLM provider]
+  Native -->|OAuth and calendar requests| Calendar[Google or Microsoft]
+  Webview -->|action item POST after user action| Hook[Configured webhook URL]
+  Native -. optional compile-time URL .-> Doodle[Seasonal icon host]
+  Native -. updater check .-> GitHub[GitHub releases API]

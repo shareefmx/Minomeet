@@ -1,0 +1,12 @@
+%% Title: MOM generation states
+%% Caption: Summary process records status, errors, timestamps, chunk count, result, and a regeneration backup.
+stateDiagram-v2
+  [*] --> idle
+  idle --> processing: api_generate_structured_mom
+  processing --> completed: result saved
+  processing --> error: provider or parse failure
+  processing --> cancelled: api_cancel_structured_mom
+  completed --> processing: regenerate with backup
+  error --> processing: retry
+  completed --> [*]
+  cancelled --> [*]

@@ -1,0 +1,11 @@
+%% Title: Summary and MOM architecture
+%% Caption: NotesScreen invokes native MOM/summary commands; Rust chunks transcript context, selects the provider, and persists summary process/results.
+flowchart LR
+  UI[NotesScreen.tsx and useSummaryGeneration.ts] --> Cmd[api_generate_structured_mom]
+  Cmd --> MOM[summary/structured_mom.rs]
+  MOM --> Chunk[summary/processor.rs and templates]
+  Chunk --> LLM[summary/llm_client.rs]
+  LLM --> Local[Built-in / Ollama]
+  LLM --> Cloud[Selected cloud provider]
+  MOM --> DB[(summary_processes and transcripts)]
+  MOM --> Events[mom_generation_progress]

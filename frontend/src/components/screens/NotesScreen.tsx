@@ -33,6 +33,11 @@ import {
 } from 'lucide-react';
 import { Meeting, ActionItem } from '../../types/meeting';
 import { interpreterService } from '../../services/interpreter';
+import {
+  calculateUniformSummaryProgress,
+  estimateSummaryGenerationMs,
+  recordSummaryGenerationTiming,
+} from '../../utils/summaryProgress';
 import { InterpreterTranscriptSegment } from '../../types/interpreter';
 import { getEffectiveModelForAgent, AI_PROVIDERS_CONFIG, getAvailableModelsForProvider } from '../../utils/aiModelConfig';
 import { notifyAiError, parseAiError } from '../../utils/aiErrorNotifier';
@@ -268,6 +273,12 @@ export const NotesScreen: React.FC = () => {
   const [transcriptView, setTranscriptView] = useState<'standard' | 'bilingual'>('standard');
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const summaryIntervalRef = useRef<any>(null);
+  const summaryStartInfoRef = useRef<{
+    startedAt: number;
+    provider?: string;
+    modelId?: string;
+    transcriptChars: number;
+  } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const leftToolbarRef = useRef<HTMLDivElement>(null);
 
@@ -401,66 +412,87 @@ export const NotesScreen: React.FC = () => {
     }
   }, [activeMeeting?.id, activeMeeting?.summary?.template, activeMeeting?.summary?.language, activeMeeting?.templateName]);
 
-  // Real backend stage progress + smooth fallback animation during MOM synthesis
+  // Uniform 1%..99% progress animation scaled to estimated generation time + live backend stage labels
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | null = null;
 
     if (isGeneratingSummary) {
-      setSummaryProgress(5);
-      setSummaryElapsedSec(0);
-      setSummaryPhase('Reading transcript');
+      const currentMeeting = activeMeetingRef.current;
+      const transcriptChars = (currentMeeting?.transcript || []).reduce(
+        (sum, seg) => sum + (seg.text?.length || 0),
+        0
+      );
+      const estimatedMs = estimateSummaryGenerationMs({
+        provider: activeMomModel.providerName,
+        modelId: activeMomModel.modelId,
+        transcriptChars,
+        previousMeetingGenMs: currentMeeting?.summary?.generationTimeMs,
+      });
 
       const startedAt = Date.now();
-      const timerId = setInterval(() => {
-        if (active) {
-          setSummaryElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
-        }
-      }, 1000);
+      summaryStartInfoRef.current = {
+        startedAt,
+        provider: activeMomModel.providerName,
+        modelId: activeMomModel.modelId,
+        transcriptChars,
+      };
+
+      setSummaryProgress(1);
+      setSummaryElapsedSec(0);
+      setSummaryPhase('Reading transcript');
 
       listen<any>('mom_generation_progress', (event) => {
         if (!active || !event.payload) return;
         const p = event.payload;
         if (activeMeeting?.id && p.meetingId && p.meetingId !== activeMeeting.id) return;
         if (p.stageLabel) setSummaryPhase(p.stageLabel);
-        if (p.stage === 'reading') setSummaryProgress(15);
-        else if (p.stage === 'extracting') {
-          const pct = p.total > 0 ? 20 + Math.round((p.done / p.total) * 35) : 45;
-          setSummaryProgress((prev) => Math.max(prev, pct));
-        } else if (p.stage === 'writing') setSummaryProgress((prev) => Math.max(prev, 72));
-        else if (p.stage === 'checking') setSummaryProgress((prev) => Math.max(prev, 92));
       })
         .then((fn) => {
-          unlisten = fn;
+          if (active) {
+            unlisten = fn;
+          } else {
+            fn();
+          }
         })
         .catch(() => {});
 
-      let current = 8;
-      const advanceFallback = () => {
+      const tick = () => {
         if (!active) return;
-        if (current < 94) {
-          current = Math.min(94, current + 3);
-          setSummaryProgress((prev) => Math.max(prev, current));
-        }
-        summaryIntervalRef.current = setTimeout(advanceFallback, 900);
+        const elapsedMs = Date.now() - startedAt;
+        setSummaryElapsedSec(Math.floor(elapsedMs / 1000));
+        const nextPct = calculateUniformSummaryProgress(elapsedMs, estimatedMs);
+        setSummaryProgress((prev) => Math.max(prev, nextPct));
       };
-      summaryIntervalRef.current = setTimeout(advanceFallback, 900);
+
+      summaryIntervalRef.current = setInterval(tick, 100);
 
       return () => {
         active = false;
-        clearInterval(timerId);
-        if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
+        if (summaryIntervalRef.current) clearInterval(summaryIntervalRef.current);
         if (unlisten) unlisten();
       };
     } else {
-      if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
-      setSummaryProgress(prev => (prev > 0 ? 100 : 0));
+      if (summaryIntervalRef.current) clearInterval(summaryIntervalRef.current);
+      if (summaryStartInfoRef.current) {
+        const info = summaryStartInfoRef.current;
+        summaryStartInfoRef.current = null;
+        const reportedMs = activeMeetingRef.current?.summary?.generationTimeMs;
+        const measuredMs = reportedMs && reportedMs > 0 ? reportedMs : Date.now() - info.startedAt;
+        recordSummaryGenerationTiming({
+          provider: info.provider,
+          modelId: info.modelId,
+          durationMs: measuredMs,
+          transcriptChars: info.transcriptChars,
+        });
+      }
+      setSummaryProgress((prev) => (prev > 0 ? 100 : 0));
       setSummaryPhase('Minutes of Meeting Document Prepared!');
     }
 
     return () => {
       active = false;
-      if (summaryIntervalRef.current) clearTimeout(summaryIntervalRef.current);
+      if (summaryIntervalRef.current) clearInterval(summaryIntervalRef.current);
       if (unlisten) unlisten();
     };
   }, [isGeneratingSummary, activeMeeting?.id]);
@@ -1974,7 +2006,7 @@ export const NotesScreen: React.FC = () => {
                   <div className="w-full space-y-1.5">
                     <div className="w-full h-2.5 bg-[#e2e8f0] rounded-full overflow-hidden p-0.5 relative">
                       <div
-                        className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
+                        className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-[width] duration-100 ease-linear relative overflow-hidden"
                         style={{ width: `${summaryProgress}%` }}
                       >
                         <div className="absolute inset-0 bg-white/30 animate-shimmer w-1/2" />
@@ -2050,7 +2082,7 @@ export const NotesScreen: React.FC = () => {
                   </div>
                   <div className="w-full h-2 bg-[#dbeafe] rounded-full overflow-hidden relative">
                     <div
-                      className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-all duration-300 ease-out relative overflow-hidden"
+                      className="h-full bg-[linear-gradient(135deg,#3b82f6,#1d4ed8)] rounded-full transition-[width] duration-100 ease-linear relative overflow-hidden"
                       style={{ width: `${summaryProgress}%` }}
                     >
                       <div className="absolute inset-0 bg-white/30 animate-shimmer w-1/2" />

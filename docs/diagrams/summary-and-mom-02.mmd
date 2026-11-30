@@ -1,0 +1,18 @@
+%% Title: Summary and MOM sequence
+%% Caption: The user chooses template/language and generates a summary; progress events update the UI and the result is saved.
+sequenceDiagram
+  actor User
+  participant UI as NotesScreen.tsx
+  participant Hook as useSummaryGeneration.ts
+  participant Rust as structured_mom.rs
+  participant LLM as llm_client.rs
+  participant DB as SQLite
+  User->>UI: Choose template and language
+  UI->>Hook: generate MOM
+  Hook->>Rust: api_generate_structured_mom
+  Rust->>DB: load transcript and provider config
+  Rust->>LLM: process transcript chunks and prompt
+  LLM-->>Rust: structured result
+  Rust-->>UI: mom_generation_progress events
+  Rust->>DB: save summary_processes result
+  Rust-->>UI: final summary result

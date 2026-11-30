@@ -1,0 +1,10 @@
+%% Title: Release metadata trust boundary
+%% Caption: The site caches public release metadata locally and restricts installer and release-page links to HTTPS GitHub hosts.
+flowchart LR
+  Visitor[Visitor] --> Static[Static website]
+  Static --> API[api.github.com public release metadata]
+  API --> Check[HTTPS host and DMG selection checks]
+  Check --> Cache[(Browser cache, six hours)]
+  Check --> Page[Release details]
+  Page --> Click[User clicks installer]
+  Click --> GH[github.com or objects.githubusercontent.com]

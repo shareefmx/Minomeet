@@ -1,0 +1,11 @@
+%% Title: Notification permission and mute states
+%% Caption: Native permission and user consent are separate from do-not-disturb and per-event preferences.
+stateDiagram-v2
+  [*] --> NotRequested
+  NotRequested --> PermissionGranted: request permission accepted
+  NotRequested --> PermissionDenied: request denied
+  PermissionGranted --> Muted: DND or manual mute
+  PermissionGranted --> Delivering: eligible event
+  Muted --> Delivering: unmute and eligible event
+  Delivering --> PermissionGranted: notification shown
+  PermissionDenied --> NotRequested: user retries from settings

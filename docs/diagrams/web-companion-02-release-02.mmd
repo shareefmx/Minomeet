@@ -1,0 +1,12 @@
+%% Title: Release card states
+%% Caption: The release card distinguishes a trusted Apple Silicon installer, a release without one, and a metadata/network fallback.
+stateDiagram-v2
+  [*] --> Loading
+  Loading --> Available: valid release and Apple Silicon DMG
+  Loading --> NoInstaller: valid release, no selected DMG
+  Loading --> Fallback: API, timeout, or payload failure
+  Available --> Cached: successful result stored for six hours
+  NoInstaller --> Cached: successful result stored for six hours
+  Cached --> Available: selected DMG remains valid
+  Cached --> NoInstaller: no selected DMG
+  Fallback --> Loading: later page load/retry

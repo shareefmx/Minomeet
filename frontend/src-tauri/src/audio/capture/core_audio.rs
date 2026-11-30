@@ -29,6 +29,39 @@ pub struct CoreAudioCapture {
     agg_desc: arc::Retained<cf::DictionaryOf<cf::String, cf::Type>>,
 }
 
+/// Shutdown handle for deterministically stopping CoreAudioStream
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub struct CoreAudioStopHandle {
+    should_stop: Arc<AtomicBool>,
+    waker_state: Arc<Mutex<WakerState>>,
+}
+
+#[cfg(target_os = "macos")]
+impl CoreAudioStopHandle {
+    pub fn stop(&self) {
+        self.should_stop.store(true, Ordering::Release);
+        let waker = {
+            let mut state = self.waker_state.lock().unwrap();
+            state.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(should_stop: Arc<AtomicBool>) -> Self {
+        Self {
+            should_stop,
+            waker_state: Arc::new(Mutex::new(WakerState {
+                waker: None,
+                has_data: false,
+            })),
+        }
+    }
+}
+
 /// Core Audio stream that produces audio samples
 #[cfg(target_os = "macos")]
 pub struct CoreAudioStream {
@@ -38,6 +71,7 @@ pub struct CoreAudioStream {
     _tap: ca::TapGuard,
     waker_state: Arc<Mutex<WakerState>>,
     current_sample_rate: Arc<AtomicU32>,
+    should_stop: Arc<AtomicBool>,
 }
 
 /// Audio processing context
@@ -308,6 +342,7 @@ impl CoreAudioCapture {
             _tap: self.tap,
             waker_state,
             current_sample_rate,
+            should_stop: Arc::new(AtomicBool::new(false)),
         })
     }
 }
@@ -354,6 +389,14 @@ impl CoreAudioStream {
     pub fn sample_rate(&self) -> u32 {
         self.current_sample_rate.load(Ordering::Acquire)
     }
+
+    /// Return a shutdown handle that stops polling and wakes the async stream
+    pub fn stop_handle(&self) -> CoreAudioStopHandle {
+        CoreAudioStopHandle {
+            should_stop: self.should_stop.clone(),
+            waker_state: self.waker_state.clone(),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -364,6 +407,11 @@ impl Stream for CoreAudioStream {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Self::Item>> {
+        // Explicit shutdown takes precedence over draining remaining samples
+        if self.should_stop.load(Ordering::Acquire) {
+            return Poll::Ready(None);
+        }
+
         // Try to pop a sample from the ring buffer
         if let Some(sample) = self.consumer.try_pop() {
             return Poll::Ready(Some(sample));
@@ -385,6 +433,11 @@ impl Stream for CoreAudioStream {
             state.waker = Some(cx.waker().clone());
         }
 
+        // Re-check after registering waker to close any concurrent stop() race
+        if self.should_stop.load(Ordering::Acquire) {
+            return Poll::Ready(None);
+        }
+
         Poll::Pending
     }
 }
@@ -393,7 +446,15 @@ impl Stream for CoreAudioStream {
 impl Drop for CoreAudioStream {
     fn drop(&mut self) {
         info!("CoreAudioStream dropped, signaling termination");
+        self.should_stop.store(true, Ordering::Release);
         self._ctx.should_terminate.store(true, Ordering::Release);
+        let waker = {
+            let mut state = self.waker_state.lock().unwrap();
+            state.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
     }
 }
 

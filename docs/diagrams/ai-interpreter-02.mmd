@@ -1,0 +1,18 @@
+%% Title: Interpreter session sequence
+%% Caption: The UI validates a language/device configuration, starts a session, consumes transcript/diagnostic events, and stops or pauses translation.
+sequenceDiagram
+  actor User
+  participant UI as InterpreterConfigModal.tsx
+  participant Cmd as interpreter/commands.rs
+  participant Session as interpreter/session.rs
+  participant Pipe as interpreter/pipeline.rs
+  participant Audio as Parakeet, TTS, and mixer
+  User->>UI: Select languages, direction, devices
+  UI->>Cmd: interpreter_validate_config
+  UI->>Cmd: interpreter_start_session
+  Cmd->>Session: initialize session and audio routes
+  Session->>Pipe: start capture/translation pipeline
+  Pipe->>Audio: STT, translate, synthesize, mix
+  Pipe-->>UI: interpreter-transcript / interpreter-diagnostics
+  User->>Cmd: pause, resume, change direction, or stop
+  Cmd->>Session: update session state

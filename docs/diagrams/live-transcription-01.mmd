@@ -1,0 +1,12 @@
+%% Title: Live transcription architecture
+%% Caption: Audio streams feed the segment cutter and worker queue; events update the React transcript reducer and persistent transcript rows.
+flowchart LR
+  UI[TranscriptView.tsx and MeetingContext.tsx] --> Speech[speech.ts listeners]
+  Speech --> Reducer[liveTranscriptReducer.ts]
+  Capture[audio capture streams] --> Cutter[audio/segment_cutter.rs]
+  Cutter --> Worker[audio/transcription/worker.rs]
+  Worker --> STT[Parakeet or Whisper engine]
+  Worker --> Events[segment-open / segment-partial / transcript-update]
+  Events --> Speech
+  Worker --> DB[(transcripts table)]
+  Settings[api_get_live_timing_settings] --> Cutter

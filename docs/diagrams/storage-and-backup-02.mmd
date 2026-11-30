@@ -1,0 +1,24 @@
+%% Title: Storage operation sequence
+%% Caption: The user opens General settings, checks paths/stats, optionally scans orphans, exports/imports JSON, or requests a purge.
+sequenceDiagram
+  actor User
+  participant UI as SettingsScreen.tsx
+  participant API as services/api.ts
+  participant Rust as storage.rs and meeting_folders.rs
+  participant DB as SQLite / localStorage
+  User->>UI: Open General storage
+  UI->>API: getStorageStats(force)
+  API->>Rust: api_get_storage_stats / api_scan_storage
+  Rust->>DB: inspect DB integrity and counts
+  Rust-->>UI: storage stats and scan results
+  opt Export backup
+    UI->>API: exportBackup
+    API-->>UI: JSON meetings/templates/settings
+  end
+  opt Scan orphans
+    UI->>Rust: api_scan_orphan_folders
+    User->>Rust: api_import_orphan_folder or api_trash_orphan_folders
+  end
+  opt Run purge
+    UI->>API: purgeRecordings(days)
+  end

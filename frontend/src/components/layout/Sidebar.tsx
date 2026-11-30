@@ -131,8 +131,8 @@ export const Sidebar: React.FC = () => {
           {/* Start Recording Button (Blue) */}
           <button
             onClick={() => {
-              if (isRecording) stopRecording();
-              else startRecording();
+              if (isRecording) void stopRecording();
+              else void startRecording().catch(() => {});
               setIsMobileOpen(false);
             }}
             className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-[13px] text-white shadow-sm transition active:scale-[0.99] cursor-pointer ${
@@ -194,8 +194,8 @@ export const Sidebar: React.FC = () => {
             {/* Start Recording Button (Blue) */}
             <button
               onClick={() => {
-                if (isRecording) stopRecording();
-                else startRecording();
+                if (isRecording) void stopRecording();
+                else void startRecording().catch(() => {});
               }}
               className={`w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-[13px] text-white shadow-sm transition active:scale-[0.99] cursor-pointer ${
                 isRecording
@@ -251,8 +251,8 @@ export const Sidebar: React.FC = () => {
             {/* Start Recording Icon Button (Blue) */}
             <button
               onClick={() => {
-                if (isRecording) stopRecording();
-                else startRecording();
+                if (isRecording) void stopRecording();
+                else void startRecording().catch(() => {});
               }}
               className={`w-10 h-10 rounded-xl mx-auto flex items-center justify-center text-white transition cursor-pointer ${
                 isRecording

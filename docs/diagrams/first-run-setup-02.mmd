@@ -1,0 +1,18 @@
+%% Title: First-run setup sequence
+%% Caption: The user chooses local/API setup, optionally downloads models, handles permission prompts, then completes setup.
+sequenceDiagram
+  actor User
+  participant UI as OnboardingFlow.tsx
+  participant Ctx as OnboardingContext.tsx
+  participant Native as Tauri onboarding commands
+  participant Models as builtin_ai / parakeet engines
+  User->>UI: Open first run
+  UI->>Ctx: initialize and read step state
+  Ctx->>Native: check_first_launch / get_onboarding_status
+  User->>UI: Choose local or API mode
+  UI->>Models: builtin_ai_download_model or parakeet_download_model
+  Models-->>UI: builtin-ai-download-progress / parakeet-model-download-progress
+  User->>UI: Continue to permission step
+  UI->>Native: permission check or trigger command
+  User->>UI: Complete or skip setup
+  UI->>Native: complete_onboarding

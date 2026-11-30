@@ -1,0 +1,14 @@
+%% Title: Calendar account states
+%% Caption: Account status includes active/reconnect-needed plus keychain/store access error states; OAuth has pending/success/error/cancel outcomes.
+stateDiagram-v2
+  [*] --> Disconnected
+  Disconnected --> Authorizing: calendar_start_sign_in
+  Authorizing --> Active: OAuth success and token save
+  Authorizing --> Error: OAuth/provider/store failure
+  Authorizing --> Disconnected: calendar_cancel_sign_in
+  Active --> ReconnectNeeded: refresh/token rejected
+  Active --> KeychainLocked: keychain access locked
+  Active --> StoreError: token-store read/write error
+  ReconnectNeeded --> Authorizing: calendar_reauthenticate
+  KeychainLocked --> Active: retry keychain access
+  Active --> Disconnected: calendar_sign_out

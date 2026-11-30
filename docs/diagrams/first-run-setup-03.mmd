@@ -1,0 +1,10 @@
+%% Title: First-run setup state
+%% Caption: The frontend onboarding flow has four ordered steps and a terminal completion action.
+stateDiagram-v2
+  [*] --> Welcome: currentStep = 1
+  Welcome --> SetupChoice: goNext
+  SetupChoice --> DownloadAndConnect: goNext
+  DownloadAndConnect --> Permissions: goNext
+  Permissions --> Completed: completeOnboarding
+  Permissions --> Completed: permissions skipped
+  DownloadAndConnect --> DownloadAndConnect: retry / cancel download

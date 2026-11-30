@@ -1,0 +1,10 @@
+%% Title: Notifications architecture
+%% Caption: React toast hosts handle in-app notices; native NotificationManager and the OS plugin handle desktop notifications and permission.
+flowchart LR
+  UI[MeetingContext and toast hosts] --> Toast[ToastHost.tsx / sonner]
+  UI --> Cmd[show_notification / request_notification_permission]
+  Cmd --> Manager[notifications/manager.rs]
+  Manager --> OS[Tauri notification plugin / OS]
+  Provider[AI provider failure] --> Error[aiErrorNotifier.ts]
+  Error --> ErrorToast[AiErrorToastHost.tsx]
+  Settings[notification settings] --> Manager

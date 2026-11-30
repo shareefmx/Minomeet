@@ -175,6 +175,17 @@ pub async fn get_device_and_config(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
 
+                if let Some(default_dev) = host.default_input_device() {
+                    if let Ok(name) = default_dev.name() {
+                        if name == audio_device.name {
+                            let default_config = default_dev
+                                .default_input_config()
+                                .map_err(|e| anyhow!("Failed to get default input config: {}", e))?;
+                            return Ok((default_dev, default_config));
+                        }
+                    }
+                }
+
                 for device in host.input_devices()? {
                     if let Ok(name) = device.name() {
                         if name == audio_device.name {

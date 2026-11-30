@@ -1,0 +1,22 @@
+%% Title: Settings update sequence
+%% Caption: A setting control updates frontend state; fields with native consumers are additionally synchronized through Tauri commands.
+sequenceDiagram
+  actor User
+  participant UI as SettingsScreen.tsx
+  participant API as services/api.ts
+  participant Browser as localStorage
+  participant Rust as Tauri command
+  participant Store as SQLite or recording_preferences.json
+  User->>UI: Change control
+  UI->>API: updateSettings({key})
+  API->>Browser: save minomeet_settings_store
+  opt Provider/model field
+    API->>Rust: ai_provider_save
+  end
+  opt Audio field
+    API->>Rust: set_recording_preferences / set_audio_backend
+  end
+  opt Transcript/timing field
+    API->>Rust: api_save_transcript_config / api_save_live_timing_settings
+  end
+  Rust->>Store: persist native setting
