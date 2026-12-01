@@ -107,7 +107,7 @@ export const MeetingsSettingsTab: React.FC = () => {
       {/* CARD 1: Connected Accounts */}
       <SettingsCard
         title="Connected Accounts"
-        description="Connect your Google Calendar or Microsoft Outlook to sync scheduled meetings. Tokens stay solely on this device."
+        description="Connect your Google Calendar or Microsoft Outlook to show scheduled meetings. Calendar tokens and cached event details are stored locally."
         icon={Calendar}
       >
         <div className="space-y-3">
@@ -538,10 +538,12 @@ export const MeetingsSettingsTab: React.FC = () => {
             <p className="font-semibold text-[#111827] dark:text-neutral-100">Read-only calendar scopes requested:</p>
             <ul className="list-disc list-inside space-y-0.5 text-[11.5px] font-mono text-[#2563eb]">
               <li>Google: https://www.googleapis.com/auth/calendar.events.readonly</li>
+              <li>Google account identity: openid email profile</li>
               <li>Microsoft: Calendars.Read</li>
             </ul>
             <p className="text-[11.5px] text-[#6b7280] dark:text-neutral-400">
-              Minomeet requests read-only access to calendar events only. No emails, contacts, or documents are accessed, and nothing is ever written or modified on your calendar. Tokens stay solely on this device in an AES-256-GCM encrypted local store.
+              Google sign-in reads your account identifier and email, plus events from your primary calendar for the date range requested. It does not access Gmail messages, contacts, or Drive, and does not modify calendar events. The token store uses AES-256-GCM by default; you can optionally use the system keychain. Cached account and event details are kept in local SQLite and are not separately encrypted by Minomeet. See the{' '}
+              <button type="button" onClick={() => api.openExternalUrl('https://minomeet.in/privacy/')} className="text-[#2563eb] dark:text-blue-300 hover:underline font-semibold cursor-pointer">Privacy Policy</button>.
             </p>
           </div>
 
