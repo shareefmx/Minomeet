@@ -1,6 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
+import { api } from '../../services/api';
 import { Calendar, X, Loader2, AlertCircle, RefreshCw, ShieldCheck, ArrowRight, Check } from 'lucide-react';
+
+const GoogleCalendarDisclosure: React.FC = () => (
+  <div className="p-3 rounded-xl bg-[#eff6ff]/60 border border-[#dbeafe] flex items-start gap-2.5">
+    <ShieldCheck className="w-4 h-4 text-[#2563eb] mt-0.5 flex-none" />
+    <div className="text-[10.5px] text-[#1e3a8a] leading-snug">
+      <p>
+        Read-only access to your primary calendar shows meetings and join links. Event details stay on this device and are not sent to Minomeet servers or cloud AI. Disconnect in Settings &gt; Meetings. Read the{' '}
+        <button type="button" onClick={() => api.openExternalUrl('https://minomeet.in/privacy/')} className="font-bold underline decoration-[#1e3a8a]/50 underline-offset-2 hover:decoration-[#1e3a8a]">
+          Privacy Policy
+        </button>{' '}for details.
+      </p>
+    </div>
+  </div>
+);
 
 export const ConnectCalendarModal: React.FC = () => {
   const {
@@ -112,6 +127,8 @@ export const ConnectCalendarModal: React.FC = () => {
               </p>
             </div>
 
+            {switchConfirmProvider === 'google' && <GoogleCalendarDisclosure />}
+
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
               <button
                 type="button"
@@ -136,12 +153,7 @@ export const ConnectCalendarModal: React.FC = () => {
               <h3 id="connect-calendar-title" className="text-base font-black text-[#111827]">
                 Connect your calendar
               </h3>
-              <div className="p-3 rounded-xl bg-[#eff6ff]/60 border border-[#dbeafe] flex items-start gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-[#2563eb] mt-0.5 flex-none" />
-                <p className="text-[11.5px] text-[#1e3a8a] leading-relaxed font-medium">
-                  Minomeet reads your calendar events only. Nothing is written to your calendar. Tokens stay on this device.
-                </p>
-              </div>
+              <GoogleCalendarDisclosure />
             </div>
 
             {/* Inline Error Display with Retry */}

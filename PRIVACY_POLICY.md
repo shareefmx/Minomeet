@@ -1,104 +1,50 @@
 # Minomeet Privacy Policy
 
-*Last updated: [Current Date]*
+**Last updated: December 1, 2026**
 
-## Our Privacy-First Commitment
+This policy explains how the Minomeet desktop app and website handle information. The public policy page is [minomeet.in/privacy](https://minomeet.in/privacy/).
 
-Minomeet is built on the principle that your meeting data should remain private and under your control. This privacy policy explains how we handle data in our open-source meeting assistant.
+## Google Calendar
 
-## Data Processing Philosophy
+Connecting Google Calendar is optional. Minomeet requests these OAuth scopes:
 
-### Local-First Processing
-- **Meeting transcription**: Processed entirely on your device using local Whisper models
-- **Audio recordings**: Never transmitted to external servers
-- **Meeting content**: Remains on your infrastructure
-- **AI summaries**: Generated locally or through your chosen LLM provider
+- `https://www.googleapis.com/auth/calendar.events.readonly`
+- `openid`
+- `email`
+- `profile`
 
-Official builds may fetch seasonal assets from minomeet.ai.
+The Calendar scope allows read-only access to events on calendars available to the signed-in account. Minomeet's integration currently requests events only from the account's `primary` calendar and only for the date range being viewed. It does not list other calendars or create, edit, or delete calendar events.
 
-### Your Data Ownership
-- You own all meeting data, transcripts, and recordings
-- Data is stored locally on your device
-- No vendor lock-in - export your data anytime
-- Complete control over data retention and deletion
+Minomeet receives the Google account identifier, email address, and display name to identify the connected account. Event responses may contain event identifiers, titles, descriptions, start/end times, all-day status, location, organizer, attendees, conference details, and event links. The app uses event details to display calendar entries and meeting links. It may inspect descriptions and location text in memory to find a join link and reads attendee entries to calculate a count.
 
-## Usage Analytics & Telemetry
+The local event cache stores event identifiers, titles, start/end times, all-day status, location, organizer name or email, attendee count, status, meeting link/provider, and the Google event link. It does not store descriptions or individual attendee email addresses in this cache. Account identifier, email, and display name are stored while the account is connected.
 
-### Zero Remote Telemetry Guarantee
-Minomeet does not transmit usage data, telemetry events, or device fingerprints to any third-party analytics provider. All telemetry libraries (such as PostHog) have been completely removed from the desktop application runtime.
+Google sign-in and Calendar API requests use HTTPS. The OAuth flow uses PKCE and a random state value, with a loopback callback on the device. Access and refresh tokens are held in app memory while needed and encrypted locally using AES-256-GCM by default. The key is in a separate file in the same app-data folder; on Unix systems, the key and encrypted token files are set to user-only mode `0600`. A system keychain can be enabled in Settings > Meetings; support depends on platform and build.
 
-- **No Remote Trackers**: Zero network calls to remote analytics or event logging endpoints.
-- **Local Diagnostics Only**: Diagnostic metrics (such as local transcription duration or error states) exist exclusively within local in-memory session logs on your workstation and are never transmitted externally.
-- **Zero Third-Party SDKs**: No trackers, cookies, or remote surveillance modules exist in the codebase.
+Account details and cached event rows are stored in the local SQLite database and are not separately encrypted by Minomeet. Use a secure operating-system account and full-disk encryption to protect local data. The app sends OAuth, account-profile, and Calendar API requests to Google over HTTPS so Google can provide the services you requested. Minomeet does not upload Google Calendar data to a Minomeet-operated server or disclose it to third parties for unrelated purposes. It is not sold, sent to data brokers or information resellers, or used for targeted, personalized, retargeted, or interest-based advertising; user profiling; creditworthiness or lending decisions; or developing, improving, or training generalized AI or machine-learning models. Calendar data is not sent to optional cloud AI providers that you may configure for meeting transcripts or other meeting content. People do not review Google Calendar data as part of ordinary operation. Other disclosures are limited to what is required by law or needed to protect security.
 
-### What We NEVER Collect
-We never collect, monitor, or transmit:
-- ❌ Meeting content, transcripts, or recordings
-- ❌ Personal information or identifiable data
-- ❌ File names, meeting titles, or database records
-- ❌ Audio data, speech waveforms, or voice patterns
-- ❌ Participant names or contact information
-- ❌ LLM prompts, conversations, or AI-generated summaries
+**Minomeet's use of information received from Google Workspace APIs will comply with the [Google API Services User Data Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy), including the Limited Use requirements.**
 
-## Third-Party Services
+### Retention and deletion
 
-### LLM Providers (Optional & User-Configured)
-If you configure external cloud LLM providers in Settings:
-- **Anthropic Claude**: Subject to Anthropic's privacy policy
-- **OpenAI**: Subject to OpenAI's privacy policy
-- **Google Gemini**: Subject to Google's privacy policy
-- **Groq**: Subject to Groq's privacy policy
-- **Local Ollama**: Processed entirely on your device with 100% offline isolation
+Calendar events remain in the local cache until the cache is cleared, the account is disconnected, or the corresponding date range is refreshed. A refresh replaces cached events for that range. Account identity and tokens remain on the device while the account is connected.
 
+In Settings > Meetings, choose **Clear cached meetings** to remove cached events, **Sign out** to remove a connected account and its cache, or **Sign Out & Clear All** to remove all local calendar accounts, tokens, and cached events. Minomeet attempts to revoke Google access during sign-out. You can also revoke it in [Google Account permissions](https://myaccount.google.com/permissions).
 
+## Meeting content and optional services
 
-## Your Privacy Rights
+Imported audio and video, transcripts, Minutes of Meeting, Ask Your Meetings content, and exports are stored locally by default. Parakeet and Whisper can transcribe on the device. If you configure and use a cloud transcription or AI provider, the audio, transcript, or selected meeting context required for that feature may be sent to that provider. Its own privacy policy and terms apply. Google Calendar data is separate from this optional processing.
 
-### Data Control
-- **Access**: View all data stored locally on your device
-- **Export**: Export your data in standard formats
-- **Delete**: Remove all data from your device
+If you configure an action-item webhook and choose to send information to it, selected action-item data goes to the URL you configured. The app also contacts third-party services for calendar sign-in/sync, model downloads, update checks, or integrations you choose to use.
 
+## Website
 
-### Analytics Transparency
-- **Open source**: Full analytics implementation available for review in our source code
-- **Opt-in**: New and existing installs have analytics disabled until you turn it on
-- **Questions**: Contact us for any analytics-related concerns
+The Minomeet website does not use cookies, analytics, or tracking scripts, and it has no account or contact form. To show current download availability and release information, the browser requests public release data from GitHub. The website may save a theme preference and a cache of public GitHub release data in browser storage. GitHub receives release-data requests and installer visits under its own privacy policy. If you email Minomeet, your email provider processes your message.
 
-## Data Security
+## Policy updates
 
-### Local Security
-- Data encrypted at rest using your device's security features
-- No transmission of sensitive meeting data
-- Standard file system permissions protect your data
+We update the date above when this policy changes. If Minomeet materially changes how it handles Google user data, we will update this policy and the in-app disclosure shown before connecting Google Calendar before the changed handling begins, and describe the change in the Minomeet changelog. If a change requires a new user choice, that processing will wait until you make that choice.
 
-### Open Source Transparency
-- Full source code available for security review
-- Community-audited privacy implementations
-- No hidden data collection or tracking
+## Contact
 
-## Changes to This Policy
-
-We will notify users of any material changes to this privacy policy through:
-- Updates to this document in our GitHub repository
-- Release notes for application updates
-- In-app notifications for significant privacy changes
-
-## Contact Us
-
-For privacy-related questions or concerns:
-- **GitHub Issues**: [Create an issue](https://github.com/shareefmx/Minomeet/issues)
-- **Email**: [support@minomeet.ai](mailto:support@minomeet.ai)
-- **Repository**: [shareefmx/Minomeet](https://github.com/shareefmx/Minomeet)
-
-## Open Source Commitment
-
-As an open-source project under MIT license, you can:
-- Review our complete privacy implementation
-- Modify data handling to meet your requirements
-- Deploy entirely on your own infrastructure
-- Contribute to privacy improvements
-
----
-
-*This privacy policy applies to Minomeet v0.0.5 and later versions. For enterprise deployments, additional privacy controls may be available.*
+For privacy questions or a data deletion request, email [info@minomeet.in](mailto:info@minomeet.in). Minomeet's source code is available at [github.com/shareefmx/Minomeet](https://github.com/shareefmx/Minomeet).

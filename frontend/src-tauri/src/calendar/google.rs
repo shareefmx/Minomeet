@@ -203,7 +203,7 @@ pub fn build_auth_url_for_client(
         .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect_uri)
         .append_pair("response_type", "code")
-        .append_pair("scope", "https://www.googleapis.com/auth/calendar.readonly openid email profile")
+        .append_pair("scope", "https://www.googleapis.com/auth/calendar.events.readonly openid email profile")
         .append_pair("state", state)
         .append_pair("code_challenge", &pkce.code_challenge)
         .append_pair("code_challenge_method", "S256")
@@ -636,7 +636,7 @@ mod tests {
         assert!(auth_url.contains("access_type=offline"));
         assert!(auth_url.contains("prompt=consent"));
         assert!(auth_url.contains("code_challenge_method=S256"));
-        assert!(auth_url.contains("calendar.readonly"));
+        assert!(auth_url.contains("calendar.events.readonly"));
     }
 
     #[test]
@@ -762,7 +762,7 @@ mod tests {
         assert_eq!(params.get("hl").map(String::as_str), Some("en"));
         assert_eq!(
             params.get("scope").map(String::as_str),
-            Some("https://www.googleapis.com/auth/calendar.readonly openid email profile")
+            Some("https://www.googleapis.com/auth/calendar.events.readonly openid email profile")
         );
         assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
         assert_eq!(params.get("access_type").map(String::as_str), Some("offline"));

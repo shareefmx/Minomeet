@@ -121,6 +121,22 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
       expect(content).toContain('api.signOutAllCalendar()');
       expect(content).toContain('Google Account Security');
       expect(content).toContain('Microsoft Account Privacy');
+      if (root === desktopRoot) {
+        expect(content).toContain('Google account identity: openid email profile');
+      }
     }
+  });
+
+  it('shows a concise Google Calendar disclosure before the consent action and links to full details', () => {
+    const modalPath = resolve(desktopRoot, 'src/components/modals/ConnectCalendarModal.tsx');
+    const content = readFileSync(modalPath, 'utf8');
+
+    expect(content).toContain('text-[10.5px]');
+    expect(content).toContain('Read-only access to your primary calendar shows meetings and join links.');
+    expect(content).toContain('Event details stay on this device and are not sent to Minomeet servers or cloud AI.');
+    expect(content).toContain('Disconnect in Settings &gt; Meetings.');
+    expect(content).toContain('Privacy Policy');
+    expect(content).toContain('https://minomeet.in/privacy/');
+    expect(content).not.toContain('attendee entries (to calculate a count)');
   });
 });

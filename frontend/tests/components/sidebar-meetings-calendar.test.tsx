@@ -63,9 +63,6 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
       // Title
       expect(code).toContain('Connect your calendar');
 
-      // Rule 3 Privacy line
-      expect(code).toContain('Minomeet reads your calendar events only. Nothing is written to your calendar. Tokens stay on this device.');
-
       // Google and Microsoft buttons
       expect(code).toContain('Continue with Google');
       expect(code).toContain('Continue with Microsoft Outlook');
@@ -75,6 +72,10 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
       expect(code).toContain('#4285F4'); // Google blue
       expect(code).toContain('#f25022'); // Microsoft orange
     }
+
+    const desktopModal = fs.readFileSync(path.join(desktopRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf8');
+    expect(desktopModal).toContain('Read-only access to your primary calendar shows meetings and join links.');
+    expect(desktopModal).toContain('Event details stay on this device and are not sent to Minomeet servers or cloud AI.');
   });
 
   test('STEP 5: ConnectCalendarModal supports browser authorization waiting, cancel, and 3-minute timeout', () => {
