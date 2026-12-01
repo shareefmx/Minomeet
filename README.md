@@ -20,7 +20,7 @@ Minomeet AI is a privacy-first desktop app that records meetings, transcribes th
 <p align="center">
   <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://img.shields.io/github/v/release/shareefmx/Minomeet?label=latest%20release" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/shareefmx/Minomeet?label=license" alt="MIT license" /></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-blue" alt="Platform: macOS Apple Silicon" />
+  <img src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon%20%2B%20Intel-blue" alt="Platform: macOS Apple Silicon and Intel" />
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/shareefmx/Minomeet/release.yml?branch=main&label=release%20workflow" alt="Release workflow status" /></a>
 </p>
 
@@ -47,38 +47,51 @@ Record, transcribe, review, and follow up from one desktop app. Recordings and m
 
 ## Download
 
-The latest GitHub release is `v0.1.23`. It has no published assets.
+The [latest GitHub release](https://github.com/shareefmx/Minomeet/releases/latest) provides these installers:
 
 | Platform | Latest release asset |
 |---|---|
-| macOS (Apple Silicon) | Not published in v0.1.23 |
-| Windows | Not published in v0.1.23 |
-| Linux | Not published in v0.1.23 |
+| macOS, Apple Silicon | DMG containing the `aarch64` app |
+| macOS, Intel | DMG containing the `x64` app |
+| Windows x64 | MSI and setup EXE |
 
-No installer published yet. See [GitHub Releases](https://github.com/shareefmx/Minomeet/releases).
+Use `SHA256SUMS.txt` from the release to verify an installer before opening it.
+
+### Install on macOS
+
+Minomeet is ad-hoc signed and **not notarized by Apple**. macOS may require a one-time, per-app approval; this does not disable Gatekeeper.
+
+1. Download the DMG for your Mac (`aarch64` for Apple Silicon or `x64` for Intel), verify it against `SHA256SUMS.txt`, open it, and drag Minomeet to Applications.
+2. If macOS shows the “damaged” warning, open Terminal and remove its quarantine attribute:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Minomeet.app
+   ```
+
+3. In Applications, Control-click Minomeet, choose **Open**, then confirm **Open** again. Use these steps only for the checksum-verified download from the official release. This command applies only to Minomeet; do not disable Gatekeeper or System Integrity Protection. Apple explains first-launch approval in [Safely open apps on your Mac](https://support.apple.com/en-us/102445).
+
+### Install on Windows
+
+Download either the x64 MSI or setup EXE and follow its prompts. SmartScreen may warn because the installer is unsigned; choose **More info → Run anyway** only if you trust the verified download. See [Microsoft’s SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
 
 ## Getting started
 
-1. Check [GitHub Releases](https://github.com/shareefmx/Minomeet/releases) for an installer. The current release does not include one.
+1. Download and install Minomeet using the instructions above.
 2. Complete first-run setup and download the local transcription model you choose.
 3. Start a recording or import an audio or video file.
 
 ## Build from source
 
-Prerequisites: Node.js 20 and pnpm 9.15.9 from CI; Rust 1.77 minimum from the manifest (CI uses 1.99.1); Xcode Command Line Tools on macOS. The repository does not pin an Xcode version.
+Prerequisites: Node.js 20, pnpm 12, Rust 1.77 minimum (CI uses 1.99.1), and Xcode Command Line Tools on macOS.
 
-Run from the repository root. Lines beginning with `#` are shell comments; the shell ignores them.
+Run the production macOS build script from the repository root on a Mac of the matching architecture. It fetches pinned sidecars, signs them ad-hoc before bundling, builds with Metal, verifies the app and DMG, and writes a SHA-256 checksum and report.
 
 ```sh
-# Move into the frontend project
-cd frontend
-# Install frontend dependencies
-pnpm install
-# Run the macOS app in development mode with Metal
-pnpm tauri:dev:metal
-# Build the macOS app with Metal
-pnpm tauri:build:metal
+./scripts/build-macos-release.sh aarch64-apple-darwin  # Apple Silicon
+./scripts/build-macos-release.sh x86_64-apple-darwin   # Intel Mac
 ```
+
+The script also runs `APPLE_SIGNING_IDENTITY=- pnpm tauri:build:metal`. Ad-hoc signing verifies app integrity but does not identify a Developer ID or notarize the app. See [the macOS signing and distribution report](docs/MACOS_SIGNING_AND_DISTRIBUTION_REPORT.md) for verification results and limits.
 
 Calendar sign-in is optional. To enable it in a custom build, configure the provider's client ID: `MINOMEET_GOOGLE_CLIENT_ID` for Google or `MINOMEET_MICROSOFT_CLIENT_ID` for Microsoft. Users installing a prebuilt app do not set these build variables.
 
@@ -105,6 +118,7 @@ AI Interpreter is marked Beta in Settings. The current selectable modes are inco
 - [Documentation index](docs/README.md), [overview](docs/01-overview.md), [architecture](docs/03-system-architecture.md), and [data and storage](docs/04-data-and-storage.md).
 - [Tauri commands and events](docs/05-tauri-commands-and-events.md), [frontend](docs/06-frontend.md), [build and release](docs/07-build-release-ci.md), and [security and privacy](docs/08-security-privacy.md).
 - [Testing](docs/09-testing.md), [dependencies and licenses](docs/10-dependencies-and-licenses.md), [known issues](docs/11-known-issues-and-limitations.md), [feature guides](docs/features/), and [web companion](docs/web-companion/README.md).
+- [macOS signing and distribution report](docs/MACOS_SIGNING_AND_DISTRIBUTION_REPORT.md).
 
 ## Contributing, license and credit
 

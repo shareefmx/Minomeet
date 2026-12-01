@@ -1,6 +1,6 @@
 [package]
 name = "minomeet"
-version = "0.1.24"
+version = "0.1.25"
 description = "Minomeet AI - Autonomous On-Device & Cloud Meeting Intelligence"
 authors = ["Muhammed Shareef <shareefmx>"]
 license = "MIT"

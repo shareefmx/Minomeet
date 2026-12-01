@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.25] - 2026-12-01
+
+### Added
+- Ad-hoc signed macOS app bundles and DMGs for Apple Silicon and Intel, with per-architecture checksums.
+- macOS first-launch instructions and a verified, per-app quarantine-removal fallback for the unsigned distribution.
+
+### Fixed
+- Fixed the macOS app bundle seal by configuring Tauri to sign the full bundle with the ad-hoc identity; sign and verify FFmpeg and llama-helper before bundling.
+
+### Security
+- macOS releases are not signed with an Apple Developer ID and are not notarized by Apple. Gatekeeper may require a one-time, per-app user approval.
+- Windows installers remain unsigned and may trigger SmartScreen.
+
 ## [0.1.23] - 2026-11-24
 
 ### Added
