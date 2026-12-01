@@ -3,7 +3,6 @@
     "version": "0.1.24",
     "description": "Minomeet AI - Autonomous On-Device & Cloud Meeting Intelligence",
     "private": true,
-    "packageManager": "pnpm@12.21.0",
     "main": "electron/main.js",
     "scripts": {
         "dev": "next dev -p 3118",
