@@ -127,15 +127,16 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
     }
   });
 
-  it('discloses Google Calendar data use and storage before the consent action', () => {
+  it('shows a concise Google Calendar disclosure before the consent action and links to full details', () => {
     const modalPath = resolve(desktopRoot, 'src/components/modals/ConnectCalendarModal.tsx');
     const content = readFileSync(modalPath, 'utf8');
 
-    expect(content).toContain('Before connecting Google Calendar');
-    expect(content).toContain('calendar.events.readonly');
-    expect(content).toContain('attendee entries (to calculate a count)');
-    expect(content).toContain('event database is not separately encrypted by Minomeet');
-    expect(content).toContain('Minomeet does not send Google Calendar data to its own servers or cloud AI providers');
+    expect(content).toContain('text-[10.5px]');
+    expect(content).toContain('Read-only access to your primary calendar shows meetings and join links.');
+    expect(content).toContain('Event details stay on this device and are not sent to Minomeet servers or cloud AI.');
+    expect(content).toContain('Disconnect in Settings &gt; Meetings.');
+    expect(content).toContain('Privacy Policy');
     expect(content).toContain('https://minomeet.in/privacy/');
+    expect(content).not.toContain('attendee entries (to calculate a count)');
   });
 });

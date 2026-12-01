@@ -6,18 +6,12 @@ import { Calendar, X, Loader2, AlertCircle, RefreshCw, ShieldCheck, ArrowRight, 
 const GoogleCalendarDisclosure: React.FC = () => (
   <div className="p-3 rounded-xl bg-[#eff6ff]/60 border border-[#dbeafe] flex items-start gap-2.5">
     <ShieldCheck className="w-4 h-4 text-[#2563eb] mt-0.5 flex-none" />
-    <div className="text-[11.5px] text-[#1e3a8a] leading-relaxed space-y-2">
+    <div className="text-[10.5px] text-[#1e3a8a] leading-snug">
       <p>
-        <strong>Before connecting Google Calendar:</strong> Minomeet requests <code>calendar.events.readonly</code>, <code>openid</code>, <code>email</code>, and <code>profile</code>. The calendar permission allows read-only access to events on calendars available to your Google account; Minomeet currently requests events only from your primary calendar for the dates shown. It reads your account identifier, email, and display name, plus event titles, times, locations, organizer details, attendee entries (to calculate a count), and meeting links to display your calendar. Event descriptions may be checked in memory for a join link; descriptions and individual attendee email addresses are not saved in the event cache. Minomeet does not read Gmail, contacts, or Drive, and does not change calendar events.
-      </p>
-      <p>
-        Account details and selected event fields are stored in this device's local database. OAuth tokens are encrypted with AES-256-GCM by default, or can use the system keychain if enabled; the event database is not separately encrypted by Minomeet. Minomeet does not send Google Calendar data to its own servers or cloud AI providers, sell it, use it for advertising, profiling, credit or lending decisions, or share it with third parties for unrelated purposes. It is not used to develop, improve, or train generalized AI or machine-learning models.
-      </p>
-      <p>
-        Clear cached events or disconnect the account in Settings &gt; Meetings. Read the{' '}
+        Read-only access to your primary calendar shows meetings and join links. Event details stay on this device and are not sent to Minomeet servers or cloud AI. Disconnect in Settings &gt; Meetings. Read the{' '}
         <button type="button" onClick={() => api.openExternalUrl('https://minomeet.in/privacy/')} className="font-bold underline decoration-[#1e3a8a]/50 underline-offset-2 hover:decoration-[#1e3a8a]">
           Privacy Policy
-        </button>{' '}for storage, deletion, and data-use details.
+        </button>{' '}for details.
       </p>
     </div>
   </div>

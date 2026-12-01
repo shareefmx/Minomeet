@@ -641,11 +641,9 @@ jobs:
         shell: bash
         env:
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
-          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
-          MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
         run: |
-          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_GOOGLE_CLIENT_SECRET MINOMEET_MICROSOFT_CLIENT_ID MINOMEET_MICROSOFT_TENANT_ID; do
+          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_MICROSOFT_CLIENT_ID; do
             val="${!var:-}"
             if [ -z "${val//[[:space:]]/}" ]; then
               echo "::error::Missing or empty release secret: $var"
@@ -668,7 +666,7 @@ jobs:
 
       - name: Build with Tauri
         id: tauri-build
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_ID: ${{ inputs.sign-binaries && secrets.APPLE_ID || '' }}
@@ -694,10 +692,11 @@ jobs:
           MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
         with:
           projectPath: frontend
-          includeUpdaterJson: ${{ inputs.release-id == '' }}
+          uploadUpdaterJson: ${{ inputs.release-id == '' }}
           tagName: ${{ inputs.release-id && runner.os != 'Linux' && format('v{0}', steps.get-version.outputs.version) || '' }}
           releaseName: ${{ inputs.release-id && runner.os != 'Linux' && format('v{0}', steps.get-version.outputs.version) || '' }}
           releaseId: ${{ runner.os != 'Linux' && inputs.release-id || '' }}
+          releaseDraft: ${{ inputs.release-id != '' }}
           args: ${{ inputs.build-args }} ${{ steps.build-features.outputs.features }} ${{ steps.windows-portability.outputs.args }} ${{ steps.linux-portability.outputs.args }}
 
       - name: Upload artifacts (macOS)
