@@ -105,8 +105,7 @@ jobs:
         # Pinned: Rust 1.100's cargo moved build-script OUT_DIR one level deeper; tauri-build 2.6.1 and ort-sys 2.0.0-rc.10 assume the old depth. Unpin after upgrading to tauri-build >= 2.7 and ort >= 2.0.0-rc.14.
         uses: dtolnay/rust-toolchain@1.99.1
         with:
-          # Only aarch64-apple-darwin for Apple Silicon (no Intel support)
-          targets: ${{ contains(inputs.platform, 'macos') && 'aarch64-apple-darwin' || '' }}
+          targets: ${{ contains(inputs.platform, 'macos') && inputs.target || '' }}
 
       - name: Configure portable Windows native build
         id: windows-portability
@@ -584,6 +583,12 @@ jobs:
         run: |
           echo "Building llama-helper sidecar..."
 
+          TARGET="${{ inputs.target }}"
+          if [[ -z "$TARGET" ]]; then
+            TARGET=$(rustc -vV | grep "host:" | awk '{print $2}')
+          fi
+          rustup target add "$TARGET"
+
           # Determine llama-helper features based on platform
           LLAMA_FEATURES=""
           if [[ "${{ inputs.platform }}" == *"macos"* ]]; then
@@ -596,17 +601,18 @@ jobs:
 
           # Build llama-helper from workspace root
           # llama.cpp's bundled cpp-httplib does not compile against OpenSSL 4 (const X509_NAME); the helper never uses HTTPS, so build it without OpenSSL.
-          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo build --release -p llama-helper $LLAMA_FEATURES
-
-          # Determine target triple and binary extension
-          TARGET="${{ inputs.target }}"
-          if [[ -z "$TARGET" ]]; then
-            TARGET=$(rustc -vV | grep "host:" | awk '{print $2}')
+          if [[ "${{ inputs.platform }}" == *"macos"* ]]; then
+            MACOS_ARCH="$( [[ "$TARGET" == "aarch64-apple-darwin" ]] && echo arm64 || echo x86_64 )"
+            CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE CMAKE_OSX_ARCHITECTURES="$MACOS_ARCH" \
+              cargo build --release --target "$TARGET" -p llama-helper $LLAMA_FEATURES
+          else
+            CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE \
+              cargo build --release --target "$TARGET" -p llama-helper $LLAMA_FEATURES
           fi
 
           # Copy binary to binaries directory
           mkdir -p frontend/src-tauri/binaries
-          cp target/release/llama-helper frontend/src-tauri/binaries/llama-helper-${TARGET}
+          cp "target/$TARGET/release/llama-helper" "frontend/src-tauri/binaries/llama-helper-${TARGET}"
 
           echo "Copied llama-helper to frontend/src-tauri/binaries/llama-helper-${TARGET}"
           ls -la frontend/src-tauri/binaries/
@@ -650,6 +656,12 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Ad-hoc sign macOS sidecars
+        if: contains(inputs.platform, 'macos')
+        shell: bash
+        run: scripts/sign-macos-sidecars.sh "${{ inputs.target }}"
+
       - name: Cache Windows ONNX Runtime
         if: contains(inputs.platform, 'windows')
         uses: actions/cache@v4
@@ -669,6 +681,7 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_SIGNING_IDENTITY: '-'
           # Tauri updater signing (ALWAYS enabled for .sig files)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -691,6 +704,49 @@ jobs:
           releaseId: ${{ runner.os != 'Linux' && inputs.release-id || '' }}
           releaseDraft: ${{ inputs.release-id != '' }}
           args: ${{ inputs.build-args }} ${{ steps.build-features.outputs.features }} ${{ steps.windows-portability.outputs.args }} ${{ steps.linux-portability.outputs.args }}
+
+      - name: Verify ad-hoc macOS app signature and DMG
+        if: contains(inputs.platform, 'macos')
+        shell: bash
+        env:
+          BUILD_PROFILE: ${{ steps.build-profile.outputs.profile }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="target/$TARGET/$BUILD_PROFILE/bundle"
+          APP_PATH="$BUNDLE_DIR/macos/Minomeet.app"
+          DMG_PATH=$(find "$BUNDLE_DIR/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)
+          test -d "$APP_PATH"
+          test -n "$DMG_PATH"
+
+          echo "=== Ad-hoc signature details ==="
+          codesign -dv --verbose=4 "$APP_PATH" 2>&1 | tee "$RUNNER_TEMP/minomeet-codesign.txt"
+          grep -q 'Signature=adhoc' "$RUNNER_TEMP/minomeet-codesign.txt"
+
+          echo "=== Verify app bundle and nested code ==="
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          while IFS= read -r -d '' executable; do
+            if file "$executable" | grep -q 'Mach-O'; then
+              codesign --verify --strict --verbose=2 "$executable"
+            fi
+          done < <(find "$APP_PATH/Contents" -type f -print0)
+
+          echo "=== Verify DMG and payload ==="
+          hdiutil verify "$DMG_PATH"
+          MOUNT_DIR=$(mktemp -d "$RUNNER_TEMP/minomeet-dmg.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_DIR" "$DMG_PATH" >/dev/null
+          trap 'hdiutil detach "$MOUNT_DIR" -quiet || true; rmdir "$MOUNT_DIR" 2>/dev/null || true' EXIT
+          test -d "$MOUNT_DIR/Minomeet.app"
+          codesign --verify --deep --strict --verbose=2 "$MOUNT_DIR/Minomeet.app"
+          hdiutil detach "$MOUNT_DIR" -quiet
+          rmdir "$MOUNT_DIR"
+          trap - EXIT
+          shasum -a 256 "$DMG_PATH"
+
+          echo "=== Gatekeeper assessment (ad-hoc builds may be rejected until user approval) ==="
+          if ! spctl --assess --type execute --verbose=4 "$APP_PATH"; then
+            echo "Gatekeeper rejection is expected for an ad-hoc, unnotarized build."
+          fi
 
       - name: Upload artifacts (macOS)
         if: inputs.upload-artifacts && contains(inputs.platform, 'macos')

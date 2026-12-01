@@ -17,6 +17,11 @@ if (!command || !['dev', 'build'].includes(command)) {
 
 const explicitFeature = process.argv[3] && !process.argv[3].startsWith('-') ? process.argv[3] : '';
 const extraArgs = process.argv.slice(explicitFeature ? 4 : 3);
+const targetTriple = process.env.TAURI_BUILD_TARGET;
+
+if (targetTriple && !extraArgs.includes('--target') && !extraArgs.some((arg) => arg.startsWith('--target='))) {
+  extraArgs.push('--target', targetTriple);
+}
 
 // Detect GPU feature
 let feature = '';

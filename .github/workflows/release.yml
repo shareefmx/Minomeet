@@ -68,7 +68,17 @@ jobs:
               name: `Minomeet v${version}`,
               draft: true,
               prerelease: false,
-              generate_release_notes: true
+              body: [
+                '## macOS',
+                '',
+                'Choose the DMG for your Mac: Apple Silicon (`aarch64`) or Intel (`x64`). These builds use free ad-hoc code signing and are **not notarized by Apple**. macOS may ask you to approve Minomeet for this device.',
+                '',
+                'Verify the downloaded DMG against `SHA256SUMS.txt`, open it, and drag Minomeet to Applications. If macOS shows the damaged warning, open Terminal and run `xattr -dr com.apple.quarantine /Applications/Minomeet.app`. Then Control-click Minomeet in Applications, choose Open, and confirm Open. Use these steps only for the checksum-verified download from this release.',
+                '',
+                '## Windows',
+                '',
+                'The x64 MSI and setup EXE are unsigned. Windows SmartScreen may ask you to confirm before installing.'
+              ].join('\n')
             });
             return data.id;
 
@@ -83,6 +93,9 @@ jobs:
           - platform: macos-latest
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
+          - platform: macos-15-intel
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             args: ""
@@ -138,8 +151,10 @@ jobs:
 
           root = Path('release-assets')
           patterns = {
-              'mac_dmg': '*.dmg',
-              'mac_updater': '*.app.tar.gz',
+              'mac_dmg_arm': '*aarch64*.dmg',
+              'mac_dmg_intel': '*x64*.dmg',
+              'mac_updater_arm': '*aarch64*.app.tar.gz',
+              'mac_updater_intel': '*x64*.app.tar.gz',
               'windows_msi': '*.msi',
               'windows_nsis': '*setup.exe',
           }
@@ -155,7 +170,7 @@ jobs:
           ).decode()
           (root / 'public.key').write_text(public_key)
 
-          for name in ('mac_updater', 'windows_msi', 'windows_nsis'):
+          for name in ('mac_updater_arm', 'mac_updater_intel', 'windows_msi', 'windows_nsis'):
               asset = found[name]
               signature = Path(f'{asset}.sig')
               if not signature.is_file():
@@ -169,8 +184,10 @@ jobs:
 
           platforms = {}
           for target, key in (
-              ('darwin-aarch64', 'mac_updater'),
-              ('darwin-aarch64-app', 'mac_updater'),
+              ('darwin-aarch64', 'mac_updater_arm'),
+              ('darwin-aarch64-app', 'mac_updater_arm'),
+              ('darwin-x86_64', 'mac_updater_intel'),
+              ('darwin-x86_64-app', 'mac_updater_intel'),
               ('windows-x86_64', 'windows_nsis'),
               ('windows-x86_64-nsis', 'windows_nsis'),
               ('windows-x86_64-msi', 'windows_msi'),
@@ -183,14 +200,26 @@ jobs:
 
           manifest = {
               'version': os.environ['VERSION'],
-              'notes': '',
+              'notes': 'macOS builds are ad-hoc signed and not notarized. Choose the DMG for your Mac architecture; see the release page for the per-app Gatekeeper steps.',
               'pub_date': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
               'platforms': platforms,
           }
           (root / 'latest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+
+          import hashlib
+          checksum_assets = (
+              found['mac_dmg_arm'], found['mac_dmg_intel'],
+              found['windows_msi'], found['windows_nsis'],
+          )
+          checksum_lines = [
+              f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}"
+              for asset in checksum_assets
+          ]
+          (root / 'SHA256SUMS.txt').write_text('\n'.join(checksum_lines) + '\n')
           PYCODE
 
           gh release upload "v$VERSION" release-assets/latest.json --clobber
+          gh release upload "v$VERSION" release-assets/SHA256SUMS.txt --clobber
           gh release edit "v$VERSION" --draft=false --latest
 
       - name: Summarize published downloads
@@ -198,7 +227,7 @@ jobs:
           {
             echo "## Minomeet v$VERSION published"
             echo
-            echo "- macOS (Apple Silicon): DMG installer (unsigned; use the manual install steps on the website)"
+            echo "- macOS: Apple Silicon and Intel DMG installers (ad-hoc signed; not notarized by Apple)"
             echo "- Windows (x64): MSI and NSIS installers (unsigned)"
             echo "- Tauri updater signatures were verified against the configured public key."
             echo "- Website: https://minomeet.in/download/"
