@@ -38,6 +38,25 @@ use super::transcription::{
     reset_speech_detected_flag,
 };
 
+fn configured_audio_backend_name(
+    preferences: &super::recording_preferences::RecordingPreferences,
+) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        preferences
+            .system_audio_backend
+            .as_deref()
+            .unwrap_or("coreaudio")
+            .to_string()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = preferences;
+        "default".to_string()
+    }
+}
+
 /// Re-export TranscriptUpdate for backward compatibility
 pub use super::transcription::TranscriptUpdate;
 
@@ -648,7 +667,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     let ns = prefs.noise_suppression.unwrap_or(true);
     let ec = prefs.echo_cancellation.unwrap_or(true);
     let agc = prefs.auto_gain_control.unwrap_or(true);
-    let backend_str = prefs.system_audio_backend.as_deref().unwrap_or("coreaudio").to_string();
+    let backend_str = configured_audio_backend_name(&prefs);
 
     state.set_noise_suppression(ns);
     state.set_echo_cancellation(ec);
@@ -903,7 +922,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     let ns = prefs.noise_suppression.unwrap_or(true);
     let ec = prefs.echo_cancellation.unwrap_or(true);
     let agc = prefs.auto_gain_control.unwrap_or(true);
-    let backend_str = prefs.system_audio_backend.as_deref().unwrap_or("coreaudio").to_string();
+    let backend_str = configured_audio_backend_name(&prefs);
 
     state.set_noise_suppression(ns);
     state.set_echo_cancellation(ec);
@@ -1868,7 +1887,7 @@ pub async fn get_recording_engine_status<R: Runtime>(
     }
 
     let mode = prefs.default_audio_source.unwrap_or(AudioCaptureMode::Mixed);
-    let backend_str = prefs.system_audio_backend.as_deref().unwrap_or("coreaudio").to_string();
+    let backend_str = configured_audio_backend_name(&prefs);
     let filters_app = mode != AudioCaptureMode::System;
     Ok(RecordingEngineStatus {
         is_recording: false,
