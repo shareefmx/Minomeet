@@ -37,7 +37,7 @@ for binary in "${SIDECARS[@]}"; do
   fi
 
   chmod 755 "$binary"
-  lipo -verify_arch "$EXPECTED_ARCH" "$binary"
+  lipo "$binary" -verify_arch "$EXPECTED_ARCH"
   identifier="ai.minomeet.sidecar.$(basename "$binary" | tr '[:upper:]_' '[:lower:].')"
   echo "Ad-hoc signing $binary ($EXPECTED_ARCH) as $identifier"
   codesign --force --sign - --timestamp=none --identifier "$identifier" "$binary"
