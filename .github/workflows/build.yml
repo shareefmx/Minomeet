@@ -682,6 +682,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_SIGNING_IDENTITY: '-'
+          # Build xz2's bundled liblzma statically; do not discover machine-local Homebrew libraries.
+          PKG_CONFIG_PATH: ''
+          LIBRARY_PATH: ''
+          LZMA_API_STATIC: '1'
           # Tauri updater signing (ALWAYS enabled for .sig files)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -693,7 +697,6 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           # Calendar Integration OAuth (compiled in via option_env!)
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
-          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
           MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
         with:
@@ -718,6 +721,10 @@ jobs:
           DMG_PATH=$(find "$BUNDLE_DIR/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)
           test -d "$APP_PATH"
           test -n "$DMG_PATH"
+
+          echo "=== Check all app Mach-O dependencies ==="
+          scripts/test-check-dylibs.sh
+          scripts/check-dylibs.sh "$APP_PATH"
 
           echo "=== Ad-hoc signature details ==="
           codesign -dv --verbose=4 "$APP_PATH" 2>&1 | tee "$RUNNER_TEMP/minomeet-codesign.txt"

@@ -98,9 +98,8 @@ fn detect_and_report_gpu_capabilities() {
 }
 
 fn load_oauth_env() {
-    const OAUTH_KEYS: [&str; 4] = [
+    const OAUTH_KEYS: [&str; 3] = [
         "MINOMEET_GOOGLE_CLIENT_ID",
-        "MINOMEET_GOOGLE_CLIENT_SECRET",
         "MINOMEET_MICROSOFT_CLIENT_ID",
         "MINOMEET_MICROSOFT_TENANT_ID",
     ];

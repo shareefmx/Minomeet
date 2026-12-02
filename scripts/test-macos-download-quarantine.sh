@@ -26,7 +26,8 @@ QUARANTINED_DMG="$TEMP_ROOT/$(basename "$SOURCE_DMG")"
 MOUNT_DIR="$TEMP_ROOT/mount"
 TEST_APP="$TEMP_ROOT/Applications/Minomeet.app"
 SCOPED_APP="$TEMP_ROOT/Applications/Minomeet-scoped-quarantine.app"
-mkdir -p "$MOUNT_DIR" "$(dirname "$TEST_APP")"
+TEST_HOME="$TEMP_ROOT/test-home"
+mkdir -p "$MOUNT_DIR" "$(dirname "$TEST_APP")" "$TEST_HOME"
 MOUNTED=0
 
 cleanup() {
@@ -38,6 +39,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Copying the release DMG and attaching Safari-style quarantine."
+echo "Launch tests use a temporary HOME and CFFIXED_USER_HOME; the user's app data remains untouched."
 ditto --rsrc --extattr "$SOURCE_DMG" "$QUARANTINED_DMG"
 xattr -w com.apple.quarantine "0081;00000000;$AGENT;" "$QUARANTINED_DMG"
 echo "DMG quarantine: $(xattr -p com.apple.quarantine "$QUARANTINED_DMG")"
@@ -63,7 +65,7 @@ if ! spctl --assess --type execute --verbose=4 "$TEST_APP"; then
 fi
 
 echo "Launching the still-quarantined app. A macOS Gatekeeper dialog may require a user decision."
-open -n "$TEST_APP" || true
+open -n --env "HOME=$TEST_HOME" --env "CFFIXED_USER_HOME=$TEST_HOME" "$TEST_APP" || true
 sleep 4
 QUARANTINED_PID="$(/usr/bin/pgrep -x minomeet | head -n 1 || true)"
 if [[ -n "$QUARANTINED_PID" ]]; then
@@ -99,7 +101,7 @@ fi
 codesign --verify --deep --strict --verbose=2 "$POST_CLEAR_APP"
 
 echo "Launching again after quarantine removal."
-open -n "$POST_CLEAR_APP" || true
+open -n --env "HOME=$TEST_HOME" --env "CFFIXED_USER_HOME=$TEST_HOME" "$POST_CLEAR_APP" || true
 sleep 5
 POST_CLEAR_PID="$(/usr/bin/pgrep -x minomeet | head -n 1 || true)"
 if [[ -n "$POST_CLEAR_PID" ]]; then

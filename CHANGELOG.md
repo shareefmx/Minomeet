@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.26] - 2026-12-02
+
+### Fixed
+- Fixed a macOS launch crash caused by a Homebrew-linked `liblzma.5.dylib`; XZ support now links liblzma statically, and release CI rejects machine-local dylib references.
+- Added a portable-dependency regression test for the macOS app bundle and sidecars.
+
+### Security
+- Google desktop calendar sign-in uses its PKCE public-client flow; the app no longer embeds a Google OAuth client secret.
+- macOS builds remain ad-hoc signed and are **not notarized by Apple**. Gatekeeper may require manual per-app approval.
+
 ## [0.1.25] - 2026-12-01
 
 ### Added

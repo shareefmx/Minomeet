@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.1.26",
+    "date": "2026-12-02",
+    "sections": {
+      "Fixed": [
+        "Fixed a macOS launch crash caused by a Homebrew-linked `liblzma.5.dylib`; XZ support now links liblzma statically, and release CI rejects machine-local dylib references.",
+        "Added a portable-dependency regression test for the macOS app bundle and sidecars."
+      ],
+      "Security": [
+        "Google desktop calendar sign-in uses its PKCE public-client flow; the app no longer embeds a Google OAuth client secret.",
+        "macOS builds remain ad-hoc signed and are **not notarized by Apple**. Gatekeeper may require manual per-app approval."
+      ]
+    },
+    "rawText": "### Fixed\n- Fixed a macOS launch crash caused by a Homebrew-linked `liblzma.5.dylib`; XZ support now links liblzma statically, and release CI rejects machine-local dylib references.\n- Added a portable-dependency regression test for the macOS app bundle and sidecars.\n\n### Security\n- Google desktop calendar sign-in uses its PKCE public-client flow; the app no longer embeds a Google OAuth client secret.\n- macOS builds remain ad-hoc signed and are **not notarized by Apple**. Gatekeeper may require manual per-app approval."
+  },
+  {
     "version": "0.1.25",
     "date": "2026-12-01",
     "sections": {

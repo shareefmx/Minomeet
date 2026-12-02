@@ -59,7 +59,14 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
+            const fs = require('fs');
             const version = '${{ steps.get-version.outputs.version }}';
+            const changelog = fs.readFileSync('CHANGELOG.md', 'utf8');
+            const heading = `## [${version}]`;
+            const start = changelog.indexOf(heading);
+            if (start < 0) throw new Error(`CHANGELOG.md is missing ${heading}`);
+            const next = changelog.indexOf('\n## [', start + heading.length);
+            const releaseNotes = changelog.slice(start, next < 0 ? undefined : next).trim();
             const { data } = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -69,11 +76,13 @@ jobs:
               draft: true,
               prerelease: false,
               body: [
+                releaseNotes,
+                '',
                 '## macOS',
                 '',
                 'Choose the DMG for your Mac: Apple Silicon (`aarch64`) or Intel (`x64`). These builds use free ad-hoc code signing and are **not notarized by Apple**. macOS may ask you to approve Minomeet for this device.',
                 '',
-                'Verify the downloaded DMG against `SHA256SUMS.txt`, open it, and drag Minomeet to Applications. If macOS shows the damaged warning, open Terminal and run `xattr -dr com.apple.quarantine /Applications/Minomeet.app`. Then Control-click Minomeet in Applications, choose Open, and confirm Open. Use these steps only for the checksum-verified download from this release.',
+                'Verify the downloaded DMG against `SHA256SUMS.txt`, open it, and drag Minomeet to Applications. If macOS says it cannot verify the app, open System Settings → Privacy & Security, find the Minomeet block notice, choose **Open Anyway**, and confirm. If macOS shows the damaged warning instead, open Terminal and run `xattr -dr com.apple.quarantine /Applications/Minomeet.app`; then Control-click Minomeet in Applications, choose Open, and confirm Open. Use these steps only for the checksum-verified download from this release.',
                 '',
                 '## Windows',
                 '',
