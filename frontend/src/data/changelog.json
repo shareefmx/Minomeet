@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.28",
+    "date": "2026-12-02",
+    "sections": {
+      "Fixed": [
+        "Restored `MINOMEET_GOOGLE_CLIENT_SECRET` embedding in `build.rs` and release workflows and included `client_secret` in Google OAuth token exchange and token refresh requests when configured, resolving `invalid_request: client_secret is missing.` when connecting Google Calendar."
+      ]
+    },
+    "rawText": "### Fixed\n- Restored `MINOMEET_GOOGLE_CLIENT_SECRET` embedding in `build.rs` and release workflows and included `client_secret` in Google OAuth token exchange and token refresh requests when configured, resolving `invalid_request: client_secret is missing.` when connecting Google Calendar."
+  },
+  {
     "version": "0.1.27",
     "date": "2026-12-02",
     "sections": {

@@ -24,7 +24,7 @@ Names observed in examples, source, scripts, and workflows (values intentionally
 - App and OAuth: `MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_MICROSOFT_CLIENT_ID`, `MINOMEET_MICROSOFT_TENANT_ID`, `MINOMEET_MICROSOFT_REDIRECT_NO_PORT`.
 - Local behavior/build: `MINOMEET_DEBUG_LOG`, `MINOMEET_DOODLE_URL`, `MINOMEET_LLAMA_HELPER`, `LLAMA_IDLE_TIMEOUT`, `SKIP_FFMPEG_DOWNLOAD`, `NODE_ENV`, `PORT`, `NEXT_PUBLIC_GIT_COMMIT`.
 - Acceleration: `TAURI_GPU_FEATURE`, `CUDA_HOME`, `CUDA_PATH`, `ROCM_PATH`, `VULKAN_SDK`, `BLAS_INCLUDE_DIRS`.
-- Signing/release secret names: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_MICROSOFT_CLIENT_ID`, `GITHUB_TOKEN`. Optional Windows DigiCert secrets (`SM_API_KEY`, `SM_HOST`, `SM_CLIENT_CERT_FILE_B64`, `SM_CLIENT_CERT_PASSWORD`, `SM_CODE_SIGNING_CERT_SHA1_HASH`) are unused in public ad-hoc/unsigned releases (`sign-binaries: false`).
+- Signing/release secret names: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_GOOGLE_CLIENT_SECRET`, `MINOMEET_MICROSOFT_CLIENT_ID`, `GITHUB_TOKEN`. Optional Windows DigiCert secrets (`SM_API_KEY`, `SM_HOST`, `SM_CLIENT_CERT_FILE_B64`, `SM_CLIENT_CERT_PASSWORD`, `SM_CODE_SIGNING_CERT_SHA1_HASH`) are unused in public ad-hoc/unsigned releases (`sign-binaries: false`).
 
 The repository has `.env` files, but their values were not read or printed. Example files supply names only.
 
