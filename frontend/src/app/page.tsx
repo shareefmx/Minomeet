@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { isTauri } from '@/services/api';
 import { OnboardingProvider } from '@/contexts/OnboardingContext';
 import { OnboardingFlow } from '@/components/onboarding';
 import { MeetingProvider } from '../context/MeetingContext';
@@ -13,37 +14,47 @@ export default function Page() {
 
   useEffect(() => {
     const checkStatus = async () => {
-      // 1. Check local storage
-      if (typeof window !== 'undefined') {
-        const local = localStorage.getItem('minomeet_first_time_setup_completed');
-        if (local === 'true') {
-          setOnboardingCompleted(true);
+      if (isTauri()) {
+        // In Tauri runtime, always trust the backend store so a clean reset or wiped app_data_dir
+        // immediately returns to Setup Page 1 even if stale localStorage entries existed.
+        try {
+          const status = await invoke<{ completed: boolean } | null>('get_onboarding_status');
+          if (status && status.completed) {
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('minomeet_first_time_setup_completed', 'true');
+            }
+            setOnboardingCompleted(true);
+          } else {
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('minomeet_first_time_setup_completed');
+            }
+            setOnboardingCompleted(false);
+          }
+        } catch (e) {
+          console.warn('[Page] Could not check Tauri onboarding status, using local state:', e);
+          const local = typeof window !== 'undefined' ? localStorage.getItem('minomeet_first_time_setup_completed') : null;
+          setOnboardingCompleted(local === 'true');
+        } finally {
           setLoading(false);
-          return;
         }
+        return;
       }
 
-      // 2. Check Tauri backend store
-      try {
-        const status = await invoke<{ completed: boolean } | null>('get_onboarding_status');
-        if (status && status.completed) {
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('minomeet_first_time_setup_completed', 'true');
-          }
-          setOnboardingCompleted(true);
-        } else {
-          setOnboardingCompleted(false);
-        }
-      } catch (e) {
-        console.warn('[Page] Could not check Tauri onboarding status, using local state:', e);
-        const local = typeof window !== 'undefined' ? localStorage.getItem('minomeet_first_time_setup_completed') : null;
-        setOnboardingCompleted(local === 'true');
-      } finally {
-        setLoading(false);
-      }
+      const local = typeof window !== 'undefined' ? localStorage.getItem('minomeet_first_time_setup_completed') : null;
+      setOnboardingCompleted(local === 'true');
+      setLoading(false);
     };
 
     checkStatus();
+
+    const handleAppReset = () => {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('minomeet_first_time_setup_completed');
+      }
+      setOnboardingCompleted(false);
+    };
+    window.addEventListener('minomeet-app-reset', handleAppReset);
+    return () => window.removeEventListener('minomeet-app-reset', handleAppReset);
   }, []);
 
   const handleOnboardingComplete = () => {

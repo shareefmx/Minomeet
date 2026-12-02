@@ -4477,5 +4477,50 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     if (isTauri()) {
       await invoke('cancel_ffmpeg_download');
     }
+  },
+
+  async resetApplication(deleteRecordings = false): Promise<{
+    removedEntries: number;
+    removedModels: boolean;
+    clearedCache: boolean;
+    clearedDatabase: boolean;
+    deletedRecordings: boolean;
+  }> {
+    if (isTauri()) {
+      const report = await invoke<{
+        removedEntries: number;
+        removedModels: boolean;
+        clearedCache: boolean;
+        clearedDatabase: boolean;
+        deletedRecordings: boolean;
+      }>('reset_application_data', { deleteRecordings });
+      try {
+        localStorage.clear();
+        sessionStorage.clear();
+      } catch {}
+      return report;
+    }
+
+    try {
+      localStorage.clear();
+      sessionStorage.clear();
+    } catch {}
+    return {
+      removedEntries: 0,
+      removedModels: true,
+      clearedCache: true,
+      clearedDatabase: true,
+      deletedRecordings: Boolean(deleteRecordings),
+    };
+  },
+
+  async relaunchApplication(): Promise<void> {
+    if (isTauri()) {
+      await invoke('relaunch_application');
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('minomeet-app-reset'));
+    }
   }
 };

@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 export function PermissionsStep({ onComplete }: { onComplete?: () => void } = {}) {
   const {
     permissions,
+    totalSteps,
     setPermissionStatus,
     setPermissionsSkipped,
     completeOnboarding,
@@ -139,7 +140,7 @@ export function PermissionsStep({ onComplete }: { onComplete?: () => void } = {}
       title="Allow Minomeet to hear your meetings"
       description="Minomeet needs access to your microphone and system audio to record and transcribe calls."
       step={4}
-      totalSteps={4}
+      totalSteps={totalSteps}
       onNext={handleFinish}
       onPrevious={goPrevious}
       isNextLoading={isCompleting}

@@ -13,11 +13,11 @@ interface OnboardingFlowProps {
 }
 
 export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
-  const { currentStep } = useOnboarding();
+  const { currentStep, isMac } = useOnboarding();
 
-  // 4-Step Onboarding Flow:
-  // Step 1: Welcome - Exact old content & layout
-  // Step 2: Choose Engine - Local vs API key with old card style
+  // 4-Step Onboarding Flow (3 steps on non-macOS):
+  // Step 1: Welcome
+  // Step 2: Choose Engine - Local vs API key
   // Step 3: Download & Connect - Local dual download or API provider connect
   // Step 4: Permissions - Microphone & System audio grouped card (macOS only)
 
@@ -29,7 +29,7 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       {currentStep === 1 && <WelcomeStep />}
       {currentStep === 2 && <SetupOverviewStep />}
       {currentStep === 3 && <DownloadProgressStep onComplete={onComplete} />}
-      {currentStep === 4 && <PermissionsStep onComplete={onComplete} />}
+      {currentStep === 4 && (isMac ? <PermissionsStep onComplete={onComplete} /> : <DownloadProgressStep onComplete={onComplete} />)}
     </div>
   );
 }

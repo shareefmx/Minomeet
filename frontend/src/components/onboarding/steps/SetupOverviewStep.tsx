@@ -4,14 +4,18 @@ import React, { useEffect, useCallback } from 'react';
 import { Cpu, Key, Check, AlertTriangle } from 'lucide-react';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { useOnboarding } from '@/contexts/OnboardingContext';
+import { getSummaryModelSizeMb } from '@/lib/onboarding-summary-model';
 import { cn } from '@/lib/utils';
 
 export function SetupOverviewStep() {
   const {
     goNext,
     goPrevious,
+    totalSteps,
     setupMode,
     setSetupMode,
+    selectedSummaryModel,
+    recommendedSummaryModel,
     availableDiskSpaceGb,
     checkDiskSpace,
   } = useOnboarding();
@@ -35,6 +39,9 @@ export function SetupOverviewStep() {
   );
 
   const isLocal = setupMode === 'local';
+  const activeLocalModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
+  const isCompactSummaryModel = activeLocalModel === 'qwen3.5:2b';
+  const summarySizeMb = getSummaryModelSizeMb(activeLocalModel) || 2614.0;
   const isSpaceShort =
     availableDiskSpaceGb !== null &&
     (isLocal ? availableDiskSpaceGb < 5.0 : availableDiskSpaceGb < 1.0);
@@ -44,7 +51,7 @@ export function SetupOverviewStep() {
       title="Choose how to generate summaries"
       description="Speech-to-text always runs on your device. Pick where summaries are written."
       step={2}
-      totalSteps={4}
+      totalSteps={totalSteps}
       onNext={goNext}
       onPrevious={goPrevious}
       nextLabel="Continue"
@@ -88,10 +95,16 @@ export function SetupOverviewStep() {
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-gray-600 leading-relaxed mt-1">
-                Downloads an on-device Qwen 3.5 4B model. Nothing leaves your computer. Works offline.
+                {isCompactSummaryModel
+                  ? 'Downloads an on-device Qwen 3.5 2B model tailored for your system memory. Nothing leaves your computer. Works offline.'
+                  : 'Downloads an on-device Qwen 3.5 4B model. Nothing leaves your computer. Works offline.'}
               </p>
               <div className="text-[11px] font-medium text-gray-500 mt-2">
-                Download size: <span className="font-semibold text-gray-700">~2.6 GiB</span> (2614.0 MiB)
+                Download size:{' '}
+                <span className="font-semibold text-gray-700">
+                  {isCompactSummaryModel ? '~1.2 GiB' : '~2.6 GiB'}
+                </span>{' '}
+                ({isCompactSummaryModel ? `${summarySizeMb.toFixed(1)} MiB` : '2614.0 MiB'})
               </div>
             </div>
 
@@ -158,11 +171,11 @@ export function SetupOverviewStep() {
           <p className="text-xs text-gray-500 font-medium">
             {isLocal ? (
               <span>
-                Will download: <strong className="text-gray-700">Transcription engine 639.6 MB</strong> + <strong className="text-gray-700">Summary model 2614.0 MiB</strong>
+                Will download: <strong className="text-gray-700">Transcription engine 670.0 MB</strong> + <strong className="text-gray-700">Summary model {summarySizeMb.toFixed(1)} MiB</strong>
               </span>
             ) : (
               <span>
-                Will download: <strong className="text-gray-700">Transcription engine 639.6 MB</strong>. Summaries use your API key.
+                Will download: <strong className="text-gray-700">Transcription engine 670.0 MB</strong>. Summaries use your API key.
               </span>
             )}
           </p>

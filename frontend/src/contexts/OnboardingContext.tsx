@@ -14,6 +14,7 @@ interface OnboardingStatus {
   version: string;
   completed: boolean;
   current_step: number;
+  selected_mode?: 'local' | 'api';
   model_status: {
     parakeet: string;
     summary: string;
@@ -48,6 +49,12 @@ interface OnboardingContextType {
   recommendedSummaryModel: string;
   databaseExists: boolean;
   isBackgroundDownloading: boolean;
+  isMac: boolean;
+  totalSteps: number;
+  parakeetCancelled: boolean;
+  setParakeetCancelled: (cancelled: boolean) => void;
+  summaryCancelled: boolean;
+  setSummaryCancelled: (cancelled: boolean) => void;
   // Setup Mode (Local vs API)
   setupMode: 'local' | 'api';
   setSetupMode: (mode: 'local' | 'api') => void;
@@ -117,6 +124,12 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   const [recommendedSummaryModel, setRecommendedSummaryModel] = useState<string>('');
   const [databaseExists, setDatabaseExists] = useState(false);
   const [isBackgroundDownloading, setIsBackgroundDownloading] = useState(false);
+  const [isMac, setIsMac] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.platform?.toLowerCase().includes('mac') || navigator.userAgent.includes('Mac') : true
+  );
+  const totalSteps = isMac ? 4 : 3;
+  const [parakeetCancelled, setParakeetCancelled] = useState(false);
+  const [summaryCancelled, setSummaryCancelled] = useState(false);
 
   // Setup Mode state
   const [setupMode, setSetupMode] = useState<'local' | 'api'>('local');
@@ -191,8 +204,17 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       });
   };
 
-  // Load status on mount and initialize database
+  // Load status on mount, detect platform, and initialize database
   useEffect(() => {
+    const detectPlatform = async () => {
+      try {
+        const { platform } = await import('@tauri-apps/plugin-os');
+        setIsMac(platform() === 'macos');
+      } catch {
+        // Fallback already initialized from navigator
+      }
+    };
+    detectPlatform();
     loadOnboardingStatus();
     checkDatabaseStatus();
     initializeDatabaseInBackground();
@@ -275,7 +297,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     return () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
-  }, [currentStep, parakeetDownloaded, summaryModelDownloaded, completed]);
+  }, [currentStep, setupMode, parakeetDownloaded, summaryModelDownloaded, completed]);
 
   // Listen to Parakeet download progress
   useEffect(() => {
@@ -412,6 +434,10 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       if (status) {
         console.log('[OnboardingContext] Loaded saved status:', status);
 
+        if (status.selected_mode === 'local' || status.selected_mode === 'api') {
+          setSetupMode(status.selected_mode);
+        }
+
         if (status.completed) {
           setCurrentStep(status.current_step);
           if (typeof window !== 'undefined') {
@@ -502,8 +528,9 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     let currentStep = savedStatus.current_step;
     let completed = savedStatus.completed;
 
-    // Clamp step to new max (4)
-    if (currentStep > 4) {
+    // Clamp step to platform max (4 on macOS, 3 on other platforms)
+    const maxStep = isMac ? 4 : 3;
+    if (currentStep > maxStep) {
       currentStep = 3; // Go to download progress step
     }
 
@@ -533,6 +560,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           version: '1.0',
           completed: completed,
           current_step: currentStep,
+          selected_mode: setupMode,
           model_status: {
             parakeet: parakeetDownloaded ? 'downloaded' : 'not_downloaded',
             summary: summaryModelDownloaded ? 'downloaded' : 'not_downloaded',
@@ -734,15 +762,21 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   const checkActiveDownloads = async () => {
     try {
       const models = await invoke<any[]>('parakeet_get_available_models');
-      const isDownloading = models.some(m => m.status && (typeof m.status === 'object' ? 'Downloading' in m.status : m.status === 'Downloading'));
-      
+      let isDownloading = models.some(m => m.status && (typeof m.status === 'object' ? 'Downloading' in m.status : m.status === 'Downloading'));
+
+      try {
+        const summaryModels = await invoke<any[]>('builtin_ai_list_models');
+        if (summaryModels.some(m => m.status && (typeof m.status === 'object' ? 'downloading' in m.status || 'Downloading' in m.status : String(m.status).toLowerCase() === 'downloading'))) {
+          isDownloading = true;
+        }
+      } catch {
+        // Ignore if summary engine isn't initialized yet
+      }
+
       if (isDownloading) {
         console.log('[OnboardingContext] Detected active background downloads on mount');
         setIsBackgroundDownloading(true);
       }
-      
-      // Also check for Built-in AI downloads if possible (though less critical as Parakeet is the main blocker)
-      
     } catch (error) {
       console.warn('[OnboardingContext] Failed to check active downloads:', error);
     }
@@ -766,16 +800,15 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   const goToStep = useCallback((step: number) => {
-    setCurrentStep(Math.max(1, Math.min(step, 4)));
-  }, []);
+    setCurrentStep(Math.max(1, Math.min(step, totalSteps)));
+  }, [totalSteps]);
 
   const goNext = useCallback(() => {
     setCurrentStep((prev: number) => {
       const next = prev + 1;
-      // Don't go past step 4
-      return Math.min(next, 4);
+      return Math.min(next, totalSteps);
     });
-  }, []);
+  }, [totalSteps]);
 
   const goPrevious = useCallback(() => {
     setCurrentStep((prev: number) => {
@@ -799,6 +832,12 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         recommendedSummaryModel,
         databaseExists,
         isBackgroundDownloading,
+        isMac,
+        totalSteps,
+        parakeetCancelled,
+        setParakeetCancelled,
+        summaryCancelled,
+        setSummaryCancelled,
         setupMode,
         setSetupMode,
         apiProvider,

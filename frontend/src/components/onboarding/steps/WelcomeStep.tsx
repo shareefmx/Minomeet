@@ -4,7 +4,7 @@ import { OnboardingContainer } from '../OnboardingContainer';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 
 export function WelcomeStep() {
-  const { goNext } = useOnboarding();
+  const { goNext, totalSteps } = useOnboarding();
 
   const features = [
     {
@@ -43,7 +43,7 @@ export function WelcomeStep() {
         </div>
       }
       step={1}
-      totalSteps={4}
+      totalSteps={totalSteps}
       onNext={goNext}
       nextLabel="Get Started"
       helperText="Take less than 2 minutes"

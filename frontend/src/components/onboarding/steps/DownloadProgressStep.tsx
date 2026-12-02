@@ -33,14 +33,20 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   const {
     goNext,
     goPrevious,
+    isMac,
+    totalSteps,
     setupMode,
     selectedSummaryModel,
+    setSelectedSummaryModel,
     recommendedSummaryModel,
     parakeetDownloaded,
     setParakeetDownloaded,
     summaryModelDownloaded,
     setSummaryModelDownloaded,
-    startBackgroundDownloads,
+    parakeetCancelled,
+    setParakeetCancelled,
+    summaryCancelled,
+    setSummaryCancelled,
     completeOnboarding,
     apiProvider,
     setApiProvider,
@@ -57,16 +63,15 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
     setApiFetchedModels,
   } = useOnboarding();
 
-  const [isMac, setIsMac] = useState(true);
   const [isCompleting, setIsCompleting] = useState(false);
   const [audioToolsSkipped, setAudioToolsSkipped] = useState(false);
   const audioTools = useAudioTools();
 
-  const targetSummaryModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
-  const expectedSummaryMb = getSummaryModelSizeMb(targetSummaryModel) || 2614.0;
+  const targetSummaryModel = selectedSummaryModel || recommendedSummaryModel || '';
+  const expectedSummaryMb = getSummaryModelSizeMb(targetSummaryModel || 'qwen3.5:4b') || 2614.0;
 
   const [parakeetState, setParakeetState] = useState<ModelDownloadState>({
-    status: parakeetDownloaded ? 'ready' : 'queued',
+    status: parakeetDownloaded ? 'ready' : parakeetCancelled ? 'cancelled' : 'queued',
     progress: parakeetDownloaded ? 100 : 0,
     downloadedMb: parakeetDownloaded ? 670.0 : 0,
     totalMb: 670.0,
@@ -75,7 +80,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   });
 
   const [summaryState, setSummaryState] = useState<ModelDownloadState>({
-    status: summaryModelDownloaded ? 'ready' : 'queued',
+    status: summaryModelDownloaded ? 'ready' : summaryCancelled ? 'cancelled' : 'queued',
     progress: summaryModelDownloaded ? 100 : 0,
     downloadedMb: summaryModelDownloaded ? expectedSummaryMb : 0,
     totalMb: expectedSummaryMb,
@@ -89,6 +94,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   // Synchronize state when context changes (e.g. background verification finishes)
   useEffect(() => {
     if (parakeetDownloaded) {
+      setParakeetCancelled(false);
       setParakeetState((prev) => ({
         ...prev,
         status: 'ready',
@@ -97,43 +103,80 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
         error: undefined,
       }));
     }
-  }, [parakeetDownloaded]);
+  }, [parakeetDownloaded, setParakeetCancelled]);
 
   useEffect(() => {
+    const resolvedMb = getSummaryModelSizeMb(targetSummaryModel || 'qwen3.5:4b') || 2614.0;
     if (summaryModelDownloaded) {
-      const expectedMb = getSummaryModelSizeMb(targetSummaryModel) || 2614.0;
+      setSummaryCancelled(false);
       setSummaryState((prev) => ({
         ...prev,
         status: 'ready',
         progress: 100,
-        downloadedMb: expectedMb,
-        totalMb: expectedMb,
+        downloadedMb: resolvedMb,
+        totalMb: resolvedMb,
         error: undefined,
       }));
+    } else if (targetSummaryModel) {
+      setSummaryState((prev) => ({
+        ...prev,
+        totalMb: resolvedMb,
+      }));
     }
-  }, [summaryModelDownloaded, targetSummaryModel]);
+  }, [summaryModelDownloaded, targetSummaryModel, setSummaryCancelled]);
 
+  // Ensure recommended summary model is resolved before local download starts,
+  // and cancel any stray local summary download if the user switched to API mode.
   useEffect(() => {
-    const checkPlatform = async () => {
-      try {
-        const { platform } = await import('@tauri-apps/plugin-os');
-        setIsMac(platform() === 'macos');
-      } catch {
-        setIsMac(typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac'));
+    if (setupMode === 'api') {
+      if (targetSummaryModel && summaryStartedRef.current && !summaryModelDownloaded) {
+        invoke('builtin_ai_cancel_download', { modelName: targetSummaryModel }).catch(() => {});
+        summaryStartedRef.current = false;
       }
-    };
-    checkPlatform();
-  }, []);
+      return;
+    }
 
-  // 1. Kick off downloads on mount
+    if (!selectedSummaryModel && !recommendedSummaryModel) {
+      invoke<string>('builtin_ai_get_recommended_model')
+        .then((rec) => {
+          if (rec) setSelectedSummaryModel(rec);
+        })
+        .catch(() => {
+          setSelectedSummaryModel('qwen3.5:2b');
+        });
+    }
+  }, [setupMode, selectedSummaryModel, recommendedSummaryModel, targetSummaryModel, summaryModelDownloaded, setSelectedSummaryModel]);
+
+  // 1. Kick off or sync downloads cleanly on mount without restarting user-cancelled transfers
   useEffect(() => {
-    // Start Parakeet download if not downloaded
-    if (!parakeetDownloaded && !parakeetStartedRef.current) {
+    let active = true;
+
+    const startOrSyncParakeet = async () => {
+      if (parakeetDownloaded || parakeetCancelled || parakeetStartedRef.current) return;
       parakeetStartedRef.current = true;
-      setParakeetState((prev) => ({ ...prev, status: 'downloading', error: undefined, progress: 0 }));
-      invoke('parakeet_download_model', { modelName: PARAKEET_MODEL }).catch((err) => {
+      try {
+        const models = await invoke<any[]>('parakeet_get_available_models').catch(() => []);
+        const current = models.find((m) => m.name === PARAKEET_MODEL);
+        const statusStr = current?.status
+          ? typeof current.status === 'object'
+            ? Object.keys(current.status)[0]
+            : String(current.status)
+          : '';
+
+        if (statusStr === 'Available') {
+          if (active) setParakeetDownloaded(true);
+          return;
+        }
+        if (active) {
+          setParakeetState((prev) => ({ ...prev, status: 'downloading', error: undefined }));
+        }
+        if (statusStr === 'Downloading') {
+          return;
+        }
+        await invoke('parakeet_download_model', { modelName: PARAKEET_MODEL });
+      } catch (err) {
         const errStr = String(err);
-        if (!errStr.includes('already in progress')) {
+        if (!errStr.includes('already in progress') && active) {
           console.error('[DownloadProgressStep] Parakeet start failed:', err);
           setParakeetDownloaded(false);
           setParakeetState((prev) => ({
@@ -144,17 +187,37 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
             error: errStr,
           }));
         }
-      });
-    }
+      }
+    };
 
-    // Start summary model download only in local mode
-    if (setupMode === 'local' && !summaryModelDownloaded && !summaryStartedRef.current) {
+    const startOrSyncSummary = async () => {
+      if (setupMode !== 'local' || !targetSummaryModel || summaryModelDownloaded || summaryCancelled || summaryStartedRef.current) {
+        return;
+      }
       summaryStartedRef.current = true;
-      const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
-      setSummaryState((prev) => ({ ...prev, status: 'downloading', error: undefined, progress: 0 }));
-      invoke('builtin_ai_download_model', { modelName: targetModel }).catch((err) => {
+      try {
+        const models = await invoke<any[]>('builtin_ai_list_models').catch(() => []);
+        const current = models.find((m) => m.name === targetSummaryModel);
+        const statusStr = current?.status
+          ? typeof current.status === 'object'
+            ? Object.keys(current.status)[0].toLowerCase()
+            : String(current.status).toLowerCase()
+          : '';
+
+        if (statusStr === 'available' || statusStr === 'ready') {
+          if (active) setSummaryModelDownloaded(true);
+          return;
+        }
+        if (active) {
+          setSummaryState((prev) => ({ ...prev, status: 'downloading', error: undefined }));
+        }
+        if (statusStr === 'downloading') {
+          return;
+        }
+        await invoke('builtin_ai_download_model', { modelName: targetSummaryModel });
+      } catch (err) {
         const errStr = String(err);
-        if (!errStr.includes('already in progress')) {
+        if (!errStr.includes('already in progress') && active) {
           console.error('[DownloadProgressStep] Summary start failed:', err);
           setSummaryModelDownloaded(false);
           setSummaryState((prev) => ({
@@ -165,14 +228,22 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
             error: errStr,
           }));
         }
-      });
-    }
+      }
+    };
+
+    startOrSyncParakeet();
+    startOrSyncSummary();
+
+    return () => {
+      active = false;
+    };
   }, [
     parakeetDownloaded,
+    parakeetCancelled,
     summaryModelDownloaded,
+    summaryCancelled,
     setupMode,
-    selectedSummaryModel,
-    recommendedSummaryModel,
+    targetSummaryModel,
     setParakeetDownloaded,
     setSummaryModelDownloaded,
   ]);
@@ -347,6 +418,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
 
   // Cancel / Retry Handlers
   const handleCancelParakeet = async () => {
+    setParakeetCancelled(true);
     try {
       await invoke('parakeet_cancel_download', { modelName: PARAKEET_MODEL });
       setParakeetDownloaded(false);
@@ -363,6 +435,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   };
 
   const handleRetryParakeet = async () => {
+    setParakeetCancelled(false);
     parakeetStartedRef.current = true;
     setParakeetDownloaded(false);
     setParakeetState((prev) => ({
@@ -388,7 +461,8 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   };
 
   const handleCancelSummary = async () => {
-    const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
+    const targetModel = targetSummaryModel || 'qwen3.5:4b';
+    setSummaryCancelled(true);
     try {
       await invoke('builtin_ai_cancel_download', { modelName: targetModel });
       setSummaryModelDownloaded(false);
@@ -405,9 +479,10 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   };
 
   const handleRetrySummary = async () => {
+    setSummaryCancelled(false);
     summaryStartedRef.current = true;
     setSummaryModelDownloaded(false);
-    const targetModel = selectedSummaryModel || recommendedSummaryModel || 'qwen3.5:4b';
+    const targetModel = targetSummaryModel || 'qwen3.5:4b';
     setSummaryState((prev) => ({
       ...prev,
       status: 'downloading',
@@ -438,33 +513,33 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
   const handleContinue = async () => {
     if (!canContinue) return;
 
-    if (setupMode === 'api') {
-      const modelToSave = apiModel || 'gpt-4o-mini';
-      try {
-        await api.aiProviderSave({
-          provider: apiProvider,
-          model: modelToSave,
-          endpoint: apiEndpoint.trim() || undefined,
-          apiKey: apiKey.trim() || undefined,
-        });
-        await api.setDefaultLlm({
-          provider: apiProvider,
-          model: modelToSave,
-          endpoint: apiEndpoint.trim() || undefined,
-          apiKey: apiKey.trim() || undefined,
-        });
-        await api.updateSettings({
-          activeAIProvider: apiProvider,
-          selectedModel: modelToSave,
-          summaryProvider: apiProvider,
-          summaryModel: modelToSave,
-        });
-      } catch (e) {
-        console.warn('[DownloadProgressStep] Failed to pre-save API provider:', e);
-      }
-    }
-
     if (isMac) {
+      if (setupMode === 'api') {
+        const modelToSave = apiModel || 'gpt-4o-mini';
+        const normFrontendProv = apiProvider === 'gemini' ? 'google' : apiProvider === 'claude' ? 'anthropic' : apiProvider;
+        try {
+          await api.aiProviderSave({
+            provider: apiProvider,
+            model: modelToSave,
+            endpoint: apiEndpoint.trim() || undefined,
+            apiKey: apiKey.trim() || undefined,
+          });
+          await api.setDefaultLlm({
+            provider: apiProvider,
+            model: modelToSave,
+            endpoint: apiEndpoint.trim() || undefined,
+            apiKey: apiKey.trim() || undefined,
+          });
+          await api.updateSettings({
+            activeAIProvider: normFrontendProv,
+            selectedModel: modelToSave,
+            summaryProvider: normFrontendProv,
+            summaryModel: modelToSave,
+          });
+        } catch (e) {
+          console.warn('[DownloadProgressStep] Failed to pre-save API provider:', e);
+        }
+      }
       // On macOS, navigate to permissions step
       goNext();
     } else {
@@ -622,7 +697,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
             : 'Set up your API provider and download the transcription model to begin.'
       }
       step={3}
-      totalSteps={4}
+      totalSteps={totalSteps}
       onNext={handleContinue}
       onPrevious={goPrevious}
       canGoNext={canContinue}
@@ -665,8 +740,12 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
             onModelChange={setApiModel}
             onEndpointChange={setApiEndpoint}
             onModelsFetched={setApiFetchedModels}
+            onTestStart={() => {
+              setApiTestStatus('testing');
+              setApiErrorMessage(undefined);
+            }}
             onTestResult={(success, err) => {
-              setApiTestStatus(success ? 'connected' : 'error');
+              setApiTestStatus(success ? 'connected' : err === undefined ? 'not_tested' : 'error');
               setApiErrorMessage(err);
             }}
             testStatus={apiTestStatus}

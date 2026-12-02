@@ -17,6 +17,7 @@ export interface AIProviderConnectorProps {
   onApiKeyChange: (key: string) => void;
   onModelChange: (model: string) => void;
   onEndpointChange?: (endpoint: string) => void;
+  onTestStart?: () => void;
   onTestResult: (success: boolean, error?: string) => void;
   onModelsFetched?: (models: string[]) => void;
   testStatus: 'not_tested' | 'testing' | 'connected' | 'error';
@@ -41,6 +42,7 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
   onApiKeyChange,
   onModelChange,
   onEndpointChange,
+  onTestStart,
   onTestResult,
   onModelsFetched,
   testStatus,
@@ -51,6 +53,7 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
   const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [isOffline, setIsOffline] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const selectedProviderMeta = PROVIDERS.find(p => p.id === provider) || PROVIDERS[0];
 
@@ -63,6 +66,7 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
     setAvailableModels([]);
     setLatencyMs(null);
     setIsOffline(false);
+    setFetchError(null);
     onTestResult(false);
   };
 
@@ -80,6 +84,8 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
 
     try {
       setIsOffline(false);
+      setFetchError(null);
+      onTestStart?.();
       const startTime = performance.now();
       const res = await api.testAIConnection({
         provider,
@@ -114,6 +120,7 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
 
     try {
       setIsLoadingModels(true);
+      setFetchError(null);
       const modelsRes = await api.fetchAIProviderModels({
         provider,
         apiKey: apiKey.trim(),
@@ -127,14 +134,17 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
           onModelChange(modelsRes.models[0]);
         }
       } else {
-        // Fallback default
         const fallback = [selectedProviderMeta.defaultModel];
         setAvailableModels(fallback);
         onModelsFetched?.(fallback);
+        if (modelsRes.error) {
+          setFetchError(modelsRes.error);
+        }
       }
     } catch (err: any) {
       console.warn('[AIProviderConnector] Failed to fetch models:', err);
       setAvailableModels([selectedProviderMeta.defaultModel]);
+      setFetchError(err?.message || 'Could not fetch model list; using default model.');
     } finally {
       setIsLoadingModels(false);
     }
@@ -193,13 +203,19 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <Label className="text-xs font-medium text-gray-700">API Key</Label>
-          <span className="text-[11px] text-gray-400">Stored safely in macOS Keychain</span>
+          <span className="text-[11px] text-gray-400">Stored safely on your device</span>
         </div>
         <div className="relative">
           <Input
             type={showKey ? 'text' : 'password'}
             value={apiKey}
-            onChange={(e) => onApiKeyChange(e.target.value)}
+            onChange={(e) => {
+              onApiKeyChange(e.target.value);
+              if (testStatus === 'connected' || testStatus === 'error') {
+                setLatencyMs(null);
+                onTestResult(false);
+              }
+            }}
             placeholder={selectedProviderMeta.placeholder}
             className="w-full h-9 text-xs pr-9 rounded-xl border-gray-200 bg-white font-mono"
             autoComplete="off"
@@ -222,7 +238,13 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
           <Input
             type="text"
             value={endpoint || ''}
-            onChange={(e) => onEndpointChange?.(e.target.value)}
+            onChange={(e) => {
+              onEndpointChange?.(e.target.value);
+              if (testStatus === 'connected' || testStatus === 'error') {
+                setLatencyMs(null);
+                onTestResult(false);
+              }
+            }}
             placeholder="https://api.custom-ai.com/v1"
             className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white font-mono"
           />
@@ -233,12 +255,23 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <Label className="text-xs font-medium text-gray-700">Summary Model</Label>
-          {availableModels.length > 0 && (
+          {availableModels.length > 0 ? (
             <span className="text-[11px] text-gray-400">{availableModels.length} models fetched</span>
+          ) : (
+            <span className="text-[11px] text-gray-400 font-mono">Default: {model || selectedProviderMeta.defaultModel}</span>
           )}
         </div>
         {availableModels.length > 0 ? (
-          <Select value={model} onValueChange={onModelChange}>
+          <Select
+            value={model}
+            onValueChange={(nextModel) => {
+              onModelChange(nextModel);
+              if (testStatus === 'connected' || testStatus === 'error') {
+                setLatencyMs(null);
+                onTestResult(false);
+              }
+            }}
+          >
             <SelectTrigger className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white font-mono">
               <SelectValue placeholder="Select model" />
             </SelectTrigger>
@@ -257,6 +290,9 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
             </SelectTrigger>
             <SelectContent className="bg-white" />
           </Select>
+        )}
+        {fetchError && (
+          <p className="text-[11px] text-amber-700">{fetchError}</p>
         )}
       </div>
 
@@ -321,7 +357,7 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
       <div className="p-3 bg-[#eff6ff] rounded-xl border border-blue-100 flex items-start gap-2.5">
         <ShieldCheck className="w-4 h-4 text-[#2563eb] flex-shrink-0 mt-0.5" />
         <p className="text-[11px] text-[#1e3a8a] leading-relaxed">
-          <strong>Privacy Note:</strong> Speech-to-text audio processing is 100% on-device (audio never leaves your Mac). Only the transcribed text is sent to {selectedProviderMeta.name} to generate executive minutes.
+          <strong>Privacy Note:</strong> Speech-to-text audio processing is 100% on-device (audio never leaves your device). Only the transcribed text is sent to {selectedProviderMeta.name} to generate executive minutes.
         </p>
       </div>
     </div>

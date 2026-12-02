@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.29] - 2026-12-02
+
+### Added
+- Added a clean application reset section (**Reset Application, Cache & Installed Models**) at the end of **Settings → General**, with confirmation modal and optional raw recordings toggle, wiping local caches, SQLite history, connected accounts, saved keys, and all installed AI/speech models before restarting cleanly into Setup Page 1.
+
+### Fixed
+- Root startup check now verifies backend onboarding status cleanly in Tauri rather than trusting stale `localStorage` entries alone, ensuring wiped/reset states always launch from Setup Page 1.
+- Fixed Onboarding Setup flow bugs: restored persisted `selected_mode` (`local` vs `api`), fixed platform step counts (`3` steps on Windows/Linux vs `4` on macOS), hid the floating summary model pill in API mode, resolved recommended local summary model before initiating download on <14 GB systems, cancelled stray local model downloads when switching to API mode, preserved download cancel state across Back/Continue navigation, wired real `Testing...` loading state + key-edit invalidation in `AIProviderConnector`, and aligned transcription download size labels cleanly.
+
 ## [0.1.28] - 2026-12-02
 
 ### Fixed

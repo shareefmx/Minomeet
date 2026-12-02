@@ -1563,6 +1563,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
   const [isAutoPurging, setIsAutoPurging] = useState(false);
   const [isExportingBackup, setIsExportingBackup] = useState(false);
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [resetDeleteRecordings, setResetDeleteRecordings] = useState(false);
+  const [isResettingApp, setIsResettingApp] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+
+  const handleResetApplication = async () => {
+    setIsResettingApp(true);
+    setResetError(null);
+    try {
+      await api.resetApplication(resetDeleteRecordings);
+      setIsResetModalOpen(false);
+      await api.relaunchApplication();
+    } catch (err: any) {
+      const msg = err?.message || String(err) || 'Failed to reset application.';
+      setResetError(msg);
+      showToast('Reset Failed', msg, 'error');
+      setIsResettingApp(false);
+    }
+  };
 
   useEffect(() => {
     if (initialTab && initialTab !== settingsTab) {
@@ -4855,6 +4874,42 @@ if (!settings) return null;
                 </p>
               </div>
             </div>
+
+            {/* Clean Application Reset Card */}
+            <div
+              data-testid="reset-application-card"
+              className="border border-red-200 rounded-2xl p-5 bg-white shadow-xs space-y-3.5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <RotateCw className="w-4 h-4 text-[#dc2626]" />
+                    <h4 className="text-sm font-bold text-[#111827]">
+                      Reset Application, Cache &amp; Installed Models
+                    </h4>
+                  </div>
+                  <p className="text-xs text-[#6b7280] leading-relaxed">
+                    Wipe all cache files, database history, settings, connected accounts, and all installed AI &amp; speech models, then restart from Setup Page 1 as a fresh application.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 flex-none">
+                  <button
+                    type="button"
+                    data-testid="open-reset-application-btn"
+                    onClick={() => {
+                      setResetDeleteRecordings(false);
+                      setResetError(null);
+                      setIsResetModalOpen(true);
+                    }}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Reset Application...</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -5325,6 +5380,99 @@ if (!settings) return null;
                 className="px-4 py-1.5 rounded-xl bg-[#2563eb] text-white text-xs font-bold hover:bg-[#1d4ed8] shadow-xs transition cursor-pointer"
               >
                 Close Preview
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Application Reset Confirmation Modal */}
+      {isResetModalOpen && (
+        <div
+          data-testid="reset-application-modal"
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-[#e5e7eb] space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center text-[#dc2626] shrink-0">
+                  <Trash2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#111827]">Reset Minomeet to Fresh State?</h3>
+                  <p className="text-[11px] text-[#6b7280]">This action cannot be undone.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isResettingApp}
+                onClick={() => setIsResetModalOpen(false)}
+                className="p-1 rounded-lg text-[#6b7280] hover:text-[#111827] hover:bg-[#f3f4f6] transition cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#f9fafb] border border-[#e5e7eb] p-3.5 text-xs text-[#374151] space-y-1.5">
+              <p className="font-semibold text-[#111827]">The following will be permanently deleted:</p>
+              <ul className="list-disc pl-4 space-y-1 text-[11px] text-[#4b5563]">
+                <li>All installed speech &amp; AI summary models (Parakeet, Whisper, Qwen/Gemma GGUF) and partial downloads</li>
+                <li>All cached files, logs, FFmpeg downloads, and WebView storage</li>
+                <li>Local meeting database, templates, settings, calendar connections, and saved API keys</li>
+              </ul>
+              <p className="text-[11px] text-[#1d4ed8] font-medium pt-1">
+                Minomeet will immediately restart from Setup Page 1 as a fresh application.
+              </p>
+            </div>
+
+            <label className="flex items-start gap-2.5 text-xs text-[#374151] cursor-pointer select-none rounded-xl border border-[#e5e7eb] p-3 hover:bg-[#f9fafb]">
+              <input
+                type="checkbox"
+                data-testid="reset-delete-recordings-checkbox"
+                checked={resetDeleteRecordings}
+                disabled={isResettingApp}
+                onChange={(e) => setResetDeleteRecordings(e.target.checked)}
+                className="mt-0.5 w-3.5 h-3.5 rounded border-gray-300 text-[#dc2626] cursor-pointer shrink-0"
+              />
+              <span className="leading-snug">
+                <span className="font-semibold text-[#111827] block">Also delete saved raw audio recordings folder</span>
+                <span className="text-[11px] text-[#6b7280]">
+                  Leave unchecked if you want to keep raw `.wav`/audio folders on disk.
+                </span>
+              </span>
+            </label>
+
+            {resetError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{resetError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isResettingApp}
+                onClick={() => setIsResetModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl border border-[#d1d5db] bg-white hover:bg-[#f9fafb] text-xs font-semibold text-[#374151] transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-reset-application-btn"
+                disabled={isResettingApp}
+                onClick={handleResetApplication}
+                className="px-4 py-2 rounded-xl bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {isResettingApp ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Resetting Application...</span>
+                  </>
+                ) : (
+                  <span>Reset Everything &amp; Restart Setup</span>
+                )}
               </button>
             </div>
           </div>

@@ -60,6 +60,7 @@ pub mod interpreter;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod progress;
+pub mod reset;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -1144,6 +1145,9 @@ pub fn run() {
             onboarding::reset_onboarding_status_cmd,
             onboarding::complete_onboarding,
             onboarding::get_available_disk_space,
+            // Application reset commands
+            reset::reset_application_data,
+            reset::relaunch_application,
             // System settings commands
             #[cfg(target_os = "macos")]
             utils::open_system_settings,

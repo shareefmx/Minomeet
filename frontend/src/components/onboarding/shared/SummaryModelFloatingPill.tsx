@@ -7,6 +7,7 @@ import { useOnboarding } from '@/contexts/OnboardingContext';
 export function SummaryModelFloatingPill() {
   const {
     currentStep,
+    setupMode,
     summaryModelProgress,
     summaryModelProgressInfo,
     selectedSummaryModel,
@@ -14,9 +15,10 @@ export function SummaryModelFloatingPill() {
     isBackgroundDownloading,
   } = useOnboarding();
 
-  // Show only when summary model is downloading and user is NOT on Step 3
+  // Show only in local mode when summary model is downloading and user is NOT on Step 3
   // (on Step 3, the user is looking at its card, so do not show it twice)
   const isDownloading =
+    setupMode === 'local' &&
     (isBackgroundDownloading || (summaryModelProgress > 0 && summaryModelProgress < 100)) &&
     !summaryModelDownloaded;
 

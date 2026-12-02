@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.1.29",
+    "date": "2026-12-02",
+    "sections": {
+      "Added": [
+        "Added a clean application reset section (**Reset Application, Cache & Installed Models**) at the end of **Settings → General**, with confirmation modal and optional raw recordings toggle, wiping local caches, SQLite history, connected accounts, saved keys, and all installed AI/speech models before restarting cleanly into Setup Page 1."
+      ],
+      "Fixed": [
+        "Root startup check now verifies backend onboarding status cleanly in Tauri rather than trusting stale `localStorage` entries alone, ensuring wiped/reset states always launch from Setup Page 1.",
+        "Fixed Onboarding Setup flow bugs: restored persisted `selected_mode` (`local` vs `api`), fixed platform step counts (`3` steps on Windows/Linux vs `4` on macOS), hid the floating summary model pill in API mode, resolved recommended local summary model before initiating download on <14 GB systems, cancelled stray local model downloads when switching to API mode, preserved download cancel state across Back/Continue navigation, wired real `Testing...` loading state + key-edit invalidation in `AIProviderConnector`, and aligned transcription download size labels cleanly."
+      ]
+    },
+    "rawText": "### Added\n- Added a clean application reset section (**Reset Application, Cache & Installed Models**) at the end of **Settings → General**, with confirmation modal and optional raw recordings toggle, wiping local caches, SQLite history, connected accounts, saved keys, and all installed AI/speech models before restarting cleanly into Setup Page 1.\n\n### Fixed\n- Root startup check now verifies backend onboarding status cleanly in Tauri rather than trusting stale `localStorage` entries alone, ensuring wiped/reset states always launch from Setup Page 1.\n- Fixed Onboarding Setup flow bugs: restored persisted `selected_mode` (`local` vs `api`), fixed platform step counts (`3` steps on Windows/Linux vs `4` on macOS), hid the floating summary model pill in API mode, resolved recommended local summary model before initiating download on <14 GB systems, cancelled stray local model downloads when switching to API mode, preserved download cancel state across Back/Continue navigation, wired real `Testing...` loading state + key-edit invalidation in `AIProviderConnector`, and aligned transcription download size labels cleanly."
+  },
+  {
     "version": "0.1.28",
     "date": "2026-12-02",
     "sections": {
