@@ -8,7 +8,7 @@ const GoogleCalendarDisclosure: React.FC = () => (
     <ShieldCheck className="w-4 h-4 text-[#2563eb] mt-0.5 flex-none" />
     <div className="text-[10.5px] text-[#1e3a8a] leading-snug">
       <p>
-        Read-only access to your primary calendar shows meetings and join links. Event details stay on this device and are not sent to Minomeet servers or cloud AI. Disconnect in Settings &gt; Meetings. Read the{' '}
+        Read-only access shows your primary calendar's events and meeting links. Data stays on your device and isn't sent to Minomeet or cloud AI. Disconnect in Settings &gt; Meetings; see our{' '}
         <button type="button" onClick={() => api.openExternalUrl('https://minomeet.in/privacy/')} className="font-bold underline decoration-[#1e3a8a]/50 underline-offset-2 hover:decoration-[#1e3a8a]">
           Privacy Policy
         </button>{' '}for details.
