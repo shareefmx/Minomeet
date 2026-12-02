@@ -483,30 +483,6 @@ jobs:
         if: ${{ inputs.target != '' && !contains(inputs.target, 'unknown-linux-gnu') && !contains(inputs.target, 'pc-windows-msvc') }}
         run: rustup target add ${{ inputs.target }}
 
-      - name: Import Apple Developer Certificate
-        if: contains(inputs.platform, 'macos') && inputs.sign-binaries
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-        run: |
-          echo $APPLE_CERTIFICATE | base64 --decode > certificate.p12
-          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
-          security default-keychain -s build.keychain
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
-          security set-keychain-settings -t 3600 -u build.keychain
-          security import certificate.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" build.keychain
-          security find-identity -v -p codesigning build.keychain
-
-      - name: Verify certificate
-        if: contains(inputs.platform, 'macos') && inputs.sign-binaries
-        run: |
-          CERT_INFO=$(security find-identity -v -p codesigning build.keychain | grep "Developer ID Application")
-          CERT_ID=$(echo "$CERT_INFO" | awk -F'"' '{print $2}')
-          echo "CERT_ID=$CERT_ID" >> $GITHUB_ENV
-          echo "Certificate imported: $CERT_ID"
-
       - name: Configure build acceleration
         if: contains(inputs.platform, 'macos')
         run: |
@@ -689,12 +665,7 @@ jobs:
           # Tauri updater signing (ALWAYS enabled for .sig files)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # License validation RSA public key (embedded at build time)
-          MINOMEET_RSA_PUBLIC_KEY: ${{ secrets.MINOMEET_RSA_PUBLIC_KEY }}
           MINOMEET_DOODLE_URL: ${{ vars.MINOMEET_DOODLE_URL }}
-          # Supabase configuration (for online license verification)
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           # Calendar Integration OAuth (compiled in via option_env!)
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
@@ -723,8 +694,9 @@ jobs:
           test -n "$DMG_PATH"
 
           echo "=== Check all app Mach-O dependencies ==="
+          EXPECTED_ARCH="$( [[ "$TARGET" == "aarch64-apple-darwin" ]] && echo arm64 || echo x86_64 )"
           scripts/test-check-dylibs.sh
-          scripts/check-dylibs.sh "$APP_PATH"
+          scripts/check-dylibs.sh --arch "$EXPECTED_ARCH" "$APP_PATH"
 
           echo "=== Ad-hoc signature details ==="
           codesign -dv --verbose=4 "$APP_PATH" 2>&1 | tee "$RUNNER_TEMP/minomeet-codesign.txt"

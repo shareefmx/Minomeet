@@ -66,10 +66,7 @@ jobs:
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
           MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
-          MINOMEET_RSA_PUBLIC_KEY: ${{ secrets.MINOMEET_RSA_PUBLIC_KEY }}
           MINOMEET_DOODLE_URL: ${{ vars.MINOMEET_DOODLE_URL }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: scripts/build-macos-release.sh "$TARGET"
 
       - name: Upload verified build outputs

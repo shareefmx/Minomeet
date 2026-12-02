@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.27] - 2026-12-02
+
+### Changed
+- Removed remaining paid Apple Developer certificate import steps and Keychain identity auto-probing from CI workflows and `scripts/sign-dev.sh`; macOS development and release builds now use free ad-hoc signing (`-`) exclusively by default.
+- Cleaned legacy license-key environment references from GitHub Actions build workflows and updated CI documentation.
+
+### Security
+- Hardened `scripts/check-dylibs.sh` and its regression test suite to verify `LC_RPATH` portability, bundle-local `@rpath`/`@loader_path`/`@executable_path` resolution, and per-binary target CPU architecture (`arm64` / `x86_64`) across every Mach-O inside `Minomeet.app`.
+
 ## [0.1.26] - 2026-12-02
 
 ### Fixed

@@ -127,7 +127,7 @@ fi
 
 echo "=== Check app Mach-O dependencies ==="
 "$ROOT_DIR/scripts/test-check-dylibs.sh"
-"$ROOT_DIR/scripts/check-dylibs.sh" "$APP_PATH"
+"$ROOT_DIR/scripts/check-dylibs.sh" --arch "$EXPECTED_ARCH" "$APP_PATH"
 
 echo "=== Ad-hoc signature details ==="
 codesign -dv --verbose=4 "$APP_PATH" 2>&1 | tee "$BUNDLE_DIR/dmg/CODESIGN_DETAILS.txt"
