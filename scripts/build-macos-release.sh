@@ -84,6 +84,9 @@ echo "Building the Metal-enabled llama-helper for $TARGET."
   cd "$ROOT_DIR"
   CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE \
     CMAKE_OSX_ARCHITECTURES="$EXPECTED_ARCH" \
+    PKG_CONFIG_PATH= \
+    LIBRARY_PATH= \
+    LZMA_API_STATIC=1 \
     cargo build --release --target "$TARGET" -p llama-helper --features metal
 )
 
@@ -99,7 +102,13 @@ rm -rf "$BUNDLE_DIR/macos" "$BUNDLE_DIR/dmg"
 echo "Building Minomeet v$VERSION for $TARGET with ad-hoc bundle signing."
 (
   cd "$ROOT_DIR/frontend"
-  APPLE_SIGNING_IDENTITY=- TAURI_BUILD_TARGET="$TARGET" pnpm tauri:build:metal
+  CI=true \
+    APPLE_SIGNING_IDENTITY=- \
+    TAURI_BUILD_TARGET="$TARGET" \
+    PKG_CONFIG_PATH= \
+    LIBRARY_PATH= \
+    LZMA_API_STATIC=1 \
+    pnpm tauri:build:metal
 )
 
 APP_PATH="$BUNDLE_DIR/macos/Minomeet.app"
@@ -115,6 +124,10 @@ if [[ ! -f "$DMG_PATH" ]]; then
   find "$BUNDLE_DIR" -maxdepth 3 -type f -print >&2
   exit 1
 fi
+
+echo "=== Check app Mach-O dependencies ==="
+"$ROOT_DIR/scripts/test-check-dylibs.sh"
+"$ROOT_DIR/scripts/check-dylibs.sh" "$APP_PATH"
 
 echo "=== Ad-hoc signature details ==="
 codesign -dv --verbose=4 "$APP_PATH" 2>&1 | tee "$BUNDLE_DIR/dmg/CODESIGN_DETAILS.txt"

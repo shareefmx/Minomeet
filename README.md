@@ -62,13 +62,14 @@ Use `SHA256SUMS.txt` from the release to verify an installer before opening it.
 Minomeet is ad-hoc signed and **not notarized by Apple**. macOS may require a one-time, per-app approval; this does not disable Gatekeeper.
 
 1. Download the DMG for your Mac (`aarch64` for Apple Silicon or `x64` for Intel), verify it against `SHA256SUMS.txt`, open it, and drag Minomeet to Applications.
-2. If macOS shows the “damaged” warning, open Terminal and remove its quarantine attribute:
+2. If macOS says it cannot verify Minomeet, click **Done**, open **System Settings → Privacy & Security**, scroll to **Security**, choose **Open Anyway** for Minomeet, then confirm **Open**. Enter your Mac password if asked.
+3. If macOS shows the “damaged” warning instead, open Terminal and remove the app's quarantine attribute:
 
    ```sh
    xattr -dr com.apple.quarantine /Applications/Minomeet.app
    ```
 
-3. In Applications, Control-click Minomeet, choose **Open**, then confirm **Open** again. Use these steps only for the checksum-verified download from the official release. This command applies only to Minomeet; do not disable Gatekeeper or System Integrity Protection. Apple explains first-launch approval in [Safely open apps on your Mac](https://support.apple.com/en-us/102445).
+4. In Applications, Control-click Minomeet, choose **Open**, then confirm **Open** again. Use these steps only for the checksum-verified download from the official release. This command applies only to Minomeet; do not disable Gatekeeper or System Integrity Protection. Apple explains first-launch approval in [Safely open apps on your Mac](https://support.apple.com/en-us/102445).
 
 ### Install on Windows
 

@@ -74,8 +74,8 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
     }
 
     const desktopModal = fs.readFileSync(path.join(desktopRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf8');
-    expect(desktopModal).toContain('Read-only access to your primary calendar shows meetings and join links.');
-    expect(desktopModal).toContain('Event details stay on this device and are not sent to Minomeet servers or cloud AI.');
+    expect(desktopModal).toContain("Read-only access shows your primary calendar's events and meeting links.");
+    expect(desktopModal).toContain("Data stays on your device and isn't sent to Minomeet or cloud AI.");
   });
 
   test('STEP 5: ConnectCalendarModal supports browser authorization waiting, cancel, and 3-minute timeout', () => {
