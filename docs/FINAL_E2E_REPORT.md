@@ -19,7 +19,8 @@
 | PKG-04 | Verify app signature | Strict bundle verification succeeds | `codesign --verify --deep --strict --verbose=2` reports valid on disk and satisfies designated requirement | PASS | P1 fixed | `codesign --verify --deep --strict --verbose=2 <Minomeet.app>` |
 | PKG-05 | Verify sidecar signatures | Both sidecars are signed | ffmpeg and llama-helper each verify; both report `Signature=adhoc` | PASS | — | `codesign --verify --strict`; `codesign -dv --verbose=2` |
 | PKG-06 | Validate DMG | Disk image is valid and reproducible by checksum | `hdiutil verify` returned valid; local SHA-256 recorded above | PASS | — | `scripts/build-macos-release.sh`; `hdiutil verify`; `shasum -a 256 <DMG>` |
-| PKG-07 | Quarantine/Gatekeeper behavior | Downloaded app shows documented approval path; clearing quarantine permits local assessment | Safari-style quarantine was applied to copied DMG and extracted app. Signature remained valid. `spctl` rejected the ad-hoc, unnotarized app as expected; `xattr -cr` removed quarantine. The copy was not launched because the installed app was already running under the same single-instance identity. | BLOCKED | P2 validation gap | Quarantine simulation (`xattr`, `hdiutil`, `codesign`, `spctl`); existing process prevented isolated launch |
+| PKG-07 | Simulated Safari download and launch | Quarantined app starts or presents an approval dialog; scoped quarantine removal preserves signature | Applied Safari quarantine to the DMG and extracted app. `spctl` rejected the ad-hoc, unnotarized app as expected, but Launch Services started it on this Mac and the Welcome wizard appeared without a warning. Broad `xattr -cr` failed with `Operation not permitted` on protected signature attributes; `xattr -dr com.apple.quarantine` succeeded and the copy launched again. | PASS | P2 clean-machine caveat | `scripts/test-macos-download-quarantine.sh`; `hdiutil verify`; `codesign`; `spctl`; CUA screenshot/AX showed Welcome wizard |
+| PKG-08 | Gatekeeper on a genuinely clean Mac/account | Observe first-time approval behavior on an unapproved system | Not tested: the test Mac may retain a prior Gatekeeper approval; `spctl` rejection is verified, but the first-use dialog needs a clean Mac/account. | BLOCKED | P2 | Requires second Mac or clean macOS account |
 | SEC-01 | Check app bundle for embedded Google OAuth client secret | No client secret in a desktop app bundle | Built bundle scan found no configured secret; build script no longer embeds it and requests use the PKCE public-client flow | PASS | P1 security issue fixed | Local bundle string scan; Rust tests `google_desktop_token_requests_use_pkce_without_a_client_secret` and `google_desktop_client_secret_is_not_compiled_from_dotenv` |
 | CFG-01 | Compare Google OAuth client ID and scopes to Cloud Console | Runtime client and requested scopes match verified console configuration | Console access/verified-scope list was unavailable in this session | BLOCKED | P2 | Google Cloud Console was not connected; compare the configured desktop client ID and calendar scopes before enabling real sign-in |
 | TST-01 | Frontend unit suite | All tests pass | 461 passed, 0 failed, 2,692 assertions | PASS | — | `pnpm --dir frontend test` |
@@ -29,11 +30,11 @@
 | TST-05 | ESLint | Lint completes | Could not run: ESLint is not installed; `next lint` exits 1 | BLOCKED | P2 tooling gap | `pnpm --dir frontend lint` |
 | TST-06 | Production JavaScript dependency audit | No high or critical advisories | Exit 0 at high threshold; 9 advisories total (7 moderate, 2 low) | PASS | P2 dependency follow-up | `pnpm --dir frontend audit --prod --audit-level high` |
 | TST-07 | Rust dependency audit | No known vulnerable crate versions | Tool unavailable on this machine | BLOCKED | P2 tooling gap | `cargo-audit` not installed |
-| E2E-01 | Open the exact built artifact into first-run wizard | Wizard page 1 appears and app exits cleanly | Not run: the installed app is already active with the same single-instance ID; no process was killed and no real profile was cleared | BLOCKED | P1 release acceptance gap | Process list showed existing `minomeet`; `scripts/test-macos-download-quarantine.sh` intentionally declined launch |
+| E2E-01 | Open the exact built artifact into first-run wizard | Wizard page 1 appears and app exits cleanly | Installed the locally built `0.1.26` app at `/Applications/Minomeet.app`, cleared its app-scoped quarantine for local testing, then launched it with a fresh profile. The process stayed running; CUA showed “Welcome to Minomeet”; no Minomeet crash report was created in the preceding three minutes. | PASS | — | `codesign --verify --deep --strict`; `open -n`; `pgrep -x minomeet`; CUA accessibility tree/screenshot; DiagnosticReports scan |
 | E2E-02 | Setup wizard, model download controls, permissions, provider settings | Journey behaves as specified on a fresh profile | Not exercised on the built artifact | NOT TESTED | P2 | Requires clean isolated launch and model network access; no model downloads were started |
 | E2E-03 | Record, import, notes, exports, follow-up email, search, interpreter | Core journeys complete with data integrity | Not exercised end to end in this release run | NOT TESTED | P2 | Requires interactive app and microphone/files/accounts; unit tests are not a substitute |
 | E2E-04 | Google/Microsoft calendar sign-in | Sign-in completes and persists | BLOCKED without account consent and verified live OAuth configuration | BLOCKED | P2 | No real Google/Microsoft sign-in performed |
-| E2E-05 | Reset real profile and verify empty state | Empty local app state with no saved meetings/models | Not performed; real profile and its data were preserved | NOT TESTED | P2 | Existing profile backup retained; no confirmed clean-profile run |
+| E2E-05 | Reset real profile and verify empty state | Empty local app state with no saved meetings/models | Moved Application Support, Caches, and WebKit profile directories into the private recovery folder `minomeet-reset-backup-20261202-final`; the active Minomeet profile now starts empty and the app shows the first-run Welcome page. | PASS | — | Directory move after graceful app quit; first-run CUA snapshot; prior profile preserved in backup |
 | NF-01 | Outbound traffic during local record/transcribe/summary | No unexpected outbound hosts | No packet/process-level traffic capture was run | NOT TESTED | P2 | Requires live journey and network capture |
 | NF-02 | Performance, 30-minute memory, accessibility, shell resize, fault injection | Targets and recovery behavior meet release criteria | Not measured | NOT TESTED | P2 | No measured cold start, memory, transcription RTF, keyboard/contrast, or fault-injection results |
 | DIST-01 | Intel macOS and Windows build artifacts | CI produces valid release artifacts | Not built from this branch yet; requires merged release workflow | BLOCKED | P1 release acceptance gap | GitHub Actions release run pending PR merge |
@@ -42,15 +43,15 @@
 
 ## Counts and defects
 
-- PASS: 12
-- BLOCKED: 8
-- NOT TESTED: 6
+- PASS: 15
+- BLOCKED: 7
+- NOT TESTED: 5
 - Confirmed P1: the Homebrew-linked `liblzma.5.dylib` launch crash is fixed by static XZ linking, with a bundle dependency check in local packaging and macOS CI. The Google OAuth client-secret embedding issue is removed and has regression tests.
-- Open P1 acceptance gaps: launch of this exact artifact, Intel/Windows CI artifacts, and a published v0.1.26 release with working download URLs have not yet been verified.
+- Open P1 acceptance gaps: Intel/Windows CI artifacts and a published v0.1.26 release with working download URLs have not yet been verified.
 - Known P2 gaps: ESLint and `cargo-audit` are unavailable; the JS audit reports seven moderate and two low advisories; interactive feature, privacy, performance, accessibility, and failure-recovery testing remains incomplete.
 
 ## Verdict
 
-**NO-GO for public release until the release workflow produces Intel macOS and Windows installers, the GitHub release and live download links are checked, and the built Apple Silicon app is launched from a clean isolated profile.** The repaired Apple Silicon DMG builds locally and has no non-system dynamic library references, but its first-run GUI was not observed in this pass.
+**NO-GO for public release until the release workflow produces Intel macOS and Windows installers and the GitHub release and live download links are checked.** The repaired Apple Silicon DMG builds locally, has no non-system dynamic library references, and opens to the first-run Welcome page on this Mac. A genuinely clean Mac Gatekeeper decision remains unverified.
 
 macOS distribution remains ad-hoc signed and **not notarized by Apple**. Gatekeeper can require the per-app **System Settings → Privacy & Security → Open Anyway** approval. If macOS shows a damaged warning, the website and README document the app-scoped quarantine-clear and right-click Open steps.
