@@ -29,7 +29,7 @@
 | TST-04 | Clippy | No build-stopping lint errors | Exit 0; existing warnings remain | PASS | P2 cleanup | `cargo clippy --locked --manifest-path frontend/src-tauri/Cargo.toml --lib --quiet` |
 | TST-05 | ESLint | Lint completes | Could not run: ESLint is not installed; `next lint` exits 1 | BLOCKED | P2 tooling gap | `pnpm --dir frontend lint` |
 | TST-06 | Production JavaScript dependency audit | No high or critical advisories | Exit 0 at high threshold; 9 advisories total (7 moderate, 2 low) | PASS | P2 dependency follow-up | `pnpm --dir frontend audit --prod --audit-level high` |
-| TST-07 | Rust dependency audit | No known vulnerable crate versions | Tool unavailable on this machine | BLOCKED | P2 tooling gap | `cargo-audit` not installed |
+| TST-07 | Rust dependency audit | No unresolved P0/P1 issue on reachable code paths | `cargo audit` exits 1 with 31 package/version findings across 23 advisory IDs. The highest-rated ZIP findings concern extraction helpers (`ZipArchive::extract`/`ZipStreamReader`) that Minomeet source does not call; its FFmpeg archive reader only reads the named binary entry. `quick-xml` findings concern `NsReader`, not directly used by application source. Other transitive findings include rustls, SQLite, RSA, and OpenSSL and need dependency-level follow-up. | FAIL | P2 follow-up | `cargo audit --json`; `cargo tree -i rustls`; `cargo tree -i zip@2.4.2 --target all`; source search for archive extraction calls |
 | E2E-01 | Open the exact built artifact into first-run wizard | Wizard page 1 appears and app exits cleanly | Installed the locally built `0.1.26` app at `/Applications/Minomeet.app`, then launched it with a fresh profile. The process stayed running and CUA showed “Welcome to Minomeet.” The older `07:30` crash report records the reported DYLD failure (`/opt/homebrew/*/liblzma.5.dylib`); no newer Minomeet crash report appeared after installing the fixed build. | PASS | — | `codesign --verify --deep --strict`; `open -n`; `pgrep -x minomeet`; CUA accessibility tree/screenshot; `~/Library/Logs/DiagnosticReports/minomeet-2026-12-02-073030.ips` |
 | E2E-02 | Setup wizard, model download controls, permissions, provider settings | Journey behaves as specified on a fresh profile | Not exercised on the built artifact | NOT TESTED | P2 | Requires clean isolated launch and model network access; no model downloads were started |
 | E2E-03 | Record, import, notes, exports, follow-up email, search, interpreter | Core journeys complete with data integrity | Not exercised end to end in this release run | NOT TESTED | P2 | Requires interactive app and microphone/files/accounts; unit tests are not a substitute |
@@ -44,11 +44,12 @@
 ## Counts and defects
 
 - PASS: 15
-- BLOCKED: 7
+- BLOCKED: 6
 - NOT TESTED: 5
+- FAIL: 1
 - Confirmed P1: the Homebrew-linked `liblzma.5.dylib` launch crash is fixed by static XZ linking, with a bundle dependency check in local packaging and macOS CI. The Google OAuth client-secret embedding issue is removed and has regression tests.
 - Open P1 acceptance gaps: Intel/Windows CI artifacts and a published v0.1.26 release with working download URLs have not yet been verified.
-- Known P2 gaps: ESLint and `cargo-audit` are unavailable; the JS audit reports seven moderate and two low advisories; interactive feature, privacy, performance, accessibility, and failure-recovery testing remains incomplete.
+- Known P2 gaps: ESLint is not installed; `cargo audit` reports 31 package/version findings across 23 advisory IDs, including transitive TLS/SQLite findings and archive-parser findings that require dependency-level review. The JavaScript audit reports seven moderate and two low advisories. Interactive feature, privacy, performance, accessibility, and failure-recovery testing remains incomplete.
 
 ## Verdict
 
