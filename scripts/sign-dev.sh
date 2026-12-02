@@ -17,27 +17,11 @@ if [ -z "$DEBUG_BIN" ]; then
   exit 0
 fi
 
-# Determine signing identity
-IDENTITY="${APPLE_SIGNING_IDENTITY:-}"
+# Determine signing identity (defaults to free ad-hoc signing; optional override via APPLE_SIGNING_IDENTITY)
+IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
 
-if [ -z "$IDENTITY" ]; then
-  # Auto-detect Apple Development identity from macOS Keychain
-  AUTO_ID=$(security find-identity -v -p codesigning 2>/dev/null | grep "Apple Development:" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-  if [ -n "$AUTO_ID" ]; then
-    IDENTITY="$AUTO_ID"
-    echo "🔍 Detected Apple Development identity: $IDENTITY"
-  fi
-fi
-
-if [ -z "$IDENTITY" ]; then
-  echo "⚠️ No code-signing identity found in environment (APPLE_SIGNING_IDENTITY) or Keychain."
-  echo "ℹ️ Run 'security find-identity -v -p codesigning' to list identities."
-  echo "ℹ️ Signing with ad-hoc identity and fixed identifier 'ai.minomeet.desktop'..."
-  codesign --force --sign - --identifier ai.minomeet.desktop "$DEBUG_BIN"
-else
-  echo "✍️ Signing $DEBUG_BIN with identity '$IDENTITY' (identifier: ai.minomeet.desktop)..."
-  codesign --force --sign "$IDENTITY" --identifier ai.minomeet.desktop "$DEBUG_BIN"
-fi
+echo "✍️ Signing $DEBUG_BIN with identity '$IDENTITY' (identifier: ai.minomeet.desktop)..."
+codesign --force --sign "$IDENTITY" --timestamp=none --identifier ai.minomeet.desktop "$DEBUG_BIN"
 
 echo "✅ Binary signed successfully:"
 codesign -dv --verbose=1 "$DEBUG_BIN" 2>&1 | grep -E "Identifier|Signature|TeamIdentifier|Authority" || true
