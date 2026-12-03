@@ -113,7 +113,7 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
       const content = readFileSync(tabPath, 'utf8');
 
       expect(content).toContain('title="Privacy & Data"');
-      expect(content).toContain('https://www.googleapis.com/auth/calendar.events.readonly');
+      expect(content).toContain('https://www.googleapis.com/auth/calendar.readonly');
       expect(content).toContain('Calendars.Read');
       expect(content).toContain('Clear cached meetings');
       expect(content).toContain('api.clearCalendarCache()');
@@ -122,7 +122,7 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
       expect(content).toContain('Google Account Security');
       expect(content).toContain('Microsoft Account Privacy');
       if (root === desktopRoot) {
-        expect(content).toContain('Google account identity: openid email profile');
+        expect(content).toContain('Google identity: openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile');
       }
     }
   });

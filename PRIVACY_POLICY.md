@@ -1,6 +1,6 @@
 # Minomeet Privacy Policy
 
-**Last updated: December 1, 2026**
+**Last updated: December 3, 2026**
 
 This policy explains how the Minomeet desktop app and website handle information. The public policy page is [minomeet.in/privacy](https://minomeet.in/privacy/).
 
@@ -8,10 +8,10 @@ This policy explains how the Minomeet desktop app and website handle information
 
 Connecting Google Calendar is optional. Minomeet requests these OAuth scopes:
 
-- `https://www.googleapis.com/auth/calendar.events.readonly`
+- `https://www.googleapis.com/auth/calendar.readonly`
 - `openid`
-- `email`
-- `profile`
+- `https://www.googleapis.com/auth/userinfo.email`
+- `https://www.googleapis.com/auth/userinfo.profile`
 
 The Calendar scope allows read-only access to events on calendars available to the signed-in account. Minomeet's integration currently requests events only from the account's `primary` calendar and only for the date range being viewed. It does not list other calendars or create, edit, or delete calendar events.
 

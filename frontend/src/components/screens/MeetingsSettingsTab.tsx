@@ -537,8 +537,8 @@ export const MeetingsSettingsTab: React.FC = () => {
           <div className="p-3.5 rounded-xl border border-[#e5e7eb] dark:border-neutral-800 bg-[#f9fafb] dark:bg-neutral-800/40 text-xs text-[#4b5563] space-y-1.5 leading-relaxed">
             <p className="font-semibold text-[#111827] dark:text-neutral-100">Read-only calendar scopes requested:</p>
             <ul className="list-disc list-inside space-y-0.5 text-[11.5px] font-mono text-[#2563eb]">
-              <li>Google: https://www.googleapis.com/auth/calendar.events.readonly</li>
-              <li>Google account identity: openid email profile</li>
+              <li>Google Calendar: https://www.googleapis.com/auth/calendar.readonly</li>
+              <li>Google identity: openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile</li>
               <li>Microsoft: Calendars.Read</li>
             </ul>
             <p className="text-[11.5px] text-[#6b7280] dark:text-neutral-400">

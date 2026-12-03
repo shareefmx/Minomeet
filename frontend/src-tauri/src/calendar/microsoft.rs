@@ -252,7 +252,7 @@ pub async fn refresh_access_token(
     let tenant = get_tenant();
     let token_endpoint = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", tenant);
 
-    log::debug!("Attempting Microsoft token refresh: client_id_len={}, refresh_tok_len={}, tenant={}", client_id.len(), refresh_token.len(), tenant);
+    log::debug!("Attempting Microsoft token refresh for tenant {}", tenant);
 
     let res = client
         .post(&token_endpoint)
@@ -304,8 +304,7 @@ pub async fn refresh_access_token(
 
     let now_ts = Utc::now().timestamp();
     let rotated = token_data.refresh_token.is_some();
-    log::info!("Microsoft token refresh successful: access_tok_len={}, rotated_rt={}, expires_in={}",
-        token_data.access_token.len(), rotated, token_data.expires_in);
+    log::info!("Microsoft token refresh successful: rotated_rt={}, expires_in={}", rotated, token_data.expires_in);
 
     Ok(StoredTokens {
         access_token: token_data.access_token,

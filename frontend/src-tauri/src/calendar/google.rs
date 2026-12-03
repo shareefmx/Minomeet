@@ -9,6 +9,21 @@ use super::models::{CalendarAccount, CalendarEvent, RefreshError, StoredTokens};
 use super::normalization::{extract_join_url_from_text, sanitize_join_url};
 use super::oauth::PkcePair;
 
+const GOOGLE_IDENTITY_SCOPES: [&str; 3] = [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+];
+const GOOGLE_CALENDAR_SCOPES: [&str; 1] = ["https://www.googleapis.com/auth/calendar.readonly"];
+
+fn requested_google_scopes() -> String {
+    GOOGLE_IDENTITY_SCOPES
+        .into_iter()
+        .chain(GOOGLE_CALENDAR_SCOPES)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn load_from_env_file(key: &str) -> Option<String> {
     if let Ok(val) = std::env::var(key) {
         let trimmed = val.trim();
@@ -239,7 +254,9 @@ pub fn build_auth_url_for_client(
         .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect_uri)
         .append_pair("response_type", "code")
-        .append_pair("scope", "https://www.googleapis.com/auth/calendar.events.readonly openid email profile")
+        .append_pair("scope", &requested_google_scopes())
+        // Avoid carrying scopes from any earlier authorization into the new token.
+        .append_pair("include_granted_scopes", "false")
         .append_pair("state", state)
         .append_pair("code_challenge", &pkce.code_challenge)
         .append_pair("code_challenge_method", "S256")
@@ -362,7 +379,7 @@ pub async fn refresh_access_token(
     let client_secret = get_client_secret();
     let params = refresh_token_params(&client_id, client_secret.as_deref(), refresh_token);
 
-    log::debug!("Attempting Google token refresh: client_id_len={}, refresh_tok_len={}", client_id.len(), refresh_token.len());
+    log::debug!("Attempting Google token refresh");
 
     let res = client
         .post("https://oauth2.googleapis.com/token")
@@ -412,8 +429,7 @@ pub async fn refresh_access_token(
 
     let now_ts = Utc::now().timestamp();
     let rotated = token_data.refresh_token.is_some();
-    log::info!("Google token refresh successful: access_tok_len={}, rotated_rt={}, expires_in={}",
-        token_data.access_token.len(), rotated, token_data.expires_in);
+    log::info!("Google token refresh successful: rotated_rt={}, expires_in={}", rotated, token_data.expires_in);
 
     Ok(StoredTokens {
         access_token: token_data.access_token,
@@ -422,9 +438,17 @@ pub async fn refresh_access_token(
     })
 }
 
-pub async fn revoke_tokens(client: &Client, token_or_refresh: &str) {
+fn token_for_revocation(tokens: &StoredTokens) -> &str {
+    tokens
+        .refresh_token
+        .as_deref()
+        .filter(|token| !token.trim().is_empty())
+        .unwrap_or(&tokens.access_token)
+}
+
+pub async fn revoke_tokens(client: &Client, tokens: &StoredTokens) {
     let mut params = HashMap::new();
-    params.insert("token", token_or_refresh);
+    params.insert("token", token_for_revocation(tokens));
 
     if let Err(e) = client
         .post("https://oauth2.googleapis.com/revoke")
@@ -697,16 +721,38 @@ mod tests {
 
     #[test]
     fn test_google_auth_url_building() {
-        std::env::set_var("MINOMEET_GOOGLE_CLIENT_ID", "mock-google-client-id");
-        let pkce = super::super::oauth::generate_pkce();
-        let auth_url = build_auth_url("http://127.0.0.1:8080/callback", "xyzstate", &pkce).unwrap();
+        let pkce = PkcePair {
+            code_verifier: "verifier_123".to_string(),
+            code_challenge: "challenge_456".to_string(),
+        };
+        let auth_url = build_auth_url_for_client(
+            "mock-google-client-id",
+            "http://127.0.0.1:8080/callback",
+            "xyzstate",
+            &pkce,
+        )
+        .unwrap();
+        let parsed = Url::parse(&auth_url).unwrap();
+        let params: std::collections::HashMap<String, String> = parsed
+            .query_pairs()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        let actual_scopes: Vec<&str> = params["scope"].split_whitespace().collect();
+        let approved_scopes = [
+            "openid",
+            "https://www.googleapis.com/auth/userinfo.email",
+            "https://www.googleapis.com/auth/userinfo.profile",
+            "https://www.googleapis.com/auth/calendar.readonly",
+        ];
 
-        assert!(auth_url.starts_with("https://accounts.google.com/o/oauth2/v2/auth"));
-        assert!(auth_url.contains("client_id=mock-google-client-id"));
-        assert!(auth_url.contains("access_type=offline"));
-        assert!(auth_url.contains("prompt=consent"));
-        assert!(auth_url.contains("code_challenge_method=S256"));
-        assert!(auth_url.contains("calendar.events.readonly"));
+        assert_eq!(parsed.host_str(), Some("accounts.google.com"));
+        assert_eq!(actual_scopes, approved_scopes.to_vec());
+        assert_eq!(params.get("include_granted_scopes").map(String::as_str), Some("false"));
+        assert_eq!(params.get("state").map(String::as_str), Some("xyzstate"));
+        assert_eq!(params.get("code_challenge").map(String::as_str), Some("challenge_456"));
+        assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
+        assert_eq!(params.get("access_type").map(String::as_str), Some("offline"));
+        assert_eq!(params.get("prompt").map(String::as_str), Some("consent"));
     }
 
     #[test]
@@ -832,11 +878,29 @@ mod tests {
         assert_eq!(params.get("hl").map(String::as_str), Some("en"));
         assert_eq!(
             params.get("scope").map(String::as_str),
-            Some("https://www.googleapis.com/auth/calendar.events.readonly openid email profile")
+            Some("openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/calendar.readonly")
         );
+        assert_eq!(params.get("include_granted_scopes").map(String::as_str), Some("false"));
         assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
         assert_eq!(params.get("access_type").map(String::as_str), Some("offline"));
         assert_eq!(params.get("prompt").map(String::as_str), Some("consent"));
+    }
+
+    #[test]
+    fn google_revocation_prefers_refresh_token_and_falls_back_to_access_token() {
+        let with_refresh = StoredTokens {
+            access_token: "access-value".into(),
+            refresh_token: Some("refresh-value".into()),
+            expires_at: 0,
+        };
+        assert_eq!(token_for_revocation(&with_refresh), "refresh-value");
+
+        let without_refresh = StoredTokens {
+            access_token: "access-value".into(),
+            refresh_token: None,
+            expires_at: 0,
+        };
+        assert_eq!(token_for_revocation(&without_refresh), "access-value");
     }
 
     #[test]

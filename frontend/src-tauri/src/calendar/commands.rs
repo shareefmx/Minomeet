@@ -513,7 +513,7 @@ pub async fn calendar_sign_out(
     if let Some(acc) = account {
         if acc.provider == "google" {
             if let Some(tokens) = token_store::get_tokens(&acc.provider, &acc.id) {
-                google::revoke_tokens(&state.client, &tokens.access_token).await;
+                google::revoke_tokens(&state.client, &tokens).await;
             }
         }
         let _ = token_store::delete_tokens(&acc.provider, &acc.id);
@@ -560,7 +560,7 @@ pub async fn calendar_sign_out_all(
     for acc in accounts {
         if acc.provider == "google" {
             if let Some(tokens) = token_store::get_tokens(&acc.provider, &acc.id) {
-                google::revoke_tokens(&state.client, &tokens.access_token).await;
+                google::revoke_tokens(&state.client, &tokens).await;
             }
         }
         let _ = token_store::delete_tokens(&acc.provider, &acc.id);
