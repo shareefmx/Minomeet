@@ -9,6 +9,11 @@
 
 Minomeet AI is a privacy-first desktop app that records meetings, transcribes them on your device, and writes structured minutes.
 
+## Support Minomeet
+
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/shareefmx)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/shareefmx)
+
 <p align="center">
   <a href="https://github.com/shareefmx/Minomeet/releases/latest">Download</a> |
   <a href="https://www.minomeet.in">Website</a> |
@@ -22,8 +27,6 @@ Minomeet AI is a privacy-first desktop app that records meetings, transcribes th
   <a href="LICENSE"><img src="https://img.shields.io/github/license/shareefmx/Minomeet?label=license" alt="MIT license" /></a>
   <img src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon%20%2B%20Intel-blue" alt="Platform: macOS Apple Silicon and Intel" />
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/shareefmx/Minomeet/release.yml?branch=main&label=release%20workflow" alt="Release workflow status" /></a>
-  <a href="https://github.com/sponsors/shareefmx"><img src="https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors" alt="GitHub Sponsors" /></a>
-  <a href="https://buymeacoffee.com/shareefmx"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
 </p>
 
 ## Why Minomeet?
