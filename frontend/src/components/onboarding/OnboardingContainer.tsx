@@ -114,9 +114,9 @@ export function OnboardingContainer({
           {title}
         </h1>
         {description && (
-          <p className="text-sm sm:text-base text-gray-600 max-w-lg mx-auto leading-relaxed">
+          <div className="text-sm sm:text-base text-gray-600 max-w-lg mx-auto leading-relaxed">
             {description}
-          </p>
+          </div>
         )}
       </div>
 

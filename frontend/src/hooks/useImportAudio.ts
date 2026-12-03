@@ -80,6 +80,10 @@ export function useImportAudio({
   useEffect(() => {
     const unlisteners: UnlistenFn[] = [];
     const cleanedUpRef = { current: false };
+    const releaseUnlisteners = () => {
+      const registeredUnlisteners = unlisteners.splice(0);
+      registeredUnlisteners.forEach((unlisten) => unlisten());
+    };
 
     const setupListeners = async () => {
       // Progress events
@@ -124,7 +128,7 @@ export function useImportAudio({
       );
       if (cleanedUpRef.current) {
         unlistenComplete();
-        unlisteners.forEach(u => u());
+        releaseUnlisteners();
         return;
       }
       unlisteners.push(unlistenComplete);
@@ -144,7 +148,7 @@ export function useImportAudio({
       );
       if (cleanedUpRef.current) {
         unlistenError();
-        unlisteners.forEach(u => u());
+        releaseUnlisteners();
         return;
       }
       unlisteners.push(unlistenError);
@@ -154,7 +158,7 @@ export function useImportAudio({
 
     return () => {
       cleanedUpRef.current = true;
-      unlisteners.forEach((unlisten) => unlisten());
+      releaseUnlisteners();
     };
   }, []);
 

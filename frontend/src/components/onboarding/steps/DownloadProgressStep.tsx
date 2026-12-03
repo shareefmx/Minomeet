@@ -256,9 +256,14 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
         const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
         if (modelName !== PARAKEET_MODEL) return;
 
+        if (status === 'completed') {
+          setParakeetDownloaded(true);
+        } else if (status === 'cancelled') {
+          setParakeetDownloaded(false);
+        }
+
         setParakeetState((prev) => {
           if (status === 'completed') {
-            setParakeetDownloaded(true);
             const total = total_mb || 670.0;
             return {
               ...prev,
@@ -272,7 +277,6 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
             };
           }
           if (status === 'cancelled') {
-            setParakeetDownloaded(false);
             return {
               ...prev,
               status: 'cancelled',
@@ -360,9 +364,14 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
       const fallbackMb = getSummaryModelSizeMb(currentTarget) || 2614.0;
       const finalTotalMb = getDownloadTotalMb(total_mb, currentTarget) || fallbackMb;
 
+      if (status === 'error' || status === 'cancelled') {
+        setSummaryModelDownloaded(false);
+      } else if (status === 'completed') {
+        setSummaryModelDownloaded(true);
+      }
+
       setSummaryState((prev) => {
         if (status === 'error') {
-          setSummaryModelDownloaded(false);
           return {
             ...prev,
             status: 'failed',
@@ -374,7 +383,6 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
           };
         }
         if (status === 'cancelled') {
-          setSummaryModelDownloaded(false);
           return {
             ...prev,
             status: 'cancelled',
@@ -385,7 +393,6 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
           };
         }
         if (status === 'completed') {
-          setSummaryModelDownloaded(true);
           return {
             ...prev,
             status: 'ready',
