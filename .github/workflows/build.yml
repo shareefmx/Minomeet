@@ -141,6 +141,7 @@ jobs:
         env:
           PORTABLE_BUILD_ARGS: ${{ inputs.build-args }}
           PORTABLE_BUILD_PROFILE: ${{ steps.build-profile.outputs.profile }}
+          PORTABLE_BUILD_TARGET: ${{ inputs.target }}
         run: |
           echo "CMAKE_PROJECT_INCLUDE=$GITHUB_WORKSPACE/.github/force-portable-ggml.cmake" >> "$GITHUB_ENV"
           echo "RUSTFLAGS=-C target-cpu=x86-64-v2" >> "$GITHUB_ENV"
@@ -149,7 +150,7 @@ jobs:
           from pathlib import Path
 
           args = shlex.split(os.environ['PORTABLE_BUILD_ARGS'])
-          target = ''
+          target = os.environ.get('PORTABLE_BUILD_TARGET', '')
           for i, arg in enumerate(args):
               if arg in ('--target', '-t'):
                   target = args[i + 1]
