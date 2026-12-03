@@ -757,7 +757,7 @@ jobs:
         if: contains(inputs.platform, 'ubuntu')
         run: |
           # Find the AppImage file
-          APPIMAGE_PATH=$(find target/${{ steps.build-profile.outputs.profile }}/bundle/appimage -name "*.AppImage" | head -1)
+          APPIMAGE_PATH=$(find target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/appimage -name "*.AppImage" | head -1)
 
           if [ -n "$APPIMAGE_PATH" ]; then
             echo "Processing AppImage: $APPIMAGE_PATH"
@@ -812,7 +812,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          packages=(target/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb target/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage)
+          packages=(target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage)
           [[ ${#packages[@]} -eq 2 ]] || { echo "Expected one deb and one AppImage"; exit 1; }
           upload_url=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.upload_url | split("{")[0]')
           for package in "${packages[@]}"; do
@@ -830,10 +830,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.asset-prefix }}-${{ inputs.platform }}-${{ inputs.target }}
+          if-no-files-found: error
           path: |
-            target/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb
-            target/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage
-            target/${{ steps.build-profile.outputs.profile }}/bundle/rpm/*.rpm
+            target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb
+            target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage
+            target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/rpm/*.rpm
           retention-days: 30
 
       - name: Upload artifacts (Windows)
