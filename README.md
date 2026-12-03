@@ -9,11 +9,6 @@
 
 Minomeet AI is a privacy-first desktop app that records meetings, transcribes them on your device, and writes structured minutes.
 
-## Support Minomeet
-
-[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/shareefmx)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/shareefmx)
-
 <p align="center">
   <a href="https://github.com/shareefmx/Minomeet/releases/latest">Download</a> |
   <a href="https://www.minomeet.in">Website</a> |
@@ -131,3 +126,11 @@ AI Interpreter is marked Beta in Settings. The current selectable modes are inco
 Report bugs and request changes on [GitHub Issues](https://github.com/shareefmx/Minomeet/issues).
 
 Licensed under MIT. See [LICENSE](LICENSE). Created by @shareefmx.
+
+---
+
+## Support Minomeet
+
+If Minomeet is useful to you, consider supporting its continued development:
+
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/shareefmx) &nbsp; [![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/shareefmx)
