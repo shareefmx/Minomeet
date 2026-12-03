@@ -61,10 +61,6 @@ pub fn ensure_onnxruntime_runtime() {
 
     match verify_staged_runtime(&destination) {
         Ok(()) => {
-            println!(
-                "cargo:warning=Using verified bundled ONNX Runtime from {}",
-                destination.display()
-            );
             return;
         }
         Err(verification_error) => match fs::symlink_metadata(&destination) {
@@ -148,10 +144,6 @@ pub fn ensure_onnxruntime_runtime() {
     verify_staged_runtime(&destination).unwrap_or_else(|error| {
         panic!("Bundled ONNX Runtime verification failed after staging: {error}")
     });
-    println!(
-        "cargo:warning=Bundled verified ONNX Runtime at {}",
-        destination.display()
-    );
 }
 
 fn stage_runtime(archive_path: &Path, destination: &Path) -> Result<(), String> {

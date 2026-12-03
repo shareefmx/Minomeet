@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.30] - 2026-12-03
+
+### Added
+- Added Linux x64 Debian and AppImage release installers, signed AppImage updates, checksums, and Linux install instructions.
+
+### Fixed
+- Corrected Google Calendar authorization to request only the approved identity and read-only calendar scopes.
+- Fixed onboarding hydration and progress-state errors, plus safe cleanup of Tauri event listeners.
+- Fixed Linux release builds to use consistent target paths, preserve Vulkan SDK settings, and upload both installer formats.
+
 ## [0.1.29] - 2026-12-02
 
 ### Added

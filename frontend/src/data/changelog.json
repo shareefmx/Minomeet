@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.1.30",
+    "date": "2026-12-03",
+    "sections": {
+      "Added": [
+        "Added Linux x64 Debian and AppImage release installers, signed AppImage updates, checksums, and Linux install instructions."
+      ],
+      "Fixed": [
+        "Corrected Google Calendar authorization to request only the approved identity and read-only calendar scopes.",
+        "Fixed onboarding hydration and progress-state errors, plus safe cleanup of Tauri event listeners.",
+        "Fixed Linux release builds to use consistent target paths, preserve Vulkan SDK settings, and upload both installer formats."
+      ]
+    },
+    "rawText": "### Added\n- Added Linux x64 Debian and AppImage release installers, signed AppImage updates, checksums, and Linux install instructions.\n\n### Fixed\n- Corrected Google Calendar authorization to request only the approved identity and read-only calendar scopes.\n- Fixed onboarding hydration and progress-state errors, plus safe cleanup of Tauri event listeners.\n- Fixed Linux release builds to use consistent target paths, preserve Vulkan SDK settings, and upload both installer formats."
+  },
+  {
     "version": "0.1.29",
     "date": "2026-12-02",
     "sections": {

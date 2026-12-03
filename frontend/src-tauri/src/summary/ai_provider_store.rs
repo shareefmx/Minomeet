@@ -1133,6 +1133,11 @@ pub async fn api_query_default_llm<R: Runtime>(
 mod tests {
     use super::*;
 
+    // These status tests share the process-wide AI health cache. Serialize them so
+    // parallel test execution cannot clear or replace another test's cache state.
+    static HEALTH_STATE_TEST_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
+        once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+
     #[test]
     fn test_mask_api_key_openai_format() {
         assert_eq!(mask_api_key("sk-1234567890abcdef"), "sk-...cdef");
@@ -1230,6 +1235,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_default_llm_status_truthful_readiness() {
+        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
         clear_cached_health_state();
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
@@ -1294,6 +1300,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_builtin_model_ready_clears_stale_not_installed_health_cache() {
+        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
             "CREATE TABLE settings (

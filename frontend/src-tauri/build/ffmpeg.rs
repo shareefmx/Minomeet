@@ -37,7 +37,6 @@ pub fn ensure_ffmpeg_binary() {
     println!("cargo:rerun-if-env-changed=TARGET");
 
     if env::var("SKIP_FFMPEG_DOWNLOAD").is_ok() {
-        println!("cargo:warning=SKIP_FFMPEG_DOWNLOAD is set; skipping FFmpeg sidecar check");
         return;
     }
 
@@ -75,6 +74,10 @@ pub fn ensure_ffmpeg_binary_with_spec(
     spec: &FfmpegTargetSpec,
     verify_version: bool,
 ) -> Result<PathBuf, String> {
+    if spec.version.trim().is_empty() || spec.license.trim().is_empty() {
+        return Err("FFmpeg manifest entry must include its version and license".to_string());
+    }
+
     let binary_path = binaries_dir.join(&spec.sidecar_name);
     let stamp_path = binaries_dir.join(format!("{}.sha256", spec.sidecar_name));
 
@@ -92,11 +95,6 @@ pub fn ensure_ffmpeg_binary_with_spec(
             }
         }
     }
-
-    println!(
-        "cargo:warning=Downloading pinned {} FFmpeg {} ({})...",
-        spec.license, spec.version, spec.sidecar_name
-    );
 
     fs::create_dir_all(binaries_dir).map_err(|err| {
         format!(

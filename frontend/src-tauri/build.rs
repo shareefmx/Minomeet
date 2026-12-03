@@ -7,8 +7,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     load_oauth_env();
 
-    // GPU Acceleration Detection and Build Guidance
-    detect_and_report_gpu_capabilities();
+    // Keep successful platform configuration quiet; warn only when an optimized build was not selected.
+    warn_if_cpu_only_build();
 
     #[cfg(target_os = "macos")]
     {
@@ -27,73 +27,46 @@ fn main() {
     tauri_build::build()
 }
 
-/// Detects GPU acceleration capabilities and provides build guidance
-fn detect_and_report_gpu_capabilities() {
+/// Warns when a Windows or Linux build was configured without a GPU or BLAS feature.
+fn warn_if_cpu_only_build() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
 
-    println!("cargo:warning=🚀 Building Minomeet for: {}", target_os);
-
     match target_os.as_str() {
-        "macos" => {
-            println!("cargo:warning=✅ macOS: Metal GPU acceleration ENABLED by default");
-            #[cfg(feature = "coreml")]
-            println!("cargo:warning=✅ CoreML acceleration ENABLED");
-        }
+        "macos" => {}
         "windows" => {
-            if cfg!(feature = "cuda") {
-                println!("cargo:warning=✅ Windows: CUDA GPU acceleration ENABLED");
-            } else if cfg!(feature = "vulkan") {
-                println!("cargo:warning=✅ Windows: Vulkan GPU acceleration ENABLED");
-            } else if cfg!(feature = "openblas") {
-                println!("cargo:warning=✅ Windows: OpenBLAS CPU optimization ENABLED");
-            } else {
-                println!("cargo:warning=⚠️  Windows: Using CPU-only mode (no GPU or BLAS acceleration)");
+            if !cfg!(feature = "cuda") && !cfg!(feature = "vulkan") && !cfg!(feature = "openblas") {
+                println!(
+                    "cargo:warning=⚠️  Windows: Using CPU-only mode (no GPU or BLAS acceleration)"
+                );
                 println!("cargo:warning=💡 For NVIDIA GPU: cargo build --release --features cuda");
-                println!("cargo:warning=💡 For AMD/Intel GPU: cargo build --release --features vulkan");
-                println!("cargo:warning=💡 For CPU optimization: cargo build --release --features openblas");
-
-                // Try to detect NVIDIA GPU
-                if which::which("nvidia-smi").is_ok() {
-                    println!("cargo:warning=🎯 NVIDIA GPU detected! Consider rebuilding with --features cuda");
-                }
+                println!(
+                    "cargo:warning=💡 For AMD/Intel GPU: cargo build --release --features vulkan"
+                );
+                println!(
+                    "cargo:warning=💡 For CPU optimization: cargo build --release --features openblas"
+                );
             }
         }
         "linux" => {
-            if cfg!(feature = "cuda") {
-                println!("cargo:warning=✅ Linux: CUDA GPU acceleration ENABLED");
-            } else if cfg!(feature = "vulkan") {
-                println!("cargo:warning=✅ Linux: Vulkan GPU acceleration ENABLED");
-            } else if cfg!(feature = "hipblas") {
-                println!("cargo:warning=✅ Linux: AMD ROCm (HIP) acceleration ENABLED");
-            } else if cfg!(feature = "openblas") {
-                println!("cargo:warning=✅ Linux: OpenBLAS CPU optimization ENABLED");
-            } else {
-                println!("cargo:warning=⚠️  Linux: Using CPU-only mode (no GPU or BLAS acceleration)");
+            if !cfg!(feature = "cuda")
+                && !cfg!(feature = "vulkan")
+                && !cfg!(feature = "hipblas")
+                && !cfg!(feature = "openblas")
+            {
+                println!(
+                    "cargo:warning=⚠️  Linux: Using CPU-only mode (no GPU or BLAS acceleration)"
+                );
                 println!("cargo:warning=💡 For NVIDIA GPU: cargo build --release --features cuda");
                 println!("cargo:warning=💡 For AMD GPU: cargo build --release --features hipblas");
-                println!("cargo:warning=💡 For other GPUs: cargo build --release --features vulkan");
-                println!("cargo:warning=💡 For CPU optimization: cargo build --release --features openblas");
-
-                // Try to detect NVIDIA GPU
-                if which::which("nvidia-smi").is_ok() {
-                    println!("cargo:warning=🎯 NVIDIA GPU detected! Consider rebuilding with --features cuda");
-                }
-
-                // Try to detect AMD GPU
-                if which::which("rocm-smi").is_ok() {
-                    println!("cargo:warning=🎯 AMD GPU detected! Consider rebuilding with --features hipblas");
-                }
+                println!(
+                    "cargo:warning=💡 For other GPUs: cargo build --release --features vulkan"
+                );
+                println!(
+                    "cargo:warning=💡 For CPU optimization: cargo build --release --features openblas"
+                );
             }
         }
-        _ => {
-            println!("cargo:warning=ℹ️  Unknown platform: {}", target_os);
-        }
-    }
-
-    // Performance guidance
-    if !cfg!(feature = "cuda") && !cfg!(feature = "vulkan") && !cfg!(feature = "hipblas") && !cfg!(feature = "openblas") && target_os != "macos" {
-        println!("cargo:warning=📊 Performance: CPU-only builds are significantly slower than GPU/BLAS builds");
-        println!("cargo:warning=📚 See README.md for GPU/BLAS setup instructions");
+        _ => {}
     }
 }
 
