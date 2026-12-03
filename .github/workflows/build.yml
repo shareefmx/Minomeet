@@ -162,8 +162,13 @@ jobs:
               'script': f'node .github/verify-portable-ggml.cjs {directory} --require-llama',
               'cwd': os.environ['GITHUB_WORKSPACE'],
           }}}))
+          target_is_explicit = any(
+              arg in ('--target', '-t') or arg.startswith('--target=')
+              for arg in args
+          )
+          target_arg = '' if target_is_explicit else f'--target {target} '
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'args=--config "{config}"\n')
+              output.write(f'args={target_arg}--config "{config}"\n')
           PY
 
       - name: Rust cache
