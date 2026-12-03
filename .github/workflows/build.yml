@@ -458,6 +458,7 @@ jobs:
           # the signing should still work. We'll test in the pre-build signing test.
 
       - name: Prepare Vulkan SDK for Ubuntu 22.04
+        id: prepare-vulkan
         if: contains(inputs.platform, 'ubuntu-22.04')
         run: |
           curl -fL --retry 3 https://sdk.lunarg.com/sdk/download/1.4.363.0/linux/vulkansdk-linux-x86_64-1.4.363.0.tar.xz -o "$RUNNER_TEMP/vulkan-sdk.tar.xz"
@@ -473,6 +474,8 @@ jobs:
           echo "CMAKE_PREFIX_PATH=$CMAKE_PREFIX_PATH" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+          echo "library-path=$VULKAN_SDK/lib/VulkanLoader/lib" >> "$GITHUB_OUTPUT"
+          echo "pkg-config-path=$PKG_CONFIG_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Install frontend dependencies
         run: |
@@ -660,8 +663,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_SIGNING_IDENTITY: '-'
           # Build xz2's bundled liblzma statically; do not discover machine-local Homebrew libraries.
-          PKG_CONFIG_PATH: ''
-          LIBRARY_PATH: ''
+          # The Vulkan SDK paths are set during the Ubuntu preparation step.
+          # Preserve those paths for Linux linking while keeping host libraries
+          # out of macOS builds.
+          PKG_CONFIG_PATH: ${{ contains(inputs.platform, 'ubuntu-22.04') && steps.prepare-vulkan.outputs.pkg-config-path || '' }}
+          LIBRARY_PATH: ${{ contains(inputs.platform, 'ubuntu-22.04') && steps.prepare-vulkan.outputs.library-path || '' }}
           LZMA_API_STATIC: '1'
           # Tauri updater signing (ALWAYS enabled for .sig files)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
