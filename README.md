@@ -22,12 +22,13 @@
 
 Minomeet helps you record meetings, create transcripts and structured minutes, and follow up from one desktop app. Audio capture and local transcription run on your device, and no meeting bot joins your calls.
 
-## What you can do
+## Features
 
-- Record microphone and system audio, or import audio and video files.
-- Transcribe on your device with Parakeet or Whisper models.
-- Create and edit meeting minutes with built-in or custom templates.
-- Search and ask questions across past meetings, then draft follow-up emails.
+- Capture every meeting, turn it into a transcript and clear minutes, draft a follow-up email in one click, and ask questions across your past meetings.
+- Import audio and video files for transcription.
+- Transcribe on-device with Parakeet or Whisper models.
+- Generate meeting minutes with five built-in or custom templates.
+- Edit notes and transcripts, and enhance transcript text.
 - Export meeting notes to Markdown, Word, or PDF, or print them.
 - View events from connected Google or Microsoft calendars.
 - Try the Beta AI Interpreter for incoming translation or subtitles-only sessions.
