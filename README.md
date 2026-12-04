@@ -1,136 +1,159 @@
 <p align="center">
-  <img src="frontend/src-tauri/icons/icon_512x512.png" width="112" alt="Minomeet" />
+  <img src="frontend/src-tauri/icons/icon_512x512.png" width="112" alt="Minomeet app icon" />
 </p>
 
 <h1 align="center">Minomeet</h1>
-<p align="center">Meetings in. Minutes out.</p>
-
-## Introduction
-
-Minomeet AI is a privacy-first desktop app that records meetings, transcribes them on your device, and writes structured minutes.
+<p align="center"><strong>Meetings in. Minutes out.</strong></p>
+<p align="center">A privacy-first desktop meeting assistant for macOS, Windows, and Linux.</p>
 
 <p align="center">
-  <a href="https://github.com/shareefmx/Minomeet/releases/latest">Download</a> |
-  <a href="https://www.minomeet.in">Website</a> |
-  <a href="docs/README.md">Documentation</a> |
-  <a href="CHANGELOG.md">Changelog</a> |
-  <a href="https://github.com/shareefmx/Minomeet/issues">Issues</a>
+  <a href="https://www.minomeet.in">Website</a> ·
+  <a href="https://www.minomeet.in/download/">Download</a> ·
+  <a href="https://github.com/shareefmx/Minomeet/releases">Releases</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="https://github.com/shareefmx/Minomeet/issues">Report an issue</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://img.shields.io/github/v/release/shareefmx/Minomeet?label=latest%20release" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/shareefmx/Minomeet?label=license" alt="MIT license" /></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon%20%2B%20Intel-blue" alt="Platform: macOS Apple Silicon and Intel" />
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/shareefmx/Minomeet/release.yml?branch=main&label=release%20workflow" alt="Release workflow status" /></a>
 </p>
 
-## Why Minomeet?
+Minomeet helps you record meetings, create transcripts and structured minutes, and follow up from one desktop app. Audio capture and local transcription run on your device, and no meeting bot joins your calls.
 
-Record, transcribe, review, and follow up from one desktop app. Recordings and meeting records stay on your device, and no meeting bot joins calls.
+## What you can do
 
-## Features
-
-- Capture every meeting, turn it into a transcript and clear minutes, draft a follow-up email in one click, and ask questions across your past meetings.
-- Import audio and video files for transcription.
-- Transcribe on-device with Parakeet or Whisper models.
-- Generate meeting minutes with five built-in or custom templates.
-- Edit notes and transcripts, and enhance transcript text.
-- Export to Markdown, Word, PDF, or print.
-- View Google or Microsoft calendar events.
-- Use the Beta AI Interpreter for incoming translation or subtitles-only sessions.
+- Record microphone and system audio, or import audio and video files.
+- Transcribe on your device with Parakeet or Whisper models.
+- Create and edit meeting minutes with built-in or custom templates.
+- Search and ask questions across past meetings, then draft follow-up emails.
+- Export meeting notes to Markdown, Word, or PDF, or print them.
+- View events from connected Google or Microsoft calendars.
+- Try the Beta AI Interpreter for incoming translation or subtitles-only sessions.
 
 ## Privacy
 
-- Recordings, transcripts, notes, and downloaded models are stored locally.
-- Selected text can be sent to a configured cloud AI provider. Calendar sync, model downloads, update checks, and configured action-item webhooks also make network requests.
-- No meeting bot joins calls.
+Recordings, transcripts, notes, and downloaded models are stored locally. Minomeet does not add a bot to your meeting. Optional cloud AI providers, calendar sync, model downloads, update checks, and configured webhooks make network requests when you use those features.
 
-## Download
+## Download Minomeet
 
-The [latest GitHub release](https://github.com/shareefmx/Minomeet/releases/latest) provides these installers:
+Get the current installers from the [Minomeet download page](https://www.minomeet.in/download/) or the [latest GitHub release](https://github.com/shareefmx/Minomeet/releases/latest). The download page follows the latest release, so installer names and availability can change between versions.
 
-| Platform | Latest release asset |
+| Platform | Installer |
 |---|---|
-| macOS, Apple Silicon | DMG containing the `aarch64` app |
-| macOS, Intel | DMG containing the `x64` app |
-| Windows x64 | MSI and setup EXE |
+| macOS, Apple Silicon | `aarch64` DMG |
+| macOS, Intel | `x64` DMG |
+| Windows, x64 | MSI or setup EXE |
+| Linux, x64 | Debian/Ubuntu `.deb` or AppImage |
 
-Use `SHA256SUMS.txt` from the release to verify an installer before opening it.
+Before installing, download `SHA256SUMS.txt` from the release and verify the installer against its checksum. Continue with an installer only when it came from the official Minomeet release and its checksum matches.
 
-### Install on macOS
+### macOS: approve the first launch
 
-Minomeet is ad-hoc signed and **not notarized by Apple**. macOS may require a one-time, per-app approval; this does not disable Gatekeeper.
+Minomeet is ad-hoc signed, but it is **not notarized by Apple**. Gatekeeper may ask for a one-time approval.
 
-1. Download the DMG for your Mac (`aarch64` for Apple Silicon or `x64` for Intel), verify it against `SHA256SUMS.txt`, open it, and drag Minomeet to Applications.
-2. If macOS says it cannot verify Minomeet, click **Done**, open **System Settings → Privacy & Security**, scroll to **Security**, choose **Open Anyway** for Minomeet, then confirm **Open**. Enter your Mac password if asked.
-3. If macOS shows the “damaged” warning instead, open Terminal and remove the app's quarantine attribute:
+1. Choose the DMG for your Mac (`aarch64` for Apple Silicon or `x64` for Intel), verify its checksum, open it, and drag Minomeet into Applications.
+2. Try to open Minomeet. If macOS says it cannot verify the app, click **Done**. Open **System Settings → Privacy & Security**, scroll to **Security**, and select **Open Anyway** next to Minomeet. Confirm **Open** in the next dialog. You may be asked for your Mac password.
+3. If macOS instead reports that the app is “damaged,” open Terminal and run:
 
    ```sh
    xattr -dr com.apple.quarantine /Applications/Minomeet.app
    ```
 
-4. In Applications, Control-click Minomeet, choose **Open**, then confirm **Open** again. Use these steps only for the checksum-verified download from the official release. This command applies only to Minomeet; do not disable Gatekeeper or System Integrity Protection. Apple explains first-launch approval in [Safely open apps on your Mac](https://support.apple.com/en-us/102445).
+   Then Control-click Minomeet in Applications, choose **Open**, and confirm. Use this only for a checksum-verified download from the official release. The command affects Minomeet only; it does not disable Gatekeeper or change other apps. See Apple's [first-launch instructions](https://support.apple.com/en-us/102445).
 
-### Install on Windows
+### Windows: SmartScreen prompt
 
-Download either the x64 MSI or setup EXE and follow its prompts. SmartScreen may warn because the installer is unsigned; choose **More info → Run anyway** only if you trust the verified download. See [Microsoft’s SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
+Open the x64 MSI or setup EXE and follow the installer. The installers are currently unsigned, so Windows SmartScreen may show a warning. Choose **More info → Run anyway** only after verifying the download and only if you trust it. See [Microsoft's SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
 
-## Getting started
+### Linux
 
-1. Download and install Minomeet using the instructions above.
-2. Complete first-run setup and download the local transcription model you choose.
-3. Start a recording or import an audio or video file.
-
-## Build from source
-
-Prerequisites: Node.js 20, pnpm 12, Rust 1.77 minimum (CI uses 1.99.1), and Xcode Command Line Tools on macOS.
-
-Run the production macOS build script from the repository root on a Mac of the matching architecture. It fetches pinned sidecars, signs them ad-hoc before bundling, builds with Metal, verifies the app and DMG, and writes a SHA-256 checksum and report.
+On Debian or Ubuntu, verify the `.deb` checksum, then install it with your software installer or run this command from the folder containing the downloaded package:
 
 ```sh
-./scripts/build-macos-release.sh aarch64-apple-darwin  # Apple Silicon
-./scripts/build-macos-release.sh x86_64-apple-darwin   # Intel Mac
+sudo apt install ./Minomeet_*.deb
 ```
 
-The script also runs `APPLE_SIGNING_IDENTITY=- pnpm tauri:build:metal`. Ad-hoc signing verifies app integrity but does not identify a Developer ID or notarize the app. See [the macOS signing and distribution report](docs/MACOS_SIGNING_AND_DISTRIBUTION_REPORT.md) for verification results and limits.
+For the AppImage, verify its checksum, make it executable in your file manager, and open it. Or use Terminal:
 
-Calendar sign-in is optional. To enable it in a custom build, configure the provider's client ID: `MINOMEET_GOOGLE_CLIENT_ID` for Google or `MINOMEET_MICROSOFT_CLIENT_ID` for Microsoft. Users installing a prebuilt app do not set these build variables.
+```sh
+chmod +x ./Minomeet_*.AppImage
+./Minomeet_*.AppImage
+```
 
-## System architecture
+## First run
 
-The app uses a Tauri desktop shell, a Next.js frontend, and a Rust backend. The native app entry and command registration are in [`frontend/src-tauri/src/lib.rs`](frontend/src-tauri/src/lib.rs). See the [system architecture guide](docs/03-system-architecture.md) and [Tauri commands and events](docs/05-tauri-commands-and-events.md).
+1. Install and open Minomeet.
+2. Follow the setup steps and download the local transcription model you want to use.
+3. Start a recording or import an existing audio or video file.
+4. Connect a calendar from Settings if you want to see upcoming events.
 
-## Future
+## Clone and run from GitHub
 
-AI Interpreter is marked Beta in Settings. The current selectable modes are incoming translation and subtitles-only. The planned direction is live two-way interpretation: choose your language and the other speaker's language, then translate speech in both directions with an AI model. Language support and behavior remain part of the Beta.
+### Prerequisites
 
-## Tech stack
+- Git
+- Node.js 20
+- pnpm 12.21.0
+- Rust (the manifests declare Rust 1.77 as the minimum; CI currently builds with Rust 1.99.1)
+- The native build tools and libraries required by Tauri for your operating system. See the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-| Area | Technology |
-|---|---|
-| Desktop | Tauri 2.6.2, Rust 2021 (minimum Rust 1.77) |
-| Frontend | Next.js 15.5.29, React `^18.2.0`, TypeScript `^5.7.2` |
-| Storage | SQLite through SQLx 0.8 |
-| Transcription | Parakeet TDT 0.6B v3 and Whisper (`whisper-rs` 0.13.2) |
-| Local language model | llama.cpp through `llama-cpp-2` 0.1.146 |
+On macOS, install Xcode Command Line Tools. Windows development needs the Visual Studio C++ build tools. Linux needs the system packages listed in Tauri's prerequisites.
 
-## Documentation
+### Clone, install, and launch
 
-- [Documentation index](docs/README.md), [overview](docs/01-overview.md), [architecture](docs/03-system-architecture.md), and [data and storage](docs/04-data-and-storage.md).
-- [Tauri commands and events](docs/05-tauri-commands-and-events.md), [frontend](docs/06-frontend.md), [build and release](docs/07-build-release-ci.md), and [security and privacy](docs/08-security-privacy.md).
-- [Testing](docs/09-testing.md), [dependencies and licenses](docs/10-dependencies-and-licenses.md), [known issues](docs/11-known-issues-and-limitations.md), [feature guides](docs/features/), and [web companion](docs/web-companion/README.md).
-- [macOS signing and distribution report](docs/MACOS_SIGNING_AND_DISTRIBUTION_REPORT.md).
+```sh
+git clone https://github.com/shareefmx/Minomeet.git
+cd Minomeet/frontend
+npm install --global pnpm@12.21.0
+pnpm install --frozen-lockfile
+pnpm tauri:dev
+```
 
-## Contributing, license and credit
+`pnpm tauri:dev` starts the desktop app and its development frontend. To run the frontend in a browser instead, use `pnpm dev`; native desktop features require the Tauri app.
 
-Report bugs and request changes on [GitHub Issues](https://github.com/shareefmx/Minomeet/issues).
+### Optional calendar configuration
 
-Licensed under MIT. See [LICENSE](LICENSE). Created by @shareefmx.
+Calendar sign-in is optional. A custom build can configure Google and Microsoft OAuth client IDs with `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`. See the [environment examples](frontend/src-tauri/.env.example) and [build guide](docs/07-build-release-ci.md) for setup details. Installed release builds do not require you to configure these values.
+
+Keep local `.env` files, API keys, OAuth secrets, signing keys, and other credentials out of Git. The repository ignores local `.env` files; use the tracked `.env.example` files as references and never put real credentials in an example file.
+
+### Useful development commands
+
+Run these from `frontend/`:
+
+```sh
+pnpm tauri:dev       # Run the desktop app in development
+pnpm test            # Run frontend tests (requires Bun)
+pnpm tauri:build     # Build a Tauri app for the current machine
+```
+
+Platform release packaging also needs the target platform's sidecar binaries and native dependencies. Follow the [build, release, and CI guide](docs/07-build-release-ci.md) for production builds and signing details.
+
+## Project documentation
+
+- [Documentation index](docs/README.md) and [product overview](docs/01-overview.md)
+- [System architecture](docs/03-system-architecture.md), [data and storage](docs/04-data-and-storage.md), and [security and privacy](docs/08-security-privacy.md)
+- [Tauri commands and events](docs/05-tauri-commands-and-events.md) and [frontend guide](docs/06-frontend.md)
+- [Build, release, and CI](docs/07-build-release-ci.md), [testing](docs/09-testing.md), and [dependencies and licenses](docs/10-dependencies-and-licenses.md)
+- [Feature guides](docs/features/) and [known issues](docs/11-known-issues-and-limitations.md)
+- [macOS signing and distribution report](docs/MACOS_SIGNING_AND_DISTRIBUTION_REPORT.md)
+
+## Contributing and license
+
+Found a problem or have an idea? Open an [issue](https://github.com/shareefmx/Minomeet/issues). Minomeet is licensed under the MIT License; see [LICENSE](LICENSE).
 
 ---
 
 ## Support Minomeet
 
-If Minomeet is useful to you, consider supporting its continued development:
+If Minomeet is useful to you, you can support its continued development:
 
-[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/shareefmx) &nbsp; [![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/shareefmx)
+<p align="center">
+  <a href="https://github.com/sponsors/shareefmx"><img src="https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor Minomeet on GitHub" /></a>
+  &nbsp;
+  <a href="https://buymeacoffee.com/shareefmx"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
+</p>
+
+Created by [@shareefmx](https://github.com/shareefmx).
