@@ -1,109 +1,204 @@
-<p align="center">
-  <img src="frontend/src-tauri/icons/icon_512x512.png" width="112" alt="Minomeet app icon" />
-</p>
-
-<h1 align="center">Minomeet</h1>
-<p align="center"><strong>Meetings in. Minutes out.</strong></p>
-<p align="center">A privacy-first desktop meeting assistant for macOS, Windows, and Linux.</p>
+<div align="center">
 
 <p align="center">
-  <a href="https://www.minomeet.in">Website</a> ·
-  <a href="https://www.minomeet.in/download/">Download</a> ·
-  <a href="https://github.com/shareefmx/Minomeet/releases">Releases</a> ·
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="https://github.com/shareefmx/Minomeet/issues">Report an issue</a>
+  <a href="https://www.minomeet.in">
+    <img src="design/readme-hero-banner.jpg" width="900" alt="Minomeet AI — Meetings in. Minutes out." />
+  </a>
+</p>
+
+# ⚡ Minomeet AI
+
+### Meetings in. Minutes out.
+
+**A privacy-first, bot-free desktop meeting assistant for macOS, Windows, and Linux.**
+
+<p align="center">
+  <a href="https://www.minomeet.in">Website</a> •
+  <a href="https://www.minomeet.in/download/">Download</a> •
+  <a href="https://www.minomeet.in/compare/">Compare</a> •
+  <a href="#-product-walkthrough">Demo GIFs</a> •
+  <a href="#-setup-details">Setup Details</a> •
+  <a href="#-ai-model-control-panel">AI Control Panel</a> •
+  <a href="#-project-structure">Project Structure</a> •
+  <a href="#-privacy--security">Privacy & Security</a> •
+  <a href="#-how-you-can-support">Support</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://img.shields.io/github/v/release/shareefmx/Minomeet?label=latest%20release" alt="Latest release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/shareefmx/Minomeet?label=license" alt="MIT license" /></a>
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/shareefmx/Minomeet/release.yml?branch=main&label=release%20workflow" alt="Release workflow status" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://img.shields.io/github/v/release/shareefmx/Minomeet?color=2563eb&label=latest%20release&style=for-the-badge" alt="Latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/shareefmx/Minomeet?color=16a34a&label=license&style=for-the-badge" alt="MIT license" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/shareefmx/Minomeet/release.yml?branch=main&label=release%20workflow&style=for-the-badge" alt="Release workflow status" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/stargazers"><img src="https://img.shields.io/github/stars/shareefmx/Minomeet?color=eab308&style=for-the-badge" alt="GitHub stars" /></a>
 </p>
 
-Minomeet helps you record meetings, create transcripts and structured minutes, and follow up from one desktop app. Audio capture and local transcription run on your device, and no meeting bot joins your calls.
+<p align="center">
+  <b>Bot-Free System &amp; Mic Capture • On-Device Parakeet &amp; Whisper STT • Local Built-In AI (Qwen 3.5) + 7 Providers • PDF / DOCX / Markdown Exports</b>
+</p>
 
-## Features
+</div>
 
-- Capture every meeting, turn it into a transcript and clear minutes, draft a follow-up email in one click, and ask questions across your past meetings.
-- Import audio and video files for transcription.
-- Transcribe on-device with Parakeet or Whisper models.
-- Generate meeting minutes with five built-in or custom templates.
-- Edit notes and transcripts, and enhance transcript text.
-- Export meeting notes to Markdown, Word, or PDF, or print them.
-- View events from connected Google or Microsoft calendars.
-- Try the Beta AI Interpreter for incoming translation or subtitles-only sessions.
+---
 
-## Privacy
+Minomeet helps you record live calls or import audio/video recordings, transcribe locally on your device, structure Minutes of Meeting (MOM), draft follow-up emails, and chat across your past meetings — without sending a visible meeting bot into your calls or locking your notes behind subscriptions.
 
-Recordings, transcripts, notes, and downloaded models are stored locally. Minomeet does not add a bot to your meeting. Optional cloud AI providers, calendar sync, model downloads, update checks, and configured webhooks make network requests when you use those features.
+---
 
-## Download Minomeet
+## 🎬 Product Walkthrough
 
-Get the current installers from the [Minomeet download page](https://www.minomeet.in/download/) or the [latest GitHub release](https://github.com/shareefmx/Minomeet/releases/latest). The download page follows the latest release, so installer names and availability can change between versions.
+Explore Minomeet's core desktop workflows captured directly from our interactive app preview:
 
-| Platform | Installer |
-|---|---|
-| macOS, Apple Silicon | `aarch64` DMG |
-| macOS, Intel | `x64` DMG |
-| Windows, x64 | MSI or setup EXE |
-| Linux, x64 | Debian/Ubuntu `.deb` or AppImage |
+<table>
+  <thead>
+    <tr>
+      <th width="460">Demo Preview</th>
+      <th>Workflow &amp; Explanation</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center" valign="middle">
+        <img src="docs/gifs/01-live-recording.gif" width="440" alt="Live recording, Parakeet real-time transcription, and AI meeting title suggestion" />
+      </td>
+      <td valign="top">
+        <h3>1. Live Bot-Free Recording &amp; On-Device Transcription</h3>
+        <p>Capture microphone and system audio directly from Zoom, Google Meet, Microsoft Teams, or browser calls with <strong>zero meeting bots</strong>.</p>
+        <ul>
+          <li><strong>Real-Time Local STT:</strong> Runs <strong>Parakeet</strong> or <strong>Whisper</strong> directly on your machine with pause/resume controls and live transcript streaming.</li>
+          <li><strong>Smart Title Prompt:</strong> Immediately after stopping a session, <em>Name This Meeting</em> lets you type a custom title or generate a concise AI title from the transcript before creating minutes.</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" valign="middle">
+        <img src="docs/gifs/02-import-media.gif" width="440" alt="Import MP3, WAV, M4A, MP4, MOV, or MKV audio and video files with bundled FFmpeg" />
+      </td>
+      <td valign="top">
+        <h3>2. Audio &amp; Video Recording Import (Bundled FFmpeg)</h3>
+        <p>Turn existing recordings and screen captures into searchable transcripts and MOM documents without needing to install FFmpeg manually.</p>
+        <ul>
+          <li><strong>Multi-Format Support:</strong> Drop in <code>.mp3</code>, <code>.wav</code>, <code>.m4a</code>, <code>.mp4</code>, <code>.mov</code>, or <code>.mkv</code> recordings.</li>
+          <li><strong>Offline Extraction &amp; Decoding:</strong> Uses bundled FFmpeg inside the app package and runs your chosen on-device Parakeet or Whisper model completely offline.</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" valign="middle">
+        <img src="docs/gifs/03-mom-and-export.gif" width="440" alt="Side-by-side transcript, structured Minutes of Meeting, and PDF/Word/Markdown exports" />
+      </td>
+      <td valign="top">
+        <h3>3. Structured Minutes of Meeting (MOM) &amp; Paywall-Free Exports</h3>
+        <p>Inspect timestamped transcripts alongside structured executive minutes built from <strong>5 built-in or custom MOM templates</strong>.</p>
+        <ul>
+          <li><strong>Clean Breakdown:</strong> Automatically extracts <em>Executive Summaries</em>, numbered <em>Key Decisions</em>, and <em>Action Items &amp; Ownership</em>, plus transcript editing with undo and enhancement.</li>
+          <li><strong>Flexible Exports:</strong> Export notes to <strong>PDF</strong>, <strong>Word (.docx)</strong>, or <strong>Markdown</strong>, or print directly without upgrade gates.</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" valign="middle">
+        <img src="docs/gifs/04-followup-and-calendar.gif" width="440" alt="Follow-up email tone presets and read-only Google & Outlook calendar sync" />
+      </td>
+      <td valign="top">
+        <h3>4. One-Click Follow-Up Emails &amp; Local Calendar Sync</h3>
+        <p>Close the loop immediately after calls while keeping schedule metadata strictly local.</p>
+        <ul>
+          <li><strong>Follow-Up Drafts:</strong> Generate editable email recaps with selectable <strong>Professional</strong>, <strong>Concise</strong>, or <strong>Action-Oriented</strong> tones and open them in Apple Mail, Gmail, or Outlook.</li>
+          <li><strong>Google &amp; Outlook Calendars:</strong> Connect read-only primary calendar access locally to see upcoming meetings and <em>Quick Join</em> links without sharing calendar data with AI providers.</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" valign="middle">
+        <img src="docs/gifs/05-ask-and-ai-panel.gif" width="440" alt="Ask Your Meetings AI Q&A and AI model control panel settings" />
+      </td>
+      <td valign="top">
+        <h3>5. Ask Your Meetings AI &amp; Model Control Panel</h3>
+        <p>Query a single meeting note or search across your entire local SQLite library with source-grounded answers.</p>
+        <ul>
+          <li><strong>Conversational Meeting Q&amp;A:</strong> Use quick prompt chips or custom questions to pull decisions, owners, and action matrices across historical meetings.</li>
+          <li><strong>Local &amp; BYOK Flexibility:</strong> Switch seamlessly between <strong>Built-in Neural AI (Qwen 3.5 / Gemma 3)</strong>, <strong>Ollama</strong>, or 6 external/custom API providers.</li>
+        </ul>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
-Before installing, download `SHA256SUMS.txt` from the release and verify the installer against its checksum. Continue with an installer only when it came from the official Minomeet release and its checksum matches.
+---
 
-### macOS: approve the first launch
+## 🌟 Highlights & Comparison (`minomeet.in/compare`)
 
-Minomeet is ad-hoc signed, but it is **not notarized by Apple**. Gatekeeper may ask for a one-time approval.
+| Capability | Minomeet AI | Cloud Meeting Bots (Otter, Fireflies, etc.) |
+|---|---|---|
+| **Bot-Free Capture** | Captures mic + system audio locally — no bot joins your call | Sends a virtual notetaker participant into meetings |
+| **On-Device Transcription** | Offline **Parakeet** &amp; **Whisper** engines included | Cloud upload required |
+| **Local AI + BYOK** | Built-in **Qwen 3.5 / Gemma 3**, Ollama, plus 7 external providers | Proprietary hosted AI &amp; monthly minute caps |
+| **Exports &amp; Formats** | Free **PDF, DOCX, Markdown &amp; Print** + **5 MOM templates** | Advanced exports and workflows often gated behind paid tiers |
+| **License &amp; Storage** | **MIT Open Source** · Local **SQLite** database + backup/restore | Closed-source cloud storage |
 
-1. Choose the DMG for your Mac (`aarch64` for Apple Silicon or `x64` for Intel), verify its checksum, open it, and drag Minomeet into Applications.
-2. Try to open Minomeet. If macOS says it cannot verify the app, click **Done**. Open **System Settings → Privacy & Security**, scroll to **Security**, and select **Open Anyway** next to Minomeet. Confirm **Open** in the next dialog. You may be asked for your Mac password.
-3. If macOS instead reports that the app is “damaged,” open Terminal and run:
+- Also includes **AI Interpreter (Beta)** for real-time incoming translation and subtitles-only sessions, plus optional **Action-Item Webhooks** for sending user-selected items to custom HTTPS tools.
 
+---
+
+## 📥 Download & First Launch
+
+Get official desktop installers from the [Minomeet Download Page](https://www.minomeet.in/download/) or the [Latest GitHub Release](https://github.com/shareefmx/Minomeet/releases/latest):
+
+| Platform | Installer | Verification |
+|---|---|---|
+| **macOS (Apple Silicon)** | `Minomeet_<version>_aarch64.dmg` | Verify against `SHA256SUMS.txt` |
+| **macOS (Intel)** | `Minomeet_<version>_x64.dmg` | Verify against `SHA256SUMS.txt` |
+| **Windows (x64)** | Setup `.exe` or `.msi` | Verify against `SHA256SUMS.txt` |
+| **Linux (x64)** | Debian/Ubuntu `.deb` or `.AppImage` | Verify against `SHA256SUMS.txt` |
+
+<details>
+<summary><b>OS First-Launch Instructions (macOS Gatekeeper · Windows SmartScreen · Linux)</b></summary>
+<br />
+
+#### macOS (Ad-Hoc Signed, Not Notarized)
+Minomeet is ad-hoc signed without a paid Apple Developer certificate and is **not notarized by Apple**, so macOS Gatekeeper may ask for a one-time approval:
+1. Verify your downloaded `aarch64` or `x64` DMG against `SHA256SUMS.txt`, open it, and drag **Minomeet** into `Applications`.
+2. Open Minomeet. If macOS says it cannot verify the app, click **Done**, then open **System Settings → Privacy &amp; Security**, scroll to **Security**, and click **Open Anyway** next to Minomeet ([Apple guide](https://support.apple.com/en-us/102445)).
+3. If macOS instead reports the app is “damaged,” run the per-app quarantine command in Terminal, then Control-click **Minomeet** in Applications and choose **Open**:
    ```sh
    xattr -dr com.apple.quarantine /Applications/Minomeet.app
    ```
+   *(This affects Minomeet only; it never disables SIP or Gatekeeper globally.)*
 
-   Then Control-click Minomeet in Applications, choose **Open**, and confirm. Use this only for a checksum-verified download from the official release. The command affects Minomeet only; it does not disable Gatekeeper or change other apps. See Apple's [first-launch instructions](https://support.apple.com/en-us/102445).
+#### Windows (SmartScreen)
+Run the `.exe` or `.msi` installer. Because installers are currently unsigned, SmartScreen may appear — verify `SHA256SUMS.txt` and choose **More info → Run anyway** ([Microsoft guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)).
 
-### Windows: SmartScreen prompt
+#### Linux
+- **Debian / Ubuntu:** Verify checksums, then run `sudo apt install ./Minomeet_*.deb`.
+- **AppImage:** Verify checksums, then run `chmod +x ./Minomeet_*.AppImage && ./Minomeet_*.AppImage`.
 
-Open the x64 MSI or setup EXE and follow the installer. The installers are currently unsigned, so Windows SmartScreen may show a warning. Choose **More info → Run anyway** only after verifying the download and only if you trust it. See [Microsoft's SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
+</details>
 
-### Linux
+---
 
-On Debian or Ubuntu, verify the `.deb` checksum, then install it with your software installer or run this command from the folder containing the downloaded package:
+## 🛠️ Setup Details
 
-```sh
-sudo apt install ./Minomeet_*.deb
-```
+Minomeet guides new users through a clean onboarding wizard (**4 steps on macOS**, **3 steps on Windows and Linux**) and lets you build or run directly from source.
 
-For the AppImage, verify its checksum, make it executable in your file manager, and open it. Or use Terminal:
+### 1. First-Run Onboarding Wizard
 
-```sh
-chmod +x ./Minomeet_*.AppImage
-./Minomeet_*.AppImage
-```
+| Step | Screen | What Happens |
+|---|---|---|
+| **Step 1** | **Welcome** | Introduces live recording, one-click follow-up emails, structured MOM extraction, and local privacy defaults. |
+| **Step 2** | **Choose Summary Engine** | Select **Local** (`Built-in Neural AI` such as `qwen3.5:4b` or compact `qwen3.5:2b` for &lt;14 GB RAM systems) with automatic disk-space checking, or **API Key** mode for external cloud/custom endpoints. Speech-to-text always runs on device by default. |
+| **Step 3** | **Download &amp; Connect** | Downloads the `parakeet-tdt-0.6b-v3-int8` local transcription model (~670 MB) plus your selected GGUF summary model in Local mode, or tests &amp; validates your API provider credentials and model list in API mode. Also displays optional audio tools status. |
+| **Step 4** | **Permissions *(macOS only)*** | Requests **Microphone** (`Privacy_Microphone`) and **System Audio / Screen Capture** (`Privacy_ScreenCapture`) permissions and auto-refreshes when you return from macOS System Settings. |
 
-## First run
+> **🔄 Clean Application Reset (`Settings → General`)**
+> Need a fresh start? At the bottom of **Settings → General**, **Reset Application, Cache &amp; Installed Models** lets you wipe local SQLite history, cached files, connected calendar accounts, stored API keys, and all downloaded speech/summary models (with an option to keep or delete raw audio recordings) and relaunch cleanly into **Setup Step 1**.
 
-1. Install and open Minomeet.
-2. Follow the setup steps and download the local transcription model you want to use.
-3. Start a recording or import an existing audio or video file.
-4. Connect a calendar from Settings if you want to see upcoming events.
+### 2. Clone & Build From Source
 
-## Clone and run from GitHub
+#### Prerequisites
+- **Git**, **Node.js 20**, and **pnpm `12.21.0`**
+- **Rust** (`1.77` minimum in manifests; CI builds with Rust `1.99.1`)
+- Native OS build dependencies for [Tauri v2](https://v2.tauri.app/start/prerequisites/) (macOS Xcode Command Line Tools, Windows Visual Studio C++ Build Tools, or Linux WebKitGTK / GStreamer packages)
 
-### Prerequisites
-
-- Git
-- Node.js 20
-- pnpm 12.21.0
-- Rust (the manifests declare Rust 1.77 as the minimum; CI currently builds with Rust 1.99.1)
-- The native build tools and libraries required by Tauri for your operating system. See the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
-
-On macOS, install Xcode Command Line Tools. Windows development needs the Visual Studio C++ build tools. Linux needs the system packages listed in Tauri's prerequisites.
-
-### Clone, install, and launch
-
+#### Local Development Launch
 ```sh
 git clone https://github.com/shareefmx/Minomeet.git
 cd Minomeet/frontend
@@ -112,44 +207,142 @@ pnpm install --frozen-lockfile
 pnpm tauri:dev
 ```
 
-`pnpm tauri:dev` starts the desktop app and its development frontend. To run the frontend in a browser instead, use `pnpm dev`; native desktop features require the Tauri app.
-
-### Optional calendar configuration
-
-Calendar sign-in is optional. A custom build can configure Google and Microsoft OAuth client IDs with `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`. See the [environment examples](frontend/src-tauri/.env.example) and [build guide](docs/07-build-release-ci.md) for setup details. Installed release builds do not require you to configure these values.
-
-Keep local `.env` files, API keys, OAuth secrets, signing keys, and other credentials out of Git. The repository ignores local `.env` files; use the tracked `.env.example` files as references and never put real credentials in an example file.
-
-### Useful development commands
-
-Run these from `frontend/`:
-
 ```sh
-pnpm tauri:dev       # Run the desktop app in development
-pnpm test            # Run frontend tests (requires Bun)
-pnpm tauri:build     # Build a Tauri app for the current machine
+# Useful workspace commands (run inside frontend/)
+pnpm tauri:dev       # Start desktop app + Next.js dev server
+pnpm test            # Run Bun frontend unit & integration tests
+pnpm tauri:build     # Build Tauri desktop bundle for current OS
 ```
 
-Platform release packaging also needs the target platform's sidecar binaries and native dependencies. Follow the [build, release, and CI guide](docs/07-build-release-ci.md) for production builds and signing details.
-
-## Project documentation
-
-- [Documentation index](docs/README.md) and [product overview](docs/01-overview.md)
-- [System architecture](docs/03-system-architecture.md), [data and storage](docs/04-data-and-storage.md), and [security and privacy](docs/08-security-privacy.md)
-- [Tauri commands and events](docs/05-tauri-commands-and-events.md) and [frontend guide](docs/06-frontend.md)
-- [Build, release, and CI](docs/07-build-release-ci.md), [testing](docs/09-testing.md), and [dependencies and licenses](docs/10-dependencies-and-licenses.md)
-- [Feature guides](docs/features/) and [known issues](docs/11-known-issues-and-limitations.md)
-- [macOS signing and distribution report](docs/MACOS_SIGNING_AND_DISTRIBUTION_REPORT.md)
-
-## Contributing and license
-
-Found a problem or have an idea? Open an [issue](https://github.com/shareefmx/Minomeet/issues). Minomeet is licensed under the MIT License; see [LICENSE](LICENSE).
+- **Optional Calendar OAuth Configuration:** Release builds already include desktop client configuration. For custom builds, set `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID` using [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example) and keep real secrets out of Git. See the [build, release, and CI guide](docs/07-build-release-ci.md) for sidecar bundling and multi-arch macOS packaging.
 
 ---
 
-## Support Minomeet
+## 🎛️ AI Model Control Panel
 
-If Minomeet is useful to you, you can support its continued development:
+Inside **Settings**, Minomeet organizes capture, speech, reasoning, templates, calendar, and interpreter controls across **8 focused tabs**:
+
+`Recording` · `Transcription` · `AI Model` · `Summary` · `Templates` · `Meetings` · `AI Interpreter (Beta)` · `General`
+
+```text
+Audio Input (Mic + System / Imported Media)
+   │
+   ▼
+Transcription Engine (Parakeet v3 · Local Whisper · Optional Cloud STT)
+   │
+   ▼
+AI Model Control Panel (Built-In Local GGUF · Ollama · Cloud & Custom APIs)
+   │
+   ├──► MOM Synthesis Agent        (Executive Summary, Decisions, Action Matrix)
+   ├──► Action Items Agent         (Owners, Tasks, Deadlines, Webhook Export)
+   └──► Ask AI Assistant           (Single-Meeting or Full-Archive Grounded Q&A)
+```
+
+### Supported Speech-to-Text (STT) Engines
+- **On-Device Default:** **Parakeet** (`parakeet-tdt-0.6b-v3-int8` FastConformer via ONNX Runtime) and **Local Whisper** GGML models (`whisper-rs`).
+- **Optional Cloud STT:** `Deepgram`, `ElevenLabs`, `OpenAI`, and `Groq` (user-supplied API key).
+
+### Supported Summary & Reasoning Providers
+
+| Provider | Examples / Capabilities | Execution Mode |
+|---|---|---|
+| **Built-in Neural AI** | `qwen3.5:4b` (32k), `qwen3.5:2b` (32k), `gemma3:4b` (32k), `gemma3:1b` (32k) via bundled `llama-helper` | 100% On-Device GGUF |
+| **Ollama (Local)** | `qwen3.5:4b`, `llama3.2:3b`, `mistral:7b`, `deepseek-r1:8b`, custom endpoints + live model fetch | Local / LAN |
+| **OpenAI** | `gpt-4o`, `gpt-4o-mini`, `o1`, `o3-mini`, `gpt-4-turbo` | Cloud API (BYOK) |
+| **Anthropic Claude** | `claude-3-7-sonnet`, `claude-3-5-sonnet`, `claude-3-5-haiku`, `claude-3-opus` | Cloud API (BYOK) |
+| **Google Gemini** | `gemini-2.5-flash` (1M), `gemini-2.5-pro` (2M), `gemini-2.0-flash`, `gemini-1.5-pro/flash` | Cloud API (BYOK) |
+| **Groq** | `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `mixtral-8x7b-32768`, `deepseek-r1-distill-llama-70b` | Ultra-Fast Cloud (BYOK) |
+| **OpenRouter** | Unified routing across 200+ models (`llama-3.3-70b`, `claude-3.5-sonnet`, `gpt-4o`, `deepseek-r1`) | Cloud API (BYOK) |
+| **Custom OpenAI-Compatible** | vLLM, LM Studio, Together AI, DeepSeek, LocalAI (`http://localhost:8000/v1` + dynamic model fetch) | Local or Cloud |
+
+- **5 Built-in MOM Templates + Custom JSON Templates:** `standard_meeting`, `daily_standup`, `project_sync`, `retrospective`, and `sales_marketing_client_call` located in [`frontend/src-tauri/templates/`](frontend/src-tauri/templates).
+
+---
+
+## 📂 Project Structure
+
+```text
+Minomeet/
+├── .github/workflows/             # CI, multi-arch macOS/Windows/Linux build & release workflows
+├── design/                        # Brand icons and social preview assets
+├── docs/                          # Architecture, IPC contract, security, release reports & demo GIFs
+│   └── gifs/                      # 5 product walkthrough GIFs embedded in this README
+├── frontend/
+│   ├── public/                    # Static assets & fonts bundled into Next.js export
+│   ├── scripts/                   # Tauri dev/build wrappers & GPU detection helpers
+│   ├── src/
+│   │   ├── app/                   # Next.js routes & root page startup hydration
+│   │   ├── components/
+│   │   │   ├── onboarding/        # 4-step Setup Wizard (Welcome, Engine, Downloads/API, Permissions)
+│   │   │   ├── screens/           # Home, Meetings/Notes, Recording, Search, SettingsScreen (8 tabs)
+│   │   │   ├── settings/          # AudioToolsCard, MeetingsSettingsTab, InterpreterSettingsTab
+│   │   │   └── ...                # Modals (AskMeetings, Email Draft, Export, ModelSettings, Templates)
+│   │   ├── contexts/              # MeetingContext, ConfigContext, OnboardingContext, Download contexts
+│   │   ├── services/              # Typed Tauri invoke/event wrappers & localStorage fallbacks
+│   │   └── utils/                 # aiModelConfig.ts, MOM templates & PDF/DOCX/MD renderers
+│   ├── src-tauri/
+│   │   ├── binaries/              # Bundled sidecars (ffmpeg, llama-helper) per target triple
+│   │   ├── capabilities/          # Tauri v2 capability & filesystem permission scopes
+│   │   ├── migrations/            # SQLite schema migrations
+│   │   ├── templates/             # Built-in Minutes of Meeting JSON templates
+│   │   └── src/
+│   │       ├── audio/             # Dual CPAL capture, device management, FFmpeg media import
+│   │       ├── calendar/          # Google & Microsoft PKCE OAuth + AES-256-GCM local token store
+│   │       ├── database/          # Local SQLite pool, meeting storage, search & migrations
+│   │       ├── parakeet_engine/   # ONNX Runtime Parakeet local speech engine
+│   │       ├── whisper_engine/    # whisper-rs local transcription & parallel chunk processor
+│   │       ├── summary/           # Built-in GGUF orchestration, cloud adapters & Keychain helper
+│   │       ├── interpreter/       # Live AI Interpreter (Beta) session pipeline
+│   │       ├── reset.rs           # Clean reset of app data, caches, keys & installed models
+│   │       └── lib.rs             # Tauri app builder & 280+ registered IPC commands
+│   └── tests/                     # Bun frontend tests
+├── llama-helper/                  # Rust inference sidecar for bundled llama.cpp GGUF execution
+├── scripts/
+│   ├── check-dylibs.sh            # Automated macOS Mach-O / @rpath / architecture portability check
+│   ├── test-check-dylibs.sh       # Regression tests for the macOS dylib verifier
+│   ├── fetch-ffmpeg.mjs           # Sidecar FFmpeg downloader & SHA-256 verification
+│   ├── sign-dev.sh                # Ad-hoc macOS development signing script
+│   └── verify-release.mjs         # Release tag, version & changelog validator
+├── vendor/cpal/                   # Workspace-patched CPAL audio backend
+├── Cargo.toml                     # Rust workspace manifest & static/release build profiles
+└── THIRD_PARTY_NOTICES.md         # FFmpeg & dependency notices
+```
+
+---
+
+## 🔒 Privacy & Security
+
+Minomeet is engineered around strict local ownership of your meetings:
+
+- **Zero Bots & Zero Mandatory Cloud:** Audio recording, imported `.mp3`/`.wav`/`.mp4`/`.mov`/`.mkv` decoding, and speech transcription run on your hardware. No bot ever joins your Zoom, Meet, or Teams calls.
+- **Local SQLite & Portable Archives:** Meetings, transcripts, MOM documents, tags, and model files live on your device in local SQLite storage with built-in JSON backup and restore.
+- **Calendar OAuth Protection:** Google Calendar and Microsoft Outlook integrations use OAuth with PKCE over a local loopback callback (`calendar.readonly` primary-calendar scope on Google). Access and refresh tokens are encrypted locally with **AES-256-GCM** (with `0600` Unix permissions on the key/ciphertext files) or can optionally use your OS Keychain in **Settings → Meetings**. Calendar data stays on your device and is never sent to AI providers, complying with the [Google API Services User Data Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) including Limited Use requirements.
+- **Credential Handling:** On macOS, API keys for optional cloud AI providers are stored via macOS Keychain (`summary/keychain.rs`), and the frontend receives masked key status.
+- **Explicit Network Boundaries:** Minomeet collects no third-party telemetry. Outbound network requests occur only when you connect a calendar account, download models from Hugging Face, use an optional cloud AI provider, check GitHub for updates, or explicitly send selected action items to a user-configured webhook URL.
+- **Portable, Verified Release Builds:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`, and ship with per-release `SHA256SUMS.txt` checksums.
+
+See [`docs/08-security-privacy.md`](docs/08-security-privacy.md) and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
+
+---
+
+## 📚 Project Documentation, Contributing & License
+
+- [Documentation Index](docs/README.md) · [Product Overview](docs/01-overview.md) · [Repository Map](docs/02-repository-map.md)
+- [System Architecture](docs/03-system-architecture.md) · [Data & Storage](docs/04-data-and-storage.md) · [Tauri Commands & Events](docs/05-tauri-commands-and-events.md)
+- [Frontend Guide](docs/06-frontend.md) · [Build, Release & CI](docs/07-build-release-ci.md) · [Testing Guide](docs/09-testing.md) · [macOS Signing Report](docs/MACOS_SIGNING_AND_DISTRIBUTION_REPORT.md)
+
+Found a bug or have an idea? Open an [issue](https://github.com/shareefmx/Minomeet/issues) or submit feedback via [minomeet.in/feedback](https://www.minomeet.in/feedback/).  
+Distributed under the **MIT License** — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+---
+
+## ❤️ How You Can Support
+
+If you find Minomeet useful for your workflow and meetings, here are a few great ways to support the project:
+
+- 🚀 **Give it a try:** Run it for your next meeting or conference call and let me know your thoughts, feature requests, or feedback!
+- ⭐ **Star the repository:** Dropping a ⭐ on [shareefmx/Minomeet](https://github.com/shareefmx/Minomeet) (and our early open-source prototype [shareefmx/Minomeet-prototype](https://github.com/shareefmx/Minomeet-prototype)) helps boost visibility and reach more open-source builders.
+- 👀 **Follow on GitHub:** Follow [@shareefmx](https://github.com/shareefmx) to stay updated on new releases, tools, and local AI projects.
 
 <p align="center">
   <a href="https://github.com/sponsors/shareefmx"><img src="https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor Minomeet on GitHub" /></a>
@@ -157,4 +350,6 @@ If Minomeet is useful to you, you can support its continued development:
   <a href="https://buymeacoffee.com/shareefmx"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
 </p>
 
-Created by [@shareefmx](https://github.com/shareefmx).
+<p align="center">
+  Built independently by <a href="https://github.com/shareefmx">@shareefmx</a> · <a href="https://www.minomeet.in">minomeet.in</a>
+</p>
