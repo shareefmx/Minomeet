@@ -6,7 +6,7 @@
   </a>
 </p>
 
-# ⚡ Minomeet AI
+# Minomeet AI
 
 ### Meetings in. Minutes out.
 
