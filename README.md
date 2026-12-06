@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://www.minomeet.in">
-    <img src="design/readme-hero-banner.jpg" width="900" alt="Minomeet AI — Meetings in. Minutes out." />
+    <img src="design/readme-hero-banner.png" width="900" alt="Minomeet AI — Meetings in. Minutes out." />
   </a>
 </p>
 
