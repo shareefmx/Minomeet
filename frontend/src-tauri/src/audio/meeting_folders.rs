@@ -168,7 +168,13 @@ pub fn normalize_relative_folder_path(root: &Path, stored_path: &str) -> Result<
                 .to_str()
                 .ok_or_else(|| "Invalid UTF-8 folder name".to_string())?
                 .to_string();
-            if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+            if name.is_empty()
+                || name == "."
+                || name == ".."
+                || name.contains('/')
+                || name.contains('\\')
+                || name.chars().any(|c| c.is_control())
+            {
                 return Err("Invalid folder name".to_string());
             }
             Ok(name)

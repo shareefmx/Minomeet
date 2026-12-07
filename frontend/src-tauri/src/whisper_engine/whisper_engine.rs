@@ -1601,7 +1601,8 @@ mod tests {
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0_u8; 1024];
-            socket.read(&mut request).await.unwrap();
+            let n = socket.read(&mut request).await.unwrap();
+            assert!(n > 0);
             socket
                 .write_all(
                     b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n",
@@ -1801,7 +1802,8 @@ mod tests {
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0_u8; 1024];
-            socket.read(&mut request).await.unwrap();
+            let n = socket.read(&mut request).await.unwrap();
+            assert!(n > 0);
             socket
                 .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
                 .await

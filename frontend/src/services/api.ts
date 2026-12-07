@@ -20,6 +20,36 @@ import { LATEST_RELEASE_API, RELEASES_URL, REPO_URL } from '../config/app';
 import { isNewerVersion } from '../utils/semver';
 import packageJson from '../../package.json';
 
+export function stripApiKeysFromSettings(settings: AppSettings): AppSettings {
+  if (!settings.aiProviders) {
+    return settings;
+  }
+  const sanitizedProviders: NonNullable<AppSettings['aiProviders']> = {};
+  for (const [providerId, config] of Object.entries(settings.aiProviders)) {
+    if (!config) continue;
+    const { apiKey: _removed, ...rest } = config as Record<string, any>;
+    sanitizedProviders[providerId] = rest as any;
+  }
+  return {
+    ...settings,
+    aiProviders: sanitizedProviders,
+  };
+}
+
+export function validateSafeExternalUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return parsed.host ? parsed.toString() : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export interface AudioFileInfo {
   path: string;
   filename: string;
@@ -1507,10 +1537,13 @@ export const api = {
 
       // 1. Google Gemini
       if ((provId === 'google' || provId === 'gemini') && apiKey) {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
         const res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
           signal,
           body: JSON.stringify({
             contents: [
@@ -2473,7 +2506,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     const updated = { ...res.settings, ...updates };
 
     if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(updated));
+      const sanitizedForStorage = isTauri() ? stripApiKeysFromSettings(updated) : updated;
+      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(sanitizedForStorage));
     }
 
     if (isTauri() && (updates.activeAIProvider !== undefined || updates.selectedModel !== undefined || updates.summaryProvider !== undefined || updates.summaryModel !== undefined)) {
@@ -2776,7 +2810,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       exportedAt: new Date().toISOString(),
       app: 'Minomeet AI Meeting Assistant',
       totalMeetings: meetings.length,
-      settings: settings.settings,
+      settings: stripApiKeysFromSettings(settings.settings),
       templates,
       meetings
     };
@@ -3619,10 +3653,12 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       }
     }
 
-    // 6. Google Gemini: /v1beta/models?key=
+    // 6. Google Gemini: /v1beta/models via x-goog-api-key header
     if (provider === 'google' || provider === 'gemini') {
       try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+        const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+          headers: { 'x-goog-api-key': key },
+        });
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
           const msg = errData.error?.message || (res.status === 400 || res.status === 403 ? 'API key not valid. Please pass a valid API key from Google AI Studio.' : `Google API returned HTTP ${res.status}`);
@@ -3886,7 +3922,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       let testBody: any = null;
 
       if (provider === 'google' || provider === 'gemini') {
-        testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${effectiveModel}:generateContent?key=${encodeURIComponent(key)}`;
+        testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(effectiveModel)}:generateContent`;
+        testHeaders['x-goog-api-key'] = key;
         testBody = {
           contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
           generationConfig: { maxOutputTokens: 2 }
@@ -4420,15 +4457,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   },
 
   async openExternalUrl(url: string): Promise<void> {
+    const validatedUrl = validateSafeExternalUrl(url);
+    if (!validatedUrl) {
+      throw new Error('Blocked unsafe external URL scheme');
+    }
     if (isTauri()) {
       try {
-        await invoke('open_external_url', { url });
+        await invoke('open_external_url', { url: validatedUrl });
         return;
       } catch (e) {
         console.warn('Failed to open external url via Tauri:', e);
       }
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(validatedUrl, '_blank', 'noopener,noreferrer');
   },
 
   async getFfmpegStatus(): Promise<FfmpegRuntimeStatus> {

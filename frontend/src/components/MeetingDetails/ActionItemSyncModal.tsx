@@ -212,6 +212,10 @@ export function ActionItemSyncModal({
         return;
       }
       const host = parsed.hostname.toLowerCase();
+      if (host === '169.254.169.254' || host.startsWith('169.254.') || host === 'metadata.google.internal' || host === '0.0.0.0') {
+        toast.error('Cloud metadata or unspecified hosts are not permitted for webhooks.');
+        return;
+      }
       if (parsed.protocol === 'http:' && host !== 'localhost' && host !== '127.0.0.1') {
         toast.error('HTTP is only permitted for localhost development. Please use HTTPS for remote endpoints.');
         return;

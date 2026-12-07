@@ -352,8 +352,12 @@ async fn stop_recording<R: Runtime>(app: AppHandle<R>, args: RecordingArgs) -> R
             RECORDING_FLAG.store(false, Ordering::SeqCst);
             tray::update_tray_menu(&app);
 
-            // Create the save directory if it doesn't exist
-            if let Some(parent) = std::path::Path::new(&args.save_path).parent() {
+            // Validate path does not contain parent traversal before creating save folder
+            let save_path = std::path::Path::new(&args.save_path);
+            if save_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                return Err("Refusing to create directory with parent traversal path".to_string());
+            }
+            if let Some(parent) = save_path.parent() {
                 if !parent.exists() {
                     log_info!("Creating directory: {:?}", parent);
                     if let Err(e) = std::fs::create_dir_all(parent) {
@@ -408,28 +412,82 @@ fn get_transcription_status() -> TranscriptionStatus {
     }
 }
 
+const ALLOWED_MEDIA_EXTENSIONS: &[&str] = &[
+    "wav", "mp3", "mp4", "m4a", "aac", "flac", "ogg", "opus", "webm", "mov", "mkv", "avi",
+];
+const MAX_AUDIO_READ_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+const ALLOWED_TRANSCRIPT_EXTENSIONS: &[&str] = &["txt", "md", "json", "srt", "vtt"];
+
+fn validate_media_read_path(raw_path: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("Audio file path cannot be empty".to_string());
+    }
+    let path = std::path::Path::new(trimmed);
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err("Parent directory traversal is not allowed in audio file path".to_string());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .ok_or_else(|| "Audio file must have a valid media extension".to_string())?;
+    if !ALLOWED_MEDIA_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(format!("Unsupported media extension '.{}' for read_audio_file", ext));
+    }
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("Failed to inspect audio file metadata: {}", e))?;
+    if !meta.is_file() {
+        return Err("Target path is not a regular file".to_string());
+    }
+    if meta.len() > MAX_AUDIO_READ_BYTES {
+        return Err("Audio file exceeds maximum readable size (2 GiB)".to_string());
+    }
+    path.canonicalize()
+        .map_err(|e| format!("Failed to resolve audio file path: {}", e))
+}
+
+fn validate_transcript_save_path(raw_path: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("Transcript path cannot be empty".to_string());
+    }
+    let path = std::path::Path::new(trimmed);
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err("Parent directory traversal is not allowed in transcript path".to_string());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .ok_or_else(|| "Transcript path must have an allowed text/document extension".to_string())?;
+    if !ALLOWED_TRANSCRIPT_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(format!("Unsupported transcript extension '.{}'", ext));
+    }
+    Ok(path.to_path_buf())
+}
+
 #[tauri::command]
 fn read_audio_file(file_path: String) -> Result<Vec<u8>, String> {
-    match std::fs::read(&file_path) {
-        Ok(data) => Ok(data),
-        Err(e) => Err(format!("Failed to read audio file: {}", e)),
-    }
+    let safe_path = validate_media_read_path(&file_path)?;
+    std::fs::read(&safe_path).map_err(|e| format!("Failed to read audio file: {}", e))
 }
 
 #[tauri::command]
 async fn save_transcript(file_path: String, content: String) -> Result<(), String> {
     log_info!("Saving transcript");
+    let safe_path = validate_transcript_save_path(&file_path)?;
 
     // Ensure parent directory exists
-    if let Some(parent) = std::path::Path::new(&file_path).parent() {
-        if !parent.exists() {
+    if let Some(parent) = safe_path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create directory: {}", e))?;
         }
     }
 
     // Write content to file
-    std::fs::write(&file_path, content)
+    std::fs::write(&safe_path, content)
         .map_err(|e| format!("Failed to write transcript: {}", e))?;
 
     log_info!("Transcript saved successfully");
@@ -1262,7 +1320,10 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{acquire_startup_logger, startup_log_directory, StartupLogDestination};
+    use super::{
+        acquire_startup_logger, startup_log_directory, validate_media_read_path,
+        validate_transcript_save_path, StartupLogDestination,
+    };
     use std::cell::RefCell;
 
     #[test]
@@ -1317,5 +1378,24 @@ mod tests {
         .unwrap();
 
         assert_eq!(logger, ("stream", false));
+    }
+
+    #[test]
+    fn validate_media_and_transcript_paths_enforce_constraints() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid_audio = dir.path().join("meeting.mp4");
+        let blocked_env = dir.path().join(".env");
+        std::fs::write(&valid_audio, b"mp4bytes").unwrap();
+        std::fs::write(&blocked_env, b"SECRET=123").unwrap();
+
+        assert!(validate_media_read_path(valid_audio.to_str().unwrap()).is_ok());
+        assert!(validate_media_read_path(blocked_env.to_str().unwrap()).is_err());
+        assert!(validate_media_read_path("../secret.mp4").is_err());
+        assert!(validate_media_read_path("").is_err());
+
+        let valid_tx = dir.path().join("transcript.md");
+        assert!(validate_transcript_save_path(valid_tx.to_str().unwrap()).is_ok());
+        assert!(validate_transcript_save_path("/tmp/../evil.md").is_err());
+        assert!(validate_transcript_save_path(dir.path().join("script.sh").to_str().unwrap()).is_err());
     }
 }

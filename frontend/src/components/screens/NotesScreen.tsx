@@ -497,6 +497,26 @@ export const NotesScreen: React.FC = () => {
     };
   }, [isGeneratingSummary, activeMeeting?.id]);
 
+  const undoMomHandlerRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        const target = e.target as HTMLElement | null;
+        const isTyping =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable ||
+            target.getAttribute('contenteditable') === 'true');
+        if (isTyping || momUndoStack.length === 0) return;
+        e.preventDefault();
+        undoMomHandlerRef.current();
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [momUndoStack.length]);
+
   if (!activeMeeting) {
     return (
       <div className="flex-1 flex items-center justify-center p-8 text-center bg-white">
@@ -826,25 +846,7 @@ export const NotesScreen: React.FC = () => {
       updateActiveSummary(last.summary);
     }
   };
-
-  useEffect(() => {
-    const onGlobalKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
-        const target = e.target as HTMLElement | null;
-        const isTyping =
-          target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.isContentEditable ||
-            target.getAttribute('contenteditable') === 'true');
-        if (isTyping || momUndoStack.length === 0) return;
-        e.preventDefault();
-        handleUndoMomEdit();
-      }
-    };
-    window.addEventListener('keydown', onGlobalKeyDown);
-    return () => window.removeEventListener('keydown', onGlobalKeyDown);
-  }, [momUndoStack]);
+  undoMomHandlerRef.current = handleUndoMomEdit;
 
   const handleAddDecision = () => {
     if (!summary) return;

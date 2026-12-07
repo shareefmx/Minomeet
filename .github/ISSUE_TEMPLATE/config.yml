@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/shareefmx/Minomeet/security/advisories/new
+    about: Privately report security bugs or credential issues (never open public issues for security vulnerabilities).
+  - name: Support & Documentation
+    url: https://github.com/shareefmx/Minomeet/blob/main/SUPPORT.md
+    about: Installation guides, checksum instructions, and support resources.
+  - name: Alpha Feedback Form
+    url: https://www.minomeet.in/feedback/
+    about: Share general product feedback directly with the Minomeet team.

@@ -1,0 +1,33 @@
+name: Feature Request
+description: Suggest an improvement, integration, or workflow enhancement for Minomeet AI.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or problem would this improvement solve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How should the feature behave from a user's perspective?
+    validations:
+      required: true
+  - type: dropdown
+    id: privacy_impact
+    attributes:
+      label: Privacy / processing mode preference
+      options:
+        - Must work 100% locally / offline
+        - Works locally with optional cloud provider support
+        - UI / export / workflow improvement (no AI call)
+        - Other
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Any screenshots, platform constraints, or references.

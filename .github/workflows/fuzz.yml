@@ -1,0 +1,70 @@
+name: Dynamic Security & Fuzz Testing
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/src-tauri/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/fuzz.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "frontend/src-tauri/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  security-fuzz-tests:
+    name: Security Fuzz Boundary Suite & AddressSanitizer
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      SKIP_FFMPEG_DOWNLOAD: "1"
+      LZMA_API_STATIC: "1"
+      RUST_BACKTRACE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Linux Tauri build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev
+
+      - name: Setup nightly Rust toolchain for ASan + assertions
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: nightly
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Restore Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Prepare minimal build placeholders
+        run: |
+          mkdir -p frontend/out frontend/src-tauri/binaries
+          touch frontend/out/index.html
+          echo "test" > frontend/src-tauri/binaries/llama-helper-x86_64-unknown-linux-gnu
+          echo "test" > frontend/src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu
+          chmod +x frontend/src-tauri/binaries/*
+
+      - name: Run security fuzz test suite under AddressSanitizer
+        run: |
+          RUSTFLAGS="-Zsanitizer=address" \
+            cargo +nightly test --target x86_64-unknown-linux-gnu -p minomeet --test security_fuzz -- --nocapture

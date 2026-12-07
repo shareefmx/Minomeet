@@ -10,6 +10,9 @@ concurrency:
 jobs:
   verify-release-config:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
     steps:
       - name: Verify app and updater configuration
         shell: bash
@@ -38,7 +41,7 @@ jobs:
       version: ${{ steps.get-version.outputs.version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -57,7 +60,7 @@ jobs:
 
       - name: Create draft release
         id: create-release
-        uses: actions/github-script@v9
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const fs = require('fs');
@@ -131,8 +134,11 @@ jobs:
   validate-and-publish:
     needs: [create-release, build-installers]
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.create-release.outputs.version }}
@@ -140,7 +146,7 @@ jobs:
       REPOSITORY: ${{ github.repository }}
     steps:
       - name: Checkout release configuration
-        uses: actions/checkout@v7
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
 
@@ -270,6 +276,36 @@ jobs:
             echo "GPG_PRIVATE_KEY not configured; skipping optional SHA256SUMS.txt.asc signature."
           fi
 
+      - name: Generate SPDX & CycloneDX SBOMs
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: release-assets/minomeet-sbom.spdx.json
+
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: release-assets/minomeet-sbom.cdx.json
+
+      - name: Attest build provenance for release installers
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d929409be # v2
+        with:
+          subject-path: |
+            release-assets/*.dmg
+            release-assets/*.msi
+            release-assets/*.exe
+            release-assets/*.deb
+            release-assets/*.AppImage
+
+      - name: Upload SBOMs and publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "v$VERSION" release-assets/minomeet-sbom.spdx.json --clobber
+          gh release upload "v$VERSION" release-assets/minomeet-sbom.cdx.json --clobber
           gh release edit "v$VERSION" --draft=false --latest
 
       - name: Summarize published downloads

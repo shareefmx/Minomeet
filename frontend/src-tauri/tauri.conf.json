@@ -89,7 +89,7 @@
         "longDescription": "Minomeet AI is a privacy-first AI meeting assistant that captures, transcribes, and summarizes meetings entirely on your local infrastructure. Real-time neural speech-to-text, structured Executive MOMs, and multi-model AI orchestration.",
         "category": "Productivity",
         "publisher": "Minomeet",
-        "homepage": "https://minomeet.ai",
+        "homepage": "https://www.minomeet.in",
         "targets": [
             "deb",
             "appimage",

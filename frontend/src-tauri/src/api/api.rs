@@ -1502,6 +1502,28 @@ pub async fn api_get_custom_openai_config<R: Runtime>(
     }
 }
 
+fn validate_custom_endpoint_url(raw_endpoint: &str) -> Result<url::Url, String> {
+    let parsed = url::Url::parse(raw_endpoint.trim())
+        .map_err(|_| "Endpoint must be a valid http:// or https:// URL".to_string())?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err("Endpoint must start with http:// or https://".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "Endpoint URL must contain a valid host".to_string())?
+        .to_ascii_lowercase();
+    // Block cloud metadata and unspecified addresses to reduce SSRF exposure
+    if host == "169.254.169.254"
+        || host.starts_with("169.254.")
+        || host == "metadata.google.internal"
+        || host == "0.0.0.0"
+    {
+        return Err("Refusing link-local metadata or unspecified endpoint host".to_string());
+    }
+    Ok(parsed)
+}
+
 /// Tests the connection to a custom OpenAI-compatible endpoint
 /// Makes a minimal request to verify the endpoint is reachable and responds correctly
 #[tauri::command]
@@ -1511,18 +1533,15 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
     api_key: Option<String>,
     model: String,
 ) -> Result<serde_json::Value, String> {
-    let endpoint_origin = url_origin_for_log(&endpoint);
+    let parsed_endpoint = validate_custom_endpoint_url(&endpoint)?;
+    let endpoint_origin = url_origin_for_log(parsed_endpoint.as_str());
     log_info!(
         "Custom OpenAI connection test requested; endpoint_origin={}, model={}",
         endpoint_origin,
         model
     );
 
-    if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
-        return Err("Endpoint must start with http:// or https://".to_string());
-    }
-
-    let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
+    let url = format!("{}/chat/completions", parsed_endpoint.as_str().trim_end_matches('/'));
     let test_request = serde_json::json!({
         "model": model,
         "messages": [{"role": "user", "content": "Hi"}],
@@ -1970,7 +1989,7 @@ pub async fn api_test_ai_connection<R: Runtime>(
 
 #[cfg(test)]
 mod external_url_tests {
-    use super::parse_external_url;
+    use super::{parse_external_url, validate_custom_endpoint_url};
 
     #[test]
     fn external_url_preserves_https_query_parameters_and_escapes() {
@@ -1993,5 +2012,14 @@ mod external_url_tests {
         ] {
             assert!(parse_external_url(raw).is_err(), "accepted {raw:?}");
         }
+    }
+
+    #[test]
+    fn custom_endpoint_blocks_metadata_and_invalid_schemes() {
+        assert!(validate_custom_endpoint_url("http://localhost:11434/v1").is_ok());
+        assert!(validate_custom_endpoint_url("https://api.example.com/v1").is_ok());
+        assert!(validate_custom_endpoint_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_custom_endpoint_url("http://metadata.google.internal/").is_err());
+        assert!(validate_custom_endpoint_url("file:///etc/passwd").is_err());
     }
 }

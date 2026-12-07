@@ -234,6 +234,36 @@ pub struct AudioRecoveryStatus {
     pub message: String,
 }
 
+fn resolve_safe_checkpoints_dir(meeting_folder: &str) -> Result<(PathBuf, PathBuf), String> {
+    let trimmed = meeting_folder.trim();
+    if trimmed.is_empty() {
+        return Err("Meeting folder path cannot be empty".to_string());
+    }
+    let folder_path = PathBuf::from(trimmed);
+    if folder_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err("Refusing checkpoint operation on traversal path".to_string());
+    }
+    if folder_path.parent().is_none() {
+        return Err("Refusing checkpoint operation on filesystem root".to_string());
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&folder_path) {
+        if meta.file_type().is_symlink() {
+            return Err("Refusing checkpoint operation on symlinked meeting folder".to_string());
+        }
+    }
+    let checkpoints_dir = folder_path.join(".checkpoints");
+    if let Ok(meta) = std::fs::symlink_metadata(&checkpoints_dir) {
+        if meta.file_type().is_symlink() {
+            return Err("Refusing checkpoint operation on symlinked checkpoints directory".to_string());
+        }
+    }
+    Ok((folder_path, checkpoints_dir))
+}
+
+fn escape_ffmpeg_concat_path(path: &std::path::Path) -> String {
+    path.display().to_string().replace('\'', "'\\''")
+}
+
 /// Recover audio from checkpoint files
 /// This is called by the transcript recovery system to merge audio chunks after a crash
 #[tauri::command]
@@ -243,8 +273,7 @@ pub async fn recover_audio_from_checkpoints(
 ) -> Result<AudioRecoveryStatus, String> {
     info!("Starting audio recovery");
 
-    let folder_path = PathBuf::from(&meeting_folder);
-    let checkpoints_dir = folder_path.join(".checkpoints");
+    let (folder_path, checkpoints_dir) = resolve_safe_checkpoints_dir(&meeting_folder)?;
 
     // Check if checkpoints directory exists
     if !checkpoints_dir.exists() {
@@ -293,7 +322,7 @@ pub async fn recover_audio_from_checkpoints(
     for entry in &checkpoint_files {
         let path = entry.path().canonicalize()
             .map_err(|e| format!("Failed to canonicalize path: {}", e))?;
-        concat_content.push_str(&format!("file '{}'\n", path.display()));
+        concat_content.push_str(&format!("file '{}'\n", escape_ffmpeg_concat_path(&path)));
     }
 
     std::fs::write(&concat_file_path, concat_content)
@@ -375,8 +404,7 @@ pub async fn recover_audio_from_checkpoints(
 pub async fn cleanup_checkpoints(meeting_folder: String) -> Result<(), String> {
     info!("Cleaning up checkpoints");
 
-    let folder_path = PathBuf::from(&meeting_folder);
-    let checkpoints_dir = folder_path.join(".checkpoints");
+    let (_folder_path, checkpoints_dir) = resolve_safe_checkpoints_dir(&meeting_folder)?;
 
     if checkpoints_dir.exists() {
         std::fs::remove_dir_all(&checkpoints_dir)
@@ -393,8 +421,7 @@ pub async fn cleanup_checkpoints(meeting_folder: String) -> Result<(), String> {
 /// Returns true if .checkpoints/ directory exists and contains .mp4 files
 #[tauri::command]
 pub async fn has_audio_checkpoints(meeting_folder: String) -> Result<bool, String> {
-    let folder_path = PathBuf::from(&meeting_folder);
-    let checkpoints_dir = folder_path.join(".checkpoints");
+    let (_folder_path, checkpoints_dir) = resolve_safe_checkpoints_dir(&meeting_folder)?;
 
     // Check if checkpoints directory exists
     if !checkpoints_dir.exists() {
@@ -470,5 +497,13 @@ mod tests {
         let result = saver.finalize().await;
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("No audio checkpoints"));
+    }
+
+    #[test]
+    fn test_resolve_safe_checkpoints_dir_rejects_traversal_and_root() {
+        assert!(resolve_safe_checkpoints_dir("").is_err());
+        assert!(resolve_safe_checkpoints_dir("/").is_err());
+        assert!(resolve_safe_checkpoints_dir("/tmp/../etc").is_err());
+        assert!(escape_ffmpeg_concat_path(std::path::Path::new("/tmp/Team's Meeting/a.mp4")).contains("'\\''"));
     }
 }

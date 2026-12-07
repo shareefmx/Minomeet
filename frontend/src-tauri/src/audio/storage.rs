@@ -974,14 +974,27 @@ pub async fn api_get_storage_stats<R: Runtime>(
     Ok(response)
 }
 
-/// Safely opens a mail client via standard mailto URI.
-/// Validates scheme to prevent arbitrary process execution.
-#[tauri::command]
-pub async fn open_mailto(url: String) -> Result<(), String> {
+pub fn validate_mailto_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Invalid mailto URI: control characters are not permitted".to_string());
+    }
     if !trimmed.starts_with("mailto:") {
         return Err("Invalid mailto URI: scheme must be mailto:".to_string());
     }
+    let parsed = url::Url::parse(trimmed).map_err(|_| "Invalid mailto URI format".to_string())?;
+    if parsed.scheme() != "mailto" {
+        return Err("Invalid mailto URI: scheme must be mailto:".to_string());
+    }
+    Ok(parsed.to_string())
+}
+
+/// Safely opens a mail client via standard mailto URI.
+/// Validates scheme and control characters to prevent URI/header injection.
+#[tauri::command]
+pub async fn open_mailto(url: String) -> Result<(), String> {
+    let validated = validate_mailto_url(&url)?;
+    let trimmed = validated.as_str();
 
     info!("Opening mailto via native desktop handler");
 
@@ -1294,11 +1307,11 @@ mod tests {
 
     #[test]
     fn test_open_mailto_validation() {
-        let invalid = "http://example.com";
-        assert!(!invalid.starts_with("mailto:"));
-
-        let invalid_script = "mailto:a@b.com; rm -rf /";
-        assert!(invalid_script.starts_with("mailto:"));
+        assert!(validate_mailto_url("mailto:team@minomeet.in?subject=Summary").is_ok());
+        assert!(validate_mailto_url("http://example.com").is_err());
+        assert!(validate_mailto_url("javascript:alert(1)").is_err());
+        assert!(validate_mailto_url("mailto:a@b.com\r\nBcc:evil@example.com").is_err());
+        assert!(validate_mailto_url("mailto:a@b.com\0").is_err());
     }
 
     #[test]

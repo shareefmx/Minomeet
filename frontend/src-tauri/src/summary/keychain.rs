@@ -1,4 +1,5 @@
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use log::{info, warn};
 
 const SERVICE_NAME: &str = "minomeet-ai";
@@ -10,7 +11,39 @@ pub fn account_for_provider(provider: &str) -> String {
     format!("minomeet.provider.{}", norm)
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn format_security_add_command(service: &str, account: &str, key: &str) -> Result<String, String> {
+    let trimmed = key.trim();
+    for (label, value) in [("service", service), ("account", account), ("key", trimmed)] {
+        if value.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
+            return Err(format!("Invalid control character in keychain {}", label));
+        }
+    }
+    let esc = |s: &str| {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('"');
+        for ch in s.chars() {
+            match ch {
+                '\\' | '"' => {
+                    out.push('\\');
+                    out.push(ch);
+                }
+                _ => out.push(ch),
+            }
+        }
+        out.push('"');
+        out
+    };
+    Ok(format!(
+        "add-generic-password -s {} -a {} -w {} -U\n",
+        esc(service),
+        esc(account),
+        esc(trimmed)
+    ))
+}
+
 /// Securely stores an API key in the macOS Keychain under a specific account name.
+/// Passes the secret over stdin (`security -i`) so it never appears in process CLI arguments.
 pub fn set_key_for_account(account: &str, key: &str) -> Result<(), String> {
     if key.trim().is_empty() {
         return delete_key_for_account(account);
@@ -18,16 +51,26 @@ pub fn set_key_for_account(account: &str, key: &str) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     {
-        let output = Command::new("/usr/bin/security")
-            .arg("add-generic-password")
-            .arg("-s")
-            .arg(SERVICE_NAME)
-            .arg("-a")
-            .arg(account)
-            .arg("-w")
-            .arg(key.trim())
-            .arg("-U")
-            .output();
+        let script = format_security_add_command(SERVICE_NAME, account, key)?;
+        let mut child = Command::new("/usr/bin/security")
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                warn!("Failed to spawn security command for {}: {}", account, e);
+                e.to_string()
+            })?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(script.as_bytes()).map_err(|e| {
+                warn!("Failed to send keychain payload for {}: {}", account, e);
+                e.to_string()
+            })?;
+        }
+
+        let output = child.wait_with_output();
 
         match output {
             Ok(out) if out.status.success() => {
@@ -48,6 +91,7 @@ pub fn set_key_for_account(account: &str, key: &str) -> Result<(), String> {
 
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = account;
         Err("macOS Keychain is only supported on macOS".to_string())
     }
 }
@@ -180,5 +224,14 @@ mod tests {
         assert_eq!(account_for_provider("Claude"), "minomeet.provider.claude");
         assert_eq!(account_for_provider("google"), "minomeet.provider.gemini");
         assert_eq!(account_for_provider("custom"), "minomeet.provider.custom-openai");
+    }
+
+    #[test]
+    fn test_format_security_add_command_escapes_and_blocks_newlines() {
+        let cmd = format_security_add_command("minomeet-ai", "minomeet.provider.openai", r#"sk-"test"\key"#).unwrap();
+        assert!(cmd.starts_with("add-generic-password -s \"minomeet-ai\" "));
+        assert!(cmd.contains(r#""sk-\"test\"\\key""#));
+        assert!(format_security_add_command("minomeet-ai", "acct", "bad\nline").is_err());
+        assert!(format_security_add_command("minomeet-ai", "acct", "bad\0null").is_err());
     }
 }

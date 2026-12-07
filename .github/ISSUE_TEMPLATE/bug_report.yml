@@ -1,0 +1,59 @@
+name: Bug Report
+description: Report a crash, incorrect behavior, or packaging issue in Minomeet AI.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! **Do not paste private meeting audio/transcripts, API keys, or OAuth tokens.**
+        If you found a **security vulnerability**, please report it privately instead via [Security Advisories](https://github.com/shareefmx/Minomeet/security/advisories/new).
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating System & Architecture
+      options:
+        - macOS (Apple Silicon / arm64)
+        - macOS (Intel / x64)
+        - Windows (x64)
+        - Linux (Debian / Ubuntu .deb)
+        - Linux (AppImage)
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Minomeet Version
+      description: Found in Settings -> General or the installer filename.
+      placeholder: "0.1.30"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and any visible error message.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Minomeet...
+        2. Click...
+        3. Observe error...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs or diagnostic output
+      description: Remove any API keys, tokens, email addresses, or private meeting text before pasting.

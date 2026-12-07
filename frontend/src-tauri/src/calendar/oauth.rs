@@ -47,6 +47,21 @@ async fn accept_connection(
     }
 }
 
+fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub async fn start_oauth_listener(
     expected_state: String,
     cancel_rx: oneshot::Receiver<()>,
@@ -75,12 +90,20 @@ pub async fn start_oauth_listener(
             res = accept_connection(&ipv4_listener, ipv6_listener.as_ref()) => {
                 match res {
                     Ok((mut stream, _)) => {
-                        let mut buffer = [0u8; 4096];
-                        let n = match stream.read(&mut buffer).await {
-                            Ok(bytes) => bytes,
-                            Err(e) => return Err(format!("Socket read error: {}", e)),
-                        };
-                        let req_text = String::from_utf8_lossy(&buffer[..n]);
+                        let mut buffer = Vec::with_capacity(4096);
+                        let mut chunk = [0u8; 2048];
+                        loop {
+                            let n = match stream.read(&mut chunk).await {
+                                Ok(0) => break,
+                                Ok(bytes) => bytes,
+                                Err(e) => return Err(format!("Socket read error: {}", e)),
+                            };
+                            buffer.extend_from_slice(&chunk[..n]);
+                            if buffer.windows(4).any(|w| w == b"\r\n\r\n") || buffer.len() >= 16_384 {
+                                break;
+                            }
+                        }
+                        let req_text = String::from_utf8_lossy(&buffer);
 
                         let first_line = req_text.lines().next().unwrap_or("");
                         let parts: Vec<&str> = first_line.split_whitespace().collect();
@@ -155,7 +178,8 @@ pub async fn start_oauth_listener(
                                 redirect_uri_for_log
                             );
 
-                            let html = format!(r##"<!DOCTYPE html><html><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f9fafb;"><div style="background:#fff;border:1px solid #fee2e2;border-radius:16px;padding:32px;max-width:540px;text-align:center;"><h1 style="color:#dc2626;font-size:18px;">Sign-in error</h1><p style="color:#111827;font-size:13px;word-break:break-word;line-height:1.5;">{}</p></div></body></html>"##, display_err);
+                            let escaped_err = html_escape(&display_err);
+                            let html = format!(r##"<!DOCTYPE html><html><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f9fafb;"><div style="background:#fff;border:1px solid #fee2e2;border-radius:16px;padding:32px;max-width:540px;text-align:center;"><h1 style="color:#dc2626;font-size:18px;">Sign-in error</h1><p style="color:#111827;font-size:13px;word-break:break-word;line-height:1.5;">{}</p></div></body></html>"##, escaped_err);
                             let resp = format!("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", html.len(), html);
                             let _ = stream.write_all(resp.as_bytes()).await;
                             return Err(display_err);
@@ -394,5 +418,28 @@ mod tests {
         let err_msg = res.unwrap_err();
         assert!(err_msg.contains("invalid_request"));
         assert!(err_msg.contains("The provided value for the input parameter 'redirect_uri' is not valid"));
+    }
+
+    #[tokio::test]
+    async fn test_oauth_listener_escapes_html_error_reflection() {
+        let state = "xss_err_state".to_string();
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let (port, handle) = start_oauth_listener(state.clone(), cancel_rx, "google").await.unwrap();
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(format!(
+                "http://127.0.0.1:{}/callback?error=access_denied&error_description=%3Cscript%3Ealert(1)%3C%2Fscript%3E&state={}",
+                port, state
+            ))
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+        let body = resp.text().await.unwrap();
+        assert!(!body.contains("<script>alert(1)</script>"));
+        assert!(body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(handle.await.unwrap().is_err());
     }
 }

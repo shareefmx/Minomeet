@@ -1,0 +1,148 @@
+name: CI Quality & Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-checks:
+    name: Frontend Typecheck, Lint & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 12.21.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript strict typecheck
+        working-directory: frontend
+        run: pnpm typecheck
+
+      - name: Check critical ESLint hook rules
+        working-directory: frontend
+        run: |
+          ./node_modules/.bin/eslint src --format json > eslint-report.json || true
+          python3 - <<'PY'
+          import json
+          data = json.load(open("eslint-report.json"))
+          hook_errs = [
+              (f["filePath"], m["line"], m["message"])
+              for f in data
+              for m in f.get("messages", [])
+              if m.get("ruleId") == "react-hooks/rules-of-hooks"
+          ]
+          if hook_errs:
+              for e in hook_errs:
+                  print("HOOK ERROR:", e)
+              raise SystemExit(1)
+          print("Zero react-hooks/rules-of-hooks errors.")
+          PY
+
+      - name: Run frontend unit & security tests with coverage
+        working-directory: frontend
+        run: pnpm test:coverage
+
+  scripts-and-contracts:
+    name: Portability & Release Verification Scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+
+      - name: Run macOS dylib check regression tests
+        run: |
+          bash -n scripts/check-dylibs.sh scripts/test-check-dylibs.sh
+          ./scripts/test-check-dylibs.sh
+
+      - name: Run Linux package verification regression tests
+        run: |
+          bash -n scripts/verify-linux-packages.sh scripts/test-verify-linux-packages.sh
+          ./scripts/test-verify-linux-packages.sh
+
+      - name: Run portable GGML verifier unit tests
+        run: node --test .github/verify-portable-ggml.test.cjs
+
+  rust-tests:
+    name: Rust Formatting, Clippy & Security/Unit Tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      SKIP_FFMPEG_DOWNLOAD: "1"
+      LZMA_API_STATIC: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Linux Tauri build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Restore Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Prepare frontend out directory and placeholder sidecars for test build
+        run: |
+          mkdir -p frontend/out frontend/src-tauri/binaries
+          touch frontend/out/index.html
+          echo "test" > frontend/src-tauri/binaries/llama-helper-x86_64-unknown-linux-gnu
+          echo "test" > frontend/src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu
+          chmod +x frontend/src-tauri/binaries/*
+
+      - name: Check formatting on security & integration tests
+        run: |
+          rustfmt --edition 2021 --check frontend/src-tauri/tests/security_fuzz.rs
+          cargo fmt --manifest-path frontend/src-tauri/Cargo.toml --check || echo "::warning::Legacy files have pre-existing formatting differences"
+
+      - name: Run Clippy on minomeet tests
+        run: cargo clippy -p minomeet --tests --message-format=short
+
+      - name: Run security fuzz and build idempotency integration tests
+        run: cargo test -p minomeet --test security_fuzz --test build_idempotency
+
+      - name: Run Rust backend unit tests
+        run: cargo test -p minomeet --lib

@@ -185,6 +185,13 @@ export function resolveDocumentData(
   };
 }
 
+export function sanitizeHexColor(raw?: string | null): string {
+  const candidate = typeof raw === 'string' ? raw.trim() : '';
+  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(candidate)
+    ? candidate
+    : '#2563eb';
+}
+
 /**
  * Generates the inner A4 document HTML for preview, print, or Word export.
  */
@@ -194,7 +201,7 @@ export function renderMomDocumentHtml(
   options?: { embedBodyOnly?: boolean; forWord?: boolean; forPrint?: boolean }
 ): string {
   const doc = resolveDocumentData(template, sourceData);
-  const accentColor = template.accentColor || '#2563eb';
+  const accentColor = sanitizeHexColor(template.accentColor);
   const sections = normalizeSections(template.sections);
 
   // Render individual sections

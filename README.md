@@ -38,6 +38,10 @@
 </p>
 
 <p align="center">
+  <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" alt="OpenSSF Best Practices" /></a>
+</p>
+
+<p align="center">
   <b>Bot-Free System &amp; Mic Capture • On-Device Parakeet &amp; Whisper STT • Local Built-In AI (Qwen 3.5) + 7 Providers • PDF / DOCX / Markdown Exports</b>
 </p>
 
@@ -246,7 +250,7 @@ pnpm test            # Run Bun frontend unit & integration tests
 pnpm tauri:build     # Build Tauri desktop bundle for current OS
 ```
 
-- **Optional Calendar OAuth Configuration:** Release builds already include desktop client configuration. For custom builds, set `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID` using [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example) and keep real secrets out of Git. See the [build, release, and CI guide](docs/07-build-release-ci.md) for sidecar bundling and multi-arch macOS packaging.
+- **Optional Calendar OAuth Configuration:** Release builds configure desktop OAuth settings (`MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_GOOGLE_CLIENT_SECRET`, and `MINOMEET_MICROSOFT_CLIENT_ID`) at build time; see [BUILD.md](BUILD.md), [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example), and [`docs/07-build-release-ci.md`](docs/07-build-release-ci.md). Keep real `.env` secrets out of Git.
 
 ---
 
@@ -314,9 +318,9 @@ Minomeet/
 │   │   └── utils/                 # aiModelConfig.ts, MOM templates & PDF/DOCX/MD renderers
 │   ├── src-tauri/
 │   │   ├── binaries/              # Bundled sidecars (ffmpeg, llama-helper) per target triple
-│   │   ├── capabilities/          # Tauri v2 capability & filesystem permission scopes
 │   │   ├── migrations/            # SQLite schema migrations
 │   │   ├── templates/             # Built-in Minutes of Meeting JSON templates
+│   │   ├── tauri.conf.json        # Tauri v2 window, CSP, capabilities, bundle & updater config
 │   │   └── src/
 │   │       ├── audio/             # Dual CPAL capture, device management, FFmpeg media import
 │   │       ├── calendar/          # Google & Microsoft PKCE OAuth + AES-256-GCM local token store
@@ -349,21 +353,27 @@ Minomeet is engineered around strict local ownership of your meetings:
 - **Zero Bots & Zero Mandatory Cloud:** Audio recording, imported `.mp3`/`.wav`/`.mp4`/`.mov`/`.mkv` decoding, and speech transcription run on your hardware. No bot ever joins your Zoom, Meet, or Teams calls.
 - **Local SQLite & Portable Archives:** Meetings, transcripts, MOM documents, tags, and model files live on your device in local SQLite storage with built-in JSON backup and restore.
 - **Calendar OAuth Protection:** Google Calendar and Microsoft Outlook integrations use OAuth with PKCE over a local loopback callback (`calendar.readonly` primary-calendar scope on Google). Access and refresh tokens are encrypted locally with **AES-256-GCM** (with `0600` Unix permissions on the key/ciphertext files) or can optionally use your OS Keychain in **Settings → Meetings**. Calendar data stays on your device and is never sent to AI providers, complying with the [Google API Services User Data Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) including Limited Use requirements.
-- **Credential Handling:** On macOS, API keys for optional cloud AI providers are stored via macOS Keychain (`summary/keychain.rs`), and the frontend receives masked key status.
+- **Credential Handling:** On macOS, API keys for optional cloud AI providers are stored via macOS Keychain (`summary/keychain.rs` using `/usr/bin/security -i` over `stdin`), and the frontend receives masked key status while stripping `apiKey` fields from `localStorage` and JSON backups.
 - **Explicit Network Boundaries:** Minomeet collects no third-party telemetry. Outbound network requests occur only when you connect a calendar account, download models from Hugging Face, use an optional cloud AI provider, check GitHub for updates, or explicitly send selected action items to a user-configured webhook URL.
-- **Portable, Verified Release Builds:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`, and ship with per-release `SHA256SUMS.txt` checksums.
+- **Portable, Verified Release Builds:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`, and ship with `SHA256SUMS.txt`, SPDX/CycloneDX SBOMs, and GitHub Artifact Attestations.
 
-See our [Security Policy](SECURITY.md) to report vulnerabilities privately, [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
+| Badge | Compliance & Description |
+|---|---|
+| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **OpenSSF Best Practices (Passing — [Project 17654](https://www.bestpractices.dev/projects/17654)):** Self-certification of open-source security, quality, change-control, reporting, and DevSecOps best practices. See [`OPENSSF_COMPLIANCE_REPORT.md`](OPENSSF_COMPLIANCE_REPORT.md) and [`docs/OPENSSF_COMPLIANCE.md`](docs/OPENSSF_COMPLIANCE.md) for the full 67-criterion audit. *(Not an independent third-party audit.)* |
+
+See our [Security Policy](SECURITY.md) to report vulnerabilities privately, [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
 ---
 
 ## 📚 Project Documentation, Contributing & License
 
-- [Documentation Index](docs/README.md) · [Product Overview](docs/01-overview.md) · [Repository Map](docs/02-repository-map.md)
+- [Documentation Index](docs/README.md) · [Build Guide](BUILD.md) · [Product Overview](docs/01-overview.md) · [Repository Map](docs/02-repository-map.md)
 - [System Architecture](docs/03-system-architecture.md) · [Data & Storage](docs/04-data-and-storage.md) · [Tauri Commands & Events](docs/05-tauri-commands-and-events.md)
-- [Frontend Guide](docs/06-frontend.md) · [Build, Release & CI](docs/07-build-release-ci.md) · [Testing Guide](docs/09-testing.md) · [macOS Signing Report](docs/MACOS_SIGNING_AND_DISTRIBUTION_REPORT.md)
+- [Frontend Guide](docs/06-frontend.md) · [Build, Release & CI](docs/07-build-release-ci.md) · [Testing Guide](docs/09-testing.md) · [Security Architecture](docs/SECURITY_ARCHITECTURE.md)
+- [Cryptography](docs/CRYPTOGRAPHY.md) · [Static Analysis](docs/STATIC_ANALYSIS.md) · [Dynamic Analysis](docs/DYNAMIC_ANALYSIS.md) · [Release Security](docs/RELEASE_SECURITY.md) · [OpenSSF Report](OPENSSF_COMPLIANCE_REPORT.md)
+- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) · [Security Policy](SECURITY.md)
 
-Found a bug or have an idea? Open an [issue](https://github.com/shareefmx/Minomeet/issues) or submit feedback via [minomeet.in/feedback](https://www.minomeet.in/feedback/).  
+Found a bug or have an idea? Open an [issue](https://github.com/shareefmx/Minomeet/issues/new/choose) or submit feedback via [minomeet.in/feedback](https://www.minomeet.in/feedback/).  
 Distributed under the **MIT License** — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---

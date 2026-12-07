@@ -5,10 +5,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: build-test-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
     permissions:
-      contents: write
+      contents: read
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -32,4 +37,3 @@ jobs:
       asset-prefix: "minomeet-test"
       upload-artifacts: true
       is-debug-build: ${{ contains(matrix.args, '--debug') }}
-    secrets: inherit

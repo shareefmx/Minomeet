@@ -32,6 +32,8 @@
         "tauri:build:openblas": "node scripts/tauri-auto.js build openblas",
         "tauri:build:hipblas": "node scripts/tauri-auto.js build hipblas",
         "test": "bun test",
+        "test:coverage": "bun test --coverage",
+        "typecheck": "tsc --noEmit",
         "lint": "next lint"
     },
     "dependencies": {
@@ -106,6 +108,7 @@
         "prosemirror-tables": "1.8.1"
     },
     "devDependencies": {
+        "@eslint/eslintrc": "^3.3.7",
         "@tailwindcss/container-queries": "^0.1.1",
         "@tailwindcss/typography": "^0.5.15",
         "@tauri-apps/cli": "^2.1.0",
@@ -117,6 +120,8 @@
         "@types/react-test-renderer": "18.3.1",
         "autoprefixer": "^10.0.1",
         "concurrently": "^8.2.2",
+        "eslint": "^9.39.5",
+        "eslint-config-next": "15.5.9",
         "postcss": "^8",
         "react-test-renderer": "18.3.1",
         "tailwindcss": "^3.4.1",
