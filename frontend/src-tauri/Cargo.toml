@@ -59,7 +59,7 @@ openmp = ["whisper-rs/openmp"]     # OpenMP parallel processing
 tauri-build = { version = "2.3.0", features = [] }
 reqwest = { version = "0.11", features = ["blocking", "multipart", "json", "stream"] }
 which = "6.0.1"
-zip = { version = "2.2", default-features = false, features = ["deflate"] } # ZIP extraction (Windows, macOS)
+zip = { version = "4.6", default-features = false, features = ["deflate"] } # ZIP extraction (Windows, macOS)
 tar = "0.4"           # TAR extraction (Linux)
 xz2 = { version = "0.1", features = ["static"] } # Static XZ support for Linux archives
 flate2 = "1.0"        # GZ decompression (macOS)
@@ -77,7 +77,7 @@ uuid = { version = "1.0", features = ["v4", "serde"] }
 sha2 = "0.10.8"
 base64 = "0.22.1"
 flate2 = "1.0"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "4.6", default-features = false, features = ["deflate"] }
 tar = "0.4"
 xz2 = { version = "0.1", features = ["static"] }
 
