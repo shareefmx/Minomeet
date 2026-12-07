@@ -353,7 +353,7 @@ Minomeet is engineered around strict local ownership of your meetings:
 - **Explicit Network Boundaries:** Minomeet collects no third-party telemetry. Outbound network requests occur only when you connect a calendar account, download models from Hugging Face, use an optional cloud AI provider, check GitHub for updates, or explicitly send selected action items to a user-configured webhook URL.
 - **Portable, Verified Release Builds:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`, and ship with per-release `SHA256SUMS.txt` checksums.
 
-See [`docs/08-security-privacy.md`](docs/08-security-privacy.md) and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
+See our [Security Policy](SECURITY.md) to report vulnerabilities privately, [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
 ---
 
