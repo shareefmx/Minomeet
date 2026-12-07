@@ -801,6 +801,14 @@ jobs:
             echo "No AppImage found to process"
           fi
 
+      - name: Verify Linux packages (.deb and AppImage)
+        if: contains(inputs.platform, 'ubuntu')
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/test-verify-linux-packages.sh
+          scripts/verify-linux-packages.sh --bundle-dir "target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle"
+
       - name: Sign and upload Linux release packages
         if: runner.os == 'Linux' && inputs.release-id != ''
         env:

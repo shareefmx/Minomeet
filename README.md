@@ -174,8 +174,34 @@ Minomeet is ad-hoc signed without a paid Apple Developer certificate and is **no
 Run the `.exe` or `.msi` installer. Because installers are currently unsigned, SmartScreen may appear — verify `SHA256SUMS.txt` and choose **More info → Run anyway** ([Microsoft guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)).
 
 #### Linux
-- **Debian / Ubuntu:** Verify checksums, then run `sudo apt install ./Minomeet_*.deb`.
-- **AppImage:** Verify checksums, then run `chmod +x ./Minomeet_*.AppImage && ./Minomeet_*.AppImage`.
+- **Debian / Ubuntu:** Install with `sudo apt install ./Minomeet_*.deb`.
+- **AppImage:** Make it executable and launch:
+  ```sh
+  chmod +x ./Minomeet_*.AppImage
+  ./Minomeet_*.AppImage
+  ```
+
+### Verify Your Download
+
+Always verify downloaded installers against `SHA256SUMS.txt` from the GitHub release before installing:
+
+```sh
+# macOS
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+
+# Linux
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+When GPG release signatures (`SHA256SUMS.txt.asc` and `minomeet-release.asc`) are attached to a release, verify the checksum manifest before checking your download:
+
+```sh
+gpg --import minomeet-release.asc
+gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+On Debian/Ubuntu, you can also inspect installed binary paths and shared libraries with `dpkg -L minomeet` (or check the `.deb` directly with `scripts/verify-linux-packages.sh`).
 
 </details>
 
