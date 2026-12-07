@@ -64,7 +64,7 @@ Both measures exceed the OpenSSF Best Practices Silver **50%** threshold without
 
 ## Policy & Commands
 
-Per [`docs/TESTING_POLICY.md`](./TESTING_POLICY.md), every user-facing bug fix must include a regression test covering the failure mode:
+Per [`docs/TESTING_POLICY.md`](TESTING_POLICY.md), every user-facing bug fix must include a regression test covering the failure mode:
 
 ```sh
 cd frontend && pnpm test:coverage

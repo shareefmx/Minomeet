@@ -22,5 +22,5 @@ We welcome first-time and long-term external contributors across UI/UX, Rust aud
 
 - Browse starter and open tasks using [`good-first-issue`](https://github.com/shareefmx/Minomeet/labels/good-first-issue) and [`help-wanted`](https://github.com/shareefmx/Minomeet/labels/help-wanted) labels.
 - Check our development priorities in [ROADMAP.md](ROADMAP.md).
-- Follow the quick local setup guide in [docs/DEVELOPMENT_SETUP.md](docs/DEVELOPMENT_SETUP.md).
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) for DCO sign-off, SPDX license headers, and automated verification commands before opening a pull request.
+- Follow the quick local setup guide in [docs/DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md).
+- Read [CONTRIBUTING.md](../CONTRIBUTING.md) for DCO sign-off, SPDX license headers, and automated verification commands before opening a pull request.

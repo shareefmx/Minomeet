@@ -4,7 +4,7 @@ This document defines operational recovery procedures, succession considerations
 
 ## 1. Honest Bus Factor & OpenSSF Status Assessment
 
-- **Current Actual Bus Factor:** **`1`** (all GitHub admin, release, signing, domain/DNS, and security responsibilities currently sit with a single individual: Muhammed Shareef / `@shareefmx`; see [MAINTAINERS.md](../MAINTAINERS.md)).
+- **Current Actual Bus Factor:** **`1`** (all GitHub admin, release, signing, domain/DNS, and security responsibilities currently sit with a single individual: Muhammed Shareef / `@shareefmx`; see [MAINTAINERS.md](MAINTAINERS.md)).
 - **OpenSSF Silver Status Guidance:**
   - `bus_factor` (`>= 2` active maintainers with commit/admin access): **Unmet** until at least one additional trusted maintainer holds active commit/recovery privileges and contributes regularly.
   - `access_continuity` (documented & verified recovery allowing another trusted individual to resume operations within 7 days): **Unmet** until offline encrypted succession escrow / GitHub emergency delegate + DNS/domain/signing recovery arrangements are established with a verified secondary holder.

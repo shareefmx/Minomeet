@@ -2,7 +2,7 @@
 
 - **OpenSSF Project URL:** https://www.bestpractices.dev/projects/17654
 - **Assessment Tier:** Passing (`100%` of Passing-level criteria marked met as a self-certification of open-source best practices; *this is not an independent security audit or certification*).
-- **Full Criterion-by-Criterion Audit Report:** [OPENSSF_COMPLIANCE_REPORT.md](../OPENSSF_COMPLIANCE_REPORT.md)
+- **Full Criterion-by-Criterion Audit Report:** [OPENSSF_COMPLIANCE_REPORT.md](OPENSSF_COMPLIANCE_REPORT.md)
 
 ## Quick Reference to Supporting Artifacts
 

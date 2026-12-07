@@ -1,6 +1,6 @@
 # Security Researcher Acknowledgments
 
-Minomeet AI gratefully values security researchers, contributors, and community members who report vulnerabilities privately and practice coordinated vulnerability disclosure under [SECURITY.md](SECURITY.md) and [docs/VULNERABILITY_RESPONSE.md](docs/VULNERABILITY_RESPONSE.md).
+Minomeet AI gratefully values security researchers, contributors, and community members who report vulnerabilities privately and practice coordinated vulnerability disclosure under [SECURITY.md](../SECURITY.md) and [docs/VULNERABILITY_RESPONSE.md](VULNERABILITY_RESPONSE.md).
 
 ---
 

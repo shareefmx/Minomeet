@@ -19,13 +19,18 @@ mock.module('../../src/components/ui/select', () => ({
   SelectValue: () => <span />,
 }));
 const { DeviceSelection } = await import('../../src/components/DeviceSelection');
+const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
 let renderer: ReactTestRenderer | undefined;
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
-  Reflect.deleteProperty(globalThis, 'window');
+  if (originalWindowDescriptor) {
+    Object.defineProperty(globalThis, 'window', originalWindowDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, 'window');
+  }
 });
 test('recording device settings render after loading without OS plugin internals', async () => {
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: {} });
   await act(async () => {
     renderer = create(<DeviceSelection selectedDevices={{ micDevice: null, systemDevice: null }} onDeviceChange={() => {}} />);
   });
@@ -33,7 +38,7 @@ test('recording device settings render after loading without OS plugin internals
 });
 
 test('unavailable saved selections remain selected without resetting preferences', async () => {
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: {} });
   const changed = mock(() => {});
   await act(async () => {
     renderer = create(<DeviceSelection selectedDevices={{ micDevice: 'Old Mic (input)', systemDevice: null }} onDeviceChange={changed} />);

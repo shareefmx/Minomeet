@@ -59,7 +59,7 @@ Minomeet AI is currently maintained independently (`MAINTAINERS.md`). We target 
 
 - **Reporter Confidentiality:** Private reports are kept confidential within the security triage workflow (`GOVERNANCE.md`) while fixes are developed, tested, and packaged. Personal contact details are never exposed without consent.
 - **Coordinated Disclosure:** We coordinate release timing and public advisory publication with the reporter before publishing technical details.
-- **Reporter Acknowledgment:** Eligible researchers who report qualifying vulnerabilities responsibly are credited (with prior opt-in consent, or anonymously on request) in the published GitHub Security Advisory and [SECURITY_ACKNOWLEDGMENTS.md](SECURITY_ACKNOWLEDGMENTS.md).
+- **Reporter Acknowledgment:** Eligible researchers who report qualifying vulnerabilities responsibly are credited (with prior opt-in consent, or anonymously on request) in the published GitHub Security Advisory and [SECURITY_ACKNOWLEDGMENTS.md](docs/SECURITY_ACKNOWLEDGMENTS.md).
 - **Full Process Details:** See [docs/VULNERABILITY_RESPONSE.md](docs/VULNERABILITY_RESPONSE.md) for the complete 14-step response lifecycle and advisory publication template.
 
 ---

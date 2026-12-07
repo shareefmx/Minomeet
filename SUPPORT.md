@@ -7,7 +7,7 @@ Need help installing, configuring, or troubleshooting Minomeet? Use the channels
 - **Official Website & Download Instructions:** https://www.minomeet.in/download/
 - **Project Documentation:** [docs/README.md](docs/README.md)
 - **Building from Source:** [BUILD.md](BUILD.md)
-- **Privacy Disclosures:** [PRIVACY_POLICY.md](PRIVACY_POLICY.md) and https://www.minomeet.in/privacy/
+- **Privacy Disclosures:** [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) and https://www.minomeet.in/privacy/
 - **Known Limitations:** [docs/11-known-issues-and-limitations.md](docs/11-known-issues-and-limitations.md)
 
 ## Bugs & Feature Requests

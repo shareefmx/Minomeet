@@ -152,12 +152,27 @@ describe('Transcription Settings Pipeline & Verification', () => {
       setItem: (key: string, val: string) => { store[key] = val; },
       removeItem: (key: string) => { delete store[key]; }
     };
+    const prevWindow = (globalThis as any).window;
+    const prevLocalStorage = (globalThis as any).localStorage;
     (globalThis as any).window = { localStorage: mockLocalStorage };
     (globalThis as any).localStorage = mockLocalStorage;
 
-    // Delete active model
-    await api.deleteTranscriptionModel('whisper-tiny');
-    // State cleaned up cleanly
-    expect(mockLocalStorage.getItem('minomeet_download_state_whisper-tiny')).toBeNull();
+    try {
+      // Delete active model
+      await api.deleteTranscriptionModel('whisper-tiny');
+      // State cleaned up cleanly
+      expect(mockLocalStorage.getItem('minomeet_download_state_whisper-tiny')).toBeNull();
+    } finally {
+      if (prevWindow === undefined) {
+        Reflect.deleteProperty(globalThis, 'window');
+      } else {
+        (globalThis as any).window = prevWindow;
+      }
+      if (prevLocalStorage === undefined) {
+        Reflect.deleteProperty(globalThis, 'localStorage');
+      } else {
+        (globalThis as any).localStorage = prevLocalStorage;
+      }
+    }
   });
 });

@@ -1106,19 +1106,25 @@ mod device_preference_tests {
         assert_eq!(prefs.noise_suppression, Some(true));
         assert_eq!(prefs.echo_cancellation, Some(true));
         assert_eq!(prefs.auto_gain_control, Some(true));
+        #[cfg(target_os = "macos")]
         assert_eq!(prefs.system_audio_backend, Some("coreaudio".to_string()));
 
         prefs.default_audio_source = Some(AudioCaptureMode::Mic);
         prefs.noise_suppression = Some(false);
-        prefs.system_audio_backend = Some("screencapturekit".to_string());
+        #[cfg(target_os = "macos")]
+        {
+            prefs.system_audio_backend = Some("screencapturekit".to_string());
+        }
         let prefs_json = serde_json::to_string(&prefs).unwrap();
         assert!(prefs_json.contains("\"default_audio_source\":\"mic\""));
         assert!(prefs_json.contains("\"noise_suppression\":false"));
+        #[cfg(target_os = "macos")]
         assert!(prefs_json.contains("\"system_audio_backend\":\"screencapturekit\""));
 
         let restored_prefs: RecordingPreferences = serde_json::from_str(&prefs_json).unwrap();
         assert_eq!(restored_prefs.default_audio_source, Some(AudioCaptureMode::Mic));
         assert_eq!(restored_prefs.noise_suppression, Some(false));
+        #[cfg(target_os = "macos")]
         assert_eq!(restored_prefs.system_audio_backend, Some("screencapturekit".to_string()));
     }
 

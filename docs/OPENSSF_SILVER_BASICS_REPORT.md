@@ -32,7 +32,7 @@ This upgrade implemented genuine engineering, governance, documentation, accessi
 - **OpenSSF Status Recommendation:** **Met**
 - **Repository & Live Evidence:**
   - OpenSSF API (`https://www.bestpractices.dev/en/projects/17654.json`): `badge_level: "passing"`, `badge_percentage_0: 100`.
-  - [`OPENSSF_COMPLIANCE_REPORT.md`](https://github.com/shareefmx/Minomeet/blob/main/OPENSSF_COMPLIANCE_REPORT.md), [`docs/OPENSSF_COMPLIANCE.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/OPENSSF_COMPLIANCE.md), and Passing badge embedded in [`README.md`](https://github.com/shareefmx/Minomeet/blob/main/README.md).
+  - [`OPENSSF_COMPLIANCE_REPORT.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/OPENSSF_COMPLIANCE_REPORT.md), [`docs/OPENSSF_COMPLIANCE.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/OPENSSF_COMPLIANCE.md), and Passing badge embedded in [`README.md`](https://github.com/shareefmx/Minomeet/blob/main/README.md).
 - **Copy-Paste OpenSSF Justification:**
   > Minomeet AI achieved 100% OpenSSF Best Practices Passing-level compliance (`badge_level: passing`) at https://www.bestpractices.dev/projects/17654, backed by implemented security hardening, fuzz/unit tests, SBOM/attestations, and compliance documentation in `OPENSSF_COMPLIANCE_REPORT.md` and `docs/OPENSSF_COMPLIANCE.md`.
 
@@ -62,9 +62,9 @@ This upgrade implemented genuine engineering, governance, documentation, accessi
 ### 4. `governance` — Document governance model
 - **OpenSSF Status Recommendation:** **Met**
 - **Repository Evidence:**
-  - [`GOVERNANCE.md`](https://github.com/shareefmx/Minomeet/blob/main/GOVERNANCE.md): Documents Minomeet's current BDFL / Lead Maintainer governance model, technical/security decision-making, maintainer appointment & removal, PR acceptance criteria, code review expectations, security & release responsibilities, conflict resolution, and 7-day governance amendment window.
+  - [`GOVERNANCE.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/GOVERNANCE.md): Documents Minomeet's current BDFL / Lead Maintainer governance model, technical/security decision-making, maintainer appointment & removal, PR acceptance criteria, code review expectations, security & release responsibilities, conflict resolution, and 7-day governance amendment window.
 - **Copy-Paste OpenSSF Justification:**
-  > https://github.com/shareefmx/Minomeet/blob/main/GOVERNANCE.md documents project leadership (BDFL / Lead Maintainer), consensus and escalation decision processes, maintainer onboarding/removal, code review responsibilities, security/release workflows, and how governance rules themselves can be amended.
+  > https://github.com/shareefmx/Minomeet/blob/main/docs/GOVERNANCE.md documents project leadership (BDFL / Lead Maintainer), consensus and escalation decision processes, maintainer onboarding/removal, code review responsibilities, security/release workflows, and how governance rules themselves can be amended.
 
 ---
 
@@ -81,10 +81,10 @@ This upgrade implemented genuine engineering, governance, documentation, accessi
 ### 6. `roles_responsibilities` — Publish roles and responsibilities
 - **OpenSSF Status Recommendation:** **Met**
 - **Repository Evidence:**
-  - [`MAINTAINERS.md`](https://github.com/shareefmx/Minomeet/blob/main/MAINTAINERS.md): Transparently maps active responsibilities held by verified maintainer Muhammed Shareef (`@shareefmx`: Lead Maintainer, Security Contact, Release Manager, Documentation Maintainer, Website/Domain Admin) and explicitly marks Secondary Maintainer, Platform QA Co-Maintainer, and Localization Maintainers as **Open / Unfilled**.
-  - Paired with role definitions in [`GOVERNANCE.md`](https://github.com/shareefmx/Minomeet/blob/main/GOVERNANCE.md).
+  - [`MAINTAINERS.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/MAINTAINERS.md): Transparently maps active responsibilities held by verified maintainer Muhammed Shareef (`@shareefmx`: Lead Maintainer, Security Contact, Release Manager, Documentation Maintainer, Website/Domain Admin) and explicitly marks Secondary Maintainer, Platform QA Co-Maintainer, and Localization Maintainers as **Open / Unfilled**.
+  - Paired with role definitions in [`GOVERNANCE.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/GOVERNANCE.md).
 - **Copy-Paste OpenSSF Justification:**
-  > https://github.com/shareefmx/Minomeet/blob/main/MAINTAINERS.md and https://github.com/shareefmx/Minomeet/blob/main/GOVERNANCE.md publish project roles and responsibilities honestly, listing active holder `@shareefmx` and openly marking secondary/co-maintainer roles as unfilled.
+  > https://github.com/shareefmx/Minomeet/blob/main/docs/MAINTAINERS.md and https://github.com/shareefmx/Minomeet/blob/main/docs/GOVERNANCE.md publish project roles and responsibilities honestly, listing active holder `@shareefmx` and openly marking secondary/co-maintainer roles as unfilled.
 
 ---
 
@@ -102,7 +102,7 @@ This upgrade implemented genuine engineering, governance, documentation, accessi
 ### 8. `bus_factor` — Bus factor >= 2 active committers/maintainers
 - **OpenSSF Status Recommendation:** **Unmet** *(Honest assessment — current bus factor = `1`)*
 - **Repository Evidence & Controls Prepared:**
-  - [`MAINTAINERS.md`](https://github.com/shareefmx/Minomeet/blob/main/MAINTAINERS.md), [`docs/CONTINUITY.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/CONTINUITY.md), and [`ROADMAP.md`](https://github.com/shareefmx/Minomeet/blob/main/ROADMAP.md) (Q2 milestone explicitly targets onboarding a trusted Secondary Maintainer).
+  - [`MAINTAINERS.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/MAINTAINERS.md), [`docs/CONTINUITY.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/CONTINUITY.md), and [`ROADMAP.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/ROADMAP.md) (Q2 milestone explicitly targets onboarding a trusted Secondary Maintainer).
 - **Remaining Real-World Gap (Why Unmet):**
   - Active commit/admin access currently belongs solely to Muhammed Shareef (`@shareefmx`). No fictitious maintainers were added.
 
@@ -111,9 +111,9 @@ This upgrade implemented genuine engineering, governance, documentation, accessi
 ### 9. `documentation_roadmap` — Publish roadmap (~1+ year ahead)
 - **OpenSSF Status Recommendation:** **Met**
 - **Repository Evidence:**
-  - [`ROADMAP.md`](https://github.com/shareefmx/Minomeet/blob/main/ROADMAP.md): 12-month roadmap (`December 2026 – December 2027`) organized by Q1–Q4 quarters, distinguishing **Confirmed Commitments** from **Exploratory Research** and listing **Intentionally Out of Scope** boundaries. Linked from [`README.md`](https://github.com/shareefmx/Minomeet/blob/main/README.md).
+  - [`ROADMAP.md`](https://github.com/shareefmx/Minomeet/blob/main/docs/ROADMAP.md): 12-month roadmap (`December 2026 – December 2027`) organized by Q1–Q4 quarters, distinguishing **Confirmed Commitments** from **Exploratory Research** and listing **Intentionally Out of Scope** boundaries. Linked from [`README.md`](https://github.com/shareefmx/Minomeet/blob/main/README.md).
 - **Copy-Paste OpenSSF Justification:**
-  > https://github.com/shareefmx/Minomeet/blob/main/ROADMAP.md publishes a quarterly 12-month roadmap (December 2026 – December 2027) distinguishing confirmed commitments, exploratory items, and explicit out-of-scope boundaries.
+  > https://github.com/shareefmx/Minomeet/blob/main/docs/ROADMAP.md publishes a quarterly 12-month roadmap (December 2026 – December 2027) distinguishing confirmed commitments, exploratory items, and explicit out-of-scope boundaries.
 
 ---
 
@@ -210,7 +210,7 @@ This upgrade implemented genuine engineering, governance, documentation, accessi
 - **Implemented & Verified Evidence:**
   - **Pre-Migration SQLite Backup & Migration Safety ([`database/manager.rs`](https://github.com/shareefmx/Minomeet/blob/main/frontend/src-tauri/src/database/manager.rs)):** Creates atomic pre-upgrade snapshots (`meeting_minutes.sqlite.pre-upgrade-<ts>-v<version>.bak`, keeping up to the last `3`) before running pending forward migrations (`sqlx::migrate!`), cleans up orphaned corrupted `-wal`/`-shm` files on interrupted restarts, verifies `PRAGMA quick_check(1)`, and handles duplicate columns explicitly.
   - **Cryptographically Signed Updater & Failure Recovery ([`updateService.ts`](https://github.com/shareefmx/Minomeet/blob/main/frontend/src/services/updateService.ts), [`AboutModal.tsx`](https://github.com/shareefmx/Minomeet/blob/main/frontend/src/components/modals/AboutModal.tsx)):** Enforces Tauri's Minisign signature check via `latest.json` (`pubkey` configured in `tauri.conf.json`), streams real byte/percentage download progress, preserves release notes display, rejects invalid signatures / corrupted archives fail-closed, and offers clear manual fallback guidance across Windows, macOS (ARM64/Intel), and Linux (`.deb` / `.AppImage`).
-  - **Documentation & Support Policy:** [`docs/UPGRADE.md`](docs/UPGRADE.md), [`docs/VERSION_SUPPORT.md`](docs/VERSION_SUPPORT.md), [`CHANGELOG.md`](CHANGELOG.md), and [`SECURITY.md`](SECURITY.md).
+  - **Documentation & Support Policy:** [`docs/UPGRADE.md`](UPGRADE.md), [`docs/VERSION_SUPPORT.md`](VERSION_SUPPORT.md), [`CHANGELOG.md`](../CHANGELOG.md), and [`SECURITY.md`](../SECURITY.md).
   - **Automated Tests & CI Gates:** `frontend/src-tauri/tests/upgrade_migration.rs`, `frontend/tests/lib/upgrade-service.test.ts`, enforced on PRs (`.github/workflows/ci.yml`) and before release builds (`.github/workflows/release.yml` `verify-upgrade-migrations` + `scripts/verify-release.mjs --pre-release`).
 
 ---
@@ -218,6 +218,6 @@ This upgrade implemented genuine engineering, governance, documentation, accessi
 ## Remaining Limitations & Manual Action Items for Maintainer (`@shareefmx`)
 
 1. **On `bestpractices.dev/projects/17654`:** Update Silver entries accurately—keep `access_continuity` and `bus_factor` marked **`Unmet`** (and check `accessibility_best_practices` notes honestly) while updating all implemented criteria with the URLs/justifications above.
-2. **Raising Bus Factor & Continuity (Real-World Action):** Invite a trusted Secondary Maintainer on GitHub (`shareefmx/Minomeet` and `minomeet-website-deploy`), configure GitHub Account Successor, and share an encrypted offline recovery kit following [`docs/CONTINUITY.md`](docs/CONTINUITY.md) to legitimately unlock `bus_factor` and `access_continuity`.
+2. **Raising Bus Factor & Continuity (Real-World Action):** Invite a trusted Secondary Maintainer on GitHub (`shareefmx/Minomeet` and `minomeet-website-deploy`), configure GitHub Account Successor, and share an encrypted offline recovery kit following [`docs/CONTINUITY.md`](CONTINUITY.md) to legitimately unlock `bus_factor` and `access_continuity`.
 3. **Companion Website Deploy (`minomeet-website-deploy`):** Local edits in `minomeet-website-deploy/site/{index.html,privacy/index.html,styles.css,comparison.js}` pass `npm run check` (`544 passed, 0 failed`) and `npm run lint`; review and push `minomeet-website-deploy` to publish the badge and `/compare/` ARIA fix to `www.minomeet.in`.
 4. **Desktop & Website Follow-ups:** Adjust `.mapp-sidebar` demo preview row spacing on `www.minomeet.in/` to clear the remaining `5` `target-size` nodes, progressively externalize remaining desktop settings/modal strings to `frontend/src/locales/*.json`, and schedule a manual VoiceOver/NVDA accessibility walkthrough.

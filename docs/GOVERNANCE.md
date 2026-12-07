@@ -14,14 +14,14 @@ Minomeet AI currently operates under a **BDFL / Lead Maintainer** governance mod
 
 ## 3. Maintainer Appointment & Removal
 
-- **Appointment:** Contributors who demonstrate sustained, high-quality contributions, respect for [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and alignment with Minomeet's privacy-first architecture may be nominated and appointed by the Lead Maintainer (or existing maintainers by majority consent as the team grows), with scope documented in [MAINTAINERS.md](MAINTAINERS.md).
+- **Appointment:** Contributors who demonstrate sustained, high-quality contributions, respect for [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), and alignment with Minomeet's privacy-first architecture may be nominated and appointed by the Lead Maintainer (or existing maintainers by majority consent as the team grows), with scope documented in [MAINTAINERS.md](MAINTAINERS.md).
 - **Resignation / Stepping Down:** A maintainer may step down at any time by opening a PR updating [MAINTAINERS.md](MAINTAINERS.md) or notifying the project contacts.
-- **Removal for Inactivity or Policy Violation:** Maintainers who are unresponsive for 6+ months without prior notice, or who violate [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) or abuse repository privileges, may have commit/admin permissions revoked by the Lead Maintainer (or remaining maintainer consensus).
+- **Removal for Inactivity or Policy Violation:** Maintainers who are unresponsive for 6+ months without prior notice, or who violate [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) or abuse repository privileges, may have commit/admin permissions revoked by the Lead Maintainer (or remaining maintainer consensus).
 
 ## 4. Contribution Acceptance
 
 Contributions are accepted through GitHub Pull Requests provided they:
-1. Include valid Developer Certificate of Origin (`Signed-off-by`) trailers on all commits ([CONTRIBUTING.md](CONTRIBUTING.md)).
+1. Include valid Developer Certificate of Origin (`Signed-off-by`) trailers on all commits ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 2. Align with Minomeet's MIT License and privacy-first scope ([ROADMAP.md](ROADMAP.md)).
 3. Pass automated CI tests, type checks, DCO verification, and static/security checks.
 4. Update relevant documentation when user-facing behavior or interfaces change.
@@ -36,7 +36,7 @@ Reviewers verify:
 
 ## 6. Security Responsibilities
 
-- The **Security Contact** (listed in [MAINTAINERS.md](MAINTAINERS.md) and [SECURITY.md](SECURITY.md)) monitors private vulnerability advisories (`https://github.com/shareefmx/Minomeet/security/advisories`), targets an initial response within **14 days**, coordinates fixes privately, and publishes advisories alongside patched releases.
+- The **Security Contact** (listed in [MAINTAINERS.md](MAINTAINERS.md) and [SECURITY.md](../SECURITY.md)) monitors private vulnerability advisories (`https://github.com/shareefmx/Minomeet/security/advisories`), targets an initial response within **14 days**, coordinates fixes privately, and publishes advisories alongside patched releases.
 - Security-critical changes undergo dependency, secret, and static/dynamic checks prior to release.
 
 ## 7. Release Management
@@ -46,7 +46,7 @@ Reviewers verify:
 ## 8. Conflict Resolution
 
 - Technical disagreements are resolved openly in GitHub Issues/PR comments using technical evidence and project goals (`PRIVACY_POLICY.md`, `docs/ARCHITECTURE.md`).
-- Interpersonal or Code of Conduct issues are handled privately under [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) enforcement procedures.
+- Interpersonal or Code of Conduct issues are handled privately under [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) enforcement procedures.
 
 ## 9. Community Participation
 

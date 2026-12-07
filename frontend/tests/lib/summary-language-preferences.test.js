@@ -1,19 +1,31 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 
+const originalCore = { ...(await import("@tauri-apps/api/core")) };
+const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
 const invokeMock = mock(async () => null);
 
 mock.module("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
 }));
 
+afterAll(() => {
+  mock.module("@tauri-apps/api/core", () => originalCore);
+  if (originalWindowDescriptor) {
+    Object.defineProperty(globalThis, "window", originalWindowDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
 function installLocalStorage() {
   const values = new Map();
 
   Object.defineProperty(globalThis, "window", {
     configurable: true,
+    writable: true,
     value: {
       localStorage: {
         getItem: (key) => values.get(key) ?? null,
@@ -36,6 +48,7 @@ function installLocalStorage() {
 function installFailingLocalStorage() {
   Object.defineProperty(globalThis, "window", {
     configurable: true,
+    writable: true,
     value: {
       localStorage: {
         getItem: () => null,

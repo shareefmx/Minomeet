@@ -21,4 +21,4 @@ Minomeet AI is built around local ownership of meeting audio, transcripts, and s
 - **Settings → General → Reset Application, Cache & Installed Models** (`frontend/src-tauri/src/reset.rs`) wipes SQLite databases, Tauri stores, cached files, Keychain AI credentials, calendar tokens, and downloaded models (with optional toggle for raw audio recordings), restarting into Onboarding Step 1.
 - Plaintext API keys are stripped before writing settings caches to `localStorage` under Tauri and before generating JSON backup files (`stripApiKeysFromSettings`).
 
-For legal/policy terms, see [PRIVACY_POLICY.md](../PRIVACY_POLICY.md) and [docs/08-security-privacy.md](08-security-privacy.md).
+For legal/policy terms, see [PRIVACY_POLICY.md](PRIVACY_POLICY.md) and [docs/08-security-privacy.md](08-security-privacy.md).

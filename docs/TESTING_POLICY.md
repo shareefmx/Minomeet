@@ -23,7 +23,7 @@ Every pull request introducing functional changes must satisfy these gates prior
 - Exceptions (for example, platform-specific audio hardware fixes that cannot execute cleanly on headless GitHub runners) require:
   1. Explicit technical justification recorded in the PR description.
   2. Unit tests covering surrounding pure logic/error handling with mocked device descriptors where feasible.
-  3. Maintainer sign-off (`@shareefmx`, per [GOVERNANCE.md](../GOVERNANCE.md)) noting manual verification scope in the release checklist.
+  3. Maintainer sign-off (`@shareefmx`, per [GOVERNANCE.md](GOVERNANCE.md)) noting manual verification scope in the release checklist.
 
 ## 3. Standard Test Invocation (`test_invocation`)
 

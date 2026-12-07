@@ -24,5 +24,5 @@ To improve the project's bus factor (currently **1**), Minomeet welcomes trusted
 
 ## Contributors & Privileged Access Policy
 
-- **Authentication Requirement:** All individuals with repository admin, commit, release, signing, or website/DNS privileges must enforce cryptographic 2FA (`TOTP`, `Passkeys`, `FIDO2`, or `WebAuthn`; SMS-only insufficient) per [docs/AUTH_AND_2FA_POLICY.md](docs/AUTH_AND_2FA_POLICY.md).
-- **Contributors:** See [CONTRIBUTORS.md](CONTRIBUTORS.md) and beginner starter tasks in [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md). *(No additional core maintainers beyond `@shareefmx` currently hold commit/admin privileges.)*
+- **Authentication Requirement:** All individuals with repository admin, commit, release, signing, or website/DNS privileges must enforce cryptographic 2FA (`TOTP`, `Passkeys`, `FIDO2`, or `WebAuthn`; SMS-only insufficient) per [docs/AUTH_AND_2FA_POLICY.md](AUTH_AND_2FA_POLICY.md).
+- **Contributors:** See [CONTRIBUTORS.md](CONTRIBUTORS.md) and beginner starter tasks in [docs/GOOD_FIRST_ISSUES.md](GOOD_FIRST_ISSUES.md). *(No additional core maintainers beyond `@shareefmx` currently hold commit/admin privileges.)*

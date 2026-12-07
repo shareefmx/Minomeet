@@ -172,4 +172,4 @@ An independent code, configuration, build, dependency, and CI/CD audit of the `M
 4. **Remaining Transitive Dependency & Warning Backlog:**
    - Plan major-version dependency migrations where upstream Tauri/`sqlx`/`docx`/`ort` upgrades permit (`zip`, `quick-xml`, `libsqlite3-sys`, `url`, `shell-quote`, `axios`, `@tiptap/core`).
    - Incrementally type remaining `any` sites in `frontend/src/` (`345` ESLint errors) and clean remaining Clippy style warnings without suppressing warnings.
-   - Paid external code signing (**Apple Developer Program** `$99/yr` for macOS notarization; **Windows EV / Microsoft Store MSIX / SignPath OSS**) remains optional/external as documented in [docs/RELEASE_SECURITY.md](docs/RELEASE_SECURITY.md).
+   - Paid external code signing (**Apple Developer Program** `$99/yr` for macOS notarization; **Windows EV / Microsoft Store MSIX / SignPath OSS**) remains optional/external as documented in [docs/RELEASE_SECURITY.md](RELEASE_SECURITY.md).

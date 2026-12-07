@@ -43,12 +43,12 @@ Key audit findings resolved during this pass:
 ### 2. `vulnerability_report_credit` — Credit Vulnerability Reporters
 - **Official Requirement:** If the project has received and resolved vulnerability reports in the previous 12 months, it MUST credit reporters cleanly in advisories/acknowledgments unless the reporter requested anonymity (and `N/A` is permitted when no external vulnerability reports were resolved during the period).
 - **Previous Status:** `Met` on `bestpractices.dev` (text explained *"therefore currently not applicable"*), with no `SECURITY_ACKNOWLEDGMENTS.md` file in repository.
-- **Verified Current Status:** **N/A (policy ready & verified)** — `0` external vulnerability reports resolved over the prior 12 months (`Dec 2025 – Dec 2026`); `0` GitHub Security Advisories (`[]`); [SECURITY_ACKNOWLEDGMENTS.md](SECURITY_ACKNOWLEDGMENTS.md) and [SECURITY.md](SECURITY.md) establish written opt-in consent, anonymity protection, multi-reporter fairness, and advisory linkage for all future reports.
+- **Verified Current Status:** **N/A (policy ready & verified)** — `0` external vulnerability reports resolved over the prior 12 months (`Dec 2025 – Dec 2026`); `0` GitHub Security Advisories (`[]`); [SECURITY_ACKNOWLEDGMENTS.md](SECURITY_ACKNOWLEDGMENTS.md) and [SECURITY.md](../SECURITY.md) establish written opt-in consent, anonymity protection, multi-reporter fairness, and advisory linkage for all future reports.
 - **Recommended OpenSSF Selection:** **`N/A`**
 - **Copy-Paste Justification:**
-  > Not applicable: Minomeet AI has had zero externally reported vulnerabilities resolved in the previous 12 months (verified across GitHub Security Advisories `https://github.com/shareefmx/Minomeet/security/advisories` and release changelogs; shipped hardening originated internally). Our coordinated credit policy—requiring prior opt-in consent, honoring anonymity requests, crediting multiple independent reporters fairly, and linking advisories/CVEs—is publicly documented in https://github.com/shareefmx/Minomeet/blob/main/SECURITY_ACKNOWLEDGMENTS.md and https://github.com/shareefmx/Minomeet/blob/main/SECURITY.md.
+  > Not applicable: Minomeet AI has had zero externally reported vulnerabilities resolved in the previous 12 months (verified across GitHub Security Advisories `https://github.com/shareefmx/Minomeet/security/advisories` and release changelogs; shipped hardening originated internally). Our coordinated credit policy—requiring prior opt-in consent, honoring anonymity requests, crediting multiple independent reporters fairly, and linking advisories/CVEs—is publicly documented in https://github.com/shareefmx/Minomeet/blob/main/docs/SECURITY_ACKNOWLEDGMENTS.md and https://github.com/shareefmx/Minomeet/blob/main/SECURITY.md.
 - **Exact GitHub Evidence URLs:**
-  - `https://github.com/shareefmx/Minomeet/blob/main/SECURITY_ACKNOWLEDGMENTS.md`
+  - `https://github.com/shareefmx/Minomeet/blob/main/docs/SECURITY_ACKNOWLEDGMENTS.md`
   - `https://github.com/shareefmx/Minomeet/blob/main/SECURITY.md`
   - `https://github.com/shareefmx/Minomeet/security/advisories`
 
@@ -64,7 +64,7 @@ Key audit findings resolved during this pass:
 - **Exact GitHub Evidence URLs:**
   - `https://github.com/shareefmx/Minomeet/blob/main/SECURITY.md`
   - `https://github.com/shareefmx/Minomeet/blob/main/docs/VULNERABILITY_RESPONSE.md`
-  - `https://github.com/shareefmx/Minomeet/blob/main/SECURITY_ACKNOWLEDGMENTS.md`
+  - `https://github.com/shareefmx/Minomeet/blob/main/docs/SECURITY_ACKNOWLEDGMENTS.md`
   - `https://github.com/shareefmx/Minomeet/security/advisories/new`
 
 ---
@@ -73,17 +73,17 @@ Key audit findings resolved during this pass:
 
 - **Created:**
   - [SECURITY_ACKNOWLEDGMENTS.md](SECURITY_ACKNOWLEDGMENTS.md)
-  - [docs/VULNERABILITY_RESPONSE.md](docs/VULNERABILITY_RESPONSE.md)
-  - [.github/ISSUE_TEMPLATE/documentation_issue.yml](.github/ISSUE_TEMPLATE/documentation_issue.yml)
+  - [docs/VULNERABILITY_RESPONSE.md](VULNERABILITY_RESPONSE.md)
+  - [.github/ISSUE_TEMPLATE/documentation_issue.yml](../.github/ISSUE_TEMPLATE/documentation_issue.yml)
   - [OPENSSF_SILVER_REPORTING_REPORT.md](OPENSSF_SILVER_REPORTING_REPORT.md)
 - **Modified:**
-  - [SECURITY.md](SECURITY.md)
-  - [CONTRIBUTING.md](CONTRIBUTING.md)
-  - [README.md](README.md)
-  - [CHANGELOG.md](CHANGELOG.md)
-  - [.github/ISSUE_TEMPLATE/bug_report.yml](.github/ISSUE_TEMPLATE/bug_report.yml)
-  - [.github/ISSUE_TEMPLATE/feature_request.yml](.github/ISSUE_TEMPLATE/feature_request.yml)
-  - [scripts/check-docs.mjs](scripts/check-docs.mjs)
+  - [SECURITY.md](../SECURITY.md)
+  - [CONTRIBUTING.md](../CONTRIBUTING.md)
+  - [README.md](../README.md)
+  - [CHANGELOG.md](../CHANGELOG.md)
+  - [.github/ISSUE_TEMPLATE/bug_report.yml](../.github/ISSUE_TEMPLATE/bug_report.yml)
+  - [.github/ISSUE_TEMPLATE/feature_request.yml](../.github/ISSUE_TEMPLATE/feature_request.yml)
+  - [scripts/check-docs.mjs](../scripts/check-docs.mjs)
 - **Live GitHub Repository Labels Added (`gh label create` on `shareefmx/Minomeet`):**
   - `security` (`#B60205`), `confirmed` (`#0E8A16`), `needs-triage` (`#FBCA04`), `regression` (`#D93F0B`) — alongside existing `bug`, `enhancement`, `documentation`, `duplicate`, `good first issue`, `help wanted`, `accessibility`, `dependencies`, `rust`, `javascript`, `github_actions`, `invalid`, `question`, `wontfix`.
 

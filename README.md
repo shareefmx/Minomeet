@@ -25,26 +25,21 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://img.shields.io/github/v/release/shareefmx/Minomeet?color=2563eb&label=latest%20release&style=for-the-badge" alt="Latest release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/shareefmx/Minomeet?color=16a34a&label=license&style=for-the-badge" alt="MIT license" /></a>
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/shareefmx/Minomeet/release.yml?branch=main&label=release%20workflow&style=for-the-badge" alt="Release workflow status" /></a>
-  <a href="https://github.com/shareefmx/Minomeet/stargazers"><img src="https://img.shields.io/github/stars/shareefmx/Minomeet?color=eab308&style=for-the-badge" alt="GitHub stars" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://img.shields.io/github/v/release/shareefmx/Minomeet?style=flat&color=2563eb&label=latest%20release" height="20" alt="Latest release" /></a>
+  &nbsp;
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/shareefmx/Minomeet?style=flat&color=16a34a&label=license" height="20" alt="MIT License" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml/badge.svg?branch=main" height="20" alt="Release workflow status" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet"><img src="https://img.shields.io/github/stars/shareefmx/Minomeet?style=flat&color=eab308&label=stars" height="20" alt="GitHub stars" /></a>
+  &nbsp;
+  <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices: Silver" /></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/sponsors/shareefmx"><img src="https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor Minomeet on GitHub" /></a>
   &nbsp;
   <a href="https://buymeacoffee.com/shareefmx"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
-</p>
-
-<p align="center">
-  <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" alt="OpenSSF Best Practices" /></a>
-  &nbsp;
-  <a href="OPENSSF_COMPLIANCE_REPORT.md"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_0&suffix=%25%20Passed&label=OpenSSF%20Passing&color=16a34a" alt="OpenSSF Best Practices Passing" /></a>
-  &nbsp;
-  <a href="OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_1&suffix=%25%20Passed&label=OpenSSF%20Silver&color=64748b" alt="OpenSSF Best Practices Silver" /></a>
-  &nbsp;
-  <a href="OPENSSF_GOLD_COMPLIANCE_REPORT.md"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_2&suffix=%25%20In%20Progress&label=OpenSSF%20Gold&color=eab308" alt="OpenSSF Best Practices Gold" /></a>
 </p>
 
 <p align="center">
@@ -369,14 +364,11 @@ Minomeet is engineered around strict local ownership of your meetings:
 - **Explicit Network Boundaries:** Minomeet collects no third-party telemetry. Outbound network requests occur only when you connect a calendar account, download models from Hugging Face, use an optional cloud AI provider, check GitHub for updates, or explicitly send selected action items to a user-configured webhook URL.
 - **Portable, Verified Release Builds:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`, and ship with `SHA256SUMS.txt`, SPDX/CycloneDX SBOMs, and GitHub Artifact Attestations.
 
-| Badge | Level / Status | Compliance & Description |
+| Badge | Current Status | Compliance & Documentation |
 |---|---|---|
-| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Official Badge (Silver)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** Official live badge dynamically rendered by `bestpractices.dev` reflecting project self-certification and automated verification. *(Not an independent third-party audit.)* |
-| [![OpenSSF Best Practices Passing](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_0&suffix=%25%20Passed&label=OpenSSF%20Passing&color=16a34a)](https://www.bestpractices.dev/projects/17654) | **Passing (`100%` Passed)** | Core FLOSS practices, public repo, bug reporting, HTTPS docs, security policy, and baseline tests/static checks. See [`OPENSSF_COMPLIANCE_REPORT.md`](OPENSSF_COMPLIANCE_REPORT.md) and [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md). |
-| [![OpenSSF Best Practices Silver](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_1&suffix=%25%20Passed&label=OpenSSF%20Silver&color=64748b)](https://www.bestpractices.dev/projects/17654) | **Silver (`100%` Passed)** | Governance, DCO, upgrade/migration safety, vulnerability response/credit, accessibility/i18n, SBOMs, TLS 1.2+, input validation, and assurance case. See [`OPENSSF_SILVER_BASICS_REPORT.md`](OPENSSF_SILVER_BASICS_REPORT.md), [`OPENSSF_SILVER_REPORTING_REPORT.md`](OPENSSF_SILVER_REPORTING_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](OPENSSF_SILVER_SECURITY_REPORT.md). |
-| [![OpenSSF Best Practices Gold](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_2&suffix=%25%20In%20Progress&label=OpenSSF%20Gold&color=eab308)](https://www.bestpractices.dev/projects/17654) | **Gold (`96%` In Progress)** | Per-file SPDX copyright/licensing (`548` files), `CODE_REVIEW.md`, `SECURITY_REVIEW.md`, `HARDENING.md`, and dynamic/fuzz checks implemented; honest remaining blockers (website deploy for `hardened_site`, bus factor, two-person review, 90%/80% coverage, 2FA/reproducibility) tracked in [`OPENSSF_GOLD_BASICS_REPORT.md`](OPENSSF_GOLD_BASICS_REPORT.md) and [`OPENSSF_GOLD_COMPLIANCE_REPORT.md`](OPENSSF_GOLD_COMPLIANCE_REPORT.md). |
+| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Silver Earned (`100%` Passing, `100%` Silver)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** Official live badge dynamically rendered by `bestpractices.dev` reflecting the project's currently achieved **Silver** certification level. Passing (`100%`) and Silver (`100%`) criteria are documented in [`OPENSSF_COMPLIANCE_REPORT.md`](docs/OPENSSF_COMPLIANCE_REPORT.md), [`OPENSSF_SILVER_BASICS_REPORT.md`](docs/OPENSSF_SILVER_BASICS_REPORT.md), [`OPENSSF_SILVER_REPORTING_REPORT.md`](docs/OPENSSF_SILVER_REPORTING_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](docs/OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](docs/OPENSSF_SILVER_SECURITY_REPORT.md). Gold (`96%` in progress, not yet earned) blockers are tracked transparently in [`OPENSSF_GOLD_BASICS_REPORT.md`](docs/OPENSSF_GOLD_BASICS_REPORT.md) and [`OPENSSF_GOLD_COMPLIANCE_REPORT.md`](docs/OPENSSF_GOLD_COMPLIANCE_REPORT.md). *(Not an independent third-party audit.)* |
 
-See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md), [Security Acknowledgments](SECURITY_ACKNOWLEDGMENTS.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
+See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md), [Security Acknowledgments](docs/SECURITY_ACKNOWLEDGMENTS.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
 ---
 
@@ -388,8 +380,8 @@ See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VU
 - [Dev Setup](docs/DEVELOPMENT_SETUP.md) · [Installation](docs/INSTALLATION.md) · [Coding Standards](docs/CODING_STANDARDS.md) · [Testing Guide](docs/09-testing.md) · [Testing Policy](docs/TESTING_POLICY.md) · [Test Coverage](docs/TEST_COVERAGE.md) · [Regression Tests](docs/REGRESSION_TESTS.md)
 - [Threat Model](docs/THREAT_MODEL.md) · [Security Assurance Case](docs/SECURITY_ASSURANCE_CASE.md) · [Vulnerability Response](docs/VULNERABILITY_RESPONSE.md) · [Security Architecture](docs/SECURITY_ARCHITECTURE.md) · [Privacy Architecture](docs/PRIVACY_ARCHITECTURE.md) · [Cryptography](docs/CRYPTOGRAPHY.md) · [Credential Storage](docs/CREDENTIAL_STORAGE.md)
 - [Network Security](docs/NETWORK_SECURITY.md) · [TLS Security](docs/TLS_SECURITY.md) · [Website Security](docs/WEBSITE_SECURITY.md) · [Security Review](docs/SECURITY_REVIEW.md) · [Input Validation](docs/INPUT_VALIDATION.md) · [Binary Hardening](docs/HARDENING.md) · [Dependency Security & SBOM](docs/DEPENDENCY_SECURITY.md) · [Static Analysis](docs/STATIC_ANALYSIS.md) · [Dynamic Analysis](docs/DYNAMIC_ANALYSIS.md) · [Release Security](docs/RELEASE_SECURITY.md) · [Release Verification](docs/RELEASE_VERIFICATION.md)
-- [Governance](GOVERNANCE.md) · [Maintainers](MAINTAINERS.md) · [Contributors](CONTRIBUTORS.md) · [Roadmap](ROADMAP.md) · [Continuity Plan](docs/CONTINUITY.md) · [2FA Policy](docs/AUTH_AND_2FA_POLICY.md) · [Code Review](docs/CODE_REVIEW.md) · [Good First Issues](docs/GOOD_FIRST_ISSUES.md) · [Verified Achievements](docs/ACHIEVEMENTS.md) · [Doc Maintenance](docs/DOCUMENTATION_MAINTENANCE.md) · [Licensing & REUSE](docs/LICENSING.md)
-- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) · [Security Policy](SECURITY.md) · [Security Acknowledgments](SECURITY_ACKNOWLEDGMENTS.md) · [OpenSSF Passing Report](OPENSSF_COMPLIANCE_REPORT.md) · [OpenSSF Silver Quality Report](OPENSSF_SILVER_QUALITY_REPORT.md) · [OpenSSF Silver Security Report](OPENSSF_SILVER_SECURITY_REPORT.md) · [OpenSSF Gold Basics Report](OPENSSF_GOLD_BASICS_REPORT.md) · [OpenSSF Gold Final Report](OPENSSF_GOLD_COMPLIANCE_REPORT.md)
+- [Governance](docs/GOVERNANCE.md) · [Maintainers](docs/MAINTAINERS.md) · [Contributors](docs/CONTRIBUTORS.md) · [Roadmap](docs/ROADMAP.md) · [Continuity Plan](docs/CONTINUITY.md) · [2FA Policy](docs/AUTH_AND_2FA_POLICY.md) · [Code Review](docs/CODE_REVIEW.md) · [Good First Issues](docs/GOOD_FIRST_ISSUES.md) · [Verified Achievements](docs/ACHIEVEMENTS.md) · [Doc Maintenance](docs/DOCUMENTATION_MAINTENANCE.md) · [Licensing & REUSE](docs/LICENSING.md)
+- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) · [Security Policy](SECURITY.md) · [Security Acknowledgments](docs/SECURITY_ACKNOWLEDGMENTS.md) · [OpenSSF Passing Report](docs/OPENSSF_COMPLIANCE_REPORT.md) · [OpenSSF Silver Quality Report](docs/OPENSSF_SILVER_QUALITY_REPORT.md) · [OpenSSF Silver Security Report](docs/OPENSSF_SILVER_SECURITY_REPORT.md) · [OpenSSF Gold Basics Report](docs/OPENSSF_GOLD_BASICS_REPORT.md) · [OpenSSF Gold Final Report](docs/OPENSSF_GOLD_COMPLIANCE_REPORT.md)
 
 Found a bug or documentation gap, or have an idea? Open an [issue](https://github.com/shareefmx/Minomeet/issues/new/choose) (for security vulnerabilities, report privately via [Security Advisories](https://github.com/shareefmx/Minomeet/security/advisories/new)) or submit general feedback via [minomeet.in/feedback](https://www.minomeet.in/feedback/).  
 Distributed under the **MIT License** — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

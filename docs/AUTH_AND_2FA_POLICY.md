@@ -28,7 +28,7 @@ Minomeet AI requires cryptographically based two-factor authentication (2FA) for
 
 ## 3. Verification Status & Required Maintainer Actions (`secure_2FA`)
 
-- **Repository Policy Status:** Formal policy published here and referenced in [`SECURITY.md`](../SECURITY.md) and [`MAINTAINERS.md`](../MAINTAINERS.md).
+- **Repository Policy Status:** Formal policy published here and referenced in [`SECURITY.md`](../SECURITY.md) and [`MAINTAINERS.md`](MAINTAINERS.md).
 - **Live Verification Limitation:** The public GitHub REST API (`/users/shareefmx`) intentionally returns `two_factor_authentication: null` without organization/account private audit scope. Additionally, `shareefmx/Minomeet` is a personal-user repository rather than a GitHub Organization (where org-wide *"Require two-factor authentication for everyone in your organization"* policy enforcement can be verified via org API/settings).
 - **Manual Maintainer Actions Required:**
   1. Confirm and maintain active **TOTP / FIDO2 / Passkey** 2FA on `@shareefmx` GitHub, DNS registrar, Vercel, Google Cloud, and Azure accounts (never store SMS-only as primary 2FA, and keep backup recovery codes strictly offline).

@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
-import { describe, expect, it, beforeEach } from 'bun:test';
+import { afterEach, describe, expect, it, beforeEach } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   api,
   stripApiKeysFromSettings,
@@ -162,6 +164,9 @@ describe('Security Controls & Sanitization', () => {
 });
 
 describe('Meeting CRUD, Search, Export Backup & Error Handling', () => {
+  const prevWindow = (globalThis as any).window;
+  const prevLocalStorage = (globalThis as any).localStorage;
+
   beforeEach(() => {
     const store = createMemoryStorage();
     (globalThis as any).window = {
@@ -169,6 +174,19 @@ describe('Meeting CRUD, Search, Export Backup & Error Handling', () => {
       navigator: {},
     };
     (globalThis as any).localStorage = store;
+  });
+
+  afterEach(() => {
+    if (prevWindow === undefined) {
+      Reflect.deleteProperty(globalThis, 'window');
+    } else {
+      (globalThis as any).window = prevWindow;
+    }
+    if (prevLocalStorage === undefined) {
+      Reflect.deleteProperty(globalThis, 'localStorage');
+    } else {
+      (globalThis as any).localStorage = prevLocalStorage;
+    }
   });
 
   it('creates, searches, renames, isolates, exports safely, and deletes meetings', async () => {
@@ -234,5 +252,29 @@ describe('Meeting CRUD, Search, Export Backup & Error Handling', () => {
     await expect(api.openExternalUrl('javascript:alert(1)')).rejects.toThrow(
       'Blocked unsafe external URL scheme'
     );
+  });
+
+  it('guards macOS-only system_audio_backend in recording_preferences tests and keeps globalThis.window writable in test suites', () => {
+    const repoRoot = path.resolve(import.meta.dir, '../../..');
+    const recPrefs = fs.readFileSync(
+      path.join(repoRoot, 'frontend/src-tauri/src/audio/recording_preferences.rs'),
+      'utf8'
+    );
+    const testMod = recPrefs.slice(recPrefs.indexOf('#[cfg(test)]'));
+    const unguardedMatches = testMod
+      .split('\n')
+      .filter((l, i, arr) => l.includes('.system_audio_backend') && !arr.slice(Math.max(0, i - 3), i + 1).some((p) => p.includes('target_os = "macos"')));
+    expect(unguardedMatches.length).toBe(0);
+
+    const testFiles = [
+      'frontend/tests/components/device-selection.test.tsx',
+      'frontend/tests/lib/summary-language-preferences.test.js',
+    ];
+    for (const rel of testFiles) {
+      const content = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      if (content.includes('defineProperty(globalThis')) {
+        expect(content).toContain('writable: true');
+      }
+    }
   });
 });
