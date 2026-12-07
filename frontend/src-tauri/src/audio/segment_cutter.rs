@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 //! Deterministic live audio segmentation engine (`SegmentCutter`).
 //!
 //! Operates on 30 ms (480-sample @ 16 kHz mono `f32`) VAD-annotated frames for

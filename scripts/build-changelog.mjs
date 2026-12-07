@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /**
  * scripts/build-changelog.mjs
  * Parses CHANGELOG.md (Keep a Changelog format) and generates frontend/src/data/changelog.json

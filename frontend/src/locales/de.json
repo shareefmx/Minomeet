@@ -1,0 +1,34 @@
+{
+  "a11y": {
+    "skipToMain": "Zum Hauptinhalt springen",
+    "primaryNav": "Hauptnavigation",
+    "dismissNotification": "Benachrichtigung schließen",
+    "liveTranscriptRegion": "Live-Besprechungstranskript"
+  },
+  "actions": {
+    "startRecording": "Aufnahme starten",
+    "stopRecording": "Aufnahme stoppen",
+    "recordingInProgress": "Aufnahme läuft…",
+    "aiInterpreter": "KI-Dolmetscher",
+    "importRecording": "Aufnahme importieren",
+    "searchPlaceholder": "Besprechungsinhalte durchsuchen…",
+    "clearSearch": "Suche löschen",
+    "closeSearch": "Suche schließen"
+  },
+  "nav": {
+    "home": "Start",
+    "meetings": "Meetings",
+    "askMeetings": "Meetings fragen",
+    "settings": "Einstellungen",
+    "about": "Über",
+    "aboutMinomeet": "Über Minomeet"
+  },
+  "settings": {
+    "general": {
+      "languageCardTitle": "Oberflächensprache",
+      "languageCardDesc": "Wählen Sie die Anzeigesprache für Menüs und Steuerelemente von Minomeet. Ihre Transkriptions- und KI-Zusammenfassungssprachen bleiben unabhängig.",
+      "languageSelectLabel": "App-Anzeigesprache",
+      "languageIndependentHint": "Unabhängig von Transkriptions- und Zusammenfassungssprachen."
+    }
+  }
+}

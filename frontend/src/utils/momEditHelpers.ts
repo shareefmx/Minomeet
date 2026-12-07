@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { MOMSummary } from '../types/meeting';
 
 export function splitParagraphs(text: string): string[] {

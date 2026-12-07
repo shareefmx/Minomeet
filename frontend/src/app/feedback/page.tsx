@@ -1,4 +1,6 @@
 'use client';
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
 
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { useRouter } from 'next/navigation';

@@ -1,0 +1,43 @@
+{
+  "a11y": {
+    "skipToMain": "Skip to main content",
+    "primaryNav": "Primary navigation",
+    "dismissNotification": "Dismiss notification",
+    "liveTranscriptRegion": "Live meeting transcript"
+  },
+  "actions": {
+    "startRecording": "Start Recording",
+    "stopRecording": "Stop Recording",
+    "recordingInProgress": "Recording in progress…",
+    "aiInterpreter": "AI Interpreter",
+    "importRecording": "Import Recording",
+    "searchPlaceholder": "Search meeting content…",
+    "clearSearch": "Clear search",
+    "closeSearch": "Close search"
+  },
+  "nav": {
+    "home": "Home",
+    "meetings": "Meetings",
+    "askMeetings": "Ask Your Meetings",
+    "settings": "Settings",
+    "about": "About",
+    "aboutMinomeet": "About Minomeet",
+    "newBadge": "New"
+  },
+  "settings": {
+    "general": {
+      "languageCardTitle": "Interface Language",
+      "languageCardDesc": "Choose the display language for Minomeet's navigation, controls, and menus. Your speech transcription language and AI summary output language remain configured independently.",
+      "languageSelectLabel": "App display language",
+      "languageIndependentHint": "Independent from Speech Transcription and AI Summary Output languages.",
+      "resetTitle": "Reset Application, Cache & Installed Models",
+      "resetButton": "Reset Application..."
+    }
+  },
+  "plurals": {
+    "meetingCount_one": "{count} meeting",
+    "meetingCount_other": "{count} meetings",
+    "minuteCount_one": "{count} minute",
+    "minuteCount_other": "{count} minutes"
+  }
+}

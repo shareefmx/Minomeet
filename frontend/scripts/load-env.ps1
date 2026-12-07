@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 # Load Environment Variables from .env file
 # This script parses a .env file and loads variables into the current PowerShell session
 

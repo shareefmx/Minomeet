@@ -1,30 +1,36 @@
 # Security Architecture
 
-This document summarizes Minomeet AI's runtime boundaries, trust zones, IPC surface, and security hardening controls.
+This document summarizes Minomeet AI's runtime trust zones, secure design controls, capability scoping, and IPC hardening boundaries.
 
 ## Architecture & Trust Boundaries
 
 1. **WebView Layer (`frontend/src/`)**
-   - Next.js static export (`frontend/out`) executed inside Tauri v2 WebView.
+   - Next.js static export (`frontend/out`) executed inside Tauri v2 WebView with `withGlobalTauri` disabled (`false`).
    - Communicates with Rust native services via `@tauri-apps/api/core` (`invoke`) and `@tauri-apps/api/event` (`listen`).
-   - CSP configured in `frontend/src-tauri/tauri.conf.json` (`default-src 'self'`). Note: `connect-src` includes `https:` / `http:` solely to support user-configured custom LLM endpoints, Ollama servers, and user-initiated action-item webhooks from the UI.
-   - External links pass through `validateSafeExternalUrl` (`https:` only) before calling `open_external_url` (which enforces `https:` + valid host in Rust `src/api/api.rs`).
-   - Print/Word/preview HTML rendering uses `escapeHtml` across text fields and `sanitizeHexColor` (`/^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/`) in `src/utils/momDocumentRenderer.ts`.
+   - CSP configured in [`frontend/src-tauri/tauri.conf.json`](../frontend/src-tauri/tauri.conf.json):
+     - `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`.
+     - `connect-src` restricts outbound HTTP solely to `localhost`/`127.0.0.1` (Ollama / dev server) and requires `https:` for external cloud providers/webhooks (wildcard `http:` removed).
+   - Capabilities in `tauri.conf.json` follow **least privilege**: sweeping `fs:read-all`, `fs:write-all`, `fs:allow-read-file`, and download wildcards were removed in favor of `"fs:default"` + explicit `$APPDATA/*` scope; no `tauri-plugin-shell` plugin is exposed to the WebView.
+   - External URLs pass through `validateSafeExternalUrl` (`https:` only) before calling Rust `open_external_url` (re-verified in [`src/api/api.rs`](../frontend/src-tauri/src/api/api.rs)).
+   - Custom LLM endpoints pass through `validateClientEndpointUrl` in [`frontend/src/services/api.ts`](../frontend/src/services/api.ts) and backend `validate_network_endpoint_url` before requests are dispatched.
+   - Print/Word/preview HTML rendering escapes text fields via `escapeHtml` and validates colors via strict hex regex `sanitizeHexColor` in [`src/utils/momDocumentRenderer.ts`](../frontend/src/utils/momDocumentRenderer.ts).
 
 2. **Native Core (`frontend/src-tauri/src/`)**
-   - Manages local SQLite persistence (`database/manager.rs`, `sqlx` parameterized queries), dual audio capture (`cpal`, Core Audio / WASAPI / PulseAudio), local transcription (`whisper-rs`, `ort`/Parakeet), bundled sidecar execution (`llama-helper`, `ffmpeg`), and OAuth/calendar sync (`calendar/`).
-   - Filesystem & path hardening:
-     - `audio/meeting_folders.rs`: `normalize_relative_folder_path` & `resolve_contained_folder_abs` reject traversal (`..`), symlinks, multi-segment escapes, and control characters (`\0`, `\r`, `\n`).
-     - `lib.rs`: `validate_media_read_path` (`read_audio_file`) and `validate_transcript_save_path` (`save_transcript`) block parent traversal (`..`), verify regular files, restrict allowed extensions, and cap media reads at 2 GiB.
-     - `audio/incremental_saver.rs`: `resolve_safe_checkpoints_dir` rejects empty paths, filesystem roots, symlinks, and traversal; FFmpeg concat file paths escape single quotes.
-     - `audio/storage.rs`: `validate_mailto_url` rejects control characters (`\r`, `\n`, `\0`) and enforces `mailto:` parsing; `validate_webmail_url` restricts webmail handoffs strictly to `https://` on `mail.google.com`, `outlook.office.com`, and `outlook.live.com`.
-     - `calendar/oauth.rs`: Loopback OAuth listener enforces PKCE (`S256`), 24-byte random state checks, bounded header framing, and HTML-escaped error responses.
-     - `api/api.rs`: `validate_custom_endpoint_url` rejects non-HTTP(S) schemes and cloud metadata/unspecified addresses (`169.254.169.254`, `169.254.*`, `metadata.google.internal`, `0.0.0.0`).
-     - `reset.rs`: `is_safe_recordings_dir` protects OS roots, home directories, and system folders during clean reset.
+   - Manages local SQLite persistence (`sqlx::query(...).bind(...)`), native audio capture (`cpal`), local transcription (`whisper-rs`, `ort`), bundled sidecars (`llama-helper`, `ffmpeg`), and PKCE OAuth (`calendar/`).
+   - **Backend Validation & Mediation:**
+     - `audio/meeting_folders.rs`: `normalize_relative_folder_path` & `resolve_contained_folder_abs` reject traversal (`..`), symlinks, multi-segment escapes, and control characters.
+     - `lib.rs`: `validate_media_read_path` (`read_audio_file`), `validate_transcript_save_path` (`save_transcript`), and `sanitize_download_filename` (`save_file_to_downloads`, 100 MiB cap, rejects `/`, `\`, `.`, `..`, NUL/CRLF, and empty names).
+     - `summary/templates/loader.rs`: `is_safe_template_id` restricts custom and bundled template IDs strictly to `[A-Za-z0-9_-]` cleanly before path joins.
+     - `audio/incremental_saver.rs`: `resolve_safe_checkpoints_dir` rejects empty paths, filesystem roots, symlinks, and traversal; FFmpeg concat lists quote-escape paths without shell invocation.
+     - `audio/storage.rs`: `validate_mailto_url` rejects `\r`/`\n`/`\0` injection; `validate_webmail_url` allowlists `https://` on `mail.google.com`, `outlook.office.com`, and `outlook.live.com`.
+     - `calendar/oauth.rs`: Loopback OAuth listener enforces PKCE (`S256`), 24-byte `state` validation, bounded header framing, and HTML-escaped error responses.
+     - `utils.rs`: `validate_network_endpoint_url` rejects credentials in URLs, cloud metadata (`169.254.*`, `metadata.google.internal`), `0.0.0.0`/`::`/`fe80:`, and remote cleartext `http://`; `open_system_settings` restricts macOS preference panes to an explicit allowlist.
+     - `reset.rs`: `is_safe_recordings_dir` protects OS roots, home directories, and system folders during reset.
 
 3. **Credential Protection**
-   - macOS Keychain writes (`src/summary/keychain.rs`) pass secrets via `/usr/bin/security -i` over `stdin` rather than CLI argv.
-   - `stripApiKeysFromSettings` (`frontend/src/services/api.ts`) removes `apiKey` fields before writing settings into `localStorage` under Tauri and before generating JSON backup exports.
-   - Google Gemini requests authenticate using the `x-goog-api-key` HTTP header rather than `?key=` query parameters.
+   - **Cross-platform OS Credential Storage (`summary/keychain.rs`):** macOS uses `/usr/bin/security -i` over `stdin`; Windows uses Windows Credential Manager (`keyring` `windows-native`); Linux uses Secret Service (`keyring` `sync-secret-service`).
+   - `SettingsRepository` (`database/repositories/setting.rs`) routes AI provider keys, transcription provider keys, and custom OpenAI API keys through OS credential storage and scrubs legacy plaintext SQLite values once migrated.
+   - `stripApiKeysFromSettings` (`frontend/src/services/api.ts`) removes `apiKey` fields across all Tauri `localStorage` settings writes (including live-timing updates) and JSON backup exports.
+   - Gemini authentication sends keys via `x-goog-api-key` headers rather than `?key=` query strings.
 
-See [docs/08-security-privacy.md](08-security-privacy.md) and [SECURITY.md](../SECURITY.md) for trust boundary diagrams and vulnerability reporting.
+See [docs/THREAT_MODEL.md](THREAT_MODEL.md), [docs/SECURITY_ASSURANCE_CASE.md](SECURITY_ASSURANCE_CASE.md), and [SECURITY.md](../SECURITY.md).

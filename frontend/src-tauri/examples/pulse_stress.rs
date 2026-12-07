@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Stress harness for the Linux PulseAudio enumeration lifecycle (TECH-02).
 //
 // Reproduces the exact concurrency shape observed during the 2026-08-13

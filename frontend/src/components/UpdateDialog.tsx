@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React, { useState, useEffect } from 'react';
 import { Download, X, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
 import {

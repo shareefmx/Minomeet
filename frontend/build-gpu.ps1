@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 # GPU-accelerated build script for Minomeet (Windows PowerShell)
 # Automatically detects and builds with optimal GPU features
 

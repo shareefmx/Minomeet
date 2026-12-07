@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use flate2::read::GzDecoder;
 use futures_util::StreamExt;
 use log::{info, warn};

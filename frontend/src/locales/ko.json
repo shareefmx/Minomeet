@@ -1,0 +1,34 @@
+{
+  "a11y": {
+    "skipToMain": "본문으로 건너뛰기",
+    "primaryNav": "기본 탐색",
+    "dismissNotification": "알림 닫기",
+    "liveTranscriptRegion": "실시간 회의 전사"
+  },
+  "actions": {
+    "startRecording": "녹음 시작",
+    "stopRecording": "녹음 중지",
+    "recordingInProgress": "녹음 중…",
+    "aiInterpreter": "AI 통역기",
+    "importRecording": "녹음 가져오기",
+    "searchPlaceholder": "회의 내용 검색…",
+    "clearSearch": "검색 지우기",
+    "closeSearch": "검색 닫기"
+  },
+  "nav": {
+    "home": "홈",
+    "meetings": "회의",
+    "askMeetings": "회의에 질문하기",
+    "settings": "설정",
+    "about": "정보",
+    "aboutMinomeet": "Minomeet 정보"
+  },
+  "settings": {
+    "general": {
+      "languageCardTitle": "인터페이스 언어",
+      "languageCardDesc": "Minomeet 메뉴 및 컨트롤에 표시할 언어를 선택합니다. 음성 받아쓰기 언어와 AI 요약 출력 언어는 독립적으로 유지됩니다.",
+      "languageSelectLabel": "앱 표시 언어",
+      "languageIndependentHint": "음성 전사 및 AI 요약 출력 언어와 별개로 동작합니다."
+    }
+  }
+}

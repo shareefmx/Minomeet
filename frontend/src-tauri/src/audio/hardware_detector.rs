@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 #[allow(unused_imports)]
 use std::path::Path;
 use std::sync::OnceLock;

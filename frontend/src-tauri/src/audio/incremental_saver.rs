@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use std::path::PathBuf;
 use anyhow::{Result, anyhow};
 use log::{info, warn, error};

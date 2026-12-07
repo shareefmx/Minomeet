@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React from 'react';
 import { Mic, Mail, Sparkles, ShieldCheck } from 'lucide-react';
 import { OnboardingContainer } from '../OnboardingContainer';

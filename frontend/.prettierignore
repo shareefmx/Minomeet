@@ -1,0 +1,8 @@
+node_modules
+.next
+out
+src-tauri/target
+src-tauri/binaries
+src-tauri/gen
+coverage
+*.min.js

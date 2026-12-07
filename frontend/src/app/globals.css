@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors */
+/* SPDX-License-Identifier: MIT */
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -122,11 +125,22 @@ html, body, #__next {
   scrollbar-width: none !important;
 }
 
+/* Keyboard focus indicators (WCAG 2.2 SC 2.4.7 / 2.4.11) */
+:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
 /* Editable content focus styling */
 [contenteditable="true"]:focus {
   outline: none;
   background-color: #fef9c3;
   border-radius: 4px;
+}
+
+[contenteditable="true"]:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 /* Toast animation */
@@ -191,4 +205,27 @@ html, body, #__next {
 .no-drag {
   -webkit-app-region: no-drag;
   app-region: no-drag;
+}
+
+/* Reduced motion support (WCAG 2.2 SC 2.3.3) */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-ping,
+  .animate-spin,
+  .animate-pulse-dot,
+  .animate-shimmer,
+  .animate-eq-1,
+  .animate-eq-2,
+  .animate-eq-3,
+  .animate-eq-4,
+  .animate-eq-5,
+  .animate-eq-6,
+  .animate-eq-7,
+  .toast-enter,
+  .toast-leave,
+  .wave-bar,
+  .banner-timeline-bar {
+    animation: none !important;
+    transition: none !important;
+  }
 }

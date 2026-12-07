@@ -1,4 +1,9 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
+#[cfg(target_os = "macos")]
 use std::io::Write;
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 use log::{info, warn};
 
@@ -42,12 +47,29 @@ fn format_security_add_command(service: &str, account: &str, key: &str) -> Resul
     ))
 }
 
-/// Securely stores an API key in the macOS Keychain under a specific account name.
-/// Passes the secret over stdin (`security -i`) so it never appears in process CLI arguments.
+/// Returns the standardized keychain account name for a transcription provider:
+/// "minomeet.transcript.<norm_provider>"
+pub fn account_for_transcript_provider(provider: &str) -> String {
+    let norm = provider.trim().to_lowercase();
+    format!("minomeet.transcript.{}", norm)
+}
+
+/// Validates input to reject NUL or newline control characters across OS credential stores.
+fn validate_keychain_field(label: &str, value: &str) -> Result<(), String> {
+    if value.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
+        return Err(format!("Invalid control character in keychain {}", label));
+    }
+    Ok(())
+}
+
+/// Stores an API key in the OS credential store (macOS Keychain, Windows Credential Manager,
+/// or Linux Secret Service) under a specific account name.
 pub fn set_key_for_account(account: &str, key: &str) -> Result<(), String> {
     if key.trim().is_empty() {
         return delete_key_for_account(account);
     }
+    validate_keychain_field("account", account)?;
+    validate_keychain_field("key", key.trim())?;
 
     #[cfg(target_os = "macos")]
     {
@@ -91,12 +113,18 @@ pub fn set_key_for_account(account: &str, key: &str) -> Result<(), String> {
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = account;
-        Err("macOS Keychain is only supported on macOS".to_string())
+        let entry = keyring::Entry::new(SERVICE_NAME, account)
+            .map_err(|e| format!("OS credential store init error for {}: {}", account, e))?;
+        entry.set_password(key.trim()).map_err(|e| {
+            warn!("OS credential store save failed for {}: {}", account, e);
+            format!("OS credential store error: {}", e)
+        })?;
+        info!("Securely saved API key in OS credential store for account: {}", account);
+        Ok(())
     }
 }
 
-/// Securely retrieves an API key from the macOS Keychain for a specific account name.
+/// Securely retrieves an API key from the OS credential store for a specific account name.
 pub fn get_key_for_account(account: &str) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
@@ -121,11 +149,15 @@ pub fn get_key_for_account(account: &str) -> Option<String> {
 
     #[cfg(not(target_os = "macos"))]
     {
-        None
+        let entry = keyring::Entry::new(SERVICE_NAME, account).ok()?;
+        match entry.get_password() {
+            Ok(secret) if !secret.trim().is_empty() => Some(secret.trim().to_string()),
+            _ => None,
+        }
     }
 }
 
-/// Deletes an API key from the macOS Keychain for a specific account name.
+/// Deletes an API key from the OS credential store for a specific account name.
 pub fn delete_key_for_account(account: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -149,8 +181,28 @@ pub fn delete_key_for_account(account: &str) -> Result<(), String> {
 
     #[cfg(not(target_os = "macos"))]
     {
-        Ok(())
+        let entry = keyring::Entry::new(SERVICE_NAME, account)
+            .map_err(|e| format!("OS credential store init error: {}", e))?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!("OS credential store delete error: {}", e)),
+        }
     }
+}
+
+pub fn set_transcript_key(provider: &str, key: &str) -> Result<(), String> {
+    let acct = account_for_transcript_provider(provider);
+    set_key_for_account(&acct, key)
+}
+
+pub fn get_transcript_key(provider: &str) -> Option<String> {
+    let acct = account_for_transcript_provider(provider);
+    get_key_for_account(&acct)
+}
+
+pub fn delete_transcript_key(provider: &str) -> Result<(), String> {
+    let acct = account_for_transcript_provider(provider);
+    delete_key_for_account(&acct)
 }
 
 /// Securely stores an API key for a provider in the macOS Keychain under "minomeet.provider.<name>".

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { CheckCircle2, Info, AlertTriangle, XCircle, X } from 'lucide-react';
@@ -27,18 +30,21 @@ export const ToastHost: React.FC = () => {
         return (
           <div
             key={t.id}
+            role={t.type === 'error' ? 'alert' : 'status'}
+            aria-live={t.type === 'error' ? 'assertive' : 'polite'}
             className={`toast-enter flex items-start gap-2.5 p-3.5 rounded-xl border shadow-lg text-[13px] pointer-events-auto transition-all ${style}`}
           >
-            <Icon className="w-4 h-4 flex-none mt-0.5" />
+            <Icon className="w-4 h-4 flex-none mt-0.5" aria-hidden="true" />
             <div className="flex-1 min-w-0">
               <div className="font-bold">{t.title}</div>
               {t.subtitle && <div className="text-[12px] opacity-85 mt-0.5">{t.subtitle}</div>}
             </div>
             <button
               onClick={() => removeToast(t.id)}
+              aria-label="Dismiss notification"
               className="opacity-60 hover:opacity-100 p-0.5 text-current transition cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         );

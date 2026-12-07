@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // audio/transcription/provider.rs
 //
 // Defines the unified TranscriptionProvider trait and common types for all

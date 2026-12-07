@@ -1,4 +1,6 @@
 'use client';
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
 
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -6,6 +8,7 @@ import { isTauri } from '@/services/api';
 import { OnboardingProvider } from '@/contexts/OnboardingContext';
 import { OnboardingFlow } from '@/components/onboarding';
 import { MeetingProvider } from '../context/MeetingContext';
+import { I18nProvider } from '@/contexts/I18nContext';
 import App from '../App';
 
 export default function Page() {
@@ -77,15 +80,19 @@ export default function Page() {
 
   if (!onboardingCompleted) {
     return (
-      <OnboardingProvider>
-        <OnboardingFlow onComplete={handleOnboardingComplete} />
-      </OnboardingProvider>
+      <I18nProvider>
+        <OnboardingProvider>
+          <OnboardingFlow onComplete={handleOnboardingComplete} />
+        </OnboardingProvider>
+      </I18nProvider>
     );
   }
 
   return (
-    <MeetingProvider>
-      <App />
-    </MeetingProvider>
+    <I18nProvider>
+      <MeetingProvider>
+        <App />
+      </MeetingProvider>
+    </I18nProvider>
   );
 }

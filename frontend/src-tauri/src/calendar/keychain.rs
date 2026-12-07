@@ -1,7 +1,12 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use log::{debug, info, warn};
+use rand::rngs::OsRng;
 use rand::RngCore;
+use zeroize::Zeroize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -132,7 +137,7 @@ fn get_or_create_master_key() -> Result<[u8; 32], String> {
     }
 
     let mut key = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut key);
+    OsRng.fill_bytes(&mut key);
 
     #[cfg(unix)]
     {
@@ -154,8 +159,9 @@ fn get_or_create_master_key() -> Result<[u8; 32], String> {
 }
 
 fn save_to_encrypted_file_fallback(account: &str, payload: &str) -> Result<(), String> {
-    let key = get_or_create_master_key()?;
+    let mut key = get_or_create_master_key()?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
+    key.zeroize();
 
     let enc_path = get_app_data_dir().join("calendar_tokens.enc");
     let mut map: HashMap<String, String> = HashMap::new();
@@ -164,23 +170,25 @@ fn save_to_encrypted_file_fallback(account: &str, payload: &str) -> Result<(), S
         if let Ok(encrypted_blob) = fs::read(&enc_path) {
             if encrypted_blob.len() > 12 {
                 let nonce = Nonce::from_slice(&encrypted_blob[..12]);
-                if let Ok(plaintext) = cipher.decrypt(nonce, &encrypted_blob[12..]) {
+                if let Ok(mut plaintext) = cipher.decrypt(nonce, &encrypted_blob[12..]) {
                     if let Ok(existing_map) = serde_json::from_slice::<HashMap<String, String>>(&plaintext) {
                         map = existing_map;
                     }
+                    plaintext.zeroize();
                 }
             }
         }
     }
 
     map.insert(account.to_string(), payload.to_string());
-    let serialized = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
+    let mut serialized = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
 
     let mut nonce_bytes = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    OsRng.fill_bytes(&mut nonce_bytes);
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     let ciphertext = cipher.encrypt(nonce, serialized.as_ref()).map_err(|e| e.to_string())?;
+    serialized.zeroize();
     let mut final_blob = Vec::with_capacity(12 + ciphertext.len());
     final_blob.extend_from_slice(&nonce_bytes);
     final_blob.extend_from_slice(&ciphertext);
@@ -206,8 +214,9 @@ fn save_to_encrypted_file_fallback(account: &str, payload: &str) -> Result<(), S
 }
 
 fn get_from_encrypted_file_fallback(account: &str) -> Option<String> {
-    let key = get_or_create_master_key().ok()?;
+    let mut key = get_or_create_master_key().ok()?;
     let cipher = Aes256Gcm::new_from_slice(&key).ok()?;
+    key.zeroize();
     let enc_path = get_app_data_dir().join("calendar_tokens.enc");
     if !enc_path.exists() {
         return None;
@@ -219,17 +228,19 @@ fn get_from_encrypted_file_fallback(account: &str) -> Option<String> {
     }
 
     let nonce = Nonce::from_slice(&encrypted_blob[..12]);
-    let plaintext = cipher.decrypt(nonce, &encrypted_blob[12..]).ok()?;
+    let mut plaintext = cipher.decrypt(nonce, &encrypted_blob[12..]).ok()?;
     let map: HashMap<String, String> = serde_json::from_slice(&plaintext).ok()?;
+    plaintext.zeroize();
     map.get(account).cloned()
 }
 
 fn delete_from_encrypted_file_fallback(account: &str) -> Result<(), String> {
-    let key = match get_or_create_master_key() {
+    let mut key = match get_or_create_master_key() {
         Ok(k) => k,
         Err(_) => return Ok(()),
     };
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
+    key.zeroize();
     let enc_path = get_app_data_dir().join("calendar_tokens.enc");
     if !enc_path.exists() {
         return Ok(());
@@ -244,18 +255,20 @@ fn delete_from_encrypted_file_fallback(account: &str) -> Result<(), String> {
     }
 
     let nonce = Nonce::from_slice(&encrypted_blob[..12]);
-    let plaintext = match cipher.decrypt(nonce, &encrypted_blob[12..]) {
+    let mut plaintext = match cipher.decrypt(nonce, &encrypted_blob[12..]) {
         Ok(p) => p,
         Err(_) => return Ok(()),
     };
     let mut map: HashMap<String, String> = serde_json::from_slice(&plaintext).unwrap_or_default();
+    plaintext.zeroize();
     map.remove(account);
 
-    let serialized = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
+    let mut serialized = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
     let mut nonce_bytes = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    OsRng.fill_bytes(&mut nonce_bytes);
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ciphertext = cipher.encrypt(nonce, serialized.as_ref()).map_err(|e| e.to_string())?;
+    serialized.zeroize();
 
     let mut final_blob = Vec::with_capacity(12 + ciphertext.len());
     final_blob.extend_from_slice(&nonce_bytes);

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Core Audio implementation for macOS system audio capture
 
 #[cfg(target_os = "macos")]
@@ -240,7 +243,9 @@ impl CoreAudioCapture {
                 let byte_count = first_buffer.data_bytes_size as usize;
                 let float_count = byte_count / std::mem::size_of::<f32>();
 
-                if float_count > 0 && first_buffer.data != std::ptr::null_mut() {
+                if float_count > 0 && !first_buffer.data.is_null() {
+                    // SAFETY: CoreAudio guarantees `first_buffer.data` points to `data_bytes_size`
+                    // valid readable bytes for the duration of this IOProc callback invocation.
                     let data = unsafe {
                         std::slice::from_raw_parts(first_buffer.data as *const f32, float_count)
                     };

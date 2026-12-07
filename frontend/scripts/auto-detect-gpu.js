@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /**
  * Auto-detect GPU capabilities and set appropriate features
  * Used by npm scripts to automatically enable hardware acceleration

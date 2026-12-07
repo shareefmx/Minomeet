@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 [target.aarch64-apple-darwin]
 rustflags = [
     "-C", "link-arg=-mmacosx-version-min=14.2",

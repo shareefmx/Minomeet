@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use chrono::Utc;
 use cpal::traits::{DeviceTrait, HostTrait};
 use once_cell::sync::Lazy;

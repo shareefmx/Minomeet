@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /**
  * scripts/verify-release.mjs
  * Validates that release tag versions match or exceed the version in package.json,
@@ -77,34 +80,40 @@ function compareSemver(v1, v2) {
 }
 
 // 2. Determine target tag / latest version tag to verify
-// Can come from CLI argument, env vars (RELEASE_TAG, GITHUB_REF_NAME, TAG), or latest v* git tag
-let targetTag = process.argv[2] || process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME || process.env.TAG;
+// Support --pre-release (used by release.yml before the git tag is pushed)
+const isPreRelease = process.argv.includes('--pre-release');
+const explicitArgTag = process.argv.slice(2).find(arg => !arg.startsWith('-'));
+let targetTag = explicitArgTag || process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME || process.env.TAG;
 
-if (!targetTag) {
-  try {
-    const latestVersionTag = execSync("git tag -l 'v*' --sort=-v:refname")
-      .toString()
-      .split(/\r?\n/)
-      .map(s => s.trim())
-      .find(Boolean);
-    if (latestVersionTag) targetTag = latestVersionTag;
-  } catch {}
+if (isPreRelease) {
+  console.log(`✅ Pre-release parity check passed for v${fileVersion} (tag v${fileVersion} not created yet).`);
+} else {
+  if (!targetTag) {
+    try {
+      const latestVersionTag = execSync("git tag -l 'v*' --sort=-v:refname")
+        .toString()
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .find(Boolean);
+      if (latestVersionTag) targetTag = latestVersionTag;
+    } catch {}
+  }
+
+  if (!targetTag) {
+    console.error('❌ No git version tag (v*) found to verify against repository version!');
+    process.exit(1);
+  }
+
+  const cleanTag = targetTag.replace(/^v/i, '');
+  const cmp = compareSemver(cleanTag, fileVersion);
+
+  if (cmp !== 0) {
+    console.error(`❌ Tag version mismatch: latest/target tag (v${cleanTag}) differs from repository version (v${fileVersion})!`);
+    process.exit(1);
+  }
+
+  console.log(`✅ Release tag v${cleanTag} matches repository version v${fileVersion}.`);
 }
-
-if (!targetTag) {
-  console.error('❌ No git version tag (v*) found to verify against repository version!');
-  process.exit(1);
-}
-
-const cleanTag = targetTag.replace(/^v/i, '');
-const cmp = compareSemver(cleanTag, fileVersion);
-
-if (cmp !== 0) {
-  console.error(`❌ Tag version mismatch: latest/target tag (v${cleanTag}) differs from repository version (v${fileVersion})!`);
-  process.exit(1);
-}
-
-console.log(`✅ Release tag v${cleanTag} matches repository version v${fileVersion}.`);
 
 // 3. Verify CHANGELOG.md exists and contains section for fileVersion
 if (!existsSync(changelogPath)) {

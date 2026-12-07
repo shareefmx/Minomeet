@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
+name: DCO Check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: dco-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dco:
+    name: Verify Developer Certificate of Origin
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository with PR commit history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify Signed-off-by trailer on all PR commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+
+          base_sha = os.environ["BASE_SHA"]
+          head_sha = os.environ["HEAD_SHA"]
+          commits = subprocess.check_output(
+              ["git", "rev-list", f"{base_sha}..{head_sha}"]
+          ).decode().splitlines()
+
+          if not commits:
+              print("No commits in PR range to inspect.")
+              raise SystemExit(0)
+
+          pattern = re.compile(r"^Signed-off-by:\s+[^\s<][^<]*<[^@\s]+@[^@\s]+\.[^>\s]+>$", re.MULTILINE)
+          missing = []
+          for sha in commits:
+              msg = subprocess.check_output(["git", "log", "-n", "1", "--format=%B", sha]).decode()
+              subject = msg.splitlines()[0] if msg else sha
+              if not pattern.search(msg):
+                  missing.append((sha[:12], subject))
+
+          if missing:
+              print("The following commits are missing a valid DCO 'Signed-off-by: Name <email>' trailer:")
+              for sha, subj in missing:
+                  print(f"  - {sha}: {subj}")
+              print("\nSee CONTRIBUTING.md for instructions on using 'git commit -s' or 'git rebase --signoff'.")
+              raise SystemExit(1)
+
+          print(f"Verified DCO Signed-off-by on {len(commits)} commit(s).")
+          PY

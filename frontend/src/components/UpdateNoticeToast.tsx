@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React from 'react';
 import { useAutoUpdateNotice } from '../hooks/useAutoUpdateNotice';
 import { AppLogo } from './common/AppLogo';

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // audio/transcription/worker.rs
 //
 // Parallel transcription worker pool and chunk processing logic.

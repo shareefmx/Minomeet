@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /**
  * Fetches and verifies pinned LGPL static FFmpeg sidecar binaries for Minomeet.
  *

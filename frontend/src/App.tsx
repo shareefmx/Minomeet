@@ -1,5 +1,9 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React from 'react';
 import { useMeeting } from './context/MeetingContext';
+import { useI18n } from './contexts/I18nContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { ToastHost } from './components/layout/ToastHost';
 import { HomeScreen } from './components/screens/HomeScreen';
@@ -24,9 +28,17 @@ import { X, AlertCircle, RotateCw } from 'lucide-react';
 
 export const App: React.FC = () => {
   const { currentScreen, settingsTab, hasDraftRecovery, recoverDraft, dismissDraft, isInterpreterModalOpen, closeInterpreterModal, startInterpreter } = useMeeting();
+  const { t } = useI18n();
 
   return (
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-white font-sans select-none text-[#111827]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[200] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-[#1d4ed8] focus:text-white focus:text-xs focus:font-semibold"
+      >
+        {t('a11y.skipToMain')}
+      </a>
+
       {/* Draft Recovery Banner */}
       {hasDraftRecovery && (
         <div className="bg-[#fef3c7] border-b border-[#fde68a] px-6 py-2.5 text-xs flex items-center justify-between z-30 flex-none">
@@ -60,7 +72,7 @@ export const App: React.FC = () => {
         <Sidebar />
 
         {/* Central Screen Viewport */}
-        <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
+        <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden outline-none">
           {currentScreen === 'home' && <HomeScreen />}
           {currentScreen === 'meetings' && <MeetingsScreen />}
           {currentScreen === 'recording' && <RecordingScreen />}

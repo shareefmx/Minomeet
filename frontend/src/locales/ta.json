@@ -1,0 +1,31 @@
+{
+  "a11y": {
+    "skipToMain": "முதன்மை உள்ளடக்கத்திற்குச் செல்லவும்",
+    "primaryNav": "முதன்மை வழிசெலுத்தல்",
+    "dismissNotification": "அறிவிப்பை மூடு"
+  },
+  "actions": {
+    "startRecording": "பதிவைத் தொடங்கு",
+    "stopRecording": "பதிவை நிறுத்து",
+    "recordingInProgress": "பதிவு நடைபெறுகிறது…",
+    "aiInterpreter": "AI மொழிபெயர்ப்பாளர்",
+    "importRecording": "பதிவை இறக்குமதி செய்",
+    "searchPlaceholder": "கூட்ட உள்ளடக்கத்தைத் தேடு…"
+  },
+  "nav": {
+    "home": "முகப்பு",
+    "meetings": "கூட்டங்கள்",
+    "askMeetings": "கூட்டங்களிடம் கேளுங்கள்",
+    "settings": "அமைப்புகள்",
+    "about": "பற்றி",
+    "aboutMinomeet": "Minomeet பற்றி"
+  },
+  "settings": {
+    "general": {
+      "languageCardTitle": "இடைமுக மொழி",
+      "languageCardDesc": "Minomeet மெனுக்கள் மற்றும் கட்டுப்பாடுகளுக்கான காட்சி மொழியைத் தேர்வுசெய்யவும். உங்கள் பேச்சு எழுத்துமாற்றம் மற்றும் AI சுருக்க மொழிகள் தனித்தனியாக இருக்கும்.",
+      "languageSelectLabel": "செயலி காட்சி மொழி",
+      "languageIndependentHint": "பேச்சு எழுத்துமாற்றம் மற்றும் AI சுருக்க மொழிகளிலிருந்து சுயாதீனமானது."
+    }
+  }
+}

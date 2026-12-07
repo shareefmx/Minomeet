@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use crate::summary::ai_provider_store::{
     get_active_api_key, get_default_llm_status, map_summary_error, provider_display_name,
 };

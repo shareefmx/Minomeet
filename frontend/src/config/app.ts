@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /**
  * Centralized Application & Repository Configuration (Desktop App)
  * Single source of truth for GitHub repository coordinates and derived URLs.

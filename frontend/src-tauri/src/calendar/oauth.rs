@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use base64::prelude::*;
 use rand::RngCore;
 use sha2::{Digest, Sha256};

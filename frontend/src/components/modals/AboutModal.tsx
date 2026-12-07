@@ -1,7 +1,17 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { useAppVersion } from '../../hooks/useAppVersion';
-import { api, UpdateCheckResult } from '../../services/api';
+import { api, isTauri, UpdateCheckResult } from '../../services/api';
+import {
+  updateService,
+  classifyUpdateError,
+  detectClientPlatform,
+  getManualUpgradeGuidance,
+  type UpdateProgress,
+} from '../../services/updateService';
 import { AppLogo } from '../common/AppLogo';
 import {
   GITHUB_OWNER,
@@ -44,6 +54,9 @@ export const AboutModal: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [hasChecked, setHasChecked] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [installProgress, setInstallProgress] = useState<UpdateProgress | null>(null);
+  const [installError, setInstallError] = useState<{ message: string; recoveryAction: string } | null>(null);
 
   const modalRef = useRef<HTMLDivElement>(null);
 
@@ -64,8 +77,9 @@ export const AboutModal: React.FC = () => {
   if (!modals.about) return null;
 
   const handleCheckUpdate = async (force = true) => {
-    if (checkingUpdate) return;
+    if (checkingUpdate || installingUpdate) return;
     setCheckingUpdate(true);
+    setInstallError(null);
 
     try {
       const data = await api.checkUpdate({ currentVersion: appVersion, force });
@@ -97,6 +111,40 @@ export const AboutModal: React.FC = () => {
       }
     } finally {
       setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallVerifiedUpdate = async () => {
+    if (installingUpdate || !isTauri()) return;
+    setInstallingUpdate(true);
+    setInstallError(null);
+    setInstallProgress({ downloaded: 0, total: 0, percentage: 0 });
+
+    try {
+      const { check } = await import('@tauri-apps/plugin-updater');
+      const signedUpdate = await check();
+      if (!signedUpdate?.available) {
+        setInstallError({
+          message: 'Signed updater manifest (latest.json) did not report a downloadable package for this build.',
+          recoveryAction: getManualUpgradeGuidance(detectClientPlatform()),
+        });
+        return;
+      }
+
+      await updateService.downloadAndInstall(signedUpdate, (prog) => {
+        setInstallProgress(prog);
+      });
+    } catch (err: unknown) {
+      const classified = classifyUpdateError(err);
+      setInstallError({
+        message: classified.message,
+        recoveryAction: classified.recoveryAction,
+      });
+      if (settings?.notifications !== false) {
+        showToast('Update Failed', classified.message, 'error');
+      }
+    } finally {
+      setInstallingUpdate(false);
     }
   };
 
@@ -217,20 +265,84 @@ export const AboutModal: React.FC = () => {
           {hasChecked && updateInfo && (
             <div className="mt-2.5 pt-2.5 border-t border-gray-100 dark:border-neutral-700/80">
               {updateInfo.status === 'update_available' ? (
-                <div className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1">
-                      <Sparkles className="w-3.5 h-3.5 text-blue-600 flex-none" />
-                      <span className="truncate">New Release Available: {updateInfo.latestVersion}</span>
+                <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-xs font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1">
+                        <Sparkles className="w-3.5 h-3.5 text-blue-600 flex-none" />
+                        <span className="truncate">
+                          New Release Available: {updateInfo.latestVersion} (current v{updateInfo.currentVersion})
+                        </span>
+                      </div>
+                      {updateInfo.publishedAt && (
+                        <div className="text-[10.5px] text-blue-700/80 dark:text-blue-300/80">
+                          Published {updateInfo.publishedAt}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-none">
+                      {isTauri() && (
+                        <button
+                          onClick={handleInstallVerifiedUpdate}
+                          disabled={installingUpdate}
+                          className="inline-flex items-center gap-1 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition shadow-2xs cursor-pointer disabled:opacity-60"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>{installingUpdate ? 'Installing…' : 'Install Update'}</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => handleOpenUrl(updateInfo.releaseUrl)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white dark:bg-neutral-800 border border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-neutral-700 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-lg transition cursor-pointer"
+                        title="Download installer manually from GitHub Releases"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Download</span>
+                      </button>
                     </div>
                   </div>
-                  <button
-                    onClick={() => handleOpenUrl(updateInfo.releaseUrl)}
-                    className="inline-flex items-center gap-1 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition shadow-2xs cursor-pointer flex-none"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>Download</span>
-                  </button>
+
+                  {installingUpdate && installProgress && (
+                    <div className="space-y-1">
+                      <div
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={installProgress.percentage}
+                        className="w-full h-1.5 bg-blue-100 dark:bg-blue-900 rounded-full overflow-hidden"
+                      >
+                        <div
+                          className="h-full bg-blue-600 transition-all duration-150"
+                          style={{ width: `${Math.min(installProgress.percentage, 100)}%` }}
+                        />
+                      </div>
+                      <div className="text-[10.5px] text-blue-700 dark:text-blue-300 flex justify-between">
+                        <span>Verifying Minisign signature &amp; downloading…</span>
+                        <span>{installProgress.percentage}%</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {updateInfo.releaseNotes && (
+                    <details className="text-[11px] text-gray-700 dark:text-neutral-300">
+                      <summary className="cursor-pointer font-semibold text-blue-700 dark:text-blue-300">
+                        Release Notes
+                      </summary>
+                      <div className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap rounded-lg bg-white/80 dark:bg-neutral-900/60 p-2 border border-blue-100 dark:border-blue-900/60 text-[11px] leading-relaxed">
+                        {updateInfo.releaseNotes}
+                      </div>
+                    </details>
+                  )}
+
+                  {installError && (
+                    <div
+                      role="alert"
+                      className="p-2 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-[11px] text-red-800 dark:text-red-300 space-y-1"
+                    >
+                      <div className="font-bold">{installError.message}</div>
+                      <div>{installError.recoveryAction}</div>
+                    </div>
+                  )}
                 </div>
               ) : updateInfo.status === 'up_to_date' ? (
                 <div className="flex items-center gap-1.5 text-xs text-green-700 dark:text-green-400 font-medium">

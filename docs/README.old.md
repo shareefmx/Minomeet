@@ -147,6 +147,6 @@ Minomeet AI is engineered from the ground up to empower professionals, developer
 
 ## 📄 License
 
-Distributed under the **MIT License**. See [LICENSE](LICENSE) for full legal text and copyright notices.
+Distributed under the **MIT License**. See [LICENSE](../LICENSE) for full legal text and copyright notices.
 
 Developed with ❤️ by **[Muhammed Shareef](https://github.com/shareefmx)**.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // ISO 639-1 language codes supported by Whisper
 export const LANGUAGES = [
   { code: 'auto', name: 'Auto Detect (Original Language)' },

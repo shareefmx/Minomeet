@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import {
@@ -275,6 +278,9 @@ export const RecordingScreen: React.FC = () => {
       <div
         ref={scrollRef}
         onScroll={handleScroll}
+        role="region"
+        aria-live="polite"
+        aria-label="Live meeting transcript"
         className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 space-y-2.5 pb-36 sm:pb-28 no-scrollbar relative"
       >
         {isInterpreterActive ? (

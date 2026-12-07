@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use crate::database::models::SummaryProcess;
 use chrono::{DateTime, Utc};
 use serde_json::Value;

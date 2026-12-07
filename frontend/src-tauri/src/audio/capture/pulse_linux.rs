@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Native PipeWire/PulseAudio system-audio capture for Linux.
 //
 // Bypasses cpal's ALSA-only host entirely by talking to the PulseAudio client

@@ -15,6 +15,9 @@ Cargo.lock.bak
 /frontend/build/
 frontend/src-tauri/gen/
 coverage/
+frontend/coverage/
+frontend/frontend-junit.xml
+sbom-reports/
 test-results/
 playwright-report/
 *.tsbuildinfo

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { describe, it, expect } from 'bun:test';
 import { AUDIO_CAPTURE_MODES, AudioCaptureMode } from '../../src/types/meeting';
 import { speechService } from '../../src/services/speech';

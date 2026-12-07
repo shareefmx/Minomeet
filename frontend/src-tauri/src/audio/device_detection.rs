@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Cross-Platform Bluetooth Device Detection
 //
 // This module provides intelligent device type detection to enable adaptive

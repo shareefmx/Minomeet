@@ -39,6 +39,12 @@
 
 <p align="center">
   <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" alt="OpenSSF Best Practices" /></a>
+  &nbsp;
+  <a href="OPENSSF_COMPLIANCE_REPORT.md"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_0&suffix=%25%20Passed&label=OpenSSF%20Passing&color=16a34a" alt="OpenSSF Best Practices Passing" /></a>
+  &nbsp;
+  <a href="OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_1&suffix=%25%20Passed&label=OpenSSF%20Silver&color=64748b" alt="OpenSSF Best Practices Silver" /></a>
+  &nbsp;
+  <a href="OPENSSF_GOLD_COMPLIANCE_REPORT.md"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_2&suffix=%25%20In%20Progress&label=OpenSSF%20Gold&color=eab308" alt="OpenSSF Best Practices Gold" /></a>
 </p>
 
 <p align="center">
@@ -244,10 +250,16 @@ pnpm tauri:dev
 ```
 
 ```sh
-# Useful workspace commands (run inside frontend/)
-pnpm tauri:dev       # Start desktop app + Next.js dev server
-pnpm test            # Run Bun frontend unit & integration tests
-pnpm tauri:build     # Build Tauri desktop bundle for current OS
+# Useful workspace commands (run inside frontend/ unless noted)
+pnpm tauri:dev          # Start desktop app + Next.js dev server
+pnpm typecheck          # Run TypeScript type check (tsc --noEmit)
+pnpm test               # Run Bun frontend unit & UI tests
+pnpm test:coverage      # Run frontend tests with line & function coverage
+pnpm tauri:build        # Build Tauri desktop bundle for current OS
+
+# Rust backend & integration tests (run at repository root)
+cargo test --locked -p minomeet --lib
+cargo test --locked -p minomeet --test build_idempotency --test security_fuzz --test upgrade_migration
 ```
 
 - **Optional Calendar OAuth Configuration:** Release builds configure desktop OAuth settings (`MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_GOOGLE_CLIENT_SECRET`, and `MINOMEET_MICROSOFT_CLIENT_ID`) at build time; see [BUILD.md](BUILD.md), [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example), and [`docs/07-build-release-ci.md`](docs/07-build-release-ci.md). Keep real `.env` secrets out of Git.
@@ -357,23 +369,29 @@ Minomeet is engineered around strict local ownership of your meetings:
 - **Explicit Network Boundaries:** Minomeet collects no third-party telemetry. Outbound network requests occur only when you connect a calendar account, download models from Hugging Face, use an optional cloud AI provider, check GitHub for updates, or explicitly send selected action items to a user-configured webhook URL.
 - **Portable, Verified Release Builds:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`, and ship with `SHA256SUMS.txt`, SPDX/CycloneDX SBOMs, and GitHub Artifact Attestations.
 
-| Badge | Compliance & Description |
-|---|---|
-| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **OpenSSF Best Practices (Passing — [Project 17654](https://www.bestpractices.dev/projects/17654)):** Self-certification of open-source security, quality, change-control, reporting, and DevSecOps best practices. See [`OPENSSF_COMPLIANCE_REPORT.md`](OPENSSF_COMPLIANCE_REPORT.md) and [`docs/OPENSSF_COMPLIANCE.md`](docs/OPENSSF_COMPLIANCE.md) for the full 67-criterion audit. *(Not an independent third-party audit.)* |
+| Badge | Level / Status | Compliance & Description |
+|---|---|---|
+| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Official Badge (Silver)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** Official live badge dynamically rendered by `bestpractices.dev` reflecting project self-certification and automated verification. *(Not an independent third-party audit.)* |
+| [![OpenSSF Best Practices Passing](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_0&suffix=%25%20Passed&label=OpenSSF%20Passing&color=16a34a)](https://www.bestpractices.dev/projects/17654) | **Passing (`100%` Passed)** | Core FLOSS practices, public repo, bug reporting, HTTPS docs, security policy, and baseline tests/static checks. See [`OPENSSF_COMPLIANCE_REPORT.md`](OPENSSF_COMPLIANCE_REPORT.md) and [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md). |
+| [![OpenSSF Best Practices Silver](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_1&suffix=%25%20Passed&label=OpenSSF%20Silver&color=64748b)](https://www.bestpractices.dev/projects/17654) | **Silver (`100%` Passed)** | Governance, DCO, upgrade/migration safety, vulnerability response/credit, accessibility/i18n, SBOMs, TLS 1.2+, input validation, and assurance case. See [`OPENSSF_SILVER_BASICS_REPORT.md`](OPENSSF_SILVER_BASICS_REPORT.md), [`OPENSSF_SILVER_REPORTING_REPORT.md`](OPENSSF_SILVER_REPORTING_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](OPENSSF_SILVER_SECURITY_REPORT.md). |
+| [![OpenSSF Best Practices Gold](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F17654.json&query=%24.badge_percentage_2&suffix=%25%20In%20Progress&label=OpenSSF%20Gold&color=eab308)](https://www.bestpractices.dev/projects/17654) | **Gold (`96%` In Progress)** | Per-file SPDX copyright/licensing (`548` files), `CODE_REVIEW.md`, `SECURITY_REVIEW.md`, `HARDENING.md`, and dynamic/fuzz checks implemented; honest remaining blockers (website deploy for `hardened_site`, bus factor, two-person review, 90%/80% coverage, 2FA/reproducibility) tracked in [`OPENSSF_GOLD_BASICS_REPORT.md`](OPENSSF_GOLD_BASICS_REPORT.md) and [`OPENSSF_GOLD_COMPLIANCE_REPORT.md`](OPENSSF_GOLD_COMPLIANCE_REPORT.md). |
 
-See our [Security Policy](SECURITY.md) to report vulnerabilities privately, [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
+See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md), [Security Acknowledgments](SECURITY_ACKNOWLEDGMENTS.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
 ---
 
 ## 📚 Project Documentation, Contributing & License
 
-- [Documentation Index](docs/README.md) · [Build Guide](BUILD.md) · [Product Overview](docs/01-overview.md) · [Repository Map](docs/02-repository-map.md)
-- [System Architecture](docs/03-system-architecture.md) · [Data & Storage](docs/04-data-and-storage.md) · [Tauri Commands & Events](docs/05-tauri-commands-and-events.md)
-- [Frontend Guide](docs/06-frontend.md) · [Build, Release & CI](docs/07-build-release-ci.md) · [Testing Guide](docs/09-testing.md) · [Security Architecture](docs/SECURITY_ARCHITECTURE.md)
-- [Cryptography](docs/CRYPTOGRAPHY.md) · [Static Analysis](docs/STATIC_ANALYSIS.md) · [Dynamic Analysis](docs/DYNAMIC_ANALYSIS.md) · [Release Security](docs/RELEASE_SECURITY.md) · [OpenSSF Report](OPENSSF_COMPLIANCE_REPORT.md)
-- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) · [Security Policy](SECURITY.md)
+- [Quick Start Guide](docs/QUICK_START.md) · [Upgrade Guide](docs/UPGRADE.md) · [Version Support](docs/VERSION_SUPPORT.md) · [Documentation Index](docs/README.md) · [Build Guide](BUILD.md) · [Product Overview](docs/01-overview.md) · [Repository Map](docs/02-repository-map.md)
+- [Architecture Overview](docs/ARCHITECTURE.md) · [System Architecture](docs/03-system-architecture.md) · [Data & Storage](docs/04-data-and-storage.md) · [Tauri Commands & Events](docs/05-tauri-commands-and-events.md)
+- [Frontend Guide](docs/06-frontend.md) · [Accessibility](docs/ACCESSIBILITY.md) · [Localization](docs/LOCALIZATION.md) · [Build, Release & CI](docs/07-build-release-ci.md) · [Build System](docs/BUILD_SYSTEM.md) · [Reproducible Builds](docs/REPRODUCIBLE_BUILDS.md)
+- [Dev Setup](docs/DEVELOPMENT_SETUP.md) · [Installation](docs/INSTALLATION.md) · [Coding Standards](docs/CODING_STANDARDS.md) · [Testing Guide](docs/09-testing.md) · [Testing Policy](docs/TESTING_POLICY.md) · [Test Coverage](docs/TEST_COVERAGE.md) · [Regression Tests](docs/REGRESSION_TESTS.md)
+- [Threat Model](docs/THREAT_MODEL.md) · [Security Assurance Case](docs/SECURITY_ASSURANCE_CASE.md) · [Vulnerability Response](docs/VULNERABILITY_RESPONSE.md) · [Security Architecture](docs/SECURITY_ARCHITECTURE.md) · [Privacy Architecture](docs/PRIVACY_ARCHITECTURE.md) · [Cryptography](docs/CRYPTOGRAPHY.md) · [Credential Storage](docs/CREDENTIAL_STORAGE.md)
+- [Network Security](docs/NETWORK_SECURITY.md) · [TLS Security](docs/TLS_SECURITY.md) · [Website Security](docs/WEBSITE_SECURITY.md) · [Security Review](docs/SECURITY_REVIEW.md) · [Input Validation](docs/INPUT_VALIDATION.md) · [Binary Hardening](docs/HARDENING.md) · [Dependency Security & SBOM](docs/DEPENDENCY_SECURITY.md) · [Static Analysis](docs/STATIC_ANALYSIS.md) · [Dynamic Analysis](docs/DYNAMIC_ANALYSIS.md) · [Release Security](docs/RELEASE_SECURITY.md) · [Release Verification](docs/RELEASE_VERIFICATION.md)
+- [Governance](GOVERNANCE.md) · [Maintainers](MAINTAINERS.md) · [Contributors](CONTRIBUTORS.md) · [Roadmap](ROADMAP.md) · [Continuity Plan](docs/CONTINUITY.md) · [2FA Policy](docs/AUTH_AND_2FA_POLICY.md) · [Code Review](docs/CODE_REVIEW.md) · [Good First Issues](docs/GOOD_FIRST_ISSUES.md) · [Verified Achievements](docs/ACHIEVEMENTS.md) · [Doc Maintenance](docs/DOCUMENTATION_MAINTENANCE.md) · [Licensing & REUSE](docs/LICENSING.md)
+- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) · [Security Policy](SECURITY.md) · [Security Acknowledgments](SECURITY_ACKNOWLEDGMENTS.md) · [OpenSSF Passing Report](OPENSSF_COMPLIANCE_REPORT.md) · [OpenSSF Silver Quality Report](OPENSSF_SILVER_QUALITY_REPORT.md) · [OpenSSF Silver Security Report](OPENSSF_SILVER_SECURITY_REPORT.md) · [OpenSSF Gold Basics Report](OPENSSF_GOLD_BASICS_REPORT.md) · [OpenSSF Gold Final Report](OPENSSF_GOLD_COMPLIANCE_REPORT.md)
 
-Found a bug or have an idea? Open an [issue](https://github.com/shareefmx/Minomeet/issues/new/choose) or submit feedback via [minomeet.in/feedback](https://www.minomeet.in/feedback/).  
+Found a bug or documentation gap, or have an idea? Open an [issue](https://github.com/shareefmx/Minomeet/issues/new/choose) (for security vulnerabilities, report privately via [Security Advisories](https://github.com/shareefmx/Minomeet/security/advisories/new)) or submit general feedback via [minomeet.in/feedback](https://www.minomeet.in/feedback/).  
 Distributed under the **MIT License** — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import {
   Meeting,
   AppSettings,
@@ -21,8 +24,9 @@ import { isNewerVersion } from '../utils/semver';
 import packageJson from '../../package.json';
 
 export function stripApiKeysFromSettings(settings: AppSettings): AppSettings {
+  const { apiKey: _legacyTopKey, ...baseSettings } = settings as AppSettings & { apiKey?: unknown };
   if (!settings.aiProviders) {
-    return settings;
+    return baseSettings as AppSettings;
   }
   const sanitizedProviders: NonNullable<AppSettings['aiProviders']> = {};
   for (const [providerId, config] of Object.entries(settings.aiProviders)) {
@@ -31,7 +35,7 @@ export function stripApiKeysFromSettings(settings: AppSettings): AppSettings {
     sanitizedProviders[providerId] = rest as any;
   }
   return {
-    ...settings,
+    ...(baseSettings as AppSettings),
     aiProviders: sanitizedProviders,
   };
 }
@@ -48,6 +52,33 @@ export function validateSafeExternalUrl(rawUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function validateClientEndpointUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  const parsed = new URL(trimmed);
+  if (parsed.username || parsed.password) {
+    throw new Error('Endpoint URL must not contain embedded credentials');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Endpoint must use http:// or https://');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === '169.254.169.254' ||
+    host.startsWith('169.254.') ||
+    host === 'metadata.google.internal' ||
+    host === '0.0.0.0' ||
+    host === '::' ||
+    host === '[::]'
+  ) {
+    throw new Error('Refusing link-local metadata or unspecified endpoint host');
+  }
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  if (parsed.protocol === 'http:' && !isLoopback) {
+    throw new Error('Cleartext http:// is allowed only on localhost loopback; remote endpoints require https://');
+  }
+  return parsed.toString().replace(/\/+$/, '');
 }
 
 export interface AudioFileInfo {
@@ -1595,7 +1626,7 @@ export const api = {
           ? 'https://api.groq.com/openai/v1/chat/completions'
           : provId === 'openrouter'
           ? 'https://openrouter.ai/api/v1/chat/completions'
-          : (baseUrl ? `${baseUrl.replace(/\/+$/, '')}/chat/completions` : 'https://api.openai.com/v1/chat/completions');
+          : (baseUrl ? `${validateClientEndpointUrl(baseUrl)}/chat/completions` : 'https://api.openai.com/v1/chat/completions');
 
         const res = await fetch(ep, {
           method: 'POST',
@@ -1622,7 +1653,8 @@ export const api = {
 
       // 4. Ollama
       if (provId === 'ollama') {
-        const ep = `${(baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '')}/api/chat`;
+        const cleanOllamaBase = validateClientEndpointUrl(baseUrl || 'http://127.0.0.1:11434');
+        const ep = `${cleanOllamaBase}/api/chat`;
         const res = await fetch(ep, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1646,7 +1678,7 @@ export const api = {
 
       // 5. Custom OpenAI-Compatible Server
       if (provId === 'custom') {
-        const rawBase = (baseUrl || 'http://localhost:8000/v1').trim().replace(/\/+$/, '');
+        const rawBase = validateClientEndpointUrl(baseUrl || 'http://localhost:8000/v1');
         const cleanBase = rawBase.replace(/\/(chat\/completions|models)$/i, '').replace(/\/+$/, '');
         const chatUrl = cleanBase.endsWith('/v1') || cleanBase.includes('/api/')
           ? `${cleanBase}/chat/completions`
@@ -2616,7 +2648,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             updated.liveMaxSegmentMs = savedTiming.liveMaxSegmentMs;
             updated.liveSpeakerChangeCut = savedTiming.liveSpeakerChangeCut;
             if (typeof window !== 'undefined') {
-              localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(updated));
+              const sanitizedForStorage = isTauri() ? stripApiKeysFromSettings(updated) : updated;
+              localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(sanitizedForStorage));
             }
           }
         } catch (e) {
@@ -3486,7 +3519,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
 
     // 2. Ollama (local)
     if (provider === 'ollama') {
-      const endpoint = (payload.baseUrl || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+      const endpoint = validateClientEndpointUrl(payload.baseUrl || 'http://127.0.0.1:11434');
       try {
         const res = await fetch(`${endpoint}/api/tags`);
         if (!res.ok) {
@@ -3520,7 +3553,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
 
     // 3. Custom OpenAI-compatible
     if (provider === 'custom') {
-      const rawBase = (payload.baseUrl || 'http://localhost:8000/v1').trim().replace(/\/+$/, '');
+      const rawBase = validateClientEndpointUrl(payload.baseUrl || 'http://localhost:8000/v1');
       const cleanBase = rawBase.replace(/\/(chat\/completions|models)$/i, '').replace(/\/+$/, '');
       const modelsUrl = cleanBase.endsWith('/v1') || cleanBase.includes('/api/')
         ? `${cleanBase}/models`
@@ -3846,7 +3879,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     }
 
     if (provider === 'ollama') {
-      const endpoint = (payload.baseUrl || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+      const endpoint = validateClientEndpointUrl(payload.baseUrl || 'http://127.0.0.1:11434');
       try {
         const pingRes = await fetch(`${endpoint}/api/tags`);
         if (!pingRes.ok) {
@@ -3954,7 +3987,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           messages: [{ role: 'user', content: 'ping' }]
         };
       } else if (provider === 'custom') {
-        const rawBase = (payload.baseUrl || 'http://localhost:8000/v1').trim().replace(/\/+$/, '');
+        const rawBase = validateClientEndpointUrl(payload.baseUrl || 'http://localhost:8000/v1');
         const cleanBase = rawBase.replace(/\/(chat\/completions|models)$/i, '').replace(/\/+$/, '');
         testUrl = cleanBase.endsWith('/v1') || cleanBase.includes('/api/')
           ? `${cleanBase}/chat/completions`

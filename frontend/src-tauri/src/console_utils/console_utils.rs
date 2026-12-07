@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 #[cfg(target_os = "windows")]
 use std::ptr;
 #[cfg(target_os = "macos")]
@@ -21,6 +24,7 @@ const SW_SHOW: i32 = 5;
 #[tauri::command]
 pub fn show_console() -> Result<String, String> {
     #[cfg(target_os = "windows")]
+    // SAFETY: Win32 console FFI functions require no pointer dereference; `console_window` is null-checked before `ShowWindow`.
     unsafe {
         let console_window = GetConsoleWindow();
         if console_window == ptr::null_mut() {
@@ -63,6 +67,7 @@ pub fn show_console() -> Result<String, String> {
 #[tauri::command]
 pub fn hide_console() -> Result<String, String> {
     #[cfg(target_os = "windows")]
+    // SAFETY: Win32 console FFI functions require no pointer dereference; `console_window` is null-checked before `ShowWindow`.
     unsafe {
         let console_window = GetConsoleWindow();
         if console_window != ptr::null_mut() {
@@ -104,6 +109,7 @@ pub fn hide_console() -> Result<String, String> {
 #[tauri::command]
 pub fn toggle_console() -> Result<String, String> {
     #[cfg(target_os = "windows")]
+    // SAFETY: Win32 console FFI functions require no pointer dereference; `console_window` is null-checked before `ShowWindow`.
     unsafe {
         let console_window = GetConsoleWindow();
         if console_window == ptr::null_mut() {

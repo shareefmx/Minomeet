@@ -1,0 +1,34 @@
+{
+  "a11y": {
+    "skipToMain": "Ir al contenido principal",
+    "primaryNav": "Navegación principal",
+    "dismissNotification": "Cerrar notificación",
+    "liveTranscriptRegion": "Transcripción de la reunión en vivo"
+  },
+  "actions": {
+    "startRecording": "Iniciar grabación",
+    "stopRecording": "Detener grabación",
+    "recordingInProgress": "Grabación en curso…",
+    "aiInterpreter": "Intérprete IA",
+    "importRecording": "Importar grabación",
+    "searchPlaceholder": "Buscar contenido de reuniones…",
+    "clearSearch": "Limpiar búsqueda",
+    "closeSearch": "Cerrar búsqueda"
+  },
+  "nav": {
+    "home": "Inicio",
+    "meetings": "Reuniones",
+    "askMeetings": "Pregunta a tus reuniones",
+    "settings": "Configuración",
+    "about": "Acerca de",
+    "aboutMinomeet": "Acerca de Minomeet"
+  },
+  "settings": {
+    "general": {
+      "languageCardTitle": "Idioma de la interfaz",
+      "languageCardDesc": "Elige el idioma de visualización para menús y controles de Minomeet. Tu idioma de transcripción y el idioma del resumen de IA siguen siendo independientes.",
+      "languageSelectLabel": "Idioma de la aplicación",
+      "languageIndependentHint": "Independiente de los idiomas de transcripción y resumen."
+    }
+  }
+}

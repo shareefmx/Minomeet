@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /// Supported media (audio & video) file extensions for import and retranscription.
 ///
 /// Includes native Symphonia audio formats (MP4, M4A, WAV, MP3, FLAC, OGG, AAC)

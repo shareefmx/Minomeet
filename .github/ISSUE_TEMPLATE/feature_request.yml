@@ -1,8 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 name: Feature Request
 description: Suggest an improvement, integration, or workflow enhancement for Minomeet AI.
 title: "[Feature]: "
-labels: ["enhancement"]
+labels: ["enhancement", "needs-triage"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping shape Minomeet AI! Note: Do not submit security vulnerabilities in public issues—use [GitHub Private Vulnerability Reporting](https://github.com/shareefmx/Minomeet/security/advisories/new).
   - type: textarea
     id: problem
     attributes:

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 const path = require('path');
 const { execSync } = require('child_process');
 
@@ -14,7 +17,13 @@ const resolveFromTiptapPm = (pkg) =>
 const nextConfig = {
   reactStrictMode: false, // Disabled for BlockNote compatibility
   output: 'export',
-  // TypeScript is checked separately; ESLint is not installed in this workspace.
+  generateBuildId: async () => {
+    if (process.env.SOURCE_DATE_EPOCH) {
+      return `repro-${process.env.SOURCE_DATE_EPOCH}`;
+    }
+    return null;
+  },
+  // TypeScript is checked separately; ESLint runs via pnpm lint.
   eslint: {
     ignoreDuringBuilds: true,
   },

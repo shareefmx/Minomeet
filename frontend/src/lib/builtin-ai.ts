@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Types for Built-in AI (Summary Models) integration
 export interface BuiltInModelInfo {
   name: string;

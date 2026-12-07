@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use reqwest::{header, Client};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -320,6 +323,7 @@ pub(crate) async fn generate_summary(
             if host.ends_with("/v1") {
                 host = host[..host.len() - 3].trim_end_matches('/').to_string();
             }
+            crate::utils::validate_network_endpoint_url(&host, false)?;
             (
                 format!("{}/v1/chat/completions", host),
                 header::HeaderMap::new(),
@@ -328,7 +332,8 @@ pub(crate) async fn generate_summary(
         LLMProvider::CustomOpenAI => {
             let endpoint = custom_openai_endpoint
                 .ok_or_else(|| "Custom OpenAI endpoint not configured".to_string())?;
-            let base = endpoint.trim().trim_end_matches('/');
+            let validated = crate::utils::validate_network_endpoint_url(endpoint, false)?;
+            let base = validated.as_str().trim().trim_end_matches('/');
             let url = if base.ends_with("/chat/completions") {
                 base.to_string()
             } else {

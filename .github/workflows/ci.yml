@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 name: CI Quality & Tests
 
 on:
@@ -37,7 +40,7 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -69,7 +72,32 @@ jobs:
 
       - name: Run frontend unit & security tests with coverage
         working-directory: frontend
-        run: pnpm test:coverage
+        run: bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --reporter=junit --reporter-outfile=frontend-junit.xml
+
+      - name: Upload frontend test & coverage reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-test-reports
+          path: |
+            frontend/frontend-junit.xml
+            frontend/coverage/
+          retention-days: 14
+
+      - name: Verify deterministic static Next.js build output
+        working-directory: frontend
+        env:
+          SOURCE_DATE_EPOCH: "1700000000"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          rm -rf .next out
+          pnpm build
+          (cd out && find . -type f | sort | xargs sha256sum) > /tmp/frontend-repro-1.sha
+          rm -rf .next out
+          pnpm build
+          (cd out && find . -type f | sort | xargs sha256sum) > /tmp/frontend-repro-2.sha
+          diff -u /tmp/frontend-repro-1.sha /tmp/frontend-repro-2.sha
+          rm -f /tmp/frontend-repro-1.sha /tmp/frontend-repro-2.sha
 
   scripts-and-contracts:
     name: Portability & Release Verification Scripts
@@ -94,8 +122,33 @@ jobs:
           bash -n scripts/verify-linux-packages.sh scripts/test-verify-linux-packages.sh
           ./scripts/test-verify-linux-packages.sh
 
+      - name: Run POSIX Linux installer tests
+        run: |
+          bash -n scripts/install-linux.sh scripts/test-install-linux.sh
+          ./scripts/test-install-linux.sh
+
+      - name: Check shell script syntax and ShellCheck
+        run: |
+          bash -n scripts/*.sh frontend/build-gpu.sh
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          shellcheck -S warning scripts/*.sh frontend/build-gpu.sh
+
+      - name: Verify SBOM generator output
+        run: |
+          node scripts/generate-sbom.mjs --out-dir /tmp/sbom-ci
+          test -s /tmp/sbom-ci/minomeet-cyclonedx.json
+          test -s /tmp/sbom-ci/minomeet-spdx.json
+          rm -rf /tmp/sbom-ci
+
       - name: Run portable GGML verifier unit tests
         run: node --test .github/verify-portable-ggml.test.cjs
+
+      - name: Verify documentation links, required docs, and version parity
+        run: node scripts/check-docs.mjs
+
+      - name: Verify per-file SPDX copyright and license headers
+        run: node scripts/check-licensing.mjs
 
   rust-tests:
     name: Rust Formatting, Clippy & Security/Unit Tests
@@ -135,14 +188,14 @@ jobs:
 
       - name: Check formatting on security & integration tests
         run: |
-          rustfmt --edition 2021 --check frontend/src-tauri/tests/security_fuzz.rs
+          rustfmt --edition 2021 --check frontend/src-tauri/tests/security_fuzz.rs frontend/src-tauri/tests/upgrade_migration.rs
           cargo fmt --manifest-path frontend/src-tauri/Cargo.toml --check || echo "::warning::Legacy files have pre-existing formatting differences"
 
       - name: Run Clippy on minomeet tests
         run: cargo clippy -p minomeet --tests --message-format=short
 
-      - name: Run security fuzz and build idempotency integration tests
-        run: cargo test -p minomeet --test security_fuzz --test build_idempotency
+      - name: Run security fuzz, build idempotency, and upgrade migration tests
+        run: cargo test -p minomeet --test security_fuzz --test build_idempotency --test upgrade_migration
 
       - name: Run Rust backend unit tests
         run: cargo test -p minomeet --lib

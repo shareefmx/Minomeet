@@ -1,4 +1,6 @@
 #![allow(unexpected_cfgs)]
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -494,13 +496,47 @@ async fn save_transcript(file_path: String, content: String) -> Result<(), Strin
     Ok(())
 }
 
+const MAX_DOWNLOAD_EXPORT_BYTES: usize = 100 * 1024 * 1024; // 100 MiB
+
+pub fn sanitize_download_filename(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\0')
+        || trimmed.contains('\r')
+        || trimmed.contains('\n')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed == "."
+        || trimmed == ".."
+    {
+        return Err("Invalid download filename".to_string());
+    }
+    let name = std::path::Path::new(trimmed)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != ".." && *n == trimmed)
+        .ok_or_else(|| "Download filename must be a plain relative file name".to_string())?;
+    Ok(name.to_string())
+}
+
 #[tauri::command]
 async fn save_file_to_downloads(
     filename: String,
     content: Option<String>,
     bytes: Option<Vec<u8>>,
 ) -> Result<String, String> {
-    log_info!("Saving file to system Downloads: {}", filename);
+    let safe_name = sanitize_download_filename(&filename)?;
+    log_info!("Saving export file to system Downloads: {}", safe_name);
+
+    let payload_len = bytes
+        .as_ref()
+        .map(|b| b.len())
+        .or_else(|| content.as_ref().map(|c| c.len()))
+        .ok_or_else(|| "No content provided to save".to_string())?;
+    if payload_len > MAX_DOWNLOAD_EXPORT_BYTES {
+        return Err("Export payload exceeds maximum size (100 MiB)".to_string());
+    }
+
     let download_dir = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
         .ok_or_else(|| "Could not determine system Downloads folder".to_string())?;
@@ -508,20 +544,20 @@ async fn save_file_to_downloads(
     std::fs::create_dir_all(&download_dir)
         .map_err(|e| format!("Failed to create Downloads directory: {}", e))?;
 
-    // Sanitize filename to prevent directory traversal
-    let safe_name = std::path::Path::new(&filename)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(&filename);
-
-    let path_buf = std::path::Path::new(safe_name);
-    let stem = path_buf.file_stem().and_then(|s| s.to_str()).unwrap_or(safe_name);
+    let path_buf = std::path::Path::new(&safe_name);
+    let stem = path_buf
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&safe_name);
     let extension = path_buf.extension().and_then(|e| e.to_str());
 
     // Never overwrite an existing file: append " (1)", " (2)"
-    let mut target_path = download_dir.join(safe_name);
-    let mut counter = 1;
+    let mut target_path = download_dir.join(&safe_name);
+    let mut counter = 1u32;
     while target_path.exists() {
+        if counter > 1000 {
+            return Err("Too many duplicate export files in Downloads directory".to_string());
+        }
         let new_name = match extension {
             Some(ext) => format!("{} ({}).{}", stem, counter, ext),
             None => format!("{} ({})", stem, counter),

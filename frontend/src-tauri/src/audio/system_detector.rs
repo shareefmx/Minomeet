@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
@@ -147,6 +150,11 @@ impl MacOSSystemAudioDetector {
                         addresses: *const ca::PropAddr,
                         client_data: *mut (),
                     ) -> os::Status {
+                        if client_data.is_null() {
+                            return os::Status::NO_ERR;
+                        }
+                        // SAFETY: `client_data` points to the heap-allocated listener context tuple
+                        // that remains valid until the property listener is unregistered.
                         let data = unsafe {
                             &*(client_data as *const (
                                 std::sync::Arc<std::sync::Mutex<SystemAudioCallback>>,
@@ -157,6 +165,10 @@ impl MacOSSystemAudioDetector {
                         let callback = &data.0;
                         let state = &data.2;
 
+                        if addresses.is_null() || number_addresses == 0 {
+                            return os::Status::NO_ERR;
+                        }
+                        // SAFETY: CoreAudio supplies a valid non-null `addresses` buffer of `number_addresses` elements.
                         let addresses = unsafe { std::slice::from_raw_parts(addresses, number_addresses as usize) };
 
                         for addr in addresses {
@@ -199,6 +211,10 @@ impl MacOSSystemAudioDetector {
                         addresses: *const ca::PropAddr,
                         client_data: *mut (),
                     ) -> os::Status {
+                        if client_data.is_null() {
+                            return os::Status::NO_ERR;
+                        }
+                        // SAFETY: `client_data` points to the live listener tuple while registered with CoreAudio.
                         let data = unsafe {
                             &*(client_data as *const (
                                 std::sync::Arc<std::sync::Mutex<SystemAudioCallback>>,
@@ -211,6 +227,10 @@ impl MacOSSystemAudioDetector {
                         let state = &data.2;
                         let device_listener_data = data.3;
 
+                        if addresses.is_null() || number_addresses == 0 {
+                            return os::Status::NO_ERR;
+                        }
+                        // SAFETY: CoreAudio guarantees `addresses` points to `number_addresses` initialized `ca::PropAddr` items.
                         let addresses = unsafe { std::slice::from_raw_parts(addresses, number_addresses as usize) };
 
                         for addr in addresses {

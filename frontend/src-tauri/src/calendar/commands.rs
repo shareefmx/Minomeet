@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use log::{info, warn};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { describe, expect, test } from 'bun:test';
 import { upsertInterpreterSegment } from '../../src/utils/interpreterTranscript';
 import { InterpreterTranscriptSegment } from '../../src/types/interpreter';

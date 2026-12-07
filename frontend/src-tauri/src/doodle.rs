@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 //! Seasonal sidebar icon (official builds only).
 //! When MINOMEET_DOODLE_URL is set at compile time, the app requests a seasonal icon over HTTPS.
 //! Forks and local builds without the variable make no request.

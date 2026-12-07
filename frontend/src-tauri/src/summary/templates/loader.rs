@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use super::defaults;
 use super::types::Template;
 use std::path::PathBuf;
@@ -29,6 +32,15 @@ fn get_custom_templates_dir() -> Option<PathBuf> {
     Some(path)
 }
 
+fn is_safe_template_id(template_id: &str) -> bool {
+    !template_id.is_empty()
+        && template_id.len() <= 128
+        && !template_id.contains("..")
+        && template_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 /// Load a template from the bundled resources directory
 ///
 /// # Arguments
@@ -37,6 +49,9 @@ fn get_custom_templates_dir() -> Option<PathBuf> {
 /// # Returns
 /// The template JSON content if found, None otherwise
 fn load_bundled_template(template_id: &str) -> Option<String> {
+    if !is_safe_template_id(template_id) {
+        return None;
+    }
     let bundled_dir = BUNDLED_TEMPLATES_DIR.read().ok()?.clone()?;
     let template_path = bundled_dir.join(format!("{}.json", template_id));
 
@@ -62,6 +77,9 @@ fn load_bundled_template(template_id: &str) -> Option<String> {
 /// # Returns
 /// The template JSON content if found, None otherwise
 fn load_custom_template(template_id: &str) -> Option<String> {
+    if !is_safe_template_id(template_id) {
+        return None;
+    }
     let custom_dir = get_custom_templates_dir()?;
     let template_path = custom_dir.join(format!("{}.json", template_id));
 
@@ -112,7 +130,16 @@ pub fn normalize_template_id(raw: &str) -> String {
     if lower.contains("1-on-1") || lower.contains("one_on_one") || lower.contains("one on one") {
         return "1-on-1".to_string();
     }
-    lower.replace([' ', '&', '-', '/'], "_")
+    let sanitized: String = lower
+        .replace([' ', '&', '-', '/', '\\'], "_")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if sanitized.is_empty() {
+        "standard_meeting".to_string()
+    } else {
+        sanitized
+    }
 }
 
 pub fn get_template(template_id: &str) -> Result<Template, String> {

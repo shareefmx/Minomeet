@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use anyhow::{anyhow, Result};
 use cpal::traits::{HostTrait, DeviceTrait};
 use log::{info, warn};

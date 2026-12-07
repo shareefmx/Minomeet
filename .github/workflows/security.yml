@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 name: Security Scanning (Semgrep, Secrets & Dependencies)
 
 on:
@@ -28,14 +31,21 @@ jobs:
 
       - name: Install and run Semgrep CE
         run: |
-          python3 -m pip install --upgrade pip semgrep
+          python3 -m pip install --upgrade "pip>=24,<26" "semgrep==1.99.0"
+          set +e
           semgrep scan \
             --config p/security-audit \
             --config p/rust \
             --config p/typescript \
             --config p/react \
             --sarif --output semgrep.sarif \
-            frontend/src frontend/src-tauri/src llama-helper/src .github/workflows || true
+            frontend/src frontend/src-tauri/src llama-helper/src .github/workflows
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ] && [ ! -s semgrep.sarif ]; then
+            echo "::error::Semgrep scanner failed before producing semgrep.sarif (exit $rc)"
+            exit "$rc"
+          fi
           python3 - <<'PY'
           import json
           sarif = json.load(open("semgrep.sarif"))
@@ -98,7 +108,14 @@ jobs:
       - name: Run cargo audit
         run: |
           cargo install cargo-audit --locked
-          cargo audit --json > cargo-audit.json || true
+          set +e
+          cargo audit --json > cargo-audit.json
+          rc=$?
+          set -e
+          if [ ! -s cargo-audit.json ]; then
+            echo "::error::cargo audit failed to emit JSON report (exit $rc)"
+            exit "$rc"
+          fi
           python3 - <<'PY'
           import json
           data = json.load(open("cargo-audit.json"))
@@ -111,4 +128,46 @@ jobs:
       - name: Run pnpm audit
         working-directory: frontend
         run: |
-          pnpm audit --audit-level=moderate || true
+          set +e
+          pnpm audit --audit-level=moderate --json > ../pnpm-audit.json
+          rc=$?
+          set -e
+          python3 - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("../pnpm-audit.json")
+          if not p.exists() or p.stat().st_size == 0:
+              raise SystemExit(1)
+          data = json.loads(p.read_text())
+          meta = data.get("metadata", {}).get("vulnerabilities", {})
+          print("pnpm-audit summary:", meta)
+          PY
+
+      - name: Generate CycloneDX & SPDX SBOMs
+        run: node scripts/generate-sbom.mjs --out-dir sbom-reports
+
+      - name: Run OSV-Scanner on lockfiles and SBOM
+        run: |
+          curl -sSLf -o osv-scanner https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee  osv-scanner" | sha256sum -c -
+          chmod +x osv-scanner
+          set +e
+          ./osv-scanner scan -L Cargo.lock -L frontend/pnpm-lock.yaml -L sbom-reports/minomeet-cyclonedx.json --format json --output osv-results.json
+          rc=$?
+          set -e
+          rm -f osv-scanner
+          if [ "$rc" -gt 1 ]; then
+            echo "::error::osv-scanner exited with operational error $rc"
+            exit "$rc"
+          fi
+
+      - name: Upload SBOM and vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dependency-sbom-and-osv
+          path: |
+            sbom-reports/
+            osv-results.json
+            cargo-audit.json
+            pnpm-audit.json
+          retention-days: 14

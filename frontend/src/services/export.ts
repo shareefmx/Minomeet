@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { Meeting, MOMTemplate } from '../types/meeting';
 import { InterpreterTranscriptSegment } from '../types/interpreter';
 import { invoke } from '@tauri-apps/api/core';

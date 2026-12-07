@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use chrono::Utc;
 use reqwest::Client;
 use serde::Deserialize;
@@ -499,7 +502,10 @@ pub async fn fetch_events(
             }
         }
 
-        next_link = data.next_link;
+        next_link = match data.next_link {
+            Some(ref candidate) => Some(crate::utils::validate_microsoft_graph_next_link(candidate)?),
+            None => None,
+        };
     }
 
     Ok(events)

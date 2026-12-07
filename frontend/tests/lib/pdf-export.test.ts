@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { describe, test, expect } from 'bun:test';
 import { buildMomPdfDocument, sanitizePdfFilename, detectNonLatinScripts } from '../../src/utils/momPdfBuilder';
 import { exportService } from '../../src/services/export';

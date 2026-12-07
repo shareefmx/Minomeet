@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // macOS audio permissions handling
 use anyhow::Result;
 use log::{info, warn, error};
@@ -37,6 +40,7 @@ pub fn get_macos_version() -> (u32, u32) {
 /// Check if the app has Screen Recording permission (required for ScreenCaptureKit)
 #[cfg(target_os = "macos")]
 pub fn check_screen_recording_permission() -> bool {
+    // SAFETY: CoreGraphics C API takes no pointer arguments and returns a boolean access status.
     let has_access = unsafe { CGPreflightScreenCaptureAccess() };
     info!("🔐 Screen Recording permission check (CGPreflightScreenCaptureAccess): {}", has_access);
     has_access
@@ -51,6 +55,7 @@ pub fn check_screen_recording_permission() -> bool {
 #[cfg(target_os = "macos")]
 pub fn request_screen_recording_permission() -> Result<()> {
     info!("🔐 Requesting Screen Recording permission...");
+    // SAFETY: CoreGraphics C API triggers the OS permission prompt with no pointer/buffer inputs.
     let granted = unsafe { CGRequestScreenCaptureAccess() };
     if !granted {
         info!("👉 Opening System Settings to Privacy & Security → Screen & System Audio Recording");

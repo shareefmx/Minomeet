@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Backend configuration for system audio capture
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock};

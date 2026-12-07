@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { invoke } from '@tauri-apps/api/core';
 
 export interface AnalyticsProperties {
@@ -175,7 +178,7 @@ export class Analytics {
       
       if (!userId) {
         // Generate new user ID
-        userId = `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+        userId = `user_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
         await store.set('user_id', userId);
         await store.set('is_first_launch', true);
         await store.save();
@@ -187,7 +190,7 @@ export class Analytics {
       // Fallback to session storage
       let userId = sessionStorage.getItem('minomeet_user_id');
       if (!userId) {
-        userId = `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+        userId = `user_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
         sessionStorage.setItem('minomeet_user_id', userId);
         sessionStorage.setItem('is_first_launch', 'true');
       }

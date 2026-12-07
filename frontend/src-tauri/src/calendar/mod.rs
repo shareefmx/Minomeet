@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 pub mod commands;
 pub mod google;
 pub mod keychain;
@@ -26,9 +29,7 @@ pub struct CalendarState {
 impl CalendarState {
     pub fn new() -> Self {
         Self {
-            client: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
+            client: crate::utils::build_hardened_http_client(15, true)
                 .unwrap_or_else(|_| reqwest::Client::new()),
             active_signin: Arc::new(Mutex::new(None)),
             refresh_locks: Arc::new(DashMap::new()),

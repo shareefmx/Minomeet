@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
+version = 1
+
+# Third-party vendored dependency: CPAL (Apache-2.0)
+[[annotations]]
+path = "vendor/cpal/**"
+precedence = "override"
+SPDX-FileCopyrightText = "cpal contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Bundled external binary sidecar: LGPL FFmpeg
+[[annotations]]
+path = "frontend/src-tauri/binaries/ffmpeg*"
+precedence = "override"
+SPDX-FileCopyrightText = "FFmpeg contributors"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+# Bundled local inference sidecar binary (links llama-cpp-2 / llama.cpp under MIT)
+[[annotations]]
+path = "frontend/src-tauri/binaries/llama-helper*"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Muhammed Shareef (shareefmx), Minomeet contributors, and llama.cpp authors"
+SPDX-License-Identifier = "MIT"
+
+# Third-party SVG icon set: Font Awesome Free (CC-BY-4.0)
+[[annotations]]
+path = "frontend/public/social-icons.svg"
+precedence = "override"
+SPDX-FileCopyrightText = "2024 Fonticons, Inc."
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# Immutable SQLite schema migrations (byte-hashed by sqlx::migrate! — cannot alter bytes with comments)
+[[annotations]]
+path = "frontend/src-tauri/migrations/*.sql"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Muhammed Shareef (shareefmx) and Minomeet contributors"
+SPDX-License-Identifier = "MIT"
+
+# Project JSON, XML, Apple plist, lockfiles, and uncommentable dotfiles
+[[annotations]]
+path = [
+  "*.json",
+  "*.lock",
+  "*.backup",
+  ".gitignore",
+  ".editorconfig",
+  ".gitattributes",
+  ".env.example",
+  "**/*.json",
+  "**/*.lock",
+  "**/*.plist",
+  "**/*.xml",
+  "**/*.example",
+  "**/.gitignore",
+  "**/.prettierignore",
+  "**/.taurignore",
+  "LICENSE",
+  "LICENSES/**",
+  "REUSE.toml",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Muhammed Shareef (shareefmx) and Minomeet contributors"
+SPDX-License-Identifier = "MIT"
+
+# Project documentation, Mermaid diagrams, brand/UI icons, GIFs, and synthetic test media fixtures
+[[annotations]]
+path = [
+  "*.md",
+  "docs/**",
+  "design/**",
+  "frontend/public/*.png",
+  "frontend/public/*.ico",
+  "frontend/src-tauri/icons/**",
+  "tests/fixtures/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Muhammed Shareef (shareefmx) and Minomeet contributors"
+SPDX-License-Identifier = "MIT"

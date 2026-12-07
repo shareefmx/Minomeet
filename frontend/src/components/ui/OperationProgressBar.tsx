@@ -1,4 +1,6 @@
 'use client';
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
 
 import React from 'react';
 import { Loader2, AlertTriangle, CheckCircle2 } from 'lucide-react';

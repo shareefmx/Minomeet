@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Audio device monitoring for disconnect/reconnect detection
 use std::sync::Arc;
 use std::time::Duration;
@@ -131,6 +134,11 @@ extern "C-unwind" fn device_list_changed_callback(
     _addresses: *const ca::PropAddr,
     client_data: *mut (),
 ) -> os::Status {
+    if client_data.is_null() {
+        return os::Status::NO_ERR;
+    }
+    // SAFETY: `client_data` originates from `Box::into_raw` in `register_device_change_listeners`
+    // and is only reclaimed on drop after `remove_prop_listener` completes.
     let data = unsafe { &*(client_data as *const ListenerCallbackData) };
     data.notify.notify_one();
     debug!("Core Audio device list changed — waking monitor loop");
@@ -155,6 +163,7 @@ fn register_device_change_listeners(
         Ok(()) => info!("Registered Core Audio HW_DEVICES listener"),
         Err(e) => {
             error!("Failed to register HW_DEVICES listener: {:?}", e);
+            // SAFETY: Listener registration failed, so CoreAudio holds no reference to `data_ptr` and we own its allocation exclusively.
             unsafe { let _ = Box::from_raw(data_ptr); }
             return None;
         }

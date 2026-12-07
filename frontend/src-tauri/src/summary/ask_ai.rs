@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use crate::database::repositories::{
     meeting::MeetingsRepository,
     setting::SettingsRepository,
@@ -12,7 +15,6 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::time::Duration;
 use tauri::{command, AppHandle, Manager, Runtime};
 
 #[derive(Debug, Deserialize)]
@@ -32,10 +34,7 @@ static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
 fn get_http_client() -> &'static Client {
     HTTP_CLIENT.get_or_init(|| {
-        Client::builder()
-            .timeout(Duration::from_secs(180))
-            .build()
-            .unwrap_or_default()
+        crate::utils::build_hardened_http_client(180, false).unwrap_or_default()
     })
 }
 

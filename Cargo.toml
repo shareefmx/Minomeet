@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 [workspace]
 resolver = "2"
 members = [
@@ -25,6 +28,12 @@ overflow-checks = true
 codegen-units = 1
 lto = true
 opt-level = "s"
+overflow-checks = true
+
+[profile.release-debug]
+inherits = "release"
+debug = true
+strip = "none"
 
 [profile.release.build-override]
 strip = "none"

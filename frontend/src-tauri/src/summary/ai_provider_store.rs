@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use log::{error, info, warn};
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -906,26 +909,26 @@ pub async fn run_ai_health_check_inner<R: Runtime>(
         return Ok(state);
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
+    let client = crate::utils::build_hardened_http_client(8, status.provider != "ollama" && status.provider != "custom-openai")
         .unwrap_or_default();
 
     let api_key = keychain::get_key(&status.provider).unwrap_or_default();
     let check_res: Result<(), String> = match status.provider.as_str() {
         "gemini" => {
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models?key={}",
-                api_key.trim()
-            );
-            match client.get(&url).send().await {
+            let url = "https://generativelanguage.googleapis.com/v1beta/models";
+            match client
+                .get(url)
+                .header("x-goog-api-key", api_key.trim())
+                .send()
+                .await
+            {
                 Ok(r) if r.status().is_success() => Ok(()),
                 Ok(r) => {
                     let code = r.status().as_u16();
                     let body = r.text().await.unwrap_or_default();
                     Err(map_summary_error(&format!("{} {}", code, body)).message)
                 }
-                Err(e) => Err(map_summary_error(&e.to_string()).message),
+                Err(_) => Err(map_summary_error("Gemini connectivity check failed (network/TLS error)").message),
             }
         }
         "openai" => {

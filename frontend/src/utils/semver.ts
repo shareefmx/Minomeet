@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /**
  * Robust Semantic Versioning (SemVer) comparison utility.
  * Adheres strictly to SemVer spec (handles major.minor.patch[-prerelease]).

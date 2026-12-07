@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
+name: REUSE & SPDX Licensing Compliance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spdx-and-reuse:
+    name: SPDX & REUSE License Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+
+      - name: Run repository SPDX copyright & license validator
+        run: node scripts/check-licensing.mjs
+
+      - name: Run FSFE REUSE lint
+        run: |
+          python3 -m pip install --upgrade "pip>=24,<26" "reuse==5.0.2"
+          reuse lint

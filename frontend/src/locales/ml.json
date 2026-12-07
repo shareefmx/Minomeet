@@ -1,0 +1,34 @@
+{
+  "a11y": {
+    "skipToMain": "പ്രധാന ഉള്ളടക്കത്തിലേക്ക് പോകുക",
+    "primaryNav": "പ്രധാന നാവിഗേഷൻ",
+    "dismissNotification": "അറിയിപ്പ് അടയ്ക്കുക",
+    "liveTranscriptRegion": "തത്സമയ മീറ്റിംഗ് ട്രാൻസ്ക്രിപ്റ്റ്"
+  },
+  "actions": {
+    "startRecording": "റെക്കോർഡിംഗ് ആരംഭിക്കുക",
+    "stopRecording": "റെക്കോർഡിംഗ് നിർത്തുക",
+    "recordingInProgress": "റെക്കോർഡിംഗ് നടക്കുന്നു…",
+    "aiInterpreter": "AI ദ്വിഭാഷി",
+    "importRecording": "റെക്കോർഡിംഗ് ഇംപോർട്ട് ചെയ്യുക",
+    "searchPlaceholder": "മീറ്റിംഗ് ഉള്ളടക്കം തിരയുക…",
+    "clearSearch": "തിരയൽ മായ്ക്കുക",
+    "closeSearch": "തിരയൽ അടയ്ക്കുക"
+  },
+  "nav": {
+    "home": "ഹോം",
+    "meetings": "മീറ്റിംഗുകൾ",
+    "askMeetings": "മീറ്റിംഗുകളോട് ചോദിക്കുക",
+    "settings": "ക്രമീകരണങ്ങൾ",
+    "about": "വിവരങ്ങൾ",
+    "aboutMinomeet": "മിനോമീറ്റിനെക്കുറിച്ച്"
+  },
+  "settings": {
+    "general": {
+      "languageCardTitle": "ഇന്റർഫേസ് ഭാഷ",
+      "languageCardDesc": "മിനോമീറ്റ് മെനുകൾക്കും നിയന്ത്രണങ്ങൾക്കുമുള്ള ഡിസ്പ്ലേ ഭാഷ തിരഞ്ഞെടുക്കുക. സ്പീച്ച് ട്രാൻസ്ക്രിപ്ഷൻ ഭാഷയും AI സംഗ്രഹ ഭാഷയും സ്വതന്ത്രമായി തുടരും.",
+      "languageSelectLabel": "ആപ്പ് ഡിസ്പ്ലേ ഭാഷ",
+      "languageIndependentHint": "സ്പീച്ച് ട്രാൻസ്ക്രിപ്ഷൻ, AI സംഗ്രഹ ഭാഷകളിൽ നിന്ന് സ്വതന്ത്രമാണ്."
+    }
+  }
+}

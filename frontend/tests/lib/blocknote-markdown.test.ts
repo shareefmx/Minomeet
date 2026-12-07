@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { blocksToMarkdownSafely } from "../../src/lib/blocknote-markdown";
 

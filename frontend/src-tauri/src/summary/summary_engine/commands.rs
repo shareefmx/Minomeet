@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Tauri commands for built-in AI model management
 // Exposes model download, status, and management functionality to frontend
 

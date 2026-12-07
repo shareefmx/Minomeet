@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /// Real-time floating-point audio DSP mixer for AI Interpreter (Beta).
 /// Applies gain ONLY to playback/virtual-mic mixes — original recording remains untouched.
 

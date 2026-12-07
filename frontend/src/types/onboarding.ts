@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 export type OnboardingStep = 1 | 2 | 3 | 4;
 
 export type PermissionStatus = 'checking' | 'not_determined' | 'authorized' | 'denied';

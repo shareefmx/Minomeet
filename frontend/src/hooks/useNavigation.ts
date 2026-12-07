@@ -1,4 +1,6 @@
 "use client";
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
 
 import { useSidebar } from "@/components/Sidebar/SidebarProvider";
 import { useRouter } from "next/navigation";

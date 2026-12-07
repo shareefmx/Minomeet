@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /// Embedded default templates using compile-time inclusion
 ///
 /// These templates are bundled into the binary and serve as fallbacks

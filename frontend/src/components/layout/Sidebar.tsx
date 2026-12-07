@@ -1,5 +1,9 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
+import { useI18n } from '../../contexts/I18nContext';
 import { useAppVersion } from '../../hooks/useAppVersion';
 import {
   Search,
@@ -23,6 +27,7 @@ import {
 
 export const Sidebar: React.FC = () => {
   const { displayVersion } = useAppVersion();
+  const { t } = useI18n();
   const {
     meetings,
     activeMeeting,
@@ -143,7 +148,7 @@ export const Sidebar: React.FC = () => {
           >
             <Mic className={`w-4 h-4 ${isRecording ? 'animate-spin' : ''}`} />
             <span className="truncate">
-              {isRecording ? 'Recording in progress…' : 'Start Recording'}
+              {isRecording ? t('actions.recordingInProgress') : t('actions.startRecording')}
             </span>
           </button>
 
@@ -157,7 +162,7 @@ export const Sidebar: React.FC = () => {
             }}
             disabled={isRecording && !isInterpreterActive}
             title="Record, transcribe and translate conversations into your preferred language in real time."
-            aria-label="AI Interpreter (Beta)"
+            aria-label={t('actions.aiInterpreter')}
             className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-[13px] transition active:scale-[0.99] cursor-pointer disabled:opacity-50 border ${
               isInterpreterActive
                 ? 'bg-[#1d4ed8] text-white border-[#1d4ed8] animate-pulse'
@@ -165,7 +170,7 @@ export const Sidebar: React.FC = () => {
             }`}
           >
             <Languages className="w-4 h-4 flex-none" />
-            <span className="truncate">AI Interpreter</span>
+            <span className="truncate">{t('actions.aiInterpreter')}</span>
             <span
               className={`px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider rounded ${
                 isInterpreterActive ? 'bg-white/20 text-white' : 'bg-[#2563eb]/15 text-[#1d4ed8]'
@@ -184,7 +189,7 @@ export const Sidebar: React.FC = () => {
             className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-[13px] bg-[#dbeafe] text-[#1e3a8a] hover:bg-[#bfdbfe] transition cursor-pointer border border-[#bfdbfe]"
           >
             <Upload className="w-4 h-4 flex-none" />
-            <span className="truncate">Import Recording</span>
+            <span className="truncate">{t('actions.importRecording')}</span>
           </button>
         </div>
       ) : (
@@ -205,7 +210,7 @@ export const Sidebar: React.FC = () => {
             >
               <Mic className={`w-4 h-4 ${isRecording ? 'animate-spin' : ''}`} />
               <span className="truncate">
-                {isRecording ? 'Recording in progress…' : 'Start Recording'}
+                {isRecording ? t('actions.recordingInProgress') : t('actions.startRecording')}
               </span>
             </button>
 
@@ -218,7 +223,7 @@ export const Sidebar: React.FC = () => {
               }}
               disabled={isRecording && !isInterpreterActive}
               title="Record, transcribe and translate conversations into your preferred language in real time."
-              aria-label="AI Interpreter (Beta)"
+              aria-label={t('actions.aiInterpreter')}
               className={`w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-[13px] transition active:scale-[0.99] cursor-pointer disabled:opacity-50 border ${
                 isInterpreterActive
                   ? 'bg-[#1d4ed8] text-white border-[#1d4ed8] animate-pulse'
@@ -226,7 +231,7 @@ export const Sidebar: React.FC = () => {
               }`}
             >
               <Languages className="w-4 h-4 flex-none" />
-              <span className="truncate">AI Interpreter</span>
+              <span className="truncate">{t('actions.aiInterpreter')}</span>
               <span
                 className={`px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider rounded ${
                   isInterpreterActive ? 'bg-white/20 text-white' : 'bg-[#2563eb]/15 text-[#1d4ed8]'
@@ -242,7 +247,7 @@ export const Sidebar: React.FC = () => {
               className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-[13px] bg-[#dbeafe] text-[#1e3a8a] hover:bg-[#bfdbfe] transition cursor-pointer border border-[#bfdbfe]"
             >
               <Upload className="w-4 h-4 flex-none" />
-              <span className="truncate">Import Recording</span>
+              <span className="truncate">{t('actions.importRecording')}</span>
             </button>
           </div>
 
@@ -303,7 +308,8 @@ export const Sidebar: React.FC = () => {
           <Search className="w-4 h-4 text-[#9aa2af] absolute left-3 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search meeting content…"
+            placeholder={t('actions.searchPlaceholder')}
+            aria-label={t('actions.searchPlaceholder')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-9 pr-7 py-1.5 text-[12.5px] border border-[#d6dbe2] rounded-lg text-[#111827] placeholder-[#9aa2af] focus:outline-none focus:border-[#2563eb] focus:ring-1 focus:ring-[#2563eb] bg-white transition"
@@ -312,7 +318,8 @@ export const Sidebar: React.FC = () => {
             <button
               onClick={() => setSearchQuery('')}
               className="absolute right-2 text-xs text-gray-400 hover:text-gray-600 cursor-pointer"
-              title="Clear search"
+              title={t('actions.clearSearch')}
+              aria-label={t('actions.clearSearch')}
             >
               ✕
             </button>
@@ -330,8 +337,8 @@ export const Sidebar: React.FC = () => {
                 ? 'bg-[#eaf1ff] text-[#2563eb]'
                 : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'
             }`}
-            title="Search meetings"
-            aria-label="Search meetings"
+            title={t('actions.searchPlaceholder')}
+            aria-label={t('actions.searchPlaceholder')}
           >
             <Search className="w-4 h-4" />
           </button>
@@ -345,7 +352,8 @@ export const Sidebar: React.FC = () => {
               <input
                 autoFocus
                 type="text"
-                placeholder="Search meeting content…"
+                placeholder={t('actions.searchPlaceholder')}
+                aria-label={t('actions.searchPlaceholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -357,7 +365,8 @@ export const Sidebar: React.FC = () => {
                 <button
                   onClick={() => setSearchQuery('')}
                   className="text-xs text-gray-400 hover:text-gray-600 cursor-pointer p-0.5"
-                  title="Clear"
+                  title={t('actions.clearSearch')}
+                  aria-label={t('actions.clearSearch')}
                 >
                   ✕
                 </button>
@@ -365,7 +374,8 @@ export const Sidebar: React.FC = () => {
               <button
                 onClick={() => setIsSearchOpen(false)}
                 className="text-gray-400 hover:text-gray-600 p-0.5 rounded cursor-pointer"
-                title="Close search"
+                title={t('actions.closeSearch')}
+                aria-label={t('actions.closeSearch')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -375,7 +385,7 @@ export const Sidebar: React.FC = () => {
       )}
 
       {/* 3. NAVIGATION ITEMS */}
-      <nav className="space-y-1 px-2 lg:px-3 mb-2 flex-none">
+      <nav aria-label={t('a11y.primaryNav')} className="space-y-1 px-2 lg:px-3 mb-2 flex-none">
         {/* Home Button */}
         <button
           onClick={() => {
@@ -390,10 +400,10 @@ export const Sidebar: React.FC = () => {
               : 'text-[#111827] hover:bg-[#f3f4f6]'
           }`}
           title="Home Dashboard"
-          aria-label="Home"
+          aria-label={t('nav.home')}
         >
           <Home className="w-4 h-4 text-[#4b5563] flex-none" />
-          <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>Home</span>
+          <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>{t('nav.home')}</span>
         </button>
 
         {/* Meetings Button (Directly below Home) */}
@@ -431,7 +441,7 @@ export const Sidebar: React.FC = () => {
               )}
             </div>
             <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
-              Meetings
+              {t('nav.meetings')}
             </span>
             {!hasSeenMeetingsNav && (
               <span
@@ -439,7 +449,8 @@ export const Sidebar: React.FC = () => {
                   isDrawer ? 'inline' : 'hidden lg:inline'
                 }`}
               >
-                New
+                {/* 'New' badge pill */}
+                {t('nav.newBadge')}
               </span>
             )}
           </button>
@@ -455,14 +466,14 @@ export const Sidebar: React.FC = () => {
             isDrawer ? 'justify-start' : 'justify-center lg:justify-start'
           } gap-2.5 px-2 lg:px-2.5 py-2 rounded-xl text-[13px] font-semibold transition text-left cursor-pointer text-[#1d4ed8] hover:bg-[#eff6ff] group relative`}
           title="Ask Your Meetings AI"
-          aria-label="Ask Your Meetings AI"
+          aria-label={t('nav.askMeetings')}
         >
           <div className="relative flex-none">
             <MessageSquare className="w-4 h-4 text-[#2563eb] group-hover:scale-110 transition" />
             <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#3b82f6] ring-2 ring-white" />
           </div>
           <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
-            Ask Your Meetings
+            {t('nav.askMeetings')}
           </span>
           <span
             className={`ml-auto text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#dbeafe] text-[#1d4ed8] flex-none ${
@@ -636,7 +647,7 @@ export const Sidebar: React.FC = () => {
               }`}
             >
               <Settings className="w-3.5 h-3.5 flex-none" />
-              <span className="truncate">Settings</span>
+              <span className="truncate">{t('nav.settings')}</span>
             </button>
             <button
               onClick={() => {
@@ -646,7 +657,7 @@ export const Sidebar: React.FC = () => {
               className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg font-bold text-[12px] bg-[#eef0f2] text-[#374151] hover:bg-[#e4e7ea] border border-[#e5e7eb] transition cursor-pointer truncate"
             >
               <Info className="w-3.5 h-3.5 flex-none" />
-              <span className="truncate">About</span>
+              <span className="truncate">{t('nav.about')}</span>
             </button>
           </div>
         ) : (
@@ -665,14 +676,14 @@ export const Sidebar: React.FC = () => {
                 }`}
               >
                 <Settings className="w-3.5 h-3.5 flex-none" />
-                <span className="truncate">Settings</span>
+                <span className="truncate">{t('nav.settings')}</span>
               </button>
               <button
                 onClick={() => openModal('about')}
                 className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg font-bold text-[12px] bg-[#eef0f2] text-[#374151] hover:bg-[#e4e7ea] border border-[#e5e7eb] transition cursor-pointer truncate"
               >
                 <Info className="w-3.5 h-3.5 flex-none" />
-                <span className="truncate">About</span>
+                <span className="truncate">{t('nav.about')}</span>
               </button>
             </div>
 
@@ -688,16 +699,16 @@ export const Sidebar: React.FC = () => {
                     ? 'bg-[#eaf1ff] text-[#1e3a8a] border border-[#bfdbfe]'
                     : 'text-gray-600 hover:bg-gray-100'
                 }`}
-                title="Settings"
-                aria-label="Settings"
+                title={t('nav.settings')}
+                aria-label={t('nav.settings')}
               >
                 <Settings className="w-4 h-4" />
               </button>
               <button
                 onClick={() => openModal('about')}
                 className="w-10 h-10 rounded-xl flex items-center justify-center text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                title="About Minomeet"
-                aria-label="About Minomeet"
+                title={t('nav.aboutMinomeet')}
+                aria-label={t('nav.aboutMinomeet')}
               >
                 <Info className="w-4 h-4" />
               </button>

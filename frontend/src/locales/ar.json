@@ -1,0 +1,42 @@
+{
+  "a11y": {
+    "skipToMain": "تخطي إلى المحتوى الرئيسي",
+    "primaryNav": "التنقل الرئيسي",
+    "dismissNotification": "إغلاق الإشعار",
+    "liveTranscriptRegion": "نص الاجتماع المباشر"
+  },
+  "actions": {
+    "startRecording": "بدء التسجيل",
+    "stopRecording": "إيقاف التسجيل",
+    "recordingInProgress": "جارٍ التسجيل…",
+    "aiInterpreter": "المترجم الفوري بالذكاء الاصطناعي",
+    "importRecording": "استيراد تسجيل",
+    "searchPlaceholder": "البحث في محتوى الاجتماعات…",
+    "clearSearch": "مسح البحث",
+    "closeSearch": "إغلاق البحث"
+  },
+  "nav": {
+    "home": "الرئيسية",
+    "meetings": "الاجتماعات",
+    "askMeetings": "اسأل اجتماعاتك",
+    "settings": "الإعدادات",
+    "about": "حول",
+    "aboutMinomeet": "حول Minomeet"
+  },
+  "settings": {
+    "general": {
+      "languageCardTitle": "لغة الواجهة",
+      "languageCardDesc": "اختر لغة العرض للقوائم وعناصر التحكم في Minomeet. تظل لغة التفريغ الصوتي ولغة ملخص الذكاء الاصطناعي مضبوطتين بشكل مستقل.",
+      "languageSelectLabel": "لغة عرض التطبيق",
+      "languageIndependentHint": "مستقلة عن لغتي التفريغ الصوتي ومخرجات الملخص."
+    }
+  },
+  "plurals": {
+    "meetingCount_zero": "{count} اجتماعات",
+    "meetingCount_one": "اجتماع واحد ({count})",
+    "meetingCount_two": "اجتماعان ({count})",
+    "meetingCount_few": "{count} اجتماعات",
+    "meetingCount_many": "{count} اجتماعًا",
+    "meetingCount_other": "{count} اجتماع"
+  }
+}

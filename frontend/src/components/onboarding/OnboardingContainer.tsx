@@ -1,4 +1,6 @@
 'use client';
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
 
 import React, { useEffect, useCallback } from 'react';
 import { ChevronLeft, Loader2 } from 'lucide-react';

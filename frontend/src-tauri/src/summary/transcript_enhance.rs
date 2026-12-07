@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use crate::database::models::Transcript;
 use crate::progress::{WeightedProgressTracker, ENHANCE_PIPELINE_PHASES};
 use crate::state::AppState;

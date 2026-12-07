@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use crate::notifications::types::{Notification, NotificationPriority, NotificationTimeout};
 use anyhow::{Result, anyhow};
 use log::{info as log_info, error as log_error};

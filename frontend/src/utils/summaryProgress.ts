@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 const STORAGE_KEY = 'minomeet_mom_generation_timing_v1';
 
 export interface GenerationTimingRecord {

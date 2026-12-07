@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import type { Metadata } from 'next';
 import './globals.css';
 
@@ -24,7 +27,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="light" data-theme="light">
       <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
       </head>
       <body className="h-full w-full overflow-hidden bg-white text-[#111827] select-none font-sans">
         {children}

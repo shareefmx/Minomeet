@@ -13,9 +13,12 @@ Fixes #
 
 ## Checklist
 
-- [ ] I have read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+- [ ] I have read [CONTRIBUTING.md](CONTRIBUTING.md), [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md), [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md), and [SECURITY.md](SECURITY.md).
+- [ ] All significant security, privacy, correctness, accessibility, and licensing review checklist items ([docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)) have been addressed.
+- [ ] All commits in this PR include a Developer Certificate of Origin sign-off (`git commit -s`).
 - [ ] My changes preserve Minomeet's privacy-first defaults and do not leak credentials or user meeting data.
-- [ ] I have added or updated automated tests covering new features or bug fixes.
+- [ ] All new/modified source files include valid `SPDX-FileCopyrightText` and `SPDX-License-Identifier` headers (`node scripts/check-licensing.mjs` passes), preserving any third-party notices cleanly.
+- [ ] I have added or updated automated regression/feature tests per [docs/TESTING_POLICY.md](docs/TESTING_POLICY.md).
 - [ ] Frontend checks pass (`cd frontend && pnpm exec tsc --noEmit && pnpm lint && pnpm test`).
 - [ ] Rust checks pass (`cargo fmt --check && cargo clippy -p minomeet --all-targets && cargo test -p minomeet`).
-- [ ] Documentation or [CHANGELOG.md](CHANGELOG.md) has been updated if user-facing behavior changed.
+- [ ] Documentation verification passes (`node scripts/check-docs.mjs`) and [CHANGELOG.md](CHANGELOG.md) / docs have been updated if behavior changed.

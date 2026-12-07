@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 name: Release
 
 on:
@@ -31,8 +34,62 @@ jobs:
             fi
           done
 
-  create-release:
+  verify-upgrade-migrations:
     needs: verify-release-config
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    env:
+      SKIP_FFMPEG_DOWNLOAD: "1"
+      LZMA_API_STATIC: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Verify Tauri updater configuration and version/doc parity
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          conf = json.load(open("frontend/src-tauri/tauri.conf.json"))
+          assert conf.get("bundle", {}).get("createUpdaterArtifacts") is True, "createUpdaterArtifacts must be true"
+          updater = conf.get("plugins", {}).get("updater", {})
+          assert updater.get("pubkey", "").strip(), "updater pubkey must be non-empty"
+          endpoints = updater.get("endpoints", [])
+          assert any(e.startswith("https://") and e.endswith("latest.json") for e in endpoints), f"Invalid updater endpoints: {endpoints}"
+          print("Updater configuration verified.")
+          PY
+          node scripts/verify-release.mjs --pre-release
+          node scripts/check-docs.mjs
+          node scripts/check-licensing.mjs
+
+      - name: Install Linux prerequisites for migration test build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Restore Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Run database & config upgrade migration tests
+        run: |
+          mkdir -p frontend/out frontend/src-tauri/binaries
+          touch frontend/out/index.html
+          echo "test" > frontend/src-tauri/binaries/llama-helper-x86_64-unknown-linux-gnu
+          echo "test" > frontend/src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu
+          chmod +x frontend/src-tauri/binaries/*
+          cargo test -p minomeet --test upgrade_migration --test security_fuzz
+
+  create-release:
+    needs: [verify-release-config, verify-upgrade-migrations]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -45,16 +102,27 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Read version and reject reused tags
+      - name: Read version and verify tag policy
         id: get-version
         shell: bash
         run: |
           set -euo pipefail
+          node scripts/verify-release.mjs --pre-release
+          node scripts/check-docs.mjs
+          node scripts/check-licensing.mjs
           VERSION=$(python3 -c 'import json; print(json.load(open("frontend/src-tauri/tauri.conf.json"))["version"])')
           git fetch --tags
           if git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
-            echo "::error::Tag v${VERSION} already exists; bump the app version before releasing."
-            exit 1
+            if [ "${{ github.ref }}" = "refs/tags/v${VERSION}" ]; then
+              echo "Triggered on pre-created tag v${VERSION}; checking cryptographic signature..."
+              git verify-tag "v${VERSION}" || {
+                echo "::error::Release tag v${VERSION} must be cryptographically signed (git tag -s)."
+                exit 1
+              }
+            else
+              echo "::error::Tag v${VERSION} already exists; bump the app version or dispatch release from the signed tag."
+              exit 1
+            fi
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -276,6 +344,20 @@ jobs:
             echo "GPG_PRIVATE_KEY not configured; skipping optional SHA256SUMS.txt.asc signature."
           fi
 
+      - name: Install Sigstore Cosign
+        uses: sigstore/cosign-installer@c56c2d3e59e4281cc41dea2217323ba5694b171e # v3.8.0
+
+      - name: Sign & verify SHA256SUMS.txt with keyless Sigstore Cosign (OIDC)
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle release-assets/SHA256SUMS.txt.sigstore.json release-assets/SHA256SUMS.txt
+          cosign verify-blob \
+            --bundle release-assets/SHA256SUMS.txt.sigstore.json \
+            --certificate-identity-regexp "^https://github\.com/${REPOSITORY}/\.github/workflows/release\.yml@" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            release-assets/SHA256SUMS.txt
+          gh release upload "v$VERSION" release-assets/SHA256SUMS.txt.sigstore.json --clobber
+
       - name: Generate SPDX & CycloneDX SBOMs
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
@@ -291,7 +373,7 @@ jobs:
           output-file: release-assets/minomeet-sbom.cdx.json
 
       - name: Attest build provenance for release installers
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d929409be # v2
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
         with:
           subject-path: |
             release-assets/*.dmg

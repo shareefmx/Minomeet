@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /**
  * Default model names for transcription engines.
  * IMPORTANT: Keep in sync with Rust constants in src-tauri/src/config.rs

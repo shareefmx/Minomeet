@@ -1,7 +1,11 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { describe, expect, it, beforeEach } from 'bun:test';
 import {
   api,
   stripApiKeysFromSettings,
+  validateClientEndpointUrl,
   validateSafeExternalUrl,
 } from '../../src/services/api';
 import {
@@ -108,6 +112,21 @@ describe('Security Controls & Sanitization', () => {
     expect(validateSafeExternalUrl('http://example.com')).toBeNull();
     expect(validateSafeExternalUrl('')).toBeNull();
     expect(validateSafeExternalUrl('not-a-url')).toBeNull();
+  });
+
+  it('validateClientEndpointUrl enforces HTTPS remotely, allows loopback HTTP, and blocks SSRF targets', () => {
+    expect(validateClientEndpointUrl('http://localhost:11434/')).toBe('http://localhost:11434');
+    expect(validateClientEndpointUrl('http://127.0.0.1:8000/v1/')).toBe('http://127.0.0.1:8000/v1');
+    expect(validateClientEndpointUrl('https://llm.internal.example/v1')).toBe(
+      'https://llm.internal.example/v1'
+    );
+
+    expect(() => validateClientEndpointUrl('http://api.openai.com/v1')).toThrow();
+    expect(() => validateClientEndpointUrl('https://user:pass@api.openai.com/v1')).toThrow();
+    expect(() => validateClientEndpointUrl('http://169.254.169.254/latest/meta-data')).toThrow();
+    expect(() => validateClientEndpointUrl('https://metadata.google.internal')).toThrow();
+    expect(() => validateClientEndpointUrl('http://0.0.0.0:11434')).toThrow();
+    expect(() => validateClientEndpointUrl('ftp://example.com')).toThrow();
   });
 
   it('stripApiKeysFromSettings removes plaintext apiKey secrets while preserving model metadata', () => {

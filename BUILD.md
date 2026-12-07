@@ -77,24 +77,34 @@ Explicit target examples:
 - Windows x64 (Vulkan): `pnpm tauri -- build --target x86_64-pc-windows-msvc -- --features vulkan`
 - Linux x64 (Vulkan): `pnpm tauri -- build --target x86_64-unknown-linux-gnu --bundles deb,appimage -- --features vulkan`
 
-## Standard Verification Commands
+## Standard Verification Commands (`test_invocation`)
 
 ```sh
 # Frontend type check, lint, and tests (run inside frontend/)
-pnpm exec tsc --noEmit
-pnpm lint
-pnpm test
-pnpm test:coverage
+pnpm typecheck          # tsc --noEmit
+pnpm lint               # next lint
+pnpm test               # bun test across frontend/tests/
+pnpm test:coverage      # bun test --coverage (add `-- --coverage-reporter=lcov` for LCOV)
 
-# Rust workspace formatting, linting, and tests
+# Rust workspace formatting, linting, and tests (run at repository root)
 cargo fmt --check
-cargo clippy -p minomeet --all-targets
-cargo test -p minomeet
+cargo clippy --locked -p minomeet --all-targets
+cargo test --locked -p minomeet --lib
+cargo test --locked -p minomeet --test build_idempotency --test security_fuzz --test upgrade_migration
+CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo check --locked -p llama-helper
 
-# Platform bundle verification
-./scripts/check-dylibs.sh path/to/Minomeet.app arm64   # macOS
-./scripts/verify-linux-packages.sh --bundle-dir target/x86_64-unknown-linux-gnu/release/bundle  # Linux
-node scripts/verify-release.mjs                        # Release metadata/version parity
+# Platform bundle, licensing, documentation, and release verification (run at repository root)
+./scripts/test-install-linux.sh
+./scripts/test-check-dylibs.sh
+./scripts/test-verify-linux-packages.sh
+./scripts/check-dylibs.sh path/to/Minomeet.app arm64   # macOS bundle verification
+node scripts/check-licensing.mjs && node scripts/check-docs.mjs
+node scripts/verify-release.mjs --pre-release
 ```
 
-For CI automation details, see [docs/07-build-release-ci.md](docs/07-build-release-ci.md).
+For detailed engineering guides, see:
+- [docs/BUILD_SYSTEM.md](docs/BUILD_SYSTEM.md) — Non-recursive workspace architecture, standard compiler flags (`CFLAGS`/`CXXFLAGS`/`LDFLAGS`/`RUSTFLAGS`), and `release-debug` symbol preservation (`debug = true`, `strip = "none"`).
+- [docs/DEVELOPMENT_SETUP.md](docs/DEVELOPMENT_SETUP.md) — Fast contributor setup with prerequisite versions and offline fixture testing.
+- [docs/INSTALLATION.md](docs/INSTALLATION.md) — Cross-platform install, POSIX `DESTDIR`/`PREFIX` Linux installation (`scripts/install-linux.sh`), upgrade, and user-data-safe uninstallation.
+- [docs/REPRODUCIBLE_BUILDS.md](docs/REPRODUCIBLE_BUILDS.md) — `SOURCE_DATE_EPOCH` deterministic build steps and empirical verification status.
+- [docs/07-build-release-ci.md](docs/07-build-release-ci.md) — GitHub Actions CI & release workflow details.

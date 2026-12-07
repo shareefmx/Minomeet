@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Persistent, single-threaded PulseAudio enumerator (TECH-02).
 //
 // Instead of opening and destroying two fresh libpulse connections every

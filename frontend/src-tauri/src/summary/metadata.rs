@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use anyhow::{bail, Context, Result};
 use once_cell::sync::Lazy;
 use serde_json::Value;

@@ -34,11 +34,11 @@ Project maintainers have the right and responsibility to remove, edit, or reject
 
 This Code of Conduct applies within all community spaces, and also applies when an individual is officially representing the community in public spaces.
 
-## Enforcement
+## Enforcement & Confidentiality
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainer at `shareef@minomeet.in` or `info@minomeet.in`. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainer and Security/CoC contact at `shareef@minomeet.in` or `info@minomeet.in`.
 
-All community leaders are obligated to respect the privacy and security of the reporter of any incident.
+All complaints will be reviewed and investigated promptly and fairly. All community leaders are obligated to respect the confidentiality, privacy, and safety of the reporter and any involved parties; reporter identities and report details will not be shared publicly or beyond those strictly required to investigate and enforce this Code of Conduct.
 
 ## Attribution
 

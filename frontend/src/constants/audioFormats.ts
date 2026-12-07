@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /**
  * Supported audio & video file extensions for import and retranscription.
  * IMPORTANT: Keep in sync with Rust constant in src-tauri/src/audio/constants.rs

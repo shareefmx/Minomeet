@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use crate::database::models::{LiveSegmentationConfig, Setting, TranscriptSetting};
 use crate::summary::CustomOpenAIConfig;
 use sqlx::SqlitePool;
@@ -79,8 +82,9 @@ impl SettingsRepository {
             return Ok(());
         }
 
-        // Always store in macOS Keychain
-        let _ = crate::summary::keychain::set_key(&norm, api_key);
+        // Store in OS credential storage (macOS Keychain, Windows Credential Manager, Linux Secret Service).
+        // When OS credential storage succeeds, scrub any legacy plaintext value from SQLite.
+        let stored_in_keychain = crate::summary::keychain::set_key(&norm, api_key).is_ok();
 
         if norm == "builtin-ai" {
             return Ok(());
@@ -103,6 +107,7 @@ impl SettingsRepository {
             }
         };
 
+        let sqlite_value: Option<&str> = if stored_in_keychain { None } else { Some(api_key) };
         let query = format!(
             r#"
             INSERT INTO settings (id, provider, model, whisperModel, "{}")
@@ -112,7 +117,7 @@ impl SettingsRepository {
             "#,
             api_key_column, api_key_column
         );
-        sqlx::query(&query).bind(api_key).execute(pool).await?;
+        sqlx::query(&query).bind(sqlite_value).execute(pool).await?;
 
         Ok(())
     }
@@ -254,6 +259,10 @@ impl SettingsRepository {
             }
         };
 
+        let stored_in_keychain =
+            crate::summary::keychain::set_transcript_key(provider, api_key).is_ok();
+        let sqlite_value: Option<&str> = if stored_in_keychain { None } else { Some(api_key) };
+
         let query = format!(
             r#"
             INSERT INTO transcript_settings (id, provider, model, "{}")
@@ -263,7 +272,7 @@ impl SettingsRepository {
             "#,
             api_key_column, crate::config::DEFAULT_PARAKEET_MODEL, api_key_column
         );
-        sqlx::query(&query).bind(api_key).execute(pool).await?;
+        sqlx::query(&query).bind(sqlite_value).execute(pool).await?;
 
         Ok(())
     }
@@ -286,32 +295,53 @@ impl SettingsRepository {
             }
         };
 
+        if let Some(kc_key) = crate::summary::keychain::get_transcript_key(provider) {
+            if !kc_key.trim().is_empty() {
+                return Ok(Some(kc_key));
+            }
+        }
+
         let query = format!(
             "SELECT {} FROM transcript_settings WHERE id = '1' LIMIT 1",
             api_key_column
         );
-        let api_key = sqlx::query_scalar(&query).fetch_optional(pool).await?;
-        Ok(api_key)
+        let legacy_key: Option<String> = sqlx::query_scalar(&query).fetch_optional(pool).await?;
+        if let Some(ref raw) = legacy_key {
+            if !raw.trim().is_empty()
+                && crate::summary::keychain::set_transcript_key(provider, raw).is_ok()
+            {
+                let clear_q = format!(
+                    "UPDATE transcript_settings SET {} = NULL WHERE id = '1'",
+                    api_key_column
+                );
+                let _ = sqlx::query(&clear_q).execute(pool).await;
+            }
+        }
+        Ok(legacy_key)
     }
 
     pub async fn delete_api_key(
         pool: &SqlitePool,
         provider: &str,
     ) -> std::result::Result<(), sqlx::Error> {
+        let norm = crate::summary::keychain::normalize_provider_name(provider);
+        let _ = crate::summary::keychain::delete_key(&norm);
+
         // Custom OpenAI uses JSON config - clear the entire config
-        if provider == "custom-openai" {
+        if norm == "custom-openai" {
             sqlx::query("UPDATE settings SET customOpenAIConfig = NULL WHERE id = '1'")
                 .execute(pool)
                 .await?;
             return Ok(());
         }
 
-        let api_key_column = match provider {
+        let api_key_column = match norm.as_str() {
             "openai" => "openaiApiKey",
             "ollama" => "ollamaApiKey",
             "groq" => "groqApiKey",
             "claude" => "anthropicApiKey",
             "openrouter" => "openRouterApiKey",
+            "gemini" => "geminiApiKey",
             "builtin-ai" => return Ok(()), // No API key needed
             _ => {
                 return Err(sqlx::Error::Protocol(
@@ -359,10 +389,29 @@ impl SettingsRepository {
 
                 if let Some(json) = config_json {
                     // Parse JSON into CustomOpenAIConfig
-                    let config: CustomOpenAIConfig = serde_json::from_str(&json)
+                    let mut config: CustomOpenAIConfig = serde_json::from_str(&json)
                         .map_err(|e| sqlx::Error::Protocol(
                             format!("Invalid JSON in customOpenAIConfig: {}", e).into()
                         ))?;
+
+                    if let Some(kc_key) = crate::summary::keychain::get_key("custom-openai") {
+                        if !kc_key.trim().is_empty() {
+                            config.api_key = Some(kc_key);
+                        }
+                    } else if let Some(ref legacy_key) = config.api_key {
+                        if !legacy_key.trim().is_empty()
+                            && crate::summary::keychain::set_key("custom-openai", legacy_key).is_ok()
+                        {
+                            let mut scrubbed = config.clone();
+                            scrubbed.api_key = None;
+                            if let Ok(scrubbed_json) = serde_json::to_string(&scrubbed) {
+                                let _ = sqlx::query("UPDATE settings SET customOpenAIConfig = $1 WHERE id = '1'")
+                                    .bind(scrubbed_json)
+                                    .execute(pool)
+                                    .await;
+                            }
+                        }
+                    }
 
                     Ok(Some(config))
                 } else {
@@ -386,8 +435,20 @@ impl SettingsRepository {
         pool: &SqlitePool,
         config: &CustomOpenAIConfig,
     ) -> std::result::Result<(), sqlx::Error> {
-        // Serialize config to JSON
-        let config_json = serde_json::to_string(config)
+        let mut stored_config = config.clone();
+        if let Some(ref api_key) = config.api_key {
+            if !api_key.trim().is_empty() && !api_key.contains("...") {
+                if crate::summary::keychain::set_key("custom-openai", api_key).is_ok() {
+                    stored_config.api_key = None;
+                }
+            } else if api_key.trim().is_empty() {
+                let _ = crate::summary::keychain::delete_key("custom-openai");
+                stored_config.api_key = None;
+            }
+        }
+
+        // Serialize scrubbed config to JSON
+        let config_json = serde_json::to_string(&stored_config)
             .map_err(|e| sqlx::Error::Protocol(
                 format!("Failed to serialize config to JSON: {}", e).into()
             ))?;

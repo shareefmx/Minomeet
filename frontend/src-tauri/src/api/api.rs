@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use log::{debug as log_debug, error as log_error, info as log_info, warn as log_warn};
 use crate::utils::url_origin_for_log;
 use serde::{Deserialize, Serialize};
@@ -1422,9 +1425,7 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
     }
 
     // Validate endpoint URL format
-    if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
-        return Err("Endpoint must start with http:// or https://".to_string());
-    }
+    let parsed_endpoint = validate_custom_endpoint_url(&endpoint)?;
 
     // Validate optional numeric parameters
     if let Some(temp) = temperature {
@@ -1444,7 +1445,7 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
     }
 
     let config = CustomOpenAIConfig {
-        endpoint: endpoint.trim().to_string(),
+        endpoint: parsed_endpoint.as_str().trim_end_matches('/').to_string(),
         api_key: api_key.filter(|k| !k.trim().is_empty()),
         model: model.trim().to_string(),
         max_tokens,
@@ -1503,25 +1504,7 @@ pub async fn api_get_custom_openai_config<R: Runtime>(
 }
 
 fn validate_custom_endpoint_url(raw_endpoint: &str) -> Result<url::Url, String> {
-    let parsed = url::Url::parse(raw_endpoint.trim())
-        .map_err(|_| "Endpoint must be a valid http:// or https:// URL".to_string())?;
-    let scheme = parsed.scheme();
-    if scheme != "http" && scheme != "https" {
-        return Err("Endpoint must start with http:// or https://".to_string());
-    }
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "Endpoint URL must contain a valid host".to_string())?
-        .to_ascii_lowercase();
-    // Block cloud metadata and unspecified addresses to reduce SSRF exposure
-    if host == "169.254.169.254"
-        || host.starts_with("169.254.")
-        || host == "metadata.google.internal"
-        || host == "0.0.0.0"
-    {
-        return Err("Refusing link-local metadata or unspecified endpoint host".to_string());
-    }
-    Ok(parsed)
+    crate::utils::validate_network_endpoint_url(raw_endpoint, false)
 }
 
 /// Tests the connection to a custom OpenAI-compatible endpoint
@@ -1547,10 +1530,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
         "messages": [{"role": "user", "content": "Hi"}],
         "max_tokens": 5
     });
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|error| format!("Failed to create HTTP client: {}", error))?;
+    let client = crate::utils::build_hardened_http_client(30, parsed_endpoint.scheme() == "https")?;
     let mut request = client
         .post(&url)
         .header("Content-Type", "application/json")
@@ -1738,19 +1718,15 @@ pub async fn api_test_ai_connection<R: Runtime>(
 
     // 2. Ollama (Local)
     if norm_prov == "ollama" {
-        let endpoint = base_url
+        let raw_endpoint = base_url
             .unwrap_or_else(|| "http://127.0.0.1:11434".to_string())
             .trim()
             .trim_end_matches('/')
             .to_string();
+        let parsed_ep = crate::utils::validate_network_endpoint_url(&raw_endpoint, false)?;
+        let endpoint = parsed_ep.as_str().trim_end_matches('/').to_string();
 
-        let client = match reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .build()
-        {
-            Ok(c) => c,
-            Err(e) => return Err(e.to_string()),
-        };
+        let client = crate::utils::build_hardened_http_client(15, parsed_ep.scheme() == "https")?;
 
         // Check if server reachable and fetch tags
         let tags_res = client.get(format!("{}/api/tags", endpoint)).send().await;
@@ -1880,13 +1856,21 @@ pub async fn api_test_ai_connection<R: Runtime>(
         }));
     }
 
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(18))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => return Err(e.to_string()),
+    let custom_ep = if norm_prov == "custom-openai" {
+        if let Some(ref ep) = base_url {
+            let parsed = validate_custom_endpoint_url(ep)?;
+            Some(parsed)
+        } else {
+            None
+        }
+    } else {
+        None
     };
+
+    let client = crate::utils::build_hardened_http_client(
+        18,
+        custom_ep.as_ref().map(|u| u.scheme() == "https").unwrap_or(true),
+    )?;
 
     let llm_provider = match crate::summary::llm_client::LLMProvider::from_str(&norm_prov) {
         Ok(p) => p,

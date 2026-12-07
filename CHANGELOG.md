@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **OpenSSF Silver Reporting & Issue Tracking:** Added documentation issue template (`.github/ISSUE_TEMPLATE/documentation_issue.yml`), GitHub triage/security labels (`security`, `confirmed`, `needs-triage`, `regression`), [SECURITY_ACKNOWLEDGMENTS.md](SECURITY_ACKNOWLEDGMENTS.md), and the 14-step [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md).
+- **Upgrade & Migration Safety (`database/manager.rs`):** Added automatic atomic pre-migration SQLite snapshots (`meeting_minutes.sqlite.pre-upgrade-*.bak`, capped at the 3 newest backups) whenever pending schema migrations are detected, plus `PRAGMA quick_check(1)` validation and hardened `ALTER TABLE` error handling.
+- **In-App Signed Updater UI & Recovery (`AboutModal.tsx`, `updateService.ts`):** Added release notes preview, streaming download progress reporting, cryptographic Minisign verification error classification, manual installer fallback guidance across Windows/macOS/Linux (`.deb` and `.AppImage`), and platform upgrade checks (`UPGRADE.md`, `VERSION_SUPPORT.md`).
+- **Automated Upgrade Tests:** Added Rust integration tests (`tests/upgrade_migration.rs`) covering legacy schema/config upgrades, WAL corruption recovery, idempotent restarts, and fresh installs, plus frontend updater/backup preservation tests (`tests/lib/upgrade-service.test.ts`).
+
+### Security
+- Enhanced update failure handling so signature verification and corrupted archive errors fail closed cleanly without bypassing Minisign verification.
+
 ## [0.1.30] - 2026-12-03
 
 ### Added

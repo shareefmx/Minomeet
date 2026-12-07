@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface UnifiedProgressState {

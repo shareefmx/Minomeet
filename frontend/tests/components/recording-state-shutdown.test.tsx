@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { afterAll, expect, mock, test } from 'bun:test';
 import { act, create } from 'react-test-renderer';
 const originalCore = { ...await import('@tauri-apps/api/core') };

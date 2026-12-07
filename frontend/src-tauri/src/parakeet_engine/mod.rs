@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 //! Parakeet (NVIDIA NeMo) speech recognition engine module.
 //!
 //! This module provides a high-performance alternative to Whisper for speech-to-text transcription.

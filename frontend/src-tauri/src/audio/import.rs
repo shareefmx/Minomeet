@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // Audio file import module - allows importing external audio and video files as new meetings
 
 use crate::api::TranscriptSegment;

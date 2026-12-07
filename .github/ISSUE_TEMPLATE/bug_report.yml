@@ -1,7 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
 name: Bug Report
 description: Report a crash, incorrect behavior, or packaging issue in Minomeet AI.
 title: "[Bug]: "
-labels: ["bug"]
+labels: ["bug", "needs-triage"]
 body:
   - type: markdown
     attributes:
@@ -25,7 +28,7 @@ body:
     id: version
     attributes:
       label: Minomeet Version
-      description: Found in Settings -> General or the installer filename.
+      description: Found in the bottom-left About modal (or bottom sidebar footer) or the installer filename.
       placeholder: "0.1.30"
     validations:
       required: true

@@ -1,5 +1,9 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
+import { useI18n } from '../../contexts/I18nContext';
 import { AudioToolsSettingsCard } from '../settings/AudioToolsCard';
 import { useAppVersion } from '../../hooks/useAppVersion';
 import { REPO_URL, GITHUB_REPO, GITHUB_OWNER } from '../../config/app';
@@ -239,6 +243,7 @@ export interface SettingsScreenProps {
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) => {
   const { displayVersion } = useAppVersion();
+  const { locale, locales, setLocale, t } = useI18n();
   const {
     settings,
     storageStats,
@@ -4873,6 +4878,48 @@ if (!settings) return null;
                   When on, Minomeet contacts GitHub once at startup to look for a new version. No personal data is sent.
                 </p>
               </div>
+            </div>
+
+            {/* Interface Language Card */}
+            <div
+              data-testid="interface-language-card"
+              className="border border-[#e5e7eb] rounded-2xl p-5 bg-white shadow-xs space-y-3"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-[#2563eb]" />
+                    <h4 className="text-sm font-bold text-[#111827]">
+                      {t('settings.general.languageCardTitle')}
+                    </h4>
+                  </div>
+                  <p className="text-xs text-[#6b7280] leading-relaxed">
+                    {t('settings.general.languageCardDesc')}
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-1 flex-none min-w-[200px]">
+                  <label htmlFor="ui-language-select" className="text-[11px] font-semibold text-[#374151]">
+                    {t('settings.general.languageSelectLabel')}
+                  </label>
+                  <select
+                    id="ui-language-select"
+                    data-testid="ui-language-select"
+                    value={locale}
+                    onChange={(e) => setLocale(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-[#d6dbe2] bg-white text-xs font-semibold text-[#111827] focus:outline-none focus:border-[#2563eb] focus:ring-1 focus:ring-[#2563eb] cursor-pointer"
+                  >
+                    {locales.map((loc) => (
+                      <option key={loc.code} value={loc.code}>
+                        {loc.nativeLabel} ({loc.englishLabel})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <p className="text-[11px] text-[#6b7280]">
+                {t('settings.general.languageIndependentHint')}
+              </p>
             </div>
 
             {/* Clean Application Reset Card */}

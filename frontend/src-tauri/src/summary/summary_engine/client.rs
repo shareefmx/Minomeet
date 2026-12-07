@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 // High-level client API for built-in AI summary generation
 // Provides simple interface for generating text using the sidecar
 

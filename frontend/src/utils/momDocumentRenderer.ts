@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import { MOMTemplate, MOMSampleDocument, Meeting } from '../types/meeting';
 import { normalizeSections, BUILT_IN_TEMPLATES } from './momTemplates';
 

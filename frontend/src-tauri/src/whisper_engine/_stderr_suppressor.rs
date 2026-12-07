@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 /// PERFORMANCE: Utility to suppress verbose C library logs (whisper.cpp, Metal, GGML)
 ///
 /// These logs come from the C layer and bypass Rust logging, cluttering output.

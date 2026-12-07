@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React, { useState } from 'react';
 import { Volume2, VolumeX, Play, Info, ChevronDown, ChevronUp, Loader2 } from 'lucide-react';
 import { shouldShowAudioLevelsCard, TranslationDirection } from '../../types/interpreter';

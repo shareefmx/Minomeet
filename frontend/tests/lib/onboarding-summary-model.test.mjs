@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

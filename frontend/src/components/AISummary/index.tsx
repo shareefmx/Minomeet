@@ -1,4 +1,6 @@
 'use client';
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Summary, Block } from '@/types';
@@ -21,7 +23,7 @@ interface Props {
 
 export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerateSummary, meeting }: Props) => {
   const generateUniqueId = (sectionKey: string) => {
-    return `${sectionKey}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    return `${sectionKey}-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
   };
 
   const ensureUniqueBlockIds = (summary: Summary): Summary => {

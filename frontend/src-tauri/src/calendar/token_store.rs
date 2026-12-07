@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use log::{info, warn};
+use rand::rngs::OsRng;
 use rand::RngCore;
 use std::collections::HashMap;
 use std::fs;
@@ -110,7 +114,13 @@ fn atomic_write_file(path: &Path, content: &[u8]) -> Result<(), std::io::Error> 
 }
 
 /// DEFAULT BACKEND: Encrypted File (AES-256-GCM, calendar_tokens.enc, 0600)
-/// All accounts stored in ONE single encrypted JSON blob.
+/// All accounts stored in ONE single encrypted JSON blob using a versioned envelope
+/// (`MMENC` + format version `0x02` + algorithm ID `0x01 = AES-256-GCM`).
+const TOKEN_STORE_MAGIC: &[u8; 5] = b"MMENC";
+const TOKEN_STORE_VERSION_V2: u8 = 0x02;
+const ALG_AES_256_GCM: u8 = 0x01;
+const V2_HEADER_LEN: usize = 7;
+
 pub struct EncryptedFileTokenStore {
     base_dir: PathBuf,
     cache: Mutex<Option<HashMap<String, StoredTokens>>>,
@@ -136,36 +146,82 @@ impl EncryptedFileTokenStore {
     fn get_or_create_key(&self) -> Result<[u8; 32], TokenStoreError> {
         let key_path = self.key_file_path();
         if key_path.exists() {
-            if let Ok(bytes) = fs::read(&key_path) {
+            if let Ok(mut bytes) = fs::read(&key_path) {
                 if bytes.len() == 32 {
                     let mut key = [0u8; 32];
                     key.copy_from_slice(&bytes);
+                    bytes.zeroize();
                     return Ok(key);
                 }
+                bytes.zeroize();
             }
         }
 
         // Check if legacy key file calendar_tokens.key exists
         let legacy_key_path = self.base_dir.join("calendar_tokens.key");
         if legacy_key_path.exists() {
-            if let Ok(bytes) = fs::read(&legacy_key_path) {
+            if let Ok(mut bytes) = fs::read(&legacy_key_path) {
                 if bytes.len() == 32 {
                     let mut key = [0u8; 32];
                     key.copy_from_slice(&bytes);
+                    bytes.zeroize();
                     let _ = atomic_write_file(&key_path, &key);
                     return Ok(key);
                 }
+                bytes.zeroize();
             }
         }
 
-        // Generate 32 cryptographically secure random bytes
+        // Generate 32 cryptographically secure random bytes directly from OS CSPRNG
         let mut key = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut key);
+        OsRng.fill_bytes(&mut key);
 
         atomic_write_file(&key_path, &key)
             .map_err(|e| TokenStoreError::Io(format!("Failed to write calendar.key: {}", e)))?;
 
         Ok(key)
+    }
+
+    fn decrypt_payload(&self, key: &[u8; 32], blob: &[u8]) -> Result<(Vec<u8>, bool), TokenStoreError> {
+        let mut key_copy = *key;
+        let cipher = Aes256Gcm::new_from_slice(&key_copy)
+            .map_err(|e| TokenStoreError::Encryption(format!("Cipher init error: {}", e)))?;
+        key_copy.zeroize();
+
+        if blob.starts_with(TOKEN_STORE_MAGIC) {
+            if blob.len() < V2_HEADER_LEN + 12 {
+                return Err(TokenStoreError::Encryption(
+                    "Encrypted tokens v2 file is truncated".to_string(),
+                ));
+            }
+            let version = blob[5];
+            let alg = blob[6];
+            if version != TOKEN_STORE_VERSION_V2 || alg != ALG_AES_256_GCM {
+                return Err(TokenStoreError::Encryption(format!(
+                    "Unsupported or downgraded token store envelope (version={}, alg={})",
+                    version, alg
+                )));
+            }
+            let nonce = Nonce::from_slice(&blob[V2_HEADER_LEN..V2_HEADER_LEN + 12]);
+            let ciphertext = &blob[V2_HEADER_LEN + 12..];
+            let pt = cipher
+                .decrypt(nonce, ciphertext)
+                .map_err(|_| TokenStoreError::Encryption("Decryption failed: tampered file or wrong key".to_string()))?;
+            return Ok((pt, false));
+        }
+
+        // Legacy v1 format: [12-byte nonce][ciphertext]
+        if blob.len() < 12 {
+            return Err(TokenStoreError::Encryption(
+                "Encrypted tokens file is corrupted (less than 12 bytes)".to_string(),
+            ));
+        }
+        let nonce = Nonce::from_slice(&blob[..12]);
+        let ciphertext = &blob[12..];
+        let pt = cipher
+            .decrypt(nonce, ciphertext)
+            .map_err(|_| TokenStoreError::Encryption("Decryption failed: tampered file or wrong key".to_string()))?;
+        Ok((pt, true))
     }
 
     fn load_all_accounts_from_disk(&self) -> Result<HashMap<String, StoredTokens>, TokenStoreError> {
@@ -177,43 +233,39 @@ impl EncryptedFileTokenStore {
         let blob = fs::read(&tokens_path)
             .map_err(|e| TokenStoreError::Io(format!("Failed to read calendar_tokens.enc: {}", e)))?;
 
-        if blob.len() < 12 {
-            return Err(TokenStoreError::Encryption(
-                "Encrypted tokens file is corrupted (less than 12 bytes)".to_string(),
-            ));
-        }
-
         let mut key = self.get_or_create_key()?;
-        let cipher = Aes256Gcm::new_from_slice(&key)
-            .map_err(|e| TokenStoreError::Encryption(format!("Cipher init error: {}", e)))?;
+        let decrypt_attempt = self.decrypt_payload(&key, &blob);
         key.zeroize();
 
-        let nonce = Nonce::from_slice(&blob[..12]);
-        let ciphertext = &blob[12..];
-
-        let plaintext = match cipher.decrypt(nonce, ciphertext) {
-            Ok(pt) => pt,
+        let (mut plaintext, was_legacy_v1) = match decrypt_attempt {
+            Ok(res) => res,
+            Err(TokenStoreError::Encryption(msg)) if msg.starts_with("Unsupported or downgraded") => {
+                return Err(TokenStoreError::Encryption(msg));
+            }
             Err(_) => {
                 // If primary key failed, check if legacy calendar_tokens.key exists and can decrypt
                 let legacy_key_path = self.base_dir.join("calendar_tokens.key");
                 let mut recovered = None;
                 if legacy_key_path.exists() {
-                    if let Ok(leg_bytes) = fs::read(&legacy_key_path) {
+                    if let Ok(mut leg_bytes) = fs::read(&legacy_key_path) {
                         if leg_bytes.len() == 32 {
-                            if let Ok(leg_cipher) = Aes256Gcm::new_from_slice(&leg_bytes) {
-                                if let Ok(pt) = leg_cipher.decrypt(nonce, ciphertext) {
-                                    // Successfully decrypted with legacy key! Migrate standard key file now.
-                                    let _ = atomic_write_file(&self.key_file_path(), &leg_bytes);
-                                    recovered = Some(pt);
-                                }
+                            let mut leg_key = [0u8; 32];
+                            leg_key.copy_from_slice(&leg_bytes);
+                            if let Ok(res) = self.decrypt_payload(&leg_key, &blob) {
+                                let _ = atomic_write_file(&self.key_file_path(), &leg_key);
+                                recovered = Some(res);
                             }
+                            leg_key.zeroize();
                         }
+                        leg_bytes.zeroize();
                     }
                 }
                 match recovered {
-                    Some(pt) => pt,
+                    Some(res) => res,
                     None => {
-                        return Err(TokenStoreError::Encryption("Decryption failed: tampered file or wrong key".to_string()));
+                        return Err(TokenStoreError::Encryption(
+                            "Decryption failed: tampered file or wrong key".to_string(),
+                        ));
                     }
                 }
             }
@@ -221,36 +273,85 @@ impl EncryptedFileTokenStore {
 
         let accounts: HashMap<String, StoredTokens> = serde_json::from_slice(&plaintext)
             .map_err(|e| TokenStoreError::Serialization(format!("JSON deserialization error: {}", e)))?;
+        plaintext.zeroize();
+
+        // Automatically upgrade legacy v1 format to versioned v2 envelope on disk
+        if was_legacy_v1 {
+            let _ = self.save_all_accounts_to_disk(&accounts);
+        }
 
         Ok(accounts)
     }
 
     fn save_all_accounts_to_disk(&self, accounts: &HashMap<String, StoredTokens>) -> Result<(), TokenStoreError> {
         let mut key = self.get_or_create_key()?;
-        let cipher = Aes256Gcm::new_from_slice(&key)
-            .map_err(|e| TokenStoreError::Encryption(format!("Cipher init error: {}", e)))?;
+        let res = self.encrypt_and_write_v2(&key, &self.tokens_file_path(), accounts);
         key.zeroize();
+        res
+    }
 
-        let serialized = serde_json::to_vec(accounts)
+    fn encrypt_and_write_v2(
+        &self,
+        key: &[u8; 32],
+        dest_path: &Path,
+        accounts: &HashMap<String, StoredTokens>,
+    ) -> Result<(), TokenStoreError> {
+        let cipher = Aes256Gcm::new_from_slice(key)
+            .map_err(|e| TokenStoreError::Encryption(format!("Cipher init error: {}", e)))?;
+
+        let mut serialized = serde_json::to_vec(accounts)
             .map_err(|e| TokenStoreError::Serialization(format!("JSON serialization error: {}", e)))?;
 
-        // 12-byte random nonce per write
         let mut nonce_bytes = [0u8; 12];
-        rand::thread_rng().fill_bytes(&mut nonce_bytes);
+        OsRng.fill_bytes(&mut nonce_bytes);
         let nonce = Nonce::from_slice(&nonce_bytes);
 
         let ciphertext = cipher
             .encrypt(nonce, serialized.as_ref())
             .map_err(|e| TokenStoreError::Encryption(format!("Encryption error: {}", e)))?;
+        serialized.zeroize();
 
-        let mut final_blob = Vec::with_capacity(12 + ciphertext.len());
+        let mut final_blob = Vec::with_capacity(V2_HEADER_LEN + 12 + ciphertext.len());
+        final_blob.extend_from_slice(TOKEN_STORE_MAGIC);
+        final_blob.push(TOKEN_STORE_VERSION_V2);
+        final_blob.push(ALG_AES_256_GCM);
         final_blob.extend_from_slice(&nonce_bytes);
         final_blob.extend_from_slice(&ciphertext);
 
-        let tokens_path = self.tokens_file_path();
-        atomic_write_file(&tokens_path, &final_blob)
+        atomic_write_file(dest_path, &final_blob)
             .map_err(|e| TokenStoreError::Io(format!("Failed to atomically save calendar_tokens.enc: {}", e)))?;
 
+        Ok(())
+    }
+
+    /// Rotates the AES-256-GCM symmetric encryption key safely:
+    /// decrypts current accounts, generates a new 256-bit OsRng key, re-encrypts
+    /// and verifies read-back before atomically replacing calendar.key and clearing old keys.
+    pub fn rotate_encryption_key(&self) -> Result<(), TokenStoreError> {
+        let mut cache_guard = self.cache.lock().unwrap();
+        let accounts = self.load_all_accounts_from_disk()?;
+
+        let mut new_key = [0u8; 32];
+        OsRng.fill_bytes(&mut new_key);
+
+        let staging_enc = self.base_dir.join("calendar_tokens.enc.rotated");
+        self.encrypt_and_write_v2(&new_key, &staging_enc, &accounts)?;
+
+        let staged_blob = fs::read(&staging_enc)
+            .map_err(|e| TokenStoreError::Io(format!("Failed to verify rotated ciphertext: {}", e)))?;
+        let (mut check_pt, _) = self.decrypt_payload(&new_key, &staged_blob)?;
+        check_pt.zeroize();
+
+        atomic_write_file(&self.key_file_path(), &new_key)
+            .map_err(|e| TokenStoreError::Io(format!("Failed to update rotated key: {}", e)))?;
+        new_key.zeroize();
+
+        if let Err(e) = fs::rename(&staging_enc, &self.tokens_file_path()) {
+            let _ = fs::remove_file(&staging_enc);
+            return Err(TokenStoreError::Io(format!("Failed to finalize rotated token file: {}", e)));
+        }
+        let _ = set_permissions_0600(&self.tokens_file_path());
+        *cache_guard = Some(accounts);
         Ok(())
     }
 }
@@ -680,12 +781,13 @@ pub mod tests {
 
         store.save_tokens("google", "acc_nonce", &tokens).unwrap();
         let raw1 = fs::read(store.tokens_file_path()).unwrap();
-        let nonce1 = &raw1[..12];
+        assert_eq!(&raw1[..5], TOKEN_STORE_MAGIC);
+        let nonce1 = &raw1[V2_HEADER_LEN..V2_HEADER_LEN + 12];
 
         // Write again
         store.save_tokens("google", "acc_nonce", &tokens).unwrap();
         let raw2 = fs::read(store.tokens_file_path()).unwrap();
-        let nonce2 = &raw2[..12];
+        let nonce2 = &raw2[V2_HEADER_LEN..V2_HEADER_LEN + 12];
 
         assert_ne!(nonce1, nonce2, "Nonces must be random and differ across writes");
     }
@@ -1061,5 +1163,70 @@ pub mod tests {
         }
 
         assert_eq!(account_status, "active", "Missing configuration or transient errors must never expire accounts as reconnect_needed");
+    }
+
+    #[test]
+    fn test_versioned_header_downgrade_rejected_and_key_rotation_works() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+        let tokens = StoredTokens {
+            access_token: "rotate_access".to_string(),
+            refresh_token: Some("rotate_refresh".to_string()),
+            expires_at: 7777,
+        };
+        store.save_tokens("google", "rot_user", &tokens).unwrap();
+        let old_key = fs::read(store.key_file_path()).unwrap();
+
+        // Key rotation replaces symmetric key and keeps data readable
+        store.rotate_encryption_key().unwrap();
+        let new_key = fs::read(store.key_file_path()).unwrap();
+        assert_ne!(old_key, new_key, "Key rotation must generate a fresh symmetric key");
+
+        *store.cache.lock().unwrap() = None;
+        let fetched = store.get_tokens("google", "rot_user").unwrap().unwrap();
+        assert_eq!(fetched.access_token, "rotate_access");
+
+        // Downgrading algorithm ID in header must be rejected
+        let mut tampered = fs::read(store.tokens_file_path()).unwrap();
+        tampered[6] = 0xFF;
+        fs::write(store.tokens_file_path(), &tampered).unwrap();
+        *store.cache.lock().unwrap() = None;
+        let err = store.get_tokens("google", "rot_user").unwrap_err();
+        match err {
+            TokenStoreError::Encryption(msg) => assert!(msg.contains("Unsupported or downgraded")),
+            other => panic!("Expected downgrade rejection, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_legacy_v1_blob_auto_migrates_to_v2_header() {
+        let dir = tempdir().unwrap();
+        let store = EncryptedFileTokenStore::new(dir.path().to_path_buf());
+        let key = store.get_or_create_key().unwrap();
+        let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
+
+        let mut map = HashMap::new();
+        map.insert(
+            "google:legacy_u".to_string(),
+            StoredTokens {
+                access_token: "legacy_tok".to_string(),
+                refresh_token: Some("legacy_rt".to_string()),
+                expires_at: 4242,
+            },
+        );
+        let serialized = serde_json::to_vec(&map).unwrap();
+        let nonce_bytes = [7u8; 12];
+        let ct = cipher.encrypt(Nonce::from_slice(&nonce_bytes), serialized.as_ref()).unwrap();
+        let mut v1_blob = nonce_bytes.to_vec();
+        v1_blob.extend_from_slice(&ct);
+        fs::write(store.tokens_file_path(), &v1_blob).unwrap();
+
+        let loaded = store.get_tokens("google", "legacy_u").unwrap().unwrap();
+        assert_eq!(loaded.access_token, "legacy_tok");
+
+        let upgraded_raw = fs::read(store.tokens_file_path()).unwrap();
+        assert_eq!(&upgraded_raw[..5], TOKEN_STORE_MAGIC);
+        assert_eq!(upgraded_raw[5], TOKEN_STORE_VERSION_V2);
+        assert_eq!(upgraded_raw[6], ALG_AES_256_GCM);
     }
 }

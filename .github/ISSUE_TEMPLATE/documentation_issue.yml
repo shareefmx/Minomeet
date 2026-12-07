@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
+name: Documentation Issue
+description: Report missing, unclear, outdated, or translated documentation issues in Minomeet AI.
+title: "[Docs]: "
+labels: ["documentation", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Help us keep Minomeet AI documentation accurate and clear!
+        Please **do not** report unpatched security vulnerabilities here—use [GitHub Private Vulnerability Reporting](https://github.com/shareefmx/Minomeet/security/advisories/new) instead.
+  - type: dropdown
+    id: doc_area
+    attributes:
+      label: Documentation Area
+      options:
+        - README / Overview
+        - Quick Start / Installation (docs/QUICK_START.md)
+        - Upgrade / Version Support (docs/UPGRADE.md, docs/VERSION_SUPPORT.md)
+        - Build / Developer Setup (BUILD.md, CONTRIBUTING.md)
+        - Architecture / Security Docs (docs/ARCHITECTURE.md, SECURITY.md)
+        - Localization / Accessibility (docs/LOCALIZATION.md, docs/ACCESSIBILITY.md)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: doc_path
+    attributes:
+      label: Page URL or File Path
+      placeholder: "e.g., docs/QUICK_START.md or https://www.minomeet.in/download/"
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: What is unclear, missing, or outdated?
+      description: Describe the inaccuracy, missing step, broken link, or translation issue.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested fix (optional)
+      description: Share proposed wording or commands if available.
+    validations:
+      required: false

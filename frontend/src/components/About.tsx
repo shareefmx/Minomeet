@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
 import React, { useState } from "react";
 import { invoke } from '@tauri-apps/api/core';
 import Image from 'next/image';
