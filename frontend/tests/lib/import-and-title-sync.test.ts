@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
-import { describe, it, expect, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { validateMeetingTitle } from '../../src/utils/titleValidator';
 import { api } from '../../src/services/api';
 import { Meeting } from '../../src/types/meeting';
@@ -19,12 +19,29 @@ const mockLocalStorage = {
   }
 };
 
-(globalThis as any).window = { localStorage: mockLocalStorage };
-(globalThis as any).localStorage = mockLocalStorage;
+let prevWindow: unknown;
+let prevLocalStorage: unknown;
 
 describe('Import & Title Synchronization Regression Suite', () => {
   beforeEach(() => {
+    prevWindow = (globalThis as any).window;
+    prevLocalStorage = (globalThis as any).localStorage;
+    (globalThis as any).window = { localStorage: mockLocalStorage };
+    (globalThis as any).localStorage = mockLocalStorage;
     mockLocalStorage.clear();
+  });
+
+  afterEach(() => {
+    if (prevWindow === undefined) {
+      Reflect.deleteProperty(globalThis, 'window');
+    } else {
+      (globalThis as any).window = prevWindow;
+    }
+    if (prevLocalStorage === undefined) {
+      Reflect.deleteProperty(globalThis, 'localStorage');
+    } else {
+      (globalThis as any).localStorage = prevLocalStorage;
+    }
   });
 
   describe('Title Validator & Sanitizer', () => {

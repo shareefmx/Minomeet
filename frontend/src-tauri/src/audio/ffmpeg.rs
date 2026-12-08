@@ -378,7 +378,10 @@ fn extract_binary_from_archive(
                 if file.is_dir() {
                     continue;
                 }
-                let matches_name = Path::new(file.name())
+                let Some(entry_path) = file.enclosed_name() else {
+                    continue;
+                };
+                let matches_name = entry_path
                     .file_name()
                     .and_then(|n| n.to_str())
                     == Some(spec.runtime_binary_name.as_str());

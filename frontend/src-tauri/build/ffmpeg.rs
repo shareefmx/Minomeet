@@ -247,14 +247,17 @@ fn extract_binary_from_archive(
                 if file.is_dir() {
                     continue;
                 }
-                let matches_name = Path::new(file.name())
+                let Some(entry_path) = file.enclosed_name() else {
+                    continue;
+                };
+                let matches_name = entry_path
                     .file_name()
                     .and_then(|n| n.to_str())
                     == Some(spec.runtime_binary_name.as_str());
                 if matches_name {
                     let mut out = Vec::new();
                     file.read_to_end(&mut out)
-                        .map_err(|e| format!("Failed reading {} from zip: {}", file.name(), e))?;
+                        .map_err(|e| format!("Failed reading {} from zip: {}", spec.runtime_binary_name, e))?;
                     return Ok(out);
                 }
             }

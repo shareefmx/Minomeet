@@ -58,7 +58,6 @@ openmp = ["whisper-rs/openmp"]     # OpenMP parallel processing
 [build-dependencies]
 tauri-build = { version = "2.3.0", features = [] }
 reqwest = { version = "0.12", features = ["blocking", "multipart", "json", "stream"] }
-which = "6.0.1"
 zip = { version = "9.0", default-features = false, features = ["deflate"] } # ZIP extraction (Windows, macOS)
 tar = "0.4"           # TAR extraction (Linux)
 xz2 = { version = "0.1", features = ["static"] } # Static XZ support for Linux archives

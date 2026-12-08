@@ -17,7 +17,7 @@ permissions: read-all
 jobs:
   build-test:
     permissions:
-      contents: read
+      contents: write
     timeout-minutes: 45
     strategy:
       fail-fast: false
