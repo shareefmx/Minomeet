@@ -710,23 +710,26 @@ pub async fn calendar_fetch_events(
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
 
-    let mut account_query = "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status, status_reason FROM calendar_accounts WHERE status != 'deleted'".to_string();
-    if let Some(ref ids) = account_ids {
-        if !ids.is_empty() {
-            let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-            account_query.push_str(&format!(" AND id IN ({})", placeholders));
+    let mut account_query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status, status_reason FROM calendar_accounts WHERE status != 'deleted'",
+    );
+    if let Some(ids) = account_ids.as_deref().filter(|ids| !ids.is_empty()) {
+        account_query.push(" AND id IN (");
+        {
+            let mut separated = account_query.separated(",");
+            for id in ids {
+                separated.push_bind(id);
+            }
         }
+        account_query.push(")");
     }
-    account_query.push_str(" ORDER BY connected_at ASC");
+    account_query.push(" ORDER BY connected_at ASC");
 
-    let mut aq = sqlx::query_as::<_, CalendarAccount>(&account_query);
-    if let Some(ref ids) = account_ids {
-        for id in ids {
-            aq = aq.bind(id);
-        }
-    }
-
-    let accounts = aq.fetch_all(pool).await.unwrap_or_default();
+    let accounts = account_query
+        .build_query_as::<CalendarAccount>()
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
     if accounts.is_empty() {
         return Ok(Vec::new());
     }

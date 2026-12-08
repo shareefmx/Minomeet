@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
+coverage:
+  status:
+    project:
+      default:
+        target: 85%
+        threshold: 1%
+        informational: true
+        paths:
+          - frontend/src/
+          - frontend/src-tauri/src/
+    patch:
+      default:
+        target: 85%
+        threshold: 1%
+        informational: true
+        paths:
+          - frontend/src/
+          - frontend/src-tauri/src/
+
+parsers:
+  v1:
+    # Count production source files that have no coverage record as fully uncovered.
+    include_full_missed_files: true
+
+flags:
+  frontend:
+    paths:
+      - frontend/src/
+    carryforward: true
+  backend:
+    paths:
+      - frontend/src-tauri/src/
+    carryforward: true
+
+comment:
+  layout: "header, diff, flags, components, files"
+  behavior: default
+
+component_management:
+  individual_components:
+    - component_id: recording
+      name: Recording
+      paths:
+        - frontend/src/services/recordingService.ts
+        - frontend/src/services/speech.ts
+        - frontend/src/hooks/useRecording*.ts
+        - frontend/src/components/Recording*.tsx
+        - frontend/src-tauri/src/audio/recording*.rs
+        - frontend/src-tauri/src/audio/capture/**
+    - component_id: import
+      name: Import
+      paths:
+        - frontend/src/hooks/useImportAudio.ts
+        - frontend/src/components/ImportAudio/**
+        - frontend/src/components/DatabaseImport/**
+        - frontend/src-tauri/src/audio/import.rs
+    - component_id: summary
+      name: Summary
+      paths:
+        - frontend/src/components/AISummary/**
+        - frontend/src/hooks/meeting-details/useSummaryGeneration.ts
+        - frontend/src/lib/summary-*.ts
+        - frontend/src-tauri/src/summary/**
+    - component_id: settings
+      name: Settings
+      paths:
+        - frontend/src/components/settings/**
+        - frontend/src/components/ModelSettingsModal.tsx
+        - frontend/src-tauri/src/database/repositories/setting.rs
+    - component_id: storage
+      name: Storage
+      paths:
+        - frontend/src/services/storageService.ts
+        - frontend/src-tauri/src/database/**
+    - component_id: calendar
+      name: Calendar
+      paths:
+        - frontend/src/utils/calendarHelpers.ts
+        - frontend/src/components/modals/*Calendar*.tsx
+        - frontend/src-tauri/src/calendar/**

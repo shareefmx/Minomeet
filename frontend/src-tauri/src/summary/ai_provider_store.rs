@@ -394,21 +394,24 @@ pub async fn migrate_legacy_keys_if_needed(pool: &SqlitePool, norm_provider: &st
     if keychain::get_key(norm_provider).is_some() {
         if let Some(col) = get_legacy_db_column_name(norm_provider) {
             let wipe_query = format!("UPDATE settings SET \"{}\" = NULL WHERE id = '1'", col);
-            let _ = sqlx::query(&wipe_query).execute(pool).await;
+            // col is returned only by get_legacy_db_column_name's static provider whitelist.
+            let _ = sqlx::query(sqlx::AssertSqlSafe(wipe_query)).execute(pool).await;
         }
         return;
     }
 
     if let Some(col) = get_legacy_db_column_name(norm_provider) {
         let select_query = format!("SELECT \"{}\" FROM settings WHERE id = '1' LIMIT 1", col);
-        if let Ok(Some(legacy_key)) = sqlx::query_scalar::<_, Option<String>>(&select_query).fetch_optional(pool).await {
+        // col is returned only by get_legacy_db_column_name's static provider whitelist.
+        if let Ok(Some(legacy_key)) = sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(select_query)).fetch_optional(pool).await {
             if let Some(key) = legacy_key {
                 let trimmed = key.trim();
                 if !trimmed.is_empty() && !trimmed.contains("...") && !trimmed.contains("••••") {
                     info!("Migrating legacy SQLite API key for '{}' into secure keychain", norm_provider);
                     let _ = keychain::set_key(norm_provider, trimmed);
                     let wipe_query = format!("UPDATE settings SET \"{}\" = NULL WHERE id = '1'", col);
-                    let _ = sqlx::query(&wipe_query).execute(pool).await;
+                    // col remains the static whitelisted database identifier.
+                    let _ = sqlx::query(sqlx::AssertSqlSafe(wipe_query)).execute(pool).await;
                 }
             }
         }
@@ -542,7 +545,8 @@ pub async fn ai_provider_save<R: Runtime>(
     // 3. Ensure any legacy plaintext column in SQLite is cleared for this provider
     if let Some(col) = get_legacy_db_column_name(&norm) {
         let wipe_query = format!("UPDATE settings SET \"{}\" = NULL WHERE id = '1'", col);
-        let _ = sqlx::query(&wipe_query).execute(pool).await;
+        // col is returned only by get_legacy_db_column_name's static provider whitelist.
+        let _ = sqlx::query(sqlx::AssertSqlSafe(wipe_query)).execute(pool).await;
     }
 
     // 4. Clear stale health state, notify UI listeners, and run non-blocking post-save health check
@@ -648,7 +652,8 @@ pub async fn ai_provider_clear<R: Runtime>(
 
     if let Some(col) = get_legacy_db_column_name(&norm) {
         let wipe_query = format!("UPDATE settings SET \"{}\" = NULL WHERE id = '1'", col);
-        let _ = sqlx::query(&wipe_query).execute(pool).await;
+        // col is returned only by get_legacy_db_column_name's static provider whitelist.
+        let _ = sqlx::query(sqlx::AssertSqlSafe(wipe_query)).execute(pool).await;
     }
 
     clear_cached_health_state();

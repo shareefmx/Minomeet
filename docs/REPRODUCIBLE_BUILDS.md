@@ -8,7 +8,7 @@ This document describes Minomeet AI's deterministic build controls and reports t
 
 - **Locked Dependency Graphs:** `Cargo.lock` (`cargo build --locked` / `cargo test --locked`) and `frontend/pnpm-lock.yaml` (`pnpm install --frozen-lockfile`).
 - **Pinned CI Toolchains & Sidecars:**
-  - Rust `1.99.1` pinned in `.github/workflows/build.yml` (`build-macos.yml`, `build-windows.yml`, `build-linux.yml`), MSRV `1.82` in `Cargo.toml`.
+  - Rust `1.99.1` pinned in `.github/workflows/build.yml` (`build-macos.yml`, `build-windows.yml`, `build-linux.yml`), MSRV `1.94` in `Cargo.toml` for the SQLx 0.9.1 SQLite security fix.
   - Node.js `20`, `pnpm 12.21.0`, pinned LGPL FFmpeg SHA-256 manifest (`ffmpeg-sources.json`), pinned ONNX Runtime NuGet SHA-256 (`build/onnxruntime.rs`), and pinned CMake/Rust crates (`llama-cpp-2 =0.1.146`, `silero-rs` rev `26a6460`, `cidre` rev `a9587fa`).
 - **Deterministic Frontend Export ID (`frontend/next.config.js`):** When `SOURCE_DATE_EPOCH` is set, `generateBuildId` returns deterministic `repro-${SOURCE_DATE_EPOCH}` rather than a random Next.js build hash.
 - **Deterministic Rust Path Remapping & Archive Dates:** `SOURCE_DATE_EPOCH=1700000000`, `ZERO_AR_DATE=1`, and `RUSTFLAGS="--remap-path-prefix=$PWD=/workspace --remap-path-prefix=$HOME/.cargo=/cargo"`.

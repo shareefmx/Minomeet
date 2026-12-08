@@ -11,7 +11,7 @@ Get a complete local development and test environment running in minutes across 
    ```bash
    npm install --global pnpm@12.21.0
    ```
-3. **Rustup & Cargo** (workspace MSRV `1.82`; CI pins `1.99.1` due to Tauri/ORT `OUT_DIR` compatibility):
+3. **Rustup & Cargo** (workspace MSRV `1.94` for SQLx 0.9.1 and patched SQLite; CI pins `1.99.1` due to Tauri/ORT `OUT_DIR` compatibility):
    ```bash
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    rustup component add rustfmt clippy

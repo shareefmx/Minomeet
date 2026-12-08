@@ -6,7 +6,7 @@ This guide covers building Minomeet AI locally across **macOS (Apple Silicon & I
 
 - **Git**
 - **Node.js 20** and **pnpm `12.21.0`** (`npm install --global pnpm@12.21.0`)
-- **Rust toolchain** (minimum `1.82` for workspace crates; CI uses Rust `1.99.1`)
+- **Rust toolchain** (minimum `1.94` for workspace crates; CI uses Rust `1.99.1`)
 - **Bun** (for running frontend tests: `cd frontend && pnpm test`)
 
 ## Platform Prerequisites
@@ -72,10 +72,12 @@ LZMA_API_STATIC=1 pnpm tauri:build
 ```
 
 Explicit target examples:
-- macOS Apple Silicon: `LZMA_API_STATIC=1 pnpm tauri -- build --target aarch64-apple-darwin`
-- macOS Intel: `LZMA_API_STATIC=1 pnpm tauri -- build --target x86_64-apple-darwin`
-- Windows x64 (Vulkan): `pnpm tauri -- build --target x86_64-pc-windows-msvc -- --features vulkan`
-- Linux x64 (Vulkan): `pnpm tauri -- build --target x86_64-unknown-linux-gnu --bundles deb,appimage -- --features vulkan`
+- macOS Apple Silicon: `LZMA_API_STATIC=1 pnpm tauri build --target aarch64-apple-darwin`
+- macOS Intel: `LZMA_API_STATIC=1 pnpm tauri build --target x86_64-apple-darwin`
+- Windows x64 (Vulkan): `pnpm tauri build --target x86_64-pc-windows-msvc --features vulkan`
+- Linux x64 (Vulkan): `pnpm tauri build --target x86_64-unknown-linux-gnu --bundles deb,appimage --features vulkan`
+
+When building updater artifacts (`.app.tar.gz` and `.sig`), set `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the GitHub release workflow supplies these from repository secrets. Building only the macOS DMG does not need the updater key.
 
 ## Standard Verification Commands (`test_invocation`)
 

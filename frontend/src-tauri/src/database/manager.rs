@@ -21,7 +21,7 @@ fn is_duplicate_column_error(err: &sqlx::Error) -> bool {
     msg.contains("duplicate column name")
 }
 
-async fn execute_idempotent_alter(pool: &SqlitePool, sql: &str) -> Result<()> {
+async fn execute_idempotent_alter(pool: &SqlitePool, sql: &'static str) -> Result<()> {
     match sqlx::query(sql).execute(pool).await {
         Ok(_) => Ok(()),
         Err(err) if is_duplicate_column_error(&err) => Ok(()),
