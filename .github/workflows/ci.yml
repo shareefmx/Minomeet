@@ -84,6 +84,15 @@ jobs:
             frontend/coverage/
           retention-days: 14
 
+      - name: Upload frontend coverage to Codecov
+        if: always()
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        with:
+          files: frontend/coverage/lcov.info
+          flags: frontend
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
       - name: Verify deterministic static Next.js build output
         working-directory: frontend
         env:
