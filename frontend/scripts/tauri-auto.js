@@ -79,6 +79,23 @@ if (feature && feature !== 'none') {
 }
 console.log('');
 
+// Ensure local sidecar binaries exist before launching Tauri dev/build
+if (!process.env.CI) {
+  try {
+    const ensureScript = path.resolve(__dirname, '../../scripts/ensure-sidecars.mjs');
+    if (fs.existsSync(ensureScript)) {
+      const sidecarArgs = feature && feature !== 'none' ? [ensureScript, feature] : [ensureScript];
+      require('child_process').execFileSync(process.execPath, sidecarArgs, {
+        stdio: 'inherit',
+        env
+      });
+    }
+  } catch (err) {
+    console.error('Failed to stage sidecar binaries:', err.message);
+    process.exit(1);
+  }
+}
+
 // Execute the command
 try {
   execSync(tauriCmd, { stdio: 'inherit', env });

@@ -111,31 +111,46 @@ describe('Transcription Settings Pipeline & Verification', () => {
       setItem: (key: string, val: string) => { store[key] = val; },
       removeItem: (key: string) => { delete store[key]; }
     };
+    const prevWindow = (globalThis as any).window;
+    const prevLocalStorage = (globalThis as any).localStorage;
     (globalThis as any).window = { localStorage: mockLocalStorage };
     (globalThis as any).localStorage = mockLocalStorage;
 
-    // 1. In-flight progress: 45%
-    mockLocalStorage.setItem(`minomeet_download_state_${testModelId}`, JSON.stringify({
-      status: 'downloading',
-      downloadProgress: 45,
-      downloadedMB: 63,
-      totalMB: 142
-    }));
+    try {
+      // 1. In-flight progress: 45%
+      mockLocalStorage.setItem(`minomeet_download_state_${testModelId}`, JSON.stringify({
+        status: 'downloading',
+        downloadProgress: 45,
+        downloadedMB: 63,
+        totalMB: 142
+      }));
 
-    // Pause model
-    await api.pauseTranscriptionModel(testModelId);
-    const pausedState = JSON.parse(mockLocalStorage.getItem(`minomeet_download_state_${testModelId}`)!);
-    expect(pausedState.status).toBe('paused');
-    expect(pausedState.downloadProgress).toBe(45);
+      // Pause model
+      await api.pauseTranscriptionModel(testModelId);
+      const pausedState = JSON.parse(mockLocalStorage.getItem(`minomeet_download_state_${testModelId}`)!);
+      expect(pausedState.status).toBe('paused');
+      expect(pausedState.downloadProgress).toBe(45);
 
-    // Resume model
-    await api.resumeTranscriptionModel(testModelId);
-    const resumedState = JSON.parse(mockLocalStorage.getItem(`minomeet_download_state_${testModelId}`)!);
-    expect(resumedState.status).toBe('downloading');
+      // Resume model
+      await api.resumeTranscriptionModel(testModelId);
+      const resumedState = JSON.parse(mockLocalStorage.getItem(`minomeet_download_state_${testModelId}`)!);
+      expect(resumedState.status).toBe('downloading');
 
-    // Stop model
-    await api.stopTranscriptionModel(testModelId);
-    expect(mockLocalStorage.getItem(`minomeet_download_state_${testModelId}`)).toBeNull();
+      // Stop model
+      await api.stopTranscriptionModel(testModelId);
+      expect(mockLocalStorage.getItem(`minomeet_download_state_${testModelId}`)).toBeNull();
+    } finally {
+      if (prevWindow === undefined) {
+        Reflect.deleteProperty(globalThis, 'window');
+      } else {
+        (globalThis as any).window = prevWindow;
+      }
+      if (prevLocalStorage === undefined) {
+        Reflect.deleteProperty(globalThis, 'localStorage');
+      } else {
+        (globalThis as any).localStorage = prevLocalStorage;
+      }
+    }
   });
 
   // Bug 5: Active Model Selection & Safe Fallback on Deletion

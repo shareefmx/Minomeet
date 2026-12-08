@@ -41,6 +41,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -72,7 +74,7 @@ jobs:
 
       - name: Run frontend unit & security tests with coverage
         working-directory: frontend
-        run: bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --reporter=junit --reporter-outfile=frontend-junit.xml
+        run: node ../scripts/run-frontend-tests.mjs --coverage --junit frontend-junit.xml
 
       - name: Upload frontend test & coverage reports
         if: always()
@@ -146,8 +148,8 @@ jobs:
       - name: Verify SBOM generator output
         run: |
           node scripts/generate-sbom.mjs --out-dir /tmp/sbom-ci
-          test -s /tmp/sbom-ci/minomeet-cyclonedx.json
-          test -s /tmp/sbom-ci/minomeet-spdx.json
+          test -s /tmp/sbom-ci/minomeet.cdx.json
+          test -s /tmp/sbom-ci/minomeet.spdx.json
           rm -rf /tmp/sbom-ci
 
       - name: Run portable GGML verifier unit tests
@@ -180,20 +182,30 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - name: Setup Node.js for FFmpeg staging
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        with:
+          tool: cargo-llvm-cov
 
       - name: Restore Rust cache
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ". -> target"
 
-      - name: Prepare frontend out directory and placeholder sidecars for test build
+      - name: Prepare frontend out directory and sidecars for test build
         run: |
           mkdir -p frontend/out frontend/src-tauri/binaries
           touch frontend/out/index.html
-          echo "test" > frontend/src-tauri/binaries/llama-helper-x86_64-unknown-linux-gnu
-          echo "test" > frontend/src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu
-          chmod +x frontend/src-tauri/binaries/*
+          printf 'fn main() {}\n' | rustc -C instrument-coverage - -o frontend/src-tauri/binaries/llama-helper-x86_64-unknown-linux-gnu
+          chmod +x frontend/src-tauri/binaries/llama-helper-x86_64-unknown-linux-gnu
+          node scripts/fetch-ffmpeg.mjs --target x86_64-unknown-linux-gnu
 
       - name: Check formatting on security & integration tests
         run: |
@@ -206,5 +218,14 @@ jobs:
       - name: Run security fuzz, build idempotency, and upgrade migration tests
         run: cargo test -p minomeet --test security_fuzz --test build_idempotency --test upgrade_migration
 
-      - name: Run Rust backend unit tests
-        run: cargo test -p minomeet --lib
+      - name: Run Rust backend unit tests with cargo-llvm-cov
+        run: cargo llvm-cov --package minomeet --lib --lcov --output-path target/rust-lcov.info
+
+      - name: Upload Rust coverage to Codecov
+        if: always()
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        with:
+          files: target/rust-lcov.info
+          flags: backend
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

@@ -368,3 +368,42 @@ finally:
         );
     }
 }
+
+#[test]
+fn fuzz_audio_decoder_rejects_malformed_ebml_vint_without_panic() {
+    // Regression payload discovered by cargo-fuzz (symphonia-format-mkv ebml::read_vint underflow).
+    let dir = tempdir().unwrap();
+    let malformed = dir.path().join("crash-ebml-vint.ogg");
+    let payload: [u8; 25] = [
+        41, 255, 65, 0, 26, 69, 223, 163, 255, 255, 255, 255, 0, 220, 0, 31, 241, 31, 241, 32, 32,
+        63, 255, 10, 36,
+    ];
+    fs::write(&malformed, payload).unwrap();
+
+    let result = app_lib::audio::decoder::decode_audio_file(&malformed);
+    assert!(
+        result.is_err(),
+        "Malformed EBML/audio payload must return Err without panicking"
+    );
+}
+
+#[test]
+fn fuzz_audio_decoder_rejects_malformed_adts_step_zero_without_panic() {
+    // Regression payload discovered by cargo-fuzz (symphonia-codec-aac adts::approximate_frame_count step_by(0)).
+    let dir = tempdir().unwrap();
+    let malformed = dir.path().join("crash-adts-step-zero.wav");
+    let mut payload = vec![
+        205, 1, 14, 251, 0, 5, 0, 248, 39, 1, 0, 0, 0, 61, 0, 255, 241, 0, 39, 1, 248, 0, 0, 255,
+        0, 0, 0, 0, 241, 2, 39, 5, 128,
+    ];
+    // Pad > 44 bytes with trailing ADTS sync so both size guard and catch_unwind paths are covered.
+    payload.extend_from_slice(&[0u8; 32]);
+    payload.extend_from_slice(&[0xff, 0xf1, 0x00]);
+    fs::write(&malformed, payload).unwrap();
+
+    let result = app_lib::audio::decoder::decode_audio_file(&malformed);
+    assert!(
+        result.is_err(),
+        "Malformed ADTS trailer payload must return Err without panicking"
+    );
+}

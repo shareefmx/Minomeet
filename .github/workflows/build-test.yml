@@ -12,11 +12,12 @@ concurrency:
   group: build-test-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: read-all
+
 jobs:
   build-test:
     permissions:
-      contents: read
-    timeout-minutes: 45
+      contents: write
     strategy:
       fail-fast: false
       matrix:

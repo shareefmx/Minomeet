@@ -214,8 +214,16 @@ describe('Upgrade Backup/Restore Config & Meeting Data Preservation', () => {
       expect(restoredMeetings[0].id).toBe('mtg-legacy-1');
       expect(restoredMeetings[0].summary.actionItems).toContain('Publish upgrade guide');
     } finally {
-      (globalThis as any).window = prevWindow;
-      (globalThis as any).localStorage = prevLocalStorage;
+      if (prevWindow === undefined) {
+        Reflect.deleteProperty(globalThis, 'window');
+      } else {
+        (globalThis as any).window = prevWindow;
+      }
+      if (prevLocalStorage === undefined) {
+        Reflect.deleteProperty(globalThis, 'localStorage');
+      } else {
+        (globalThis as any).localStorage = prevLocalStorage;
+      }
     }
   });
 });

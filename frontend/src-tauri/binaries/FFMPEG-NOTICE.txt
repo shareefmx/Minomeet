@@ -1,0 +1,12 @@
+FFmpeg LGPL Runtime Sidecar Notice
+==================================
+
+Minomeet stages LGPL static FFmpeg binaries into this directory at build time
+using SHA-256-verified entries in `../ffmpeg-sources.json` (scripts/fetch-ffmpeg.mjs
+and build/ffmpeg.rs). Prebuilt FFmpeg executables are intentionally not tracked
+in Git source control.
+
+Upstream FFmpeg source and LGPL terms apply to the staged FFmpeg binary:
+- Upstream: https://ffmpeg.org/legal.html
+- License: GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later)
+- Full License Text: ../../../LICENSES/LGPL-2.1-or-later.txt

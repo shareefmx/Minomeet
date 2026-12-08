@@ -13,13 +13,15 @@
 **A privacy-first, bot-free desktop meeting assistant for macOS, Windows, and Linux.**
 
 <p align="center">
-  <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://badgen.net/github/release/shareefmx/Minomeet?color=blue&label=latest%20release" height="20" alt="Latest release" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://badgen.net/github/release/shareefmx/Minomeet?color=4F46E5&label=latest%20release" height="20" alt="Latest release" /></a>
   &nbsp;
-  <a href="LICENSE"><img src="https://badgen.net/github/license/shareefmx/Minomeet?color=green" height="20" alt="MIT License" /></a>
+  <a href="LICENSE"><img src="https://badgen.net/github/license/shareefmx/Minomeet?color=312E81" height="20" alt="MIT License" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml/badge.svg?branch=main" height="20" alt="Release workflow status" /></a>
   &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet"><img src="https://badgen.net/github/stars/shareefmx/Minomeet?color=yellow" height="20" alt="GitHub stars" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/releases"><img src="https://badgen.net/github/assets-dl/shareefmx/Minomeet?color=4F46E5&label=downloads" height="20" alt="Total release downloads" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet"><img src="https://badgen.net/github/stars/shareefmx/Minomeet?color=7C3AED" height="20" alt="GitHub stars" /></a>
 </p>
 
 <p align="center">
@@ -29,19 +31,17 @@
 </p>
 
 <p align="center">
+  <a href="https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet"><img src="https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard" height="20" alt="OpenSSF Scorecard" /></a>
+  &nbsp;
   <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices" /></a>
   &nbsp;
-  <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Best Practices Passing" /></a>
-  &nbsp;
-  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b" height="20" alt="OpenSSF Best Practices Silver" /></a>
-  &nbsp;
-  <a href="https://api.reuse.software/info/github.com/shareefmx/Minomeet"><img src="https://api.reuse.software/badge/github.com/shareefmx/Minomeet" height="20" alt="REUSE status" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml/badge.svg?branch=main" height="20" alt="CI Build and Tests" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml/badge.svg?branch=main" height="20" alt="CodeQL Static Analysis" /></a>
   &nbsp;
-  <a href="https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet"><img src="https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard" height="20" alt="OpenSSF Scorecard" /></a>
-  &nbsp;
   <a href="https://codecov.io/gh/shareefmx/Minomeet"><img src="https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg" height="20" alt="Codecov" /></a>
+  &nbsp;
+  <a href="https://api.reuse.software/info/github.com/shareefmx/Minomeet"><img src="https://api.reuse.software/badge/github.com/shareefmx/Minomeet" height="20" alt="REUSE status" /></a>
 </p>
 
 <p align="center">
@@ -52,9 +52,42 @@
   <a href="#-setup-details">Setup Details</a> •
   <a href="#-ai-model-control-panel">AI Control Panel</a> •
   <a href="#-project-structure">Project Structure</a> •
-  <a href="#-privacy--security">Privacy & Security</a> •
+  <a href="#-privacy--security">Security & Trust</a> •
   <a href="#-how-you-can-support">Support</a>
 </p>
+
+<details>
+<summary>Security, Supply Chain, Platform &amp; Stack Badges</summary>
+<br />
+<p align="center">
+  <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing (Self-Certified)" /></a>
+  &nbsp;
+  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b" height="20" alt="OpenSSF Silver (Self-Certified)" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml/badge.svg?branch=main" height="20" alt="Security Scanning (Semgrep, Gitleaks, OSV)" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml/badge.svg?branch=main" height="20" alt="Fuzz Testing (ASan + cargo-fuzz)" /></a>
+  &nbsp;
+  <a href="docs/RELEASE_VERIFICATION.md"><img src="https://badgen.net/badge/Sigstore/Cosign%20%2B%20Attestations/4F46E5" height="20" alt="Sigstore Cosign and Build Provenance" /></a>
+  &nbsp;
+  <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/SBOM/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="SPDX and CycloneDX SBOMs" /></a>
+</p>
+<p align="center">
+  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/macOS/Apple%20Silicon%20%7C%20Intel/0B0F19" height="20" alt="macOS Apple Silicon and Intel" /></a>
+  &nbsp;
+  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/Windows/x64%20MSI%20%26%20EXE/312E81" height="20" alt="Windows x64" /></a>
+  &nbsp;
+  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/Linux/DEB%20%26%20AppImage/4F46E5" height="20" alt="Linux x64" /></a>
+  &nbsp;
+  <a href="BUILD.md"><img src="https://badgen.net/badge/Stack/Tauri%20v2%20%7C%20Rust%20%7C%20React%20%7C%20TS/0B0F19" height="20" alt="Tauri v2, Rust, React, TypeScript" /></a>
+  &nbsp;
+  <a href="docs/PRIVACY_ARCHITECTURE.md"><img src="https://badgen.net/badge/Privacy/Local-First%20%7C%20Zero%20Bots/7C3AED" height="20" alt="Privacy-first local-first processing" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/graphs/contributors"><img src="https://badgen.net/github/contributors/shareefmx/Minomeet?color=312E81" height="20" alt="Contributors" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/commits/main"><img src="https://badgen.net/github/last-commit/shareefmx/Minomeet?color=0B0F19" height="20" alt="Last Commit" /></a>
+</p>
+</details>
 
 <p align="center">
   <b>Bot-Free System &amp; Mic Capture • On-Device Parakeet &amp; Whisper STT • Local Built-In AI (Qwen 3.5) + 7 Providers • PDF / DOCX / Markdown Exports</b>
@@ -369,6 +402,8 @@ Minomeet/
 
 ## 🔒 Privacy & Security
 
+> **Security & Trust Center:** See [`docs/SECURITY_AND_TRUST.md`](docs/SECURITY_AND_TRUST.md) for verified Scorecard & OpenSSF status, Cosign/provenance verification commands, SBOM downloads, fuzzing scope, and known limitations.
+
 Minomeet is engineered around strict local ownership of your meetings:
 
 - **Zero Bots & Zero Mandatory Cloud:** Audio recording, imported `.mp3`/`.wav`/`.mp4`/`.mov`/`.mkv` decoding, and speech transcription run on your hardware. No bot ever joins your Zoom, Meet, or Teams calls.
@@ -398,7 +433,7 @@ See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VU
 - [Architecture Overview](docs/ARCHITECTURE.md) · [System Architecture](docs/03-system-architecture.md) · [Data & Storage](docs/04-data-and-storage.md) · [Tauri Commands & Events](docs/05-tauri-commands-and-events.md)
 - [Frontend Guide](docs/06-frontend.md) · [Accessibility](docs/ACCESSIBILITY.md) · [Localization](docs/LOCALIZATION.md) · [Build, Release & CI](docs/07-build-release-ci.md) · [Build System](docs/BUILD_SYSTEM.md) · [Reproducible Builds](docs/REPRODUCIBLE_BUILDS.md)
 - [Dev Setup](docs/DEVELOPMENT_SETUP.md) · [Installation](docs/INSTALLATION.md) · [Coding Standards](docs/CODING_STANDARDS.md) · [Testing Guide](docs/09-testing.md) · [Testing Policy](docs/TESTING_POLICY.md) · [Test Coverage](docs/TEST_COVERAGE.md) · [Regression Tests](docs/REGRESSION_TESTS.md)
-- [Threat Model](docs/THREAT_MODEL.md) · [Security Assurance Case](docs/SECURITY_ASSURANCE_CASE.md) · [Vulnerability Response](docs/VULNERABILITY_RESPONSE.md) · [Security Architecture](docs/SECURITY_ARCHITECTURE.md) · [Privacy Architecture](docs/PRIVACY_ARCHITECTURE.md) · [Cryptography](docs/CRYPTOGRAPHY.md) · [Credential Storage](docs/CREDENTIAL_STORAGE.md)
+- [Security & Trust Center](docs/SECURITY_AND_TRUST.md) · [Threat Model](docs/THREAT_MODEL.md) · [Security Assurance Case](docs/SECURITY_ASSURANCE_CASE.md) · [Vulnerability Response](docs/VULNERABILITY_RESPONSE.md) · [Security Architecture](docs/SECURITY_ARCHITECTURE.md) · [Privacy Architecture](docs/PRIVACY_ARCHITECTURE.md) · [Cryptography](docs/CRYPTOGRAPHY.md) · [Credential Storage](docs/CREDENTIAL_STORAGE.md)
 - [Network Security](docs/NETWORK_SECURITY.md) · [TLS Security](docs/TLS_SECURITY.md) · [Website Security](docs/WEBSITE_SECURITY.md) · [Security Review](docs/SECURITY_REVIEW.md) · [Input Validation](docs/INPUT_VALIDATION.md) · [Binary Hardening](docs/HARDENING.md) · [Dependency Security & SBOM](docs/DEPENDENCY_SECURITY.md) · [Static Analysis](docs/STATIC_ANALYSIS.md) · [Dynamic Analysis](docs/DYNAMIC_ANALYSIS.md) · [Release Security](docs/RELEASE_SECURITY.md) · [Release Verification](docs/RELEASE_VERIFICATION.md)
 - [Governance](docs/GOVERNANCE.md) · [Maintainers](docs/MAINTAINERS.md) · [Contributors](docs/CONTRIBUTORS.md) · [Roadmap](docs/ROADMAP.md) · [Continuity Plan](docs/CONTINUITY.md) · [2FA Policy](docs/AUTH_AND_2FA_POLICY.md) · [Code Review](docs/CODE_REVIEW.md) · [Good First Issues](docs/GOOD_FIRST_ISSUES.md) · [Verified Achievements](docs/ACHIEVEMENTS.md) · [Doc Maintenance](docs/DOCUMENTATION_MAINTENANCE.md) · [Licensing & REUSE](docs/LICENSING.md)
 - [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) · [Security Policy](SECURITY.md) · [Security Acknowledgments](docs/SECURITY_ACKNOWLEDGMENTS.md) · [OpenSSF Passing Report](docs/OPENSSF_COMPLIANCE_REPORT.md) · [OpenSSF Silver Quality Report](docs/OPENSSF_SILVER_QUALITY_REPORT.md) · [OpenSSF Silver Security Report](docs/OPENSSF_SILVER_SECURITY_REPORT.md) · [OpenSSF Gold Basics Report](docs/OPENSSF_GOLD_BASICS_REPORT.md) · [OpenSSF Gold Final Report](docs/OPENSSF_GOLD_COMPLIANCE_REPORT.md)

@@ -55,7 +55,12 @@ models/*.bin
 *.mov
 !tests/fixtures/**
 tests/fixtures/*.extracted.wav
-frontend/src-tauri/binaries/*.sha256
+frontend/src-tauri/binaries/*
+!frontend/src-tauri/binaries/.gitkeep
+!frontend/src-tauri/binaries/FFMPEG-NOTICE.txt
+frontend/src-tauri/fuzz/target/
+frontend/src-tauri/fuzz/artifacts/
+frontend/src-tauri/fuzz/corpus/
 
 # IDEs & editors
 .idea/

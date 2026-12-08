@@ -12,7 +12,7 @@ SPDX-License-Identifier = "Apache-2.0"
 
 # Bundled external binary sidecar: LGPL FFmpeg
 [[annotations]]
-path = "frontend/src-tauri/binaries/ffmpeg*"
+path = ["frontend/src-tauri/binaries/ffmpeg*", "frontend/src-tauri/binaries/FFMPEG-NOTICE.txt"]
 precedence = "override"
 SPDX-FileCopyrightText = "FFmpeg contributors"
 SPDX-License-Identifier = "LGPL-2.1-or-later"
@@ -44,6 +44,7 @@ path = [
   "*.json",
   "*.lock",
   "**/*.backup",
+  ".github/workflows/*.txt",
   ".gitignore",
   ".editorconfig",
   ".gitattributes",
@@ -54,11 +55,13 @@ path = [
   "**/*.xml",
   "**/*.example",
   "**/.gitignore",
+  "**/.gitkeep",
   "**/.prettierignore",
   "**/.taurignore",
   "LICENSE",
   "LICENSES/**",
   "REUSE.toml",
+  "sonar-project.properties",
 ]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Muhammed Shareef (shareefmx) and Minomeet contributors"

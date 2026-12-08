@@ -33,6 +33,7 @@ else
   echo -e "${RED}❌ Unsupported OS: $OSTYPE${NC}"
   exit 1
 fi
+echo -e "${BLUE}🖥️  Detected OS: ${OS}${NC}"
 
 # Function to check if command exists
 command_exists() {

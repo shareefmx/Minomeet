@@ -430,8 +430,36 @@ pub fn decode_audio_file_cancellable(
             (None, Cow::Borrowed(path))
         };
 
+    let decode_path_ref = decode_path.as_ref();
+    let probe_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        decode_with_symphonia(decode_path_ref, progress_callback.as_ref(), cancel_flag)
+    }));
+
+    match probe_result {
+        Ok(res) => res,
+        Err(_) => Err(anyhow!(
+            "Audio decoder rejected malformed container '{}'",
+            decode_path_ref.display()
+        )),
+    }
+}
+
+fn decode_with_symphonia(
+    decode_path: &Path,
+    progress_callback: Option<&ProgressCallback>,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<DecodedAudio> {
+    let meta = std::fs::metadata(decode_path)
+        .map_err(|e| anyhow!("Failed to stat audio file '{}': {}", decode_path.display(), e))?;
+    if meta.len() < 44 {
+        return Err(anyhow!(
+            "Audio file '{}' is too small ({} bytes) to contain a valid audio header",
+            decode_path.display(),
+            meta.len()
+        ));
+    }
     // Open the file (use decode_path which may be the temp WAV)
-    let file = std::fs::File::open(decode_path.as_ref())
+    let file = std::fs::File::open(decode_path)
         .map_err(|e| anyhow!("Failed to open audio file '{}': {}", decode_path.display(), e))?;
 
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
