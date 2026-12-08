@@ -43,7 +43,7 @@ SPDX-License-Identifier = "MIT"
 path = [
   "*.json",
   "*.lock",
-  "*.backup",
+  "**/*.backup",
   ".gitignore",
   ".editorconfig",
   ".gitattributes",
@@ -67,13 +67,15 @@ SPDX-License-Identifier = "MIT"
 # Project documentation, Mermaid diagrams, brand/UI icons, GIFs, and synthetic test media fixtures
 [[annotations]]
 path = [
-  "*.md",
+  "**/*.md",
   "docs/**",
   "design/**",
   "frontend/public/*.png",
   "frontend/public/*.ico",
+  "frontend/src/app/favicon.ico",
   "frontend/src-tauri/icons/**",
   "tests/fixtures/**",
+  "frontend/src-tauri/tests/fixtures/**",
 ]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Muhammed Shareef (shareefmx) and Minomeet contributors"

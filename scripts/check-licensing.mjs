@@ -106,6 +106,7 @@ function main() {
     const content = fs.readFileSync(abs, 'utf8');
     const head = content.split(/\r?\n/).slice(0, 15).join('\n');
 
+    // REUSE-IgnoreStart
     const copyMatch = head.match(/SPDX-FileCopyrightText:\s*(.+)/);
     const licMatch = head.match(/SPDX-License-Identifier:\s*([A-Za-z0-9.\-+() ]+)/);
 
@@ -156,6 +157,7 @@ function main() {
       }
     }
   }
+  // REUSE-IgnoreEnd
 
   const vendorCargo = path.join(ROOT, 'vendor/cpal/Cargo.toml');
   if (fs.existsSync(vendorCargo)) {

@@ -102,7 +102,9 @@ git push --force-with-lease
 
 See [`docs/LICENSING.md`](docs/LICENSING.md) and [`REUSE.toml`](REUSE.toml) for complete repository licensing rules:
 
+<!-- REUSE-IgnoreStart -->
 - **Per-File SPDX Headers:** Every new or edited source file (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.rs`, `.swift`, `.css`, `.sh`, `.ps1`, `.yml`, `.yaml`, `.toml`, `.cmake`) **must** include `SPDX-FileCopyrightText` and `SPDX-License-Identifier: MIT` (or the appropriate compatible SPDX expression for third-party code) in the first 15 lines.
+<!-- REUSE-IgnoreEnd -->
 - **No Copyright Assignment Required:** Contributors **retain their own copyright**. Do **not** replace existing third-party or individual contributor copyright notices. You may add your own `SPDX-FileCopyrightText: YYYY Your Name <you@example.com>` alongside existing headers.
 - **Third-Party Code:** Any compatible third-party source introduced into the repository **must** preserve upstream copyright notices and original license identifiers, add its license text under [`LICENSES/`](LICENSES/), and update [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`REUSE.toml`](REUSE.toml). Never relicense third-party code under MIT.
 - **Local Verification:** Run `node scripts/check-licensing.mjs` before pushing. If adding uncommentable assets (JSON, media, lockfiles) or immutable SQLite migrations, register their exact path pattern in [`REUSE.toml`](REUSE.toml).

@@ -56,7 +56,9 @@ Use these **accurate** status selections and justifications when updating `https
 
 - **`achieve_silver` (`Met`):** `Minomeet holds the Silver badge at https://www.bestpractices.dev/projects/17654 while transparently tracking remaining Silver & Gold items in OPENSSF_GOLD_COMPLIANCE_REPORT.md.`
 - **`copyright_per_file` (`Met`):** `All project-owned commentable files carry SPDX-FileCopyrightText headers alongside REUSE.toml mappings verified by scripts/check-licensing.mjs and .github/workflows/reuse.yml (docs/LICENSING.md).`
+<!-- REUSE-IgnoreStart -->
 - **`license_per_file` (`Met`):** `Project files carry SPDX-License-Identifier: MIT while preserving upstream licenses (Apache-2.0, CC-BY-4.0, LGPL-2.1-or-later) in LICENSES/ and THIRD_PARTY_NOTICES.md (docs/LICENSING.md).`
+<!-- REUSE-IgnoreEnd -->
 - **`small_tasks` (`Unmet` until issues opened):** `18 contributor labels and 6 scoped starter task specifications exist in docs/GOOD_FIRST_ISSUES.md and CONTRIBUTING.md, awaiting GitHub issue creation before switching to Met.`
 - **`require_2FA` / `secure_2FA` (`Unmet`):** `docs/AUTH_AND_2FA_POLICY.md requires FIDO2/TOTP cryptographic 2FA and prohibits SMS-only 2FA, but personal repository ownership cannot enforce organization-level 2FA or expose public API verification.`
 - **`code_review_standards` (`Met`):** `Public 15-point code review standards, security/accessibility checklists, and blocking comment rules live in docs/CODE_REVIEW.md, CONTRIBUTING.md, and .github/PULL_REQUEST_TEMPLATE.md.`

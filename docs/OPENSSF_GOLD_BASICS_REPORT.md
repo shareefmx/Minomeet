@@ -13,6 +13,7 @@
 
 ## 1. Initial & Verified 5-Criterion Gold Basics Matrix
 
+<!-- REUSE-IgnoreStart -->
 | # | Criterion ID | Official Requirement | Previous `17654.json` | Current Verified Status | Recommended OpenSSF Selection | Summary of Evidence & Remaining Blockers |
 |---:|---|---|---|---|---|---|
 | 1 | `achieve_silver` | Project MUST achieve the OpenSSF Best Practices **Silver** badge | `Met` (`badge_level: silver`) | **Met** *(live Silver badge; open Silver follow-ups tracked transparently)* | **Met** | `https://www.bestpractices.dev/projects/17654.json` reports `badge_level: "silver"` (`badge_percentage_0: 100`, `badge_percentage_1: 100`). Passing & Silver engineering controls remain documented cleanly in [`OPENSSF_COMPLIANCE_REPORT.md`](OPENSSF_COMPLIANCE_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](OPENSSF_SILVER_SECURITY_REPORT.md) without hiding remaining gaps (`version_tags_signed`, `test_statement_coverage80`, `warnings_strict`, `build_repeatable`). |
@@ -20,6 +21,7 @@
 | 3 | `contributors_unassociated` | At least 2 contributors making significant contributions who are not associated (same employer/entity or identity) | `Met` *(over-claimed)* | **Unmet** (`1` human contributor) | **Unmet** | `git shortlog -s -n -e --all` (`298` commits by `@shareefmx`, `28` commits by `dependabot[bot]`) and GitHub PRs (`#1`–`#14` by `@shareefmx`, `#15`–`#42` by `@app/dependabot`) confirm **only 1 human contributor** (`@shareefmx`). Bots (`dependabot[bot]`) do not qualify. Documented cleanly in [`CONTRIBUTORS.md`](CONTRIBUTORS.md). |
 | 4 | `copyright_per_file` | Copyright statement included in each source file identifying copyright holder | `Met` *(previously `0` inline SPDX files)* | **Met** *(Implemented & CI-verified)* | **Met** | **547** project-owned source/script/config files now carry inline `SPDX-FileCopyrightText` headers (`2026 Muhammed Shareef (shareefmx) and Minomeet contributors`). Upstream third-party copyright notices are preserved verbatim (`vendor/cpal` `cpal contributors`, `frontend/public/social-icons.svg` `2024 Fonticons, Inc.`, bundled FFmpeg `FFmpeg contributors`) and immutable `migrations/*.sql` + uncommentable formats are mapped in [`REUSE.toml`](../REUSE.toml). Enforced by [`scripts/check-licensing.mjs`](../scripts/check-licensing.mjs), [`.github/workflows/reuse.yml`](../.github/workflows/reuse.yml), [`ci.yml`](../.github/workflows/ci.yml), and [`release.yml`](../.github/workflows/release.yml). |
 | 5 | `license_per_file` | License statement included in each source file using standard SPDX identifiers | `Met` *(previously `0` inline SPDX files)* | **Met** *(Implemented & CI-verified)* | **Met** | All **547** project-owned commentable files declare `SPDX-License-Identifier: MIT` inline; `vendor/cpal/**` preserves `Apache-2.0`; `social-icons.svg` declares `CC-BY-4.0`; bundled FFmpeg declares `LGPL-2.1-or-later`; `llama-helper/Cargo.toml` sets `license = "MIT"`. Complete canonical texts live in [`LICENSES/`](../LICENSES/) (`MIT.txt`, `Apache-2.0.txt`, `LGPL-2.1-or-later.txt`, `CC-BY-4.0.txt`). Covered via [`REUSE.toml`](../REUSE.toml) and [`docs/LICENSING.md`](LICENSING.md). |
+<!-- REUSE-IgnoreEnd -->
 
 ---
 
@@ -40,13 +42,16 @@
 > Reference URLs: `https://github.com/shareefmx/Minomeet/blob/main/REUSE.toml`, `https://github.com/shareefmx/Minomeet/blob/main/docs/LICENSING.md`, `https://github.com/shareefmx/Minomeet/blob/main/scripts/check-licensing.mjs`
 
 ### `license_per_file` — **Met**
+<!-- REUSE-IgnoreStart -->
 > Justification: `Project-owned source files declare SPDX-License-Identifier: MIT inline, while third-party components retain their original licenses (Apache-2.0 for vendor/cpal, CC-BY-4.0 for frontend/public/social-icons.svg, LGPL-2.1-or-later for bundled FFmpeg binaries) without relicensing. Complete license texts reside under LICENSES/ and enforcement runs via scripts/check-licensing.mjs and .github/workflows/reuse.yml.`
+<!-- REUSE-IgnoreEnd -->
 > Reference URLs: `https://github.com/shareefmx/Minomeet/blob/main/LICENSES/MIT.txt`, `https://github.com/shareefmx/Minomeet/blob/main/THIRD_PARTY_NOTICES.md`, `https://github.com/shareefmx/Minomeet/blob/main/.github/workflows/reuse.yml`
 
 ---
 
 ## 3. Repository Copyright & Licensing Breakdown (`914` Total Workspace Files Verified)
 
+<!-- REUSE-IgnoreStart -->
 | Category | Count | Copyright Holder(s) | SPDX License | Handling |
 |---|---:|---|---|---|
 | Project commentable source, tests, scripts, styles, CI YAML/TOML/CMake | 547 | `2026 Muhammed Shareef (shareefmx) and Minomeet contributors` | `MIT` | Inline `SPDX-FileCopyrightText` & `SPDX-License-Identifier: MIT` verified by `scripts/check-licensing.mjs` |
@@ -55,6 +60,7 @@
 | Bundled native sidecars (`binaries/ffmpeg*`, `llama-helper*`) | 2 | `FFmpeg contributors` (`ffmpeg*`) / `Minomeet + llama.cpp` (`llama-helper*`) | `LGPL-2.1-or-later` / `MIT` | Binary artifacts; `REUSE.toml` + `THIRD_PARTY_NOTICES.md` |
 | Immutable SQLite migrations (`frontend/src-tauri/migrations/*.sql`) | 16 | `2026 Muhammed Shareef (shareefmx) and Minomeet contributors` | `MIT` | Unmodified SQL bytes preserving `sqlx::migrate!` SHA-384 checksums; `REUSE.toml` |
 | Project JSON, lockfiles, XML/plist, `.md`, `.mmd`, fixtures, icons/media | 309 | `2026 Muhammed Shareef (shareefmx) and Minomeet contributors` | `MIT` | Declared via explicit patterns in `REUSE.toml` |
+<!-- REUSE-IgnoreEnd -->
 
 ---
 
