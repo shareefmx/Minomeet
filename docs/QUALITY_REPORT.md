@@ -5,8 +5,9 @@ SPDX-License-Identifier: MIT
 
 # Minomeet Quality and Security Report
 
-**Measurement date:** 2026-12-08  
-**Implementation branch:** `quality/2026-12-08`  
+**Measurement date:** 2026-12-08
+
+**Implementation branch:** `quality/2026-12-08`
 **Base commit:** `beb03e08a11e39c67a77507ae45fd786ef818e8b` (`main` after PR #48)
 
 ## Current status
