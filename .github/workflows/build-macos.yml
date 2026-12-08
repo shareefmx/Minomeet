@@ -24,6 +24,8 @@ concurrency:
   group: macos-ad-hoc-${{ github.ref }}-${{ inputs.target }}
   cancel-in-progress: true
 
+permissions: read-all
+
 env:
   RUST_BACKTRACE: 1
   CARGO_TERM_COLOR: always

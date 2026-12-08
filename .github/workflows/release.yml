@@ -10,6 +10,8 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+permissions: read-all
+
 jobs:
   verify-release-config:
     runs-on: ubuntu-latest
@@ -373,6 +375,7 @@ jobs:
           output-file: release-assets/minomeet-sbom.cdx.json
 
       - name: Attest build provenance for release installers
+        id: attest
         uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
         with:
           subject-path: |
@@ -382,10 +385,14 @@ jobs:
             release-assets/*.deb
             release-assets/*.AppImage
 
-      - name: Upload SBOMs and publish release
+      - name: Upload provenance bundle, SBOMs, and publish release
         shell: bash
         run: |
           set -euo pipefail
+          if [ -n "${{ steps.attest.outputs.bundle-path }}" ] && [ -f "${{ steps.attest.outputs.bundle-path }}" ]; then
+            cp "${{ steps.attest.outputs.bundle-path }}" "release-assets/minomeet-v${VERSION}-provenance.intoto.jsonl"
+            gh release upload "v$VERSION" "release-assets/minomeet-v${VERSION}-provenance.intoto.jsonl" --clobber
+          fi
           gh release upload "v$VERSION" release-assets/minomeet-sbom.spdx.json --clobber
           gh release upload "v$VERSION" release-assets/minomeet-sbom.cdx.json --clobber
           gh release edit "v$VERSION" --draft=false --latest

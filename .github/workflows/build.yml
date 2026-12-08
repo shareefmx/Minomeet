@@ -47,6 +47,8 @@ on:
         type: boolean
         default: false
 
+permissions: read-all
+
 jobs:
   build:
     permissions:
@@ -611,12 +613,6 @@ jobs:
           echo "Copied llama-helper to frontend/src-tauri/binaries/llama-helper-${TARGET}"
           ls -la frontend/src-tauri/binaries/
 
-      - name: Cache FFmpeg binary
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: frontend/src-tauri/binaries/ffmpeg-*
-          key: ${{ runner.os }}-ffmpeg-${{ inputs.target }}-${{ hashFiles('frontend/src-tauri/ffmpeg-sources.json', 'scripts/fetch-ffmpeg.mjs', 'frontend/src-tauri/build/ffmpeg.rs') }}
-
       - name: Fetch and Verify LGPL FFmpeg Sidecar
         shell: bash
         run: node scripts/fetch-ffmpeg.mjs --target ${{ inputs.target }}
@@ -656,13 +652,6 @@ jobs:
         if: contains(inputs.platform, 'macos')
         shell: bash
         run: scripts/sign-macos-sidecars.sh "${{ inputs.target }}"
-
-      - name: Cache Windows ONNX Runtime
-        if: contains(inputs.platform, 'windows')
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: frontend/src-tauri/binaries/onnxruntime
-          key: ${{ runner.os }}-onnxruntime-${{ inputs.target }}-${{ hashFiles('frontend/src-tauri/build/onnxruntime.rs') }}
 
 
       - name: Install FUSE for AppImage processing
@@ -793,8 +782,8 @@ jobs:
             done
 
             # AppImageKit's runtime dlopens libfuse.so.2, which stock Ubuntu 22.04+ lacks; the type2 runtime is static.
-            wget -q https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-            wget -q https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+            curl -fL --retry 3 -sS https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o appimagetool-x86_64.AppImage
+            curl -fL --retry 3 -sS https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o runtime-x86_64
             echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage" | sha256sum -c -
             echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64" | sha256sum -c -
             chmod +x appimagetool-x86_64.AppImage

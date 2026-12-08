@@ -80,7 +80,7 @@ function parsePnpmLock(lockContent) {
       version,
       source: 'https://registry.npmjs.org/',
       checksum: null,
-      purl: `pkg:npm/${name.startsWith('@') ? name.replace('/', '%2F') : encodeURIComponent(name)}@${encodeURIComponent(version)}`,
+      purl: `pkg:npm/${name.startsWith('@') ? name.replaceAll('/', '%2F') : encodeURIComponent(name)}@${encodeURIComponent(version)}`,
     });
   }
   return packages;

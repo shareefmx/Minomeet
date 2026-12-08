@@ -1,0 +1,2 @@
+# Keep directory present while preventing committed binary artifacts in git.
+# Sidecars (ffmpeg-* and llama-helper-*) are provisioned at build time.

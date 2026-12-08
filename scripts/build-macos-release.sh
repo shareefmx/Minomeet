@@ -87,8 +87,8 @@ echo "Building the Metal-enabled llama-helper for $TARGET."
   cd "$ROOT_DIR"
   CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE \
     CMAKE_OSX_ARCHITECTURES="$EXPECTED_ARCH" \
-    PKG_CONFIG_PATH= \
-    LIBRARY_PATH= \
+    PKG_CONFIG_PATH='' \
+    LIBRARY_PATH='' \
     LZMA_API_STATIC=1 \
     cargo build --release --target "$TARGET" -p llama-helper --features metal
 )
@@ -108,8 +108,8 @@ echo "Building Minomeet v$VERSION for $TARGET with ad-hoc bundle signing."
   CI=true \
     APPLE_SIGNING_IDENTITY=- \
     TAURI_BUILD_TARGET="$TARGET" \
-    PKG_CONFIG_PATH= \
-    LIBRARY_PATH= \
+    PKG_CONFIG_PATH='' \
+    LIBRARY_PATH='' \
     LZMA_API_STATIC=1 \
     pnpm tauri:build:metal
 )

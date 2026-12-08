@@ -21,6 +21,20 @@ export interface UserSession {
   is_active: boolean;
 }
 
+function generateSecureSuffix(): string {
+  if (typeof globalThis.crypto !== 'undefined') {
+    if (typeof globalThis.crypto.randomUUID === 'function') {
+      return globalThis.crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+    }
+    if (typeof globalThis.crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(6);
+      globalThis.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  }
+  return Date.now().toString(36);
+}
+
 export class Analytics {
   private static initialized = false;
   private static currentUserId: string | null = null;
@@ -178,7 +192,7 @@ export class Analytics {
       
       if (!userId) {
         // Generate new user ID
-        userId = `user_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+        userId = `user_${Date.now()}_${generateSecureSuffix()}`;
         await store.set('user_id', userId);
         await store.set('is_first_launch', true);
         await store.save();
@@ -190,7 +204,7 @@ export class Analytics {
       // Fallback to session storage
       let userId = sessionStorage.getItem('minomeet_user_id');
       if (!userId) {
-        userId = `user_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+        userId = `user_${Date.now()}_${generateSecureSuffix()}`;
         sessionStorage.setItem('minomeet_user_id', userId);
         sessionStorage.setItem('is_first_launch', 'true');
       }

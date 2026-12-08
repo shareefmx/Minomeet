@@ -27,10 +27,15 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
       - name: Run repository SPDX copyright & license validator
         run: node scripts/check-licensing.mjs
 
       - name: Run FSFE REUSE lint
         run: |
-          python3 -m pip install --upgrade "pip>=24,<26" "reuse==5.0.2"
+          python3 -m pip install --require-hashes -r .github/workflows/requirements-reuse.txt
           reuse lint

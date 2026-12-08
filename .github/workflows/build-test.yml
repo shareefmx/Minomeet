@@ -12,6 +12,8 @@ concurrency:
   group: build-test-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: read-all
+
 jobs:
   build-test:
     permissions:

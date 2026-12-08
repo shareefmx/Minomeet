@@ -57,9 +57,9 @@ openmp = ["whisper-rs/openmp"]     # OpenMP parallel processing
 
 [build-dependencies]
 tauri-build = { version = "2.3.0", features = [] }
-reqwest = { version = "0.11", features = ["blocking", "multipart", "json", "stream"] }
+reqwest = { version = "0.12", features = ["blocking", "multipart", "json", "stream"] }
 which = "6.0.1"
-zip = { version = "2.2", default-features = false, features = ["deflate"] } # ZIP extraction (Windows, macOS)
+zip = { version = "9.0", default-features = false, features = ["deflate"] } # ZIP extraction (Windows, macOS)
 tar = "0.4"           # TAR extraction (Linux)
 xz2 = { version = "0.1", features = ["static"] } # Static XZ support for Linux archives
 flate2 = "1.0"        # GZ decompression (macOS)
@@ -77,7 +77,7 @@ uuid = { version = "1.0", features = ["v4", "serde"] }
 sha2 = "0.10.8"
 base64 = "0.22.1"
 flate2 = "1.0"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0", default-features = false, features = ["deflate"] }
 tar = "0.4"
 xz2 = { version = "0.1", features = ["static"] }
 
@@ -105,7 +105,7 @@ bytemuck = "1.16.1"
 ebur128 = "0.1"
 
 # Noise suppression - RNNoise-based neural network noise reduction
-nnnoiseless = "0.5"
+nnnoiseless = { version = "0.5", default-features = false }
 
 # Speech recognition and async utilities
 # NOTE: whisper-rs is declared in platform-specific sections below (macOS/Windows/Linux)
@@ -122,7 +122,7 @@ tokio = { version = "1.32.0", features = ["full", "tracing"] }
 tokio-util = "0.7"  # Utilities for tokio including CancellationToken
 async-trait = "0.1"  # Trait abstraction for async methods
 
-reqwest = { version = "0.11", features = ["blocking", "multipart", "json", "stream"] }
+reqwest = { version = "0.12", features = ["blocking", "multipart", "json", "stream"] }
 
 # crossbeam
 crossbeam = "0.8.4"
@@ -152,11 +152,11 @@ aes-gcm = "0.10.3"
 zeroize = { version = "1.9.2", features = ["derive"] }
 rayon = "1.10"
 rubato = "0.15.0"
-ringbuf = "0.4.8"
+ringbuf = "0.6"
 tempfile = "3.3.0"
 whatlang = "0.16.4"
 
-sqlx = { version = "0.8", features = [ "runtime-tokio", "sqlite", "chrono"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "chrono", "macros", "migrate", "json"] }
 
 # Common Tauri configuration
 tauri = { version = "2.6.2", features = [ "macos-private-api", "protocol-asset", "tray-icon", "image-png"] }
@@ -179,7 +179,7 @@ once_cell = "1.17.1"
 objc = "0.2.7"
 anyhow = "1.0"
 time = { version = "0.3", features = ["formatting"] }
-reqwest = { version = "0.11", features = ["multipart", "json"] }
+reqwest = { version = "0.12", features = ["multipart", "json"] }
 core-graphics = "0.23"
 cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"] }
 dasp = "0.11.0"

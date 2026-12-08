@@ -25,14 +25,15 @@ concurrency:
   group: fuzz-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
+permissions: read-all
 
 jobs:
   security-fuzz-tests:
     name: Security Fuzz Boundary Suite & AddressSanitizer
     runs-on: ubuntu-22.04
     timeout-minutes: 25
+    permissions:
+      contents: read
     env:
       SKIP_FFMPEG_DOWNLOAD: "1"
       LZMA_API_STATIC: "1"
@@ -71,3 +72,63 @@ jobs:
         run: |
           RUSTFLAGS="-Zsanitizer=address" \
             cargo +nightly test --target x86_64-unknown-linux-gnu -p minomeet --test security_fuzz -- --nocapture
+
+  cargo-fuzz-smoke:
+    name: Continuous LibFuzzer (cargo-fuzz)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SKIP_FFMPEG_DOWNLOAD: "1"
+      LZMA_API_STATIC: "1"
+      RUST_BACKTRACE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Linux Tauri build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev
+
+      - name: Setup nightly Rust toolchain for libFuzzer
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: nightly
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        with:
+          tool: cargo-fuzz
+
+      - name: Restore Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Prepare minimal build placeholders
+        run: |
+          mkdir -p frontend/out frontend/src-tauri/binaries
+          touch frontend/out/index.html
+          echo "test" > frontend/src-tauri/binaries/llama-helper-x86_64-unknown-linux-gnu
+          echo "test" > frontend/src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu
+          chmod +x frontend/src-tauri/binaries/*
+
+      - name: Run cargo-fuzz targets (audio, transcript JSON, path/URL validation)
+        run: |
+          set -euo pipefail
+          for target in fuzz_audio_processing fuzz_transcript_json fuzz_path_url_input; do
+            echo "Running cargo-fuzz target: $target"
+            cargo +nightly fuzz run "$target" --fuzz-dir frontend/src-tauri/fuzz -- -max_total_time=15 -rss_limit_mb=4096
+          done
+
+      - name: Upload fuzz crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cargo-fuzz-artifacts
+          path: frontend/src-tauri/fuzz/artifacts/
+          retention-days: 14
