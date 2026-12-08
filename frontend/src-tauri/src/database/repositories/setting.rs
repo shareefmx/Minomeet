@@ -95,7 +95,7 @@ impl SettingsRepository {
             return Ok(());
         }
 
-        let api_key_column = match norm.as_str() {
+        let api_key_column: &'static str = match norm.as_str() {
             "openai" => "openaiApiKey",
             "claude" => "anthropicApiKey",
             "ollama" => "ollamaApiKey",
@@ -117,7 +117,8 @@ impl SettingsRepository {
             "#,
             api_key_column, api_key_column
         );
-        sqlx::query(&query).bind(sqlite_value).execute(pool).await?;
+        // The interpolated column is selected exclusively from the static whitelist above; API values remain bound.
+        sqlx::query(sqlx::AssertSqlSafe(query)).bind(sqlite_value).execute(pool).await?;
 
         Ok(())
     }
@@ -158,7 +159,8 @@ impl SettingsRepository {
             "SELECT {} FROM settings WHERE id = '1' LIMIT 1",
             api_key_column
         );
-        let api_key = sqlx::query_scalar(&query).fetch_optional(pool).await?;
+        // api_key_column is a static identifier selected by the provider whitelist above.
+        let api_key = sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_optional(pool).await?;
         Ok(api_key)
     }
 
@@ -245,7 +247,7 @@ impl SettingsRepository {
         provider: &str,
         api_key: &str,
     ) -> std::result::Result<(), sqlx::Error> {
-        let api_key_column = match provider {
+        let api_key_column: &'static str = match provider {
             "localWhisper" => "whisperApiKey",
             "parakeet" => return Ok(()), // Parakeet doesn't need an API key, return early
             "deepgram" => "deepgramApiKey",
@@ -272,7 +274,8 @@ impl SettingsRepository {
             "#,
             api_key_column, crate::config::DEFAULT_PARAKEET_MODEL, api_key_column
         );
-        sqlx::query(&query).bind(sqlite_value).execute(pool).await?;
+        // The interpolated column is selected exclusively from the static provider whitelist above; API values remain bound.
+        sqlx::query(sqlx::AssertSqlSafe(query)).bind(sqlite_value).execute(pool).await?;
 
         Ok(())
     }
@@ -281,7 +284,7 @@ impl SettingsRepository {
         pool: &SqlitePool,
         provider: &str,
     ) -> std::result::Result<Option<String>, sqlx::Error> {
-        let api_key_column = match provider {
+        let api_key_column: &'static str = match provider {
             "localWhisper" => "whisperApiKey",
             "parakeet" => return Ok(None), // Parakeet doesn't need an API key
             "deepgram" => "deepgramApiKey",
@@ -305,7 +308,8 @@ impl SettingsRepository {
             "SELECT {} FROM transcript_settings WHERE id = '1' LIMIT 1",
             api_key_column
         );
-        let legacy_key: Option<String> = sqlx::query_scalar(&query).fetch_optional(pool).await?;
+        // api_key_column is a static identifier selected by the provider whitelist above.
+        let legacy_key: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_optional(pool).await?;
         if let Some(ref raw) = legacy_key {
             if !raw.trim().is_empty()
                 && crate::summary::keychain::set_transcript_key(provider, raw).is_ok()
@@ -314,7 +318,8 @@ impl SettingsRepository {
                     "UPDATE transcript_settings SET {} = NULL WHERE id = '1'",
                     api_key_column
                 );
-                let _ = sqlx::query(&clear_q).execute(pool).await;
+                // api_key_column remains the whitelisted static identifier selected above.
+                let _ = sqlx::query(sqlx::AssertSqlSafe(clear_q)).execute(pool).await;
             }
         }
         Ok(legacy_key)
@@ -335,7 +340,7 @@ impl SettingsRepository {
             return Ok(());
         }
 
-        let api_key_column = match norm.as_str() {
+        let api_key_column: &'static str = match norm.as_str() {
             "openai" => "openaiApiKey",
             "ollama" => "ollamaApiKey",
             "groq" => "groqApiKey",
@@ -354,7 +359,8 @@ impl SettingsRepository {
             "UPDATE settings SET {} = NULL WHERE id = '1'",
             api_key_column
         );
-        sqlx::query(&query).execute(pool).await?;
+        // api_key_column is a static identifier selected by the provider whitelist above.
+        sqlx::query(sqlx::AssertSqlSafe(query)).execute(pool).await?;
 
         Ok(())
     }

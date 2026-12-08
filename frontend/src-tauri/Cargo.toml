@@ -9,7 +9,7 @@ authors = ["Muhammed Shareef <shareefmx>"]
 license = "MIT"
 repository = "https://github.com/shareefmx/Minomeet"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.94"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -155,7 +155,7 @@ ringbuf = "0.6"
 tempfile = "3.3.0"
 whatlang = "0.16.4"
 
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "chrono", "macros", "migrate", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "chrono", "macros", "migrate", "json"] }
 
 # Common Tauri configuration
 tauri = { version = "2.6.2", features = [ "macos-private-api", "protocol-asset", "tray-icon", "image-png"] }
