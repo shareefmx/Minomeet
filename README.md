@@ -13,18 +13,6 @@
 **A privacy-first, bot-free desktop meeting assistant for macOS, Windows, and Linux.**
 
 <p align="center">
-  <a href="https://www.minomeet.in">Website</a> •
-  <a href="https://www.minomeet.in/download/">Download</a> •
-  <a href="https://www.minomeet.in/compare/">Compare</a> •
-  <a href="#-product-walkthrough">Demo GIFs</a> •
-  <a href="#-setup-details">Setup Details</a> •
-  <a href="#-ai-model-control-panel">AI Control Panel</a> •
-  <a href="#-project-structure">Project Structure</a> •
-  <a href="#-privacy--security">Privacy & Security</a> •
-  <a href="#-how-you-can-support">Support</a>
-</p>
-
-<p align="center">
   <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://badgen.net/github/release/shareefmx/Minomeet?color=blue&label=latest%20release" height="20" alt="Latest release" /></a>
   &nbsp;
   <a href="LICENSE"><img src="https://badgen.net/github/license/shareefmx/Minomeet?color=green" height="20" alt="MIT License" /></a>
@@ -46,8 +34,18 @@
   <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Best Practices Passing" /></a>
   &nbsp;
   <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b" height="20" alt="OpenSSF Best Practices Silver" /></a>
-  &nbsp;
-  <a href="docs/OPENSSF_GOLD_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Gold/96%25%20In%20Progress/yellow" height="20" alt="OpenSSF Best Practices Gold (96% In Progress)" /></a>
+</p>
+
+<p align="center">
+  <a href="https://www.minomeet.in">Website</a> •
+  <a href="https://www.minomeet.in/download/">Download</a> •
+  <a href="https://www.minomeet.in/compare/">Compare</a> •
+  <a href="#-product-walkthrough">Demo GIFs</a> •
+  <a href="#-setup-details">Setup Details</a> •
+  <a href="#-ai-model-control-panel">AI Control Panel</a> •
+  <a href="#-project-structure">Project Structure</a> •
+  <a href="#-privacy--security">Privacy & Security</a> •
+  <a href="#-how-you-can-support">Support</a>
 </p>
 
 <p align="center">
@@ -377,7 +375,6 @@ Minomeet is engineered around strict local ownership of your meetings:
 | [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Official Live Badge (`Silver`)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** Official live badge dynamically rendered by `bestpractices.dev` reflecting the project's currently achieved **Silver** certification level. *(Not an independent third-party audit.)* |
 | [![OpenSSF Best Practices Passing](https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green)](https://www.bestpractices.dev/projects/17654) | **Passing (`100%` Passed)** | Core FLOSS practices, public repo, bug reporting, HTTPS docs, security policy, and baseline tests/static checks. See [`OPENSSF_COMPLIANCE_REPORT.md`](docs/OPENSSF_COMPLIANCE_REPORT.md) and [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md). |
 | [![OpenSSF Best Practices Silver](https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b)](https://www.bestpractices.dev/projects/17654) | **Silver (`100%` Passed)** | Governance, DCO, upgrade/migration safety, vulnerability response/credit, accessibility/i18n, SBOMs, TLS 1.2+, input validation, and assurance case. See [`OPENSSF_SILVER_BASICS_REPORT.md`](docs/OPENSSF_SILVER_BASICS_REPORT.md), [`OPENSSF_SILVER_REPORTING_REPORT.md`](docs/OPENSSF_SILVER_REPORTING_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](docs/OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](docs/OPENSSF_SILVER_SECURITY_REPORT.md). |
-| [![OpenSSF Best Practices Gold](https://badgen.net/badge/OpenSSF%20Gold/96%25%20In%20Progress/yellow)](https://www.bestpractices.dev/projects/17654) | **Gold (`96%` In Progress)** | Per-file SPDX copyright/licensing (`548` files), `CODE_REVIEW.md`, `SECURITY_REVIEW.md`, `HARDENING.md`, and dynamic/fuzz checks implemented; honest remaining blockers (bus factor, two-person review, 90%/80% coverage, 2FA/reproducibility) tracked in [`OPENSSF_GOLD_BASICS_REPORT.md`](docs/OPENSSF_GOLD_BASICS_REPORT.md) and [`OPENSSF_GOLD_COMPLIANCE_REPORT.md`](docs/OPENSSF_GOLD_COMPLIANCE_REPORT.md). |
 
 See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md), [Security Acknowledgments](docs/SECURITY_ACKNOWLEDGMENTS.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
