@@ -82,7 +82,7 @@ mod linux_mixing_tests {
         // Its late arrival for the already-emitted window is not replayed.
         ring.add_samples_at(DeviceType::System, vec![3.0; 28800], 28800);
         while let Some((_, system)) = ring.extract_aligned(true) {
-            assert_eq!(system, vec![3.0; 1]);
+            assert!(system.iter().all(|&sample| sample == 0.0));
         }
     }
 
