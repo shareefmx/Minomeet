@@ -38,6 +38,8 @@
   <a href="https://api.reuse.software/info/github.com/shareefmx/Minomeet"><img src="https://api.reuse.software/badge/github.com/shareefmx/Minomeet" height="20" alt="REUSE status" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml/badge.svg?branch=main" height="20" alt="CodeQL Static Analysis" /></a>
+  &nbsp;
+  <a href="https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet"><img src="https://api.scorecard.dev/projects/github.com/shareefmx/Minomeet/badge" height="20" alt="OpenSSF Scorecard" /></a>
 </p>
 
 <p align="center">
@@ -381,6 +383,7 @@ Minomeet is engineered around strict local ownership of your meetings:
 | [![OpenSSF Best Practices Silver](https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b)](https://www.bestpractices.dev/projects/17654) | **Silver (`100%` Passed)** | Governance, DCO, upgrade/migration safety, vulnerability response/credit, accessibility/i18n, SBOMs, TLS 1.2+, input validation, and assurance case. See [`OPENSSF_SILVER_BASICS_REPORT.md`](docs/OPENSSF_SILVER_BASICS_REPORT.md), [`OPENSSF_SILVER_REPORTING_REPORT.md`](docs/OPENSSF_SILVER_REPORTING_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](docs/OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](docs/OPENSSF_SILVER_SECURITY_REPORT.md). |
 | [![REUSE status](https://api.reuse.software/badge/github.com/shareefmx/Minomeet)](https://api.reuse.software/info/github.com/shareefmx/Minomeet) | **FSFE REUSE (`REUSE 3.3`)** | **Machine-Readable Copyright & Licensing ([REUSE API](https://api.reuse.software/info/github.com/shareefmx/Minomeet)):** Per-file SPDX copyright/license headers + [`REUSE.toml`](REUSE.toml) and [`LICENSES/`](LICENSES/) validated in CI by [`.github/workflows/reuse.yml`](.github/workflows/reuse.yml) and `scripts/check-licensing.mjs`. |
 | [![CodeQL Static Analysis](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml) | **CodeQL (`Active`)** | **GitHub CodeQL Static Analysis ([Workflow](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml)):** Automated SAST scanning across `javascript-typescript`, `rust`, and `actions` configured in [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml). |
+| [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/shareefmx/Minomeet/badge)](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet) | **OpenSSF Scorecard (`Live`)** | **Automated OpenSSF Security Score ([Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet)):** Live independent automated OpenSSF Scorecard security health assessment for `shareefmx/Minomeet`. |
 
 See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md), [Security Acknowledgments](docs/SECURITY_ACKNOWLEDGMENTS.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
