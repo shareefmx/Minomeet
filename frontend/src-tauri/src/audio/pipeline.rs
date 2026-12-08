@@ -62,24 +62,27 @@ mod linux_mixing_tests {
         let mut ring = AudioMixerRingBuffer::new(48000);
         ring.window_size_samples = 28800;
         ring.max_buffer_size = 28800 * 8;
-        // Mic leads by 330 ms, the delivery spread measured between PipeWire sources.
+        // Mic leads by 330 ms while active System stream has only delivered part of the window.
         ring.add_samples_at(DeviceType::Microphone, vec![1.0; 28800 + 15840], 0);
+        ring.add_samples_at(DeviceType::System, vec![3.0; 1000], 0);
         assert!(ring.extract_aligned(false).is_none());
-        ring.add_samples_at(DeviceType::System, vec![3.0; 28800], 0);
+        ring.add_samples_at(DeviceType::System, vec![3.0; 27800], 1000);
         let (mic, system) = ring.extract_aligned(false).unwrap();
         assert_eq!(mic, vec![1.0; 28800]);
         assert_eq!(system, vec![3.0; 28800]);
-        // A silent counterpart is padded only once the leader is a full second past the window.
+        // A lagging active counterpart is padded only once the leader is a full second past the window.
+        ring.add_samples_at(DeviceType::System, vec![3.0; 1], 28800);
         ring.add_samples_at(DeviceType::Microphone, vec![2.0; 105599 - 44640], 44640);
         assert!(ring.extract_aligned(false).is_none());
         ring.add_samples_at(DeviceType::Microphone, vec![2.0], 105599);
         let (mic, system) = ring.extract_aligned(false).unwrap();
         assert_eq!(&mic[..15840], &[1.0; 15840]);
-        assert_eq!(system, vec![0.0; 28800]);
-        // Its late arrival is not replayed into later windows.
+        assert_eq!(system[0], 3.0);
+        assert!(system[1..].iter().all(|&sample| sample == 0.0));
+        // Its late arrival for the already-emitted window is not replayed.
         ring.add_samples_at(DeviceType::System, vec![3.0; 28800], 28800);
         while let Some((_, system)) = ring.extract_aligned(true) {
-            assert!(system.iter().all(|&sample| sample == 0.0));
+            assert_eq!(system, vec![3.0; 1]);
         }
     }
 

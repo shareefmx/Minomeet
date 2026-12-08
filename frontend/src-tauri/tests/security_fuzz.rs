@@ -368,3 +368,21 @@ finally:
         );
     }
 }
+
+#[test]
+fn fuzz_audio_decoder_rejects_malformed_ebml_vint_without_panic() {
+    // Regression payload discovered by cargo-fuzz (symphonia-format-mkv ebml::read_vint underflow).
+    let dir = tempdir().unwrap();
+    let malformed = dir.path().join("crash-ebml-vint.ogg");
+    let payload: [u8; 25] = [
+        41, 255, 65, 0, 26, 69, 223, 163, 255, 255, 255, 255, 0, 220, 0, 31, 241, 31, 241, 32, 32,
+        63, 255, 10, 36,
+    ];
+    fs::write(&malformed, payload).unwrap();
+
+    let result = app_lib::audio::decoder::decode_audio_file(&malformed);
+    assert!(
+        result.is_err(),
+        "Malformed EBML/audio payload must return Err without panicking"
+    );
+}
