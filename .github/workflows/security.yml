@@ -113,7 +113,7 @@ jobs:
           node-version: "20"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # stable
 
       - name: Run cargo audit
         run: |
