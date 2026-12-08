@@ -25,21 +25,29 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://img.shields.io/github/v/release/shareefmx/Minomeet?style=flat&color=2563eb&label=latest%20release" height="20" alt="Latest release" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://badgen.net/github/release/shareefmx/Minomeet?color=blue&label=latest%20release" height="20" alt="Latest release" /></a>
   &nbsp;
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/shareefmx/Minomeet?style=flat&color=16a34a&label=license" height="20" alt="MIT License" /></a>
+  <a href="LICENSE"><img src="https://badgen.net/github/license/shareefmx/Minomeet?color=green" height="20" alt="MIT License" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml/badge.svg?branch=main" height="20" alt="Release workflow status" /></a>
   &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet"><img src="https://img.shields.io/github/stars/shareefmx/Minomeet?style=flat&color=eab308&label=stars" height="20" alt="GitHub stars" /></a>
-  &nbsp;
-  <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices: Silver" /></a>
+  <a href="https://github.com/shareefmx/Minomeet"><img src="https://badgen.net/github/stars/shareefmx/Minomeet?color=yellow" height="20" alt="GitHub stars" /></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/sponsors/shareefmx"><img src="https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor Minomeet on GitHub" /></a>
   &nbsp;
   <a href="https://buymeacoffee.com/shareefmx"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
+</p>
+
+<p align="center">
+  <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices" /></a>
+  &nbsp;
+  <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://img.shields.io/badge/OpenSSF_Passing-100%25_Passed-16a34a" height="20" alt="OpenSSF Best Practices Passing" /></a>
+  &nbsp;
+  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://img.shields.io/badge/OpenSSF_Silver-100%25_Passed-64748b" height="20" alt="OpenSSF Best Practices Silver" /></a>
+  &nbsp;
+  <a href="docs/OPENSSF_GOLD_COMPLIANCE_REPORT.md"><img src="https://img.shields.io/badge/OpenSSF_Gold-96%25_In_Progress-eab308" height="20" alt="OpenSSF Best Practices Gold (96% In Progress)" /></a>
 </p>
 
 <p align="center">
@@ -366,7 +374,10 @@ Minomeet is engineered around strict local ownership of your meetings:
 
 | Badge | Current Status | Compliance & Documentation |
 |---|---|---|
-| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Silver Earned (`100%` Passing, `100%` Silver)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** Official live badge dynamically rendered by `bestpractices.dev` reflecting the project's currently achieved **Silver** certification level. Passing (`100%`) and Silver (`100%`) criteria are documented in [`OPENSSF_COMPLIANCE_REPORT.md`](docs/OPENSSF_COMPLIANCE_REPORT.md), [`OPENSSF_SILVER_BASICS_REPORT.md`](docs/OPENSSF_SILVER_BASICS_REPORT.md), [`OPENSSF_SILVER_REPORTING_REPORT.md`](docs/OPENSSF_SILVER_REPORTING_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](docs/OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](docs/OPENSSF_SILVER_SECURITY_REPORT.md). Gold (`96%` in progress, not yet earned) blockers are tracked transparently in [`OPENSSF_GOLD_BASICS_REPORT.md`](docs/OPENSSF_GOLD_BASICS_REPORT.md) and [`OPENSSF_GOLD_COMPLIANCE_REPORT.md`](docs/OPENSSF_GOLD_COMPLIANCE_REPORT.md). *(Not an independent third-party audit.)* |
+| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Official Live Badge (`Silver`)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** Official live badge dynamically rendered by `bestpractices.dev` reflecting the project's currently achieved **Silver** certification level. *(Not an independent third-party audit.)* |
+| [![OpenSSF Best Practices Passing](https://img.shields.io/badge/OpenSSF_Passing-100%25_Passed-16a34a)](https://www.bestpractices.dev/projects/17654) | **Passing (`100%` Passed)** | Core FLOSS practices, public repo, bug reporting, HTTPS docs, security policy, and baseline tests/static checks. See [`OPENSSF_COMPLIANCE_REPORT.md`](docs/OPENSSF_COMPLIANCE_REPORT.md) and [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md). |
+| [![OpenSSF Best Practices Silver](https://img.shields.io/badge/OpenSSF_Silver-100%25_Passed-64748b)](https://www.bestpractices.dev/projects/17654) | **Silver (`100%` Passed)** | Governance, DCO, upgrade/migration safety, vulnerability response/credit, accessibility/i18n, SBOMs, TLS 1.2+, input validation, and assurance case. See [`OPENSSF_SILVER_BASICS_REPORT.md`](docs/OPENSSF_SILVER_BASICS_REPORT.md), [`OPENSSF_SILVER_REPORTING_REPORT.md`](docs/OPENSSF_SILVER_REPORTING_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](docs/OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](docs/OPENSSF_SILVER_SECURITY_REPORT.md). |
+| [![OpenSSF Best Practices Gold](https://img.shields.io/badge/OpenSSF_Gold-96%25_In_Progress-eab308)](https://www.bestpractices.dev/projects/17654) | **Gold (`96%` In Progress)** | Per-file SPDX copyright/licensing (`548` files), `CODE_REVIEW.md`, `SECURITY_REVIEW.md`, `HARDENING.md`, and dynamic/fuzz checks implemented; honest remaining blockers (bus factor, two-person review, 90%/80% coverage, 2FA/reproducibility) tracked in [`OPENSSF_GOLD_BASICS_REPORT.md`](docs/OPENSSF_GOLD_BASICS_REPORT.md) and [`OPENSSF_GOLD_COMPLIANCE_REPORT.md`](docs/OPENSSF_GOLD_COMPLIANCE_REPORT.md). |
 
 See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md), [Security Acknowledgments](docs/SECURITY_ACKNOWLEDGMENTS.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
