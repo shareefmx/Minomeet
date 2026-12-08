@@ -11,6 +11,8 @@ SPDX-License-Identifier: MIT
 **Version Audited:** `v0.1.30` (December 7, 2026)  
 **License:** MIT ([`LICENSE`](../LICENSE), [`REUSE.toml`](../REUSE.toml))
 
+> This document preserves the earlier certification audit snapshot. Current frontend/Rust LCOV, dependency audit results, Scorecard snapshot, and remaining manual actions are in [`QUALITY_REPORT.md`](QUALITY_REPORT.md).
+
 ---
 
 ## 1. Executive Summary (Live OpenSSF Snapshot vs Honest Verified Reality)

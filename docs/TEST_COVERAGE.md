@@ -1,5 +1,7 @@
 # Automated Test Coverage Report
 
+> **Historical baseline:** The figures below record the earlier 503-test coverage run. The current merged-LCOV measurements, updated Rust coverage, and collection-method notes are in [`QUALITY_REPORT.md`](QUALITY_REPORT.md).
+
 **Criteria Covered:**
 - Silver `test_statement_coverage80`: **Unmet** (`62.68%` frontend line coverage `< 80%`)
 - Gold `test_statement_coverage90`: **Unmet** (`62.68%` frontend line coverage `< 90%`; Rust `cargo-llvm-cov` statement % not yet integrated locally or in CI)

@@ -1,5 +1,7 @@
 # Dependency Inventory, SBOMs & Vulnerability Monitoring
 
+> **Current branch update (2026-12-08):** The scan below records the earlier December 7 state. On `quality/2026-12-08`, `pnpm audit`, `cargo audit`, and OSV-Scanner report no vulnerable dependencies; Cargo and OSV still report four unmaintained Rust crates. SQLx 0.9.1 updates SQLite to `libsqlite3-sys 0.40.0` and removes the unreachable `rsa` lock entry. See [`QUALITY_REPORT.md`](QUALITY_REPORT.md) for measured branch results and limits. Main's published Scorecard remains on the pre-merge revision.
+
 Minomeet AI tracks all Rust, npm, vendored, Git-pinned, and bundled native binary dependencies using lockfiles (`Cargo.lock`, `frontend/pnpm-lock.yaml`), pinned integrity hashes, automated security scanners, and machine-readable SBOMs.
 
 ---

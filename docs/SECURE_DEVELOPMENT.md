@@ -7,7 +7,7 @@ Minomeet enforces defense-in-depth engineering practices across Rust, TypeScript
 1. **Compiler & Linter Discipline**
    - TypeScript strict mode (`"strict": true` in `frontend/tsconfig.json`), checked with `pnpm typecheck` (`tsc --noEmit`).
    - ESLint (`eslint-config-next` + TypeScript/React hook rules) enforced on pull requests for critical correctness errors (`react-hooks/rules-of-hooks`).
-   - Rust formatting (`cargo fmt --check`) and linting (`cargo clippy -p minomeet --tests`), with workspace MSRV aligned (`1.82`).
+   - Rust formatting (`cargo fmt --check`) and linting (`cargo clippy -p minomeet --tests`), with workspace MSRV aligned (`1.94`).
    - Test profile enables runtime overflow & debug checks (`debug-assertions = true`, `overflow-checks = true` in `Cargo.toml`).
 
 2. **Input Validation & Safe APIs**
