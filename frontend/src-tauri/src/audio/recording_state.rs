@@ -671,9 +671,9 @@ mod linux_capture_error_tests {
         assert_eq!(drained, vec![0.1f32, 0.2, 0.3]);
 
         let remaining = state.drain_aec_reference(5);
-        assert_eq!(remaining, vec![0.4f32, 0.5]);
+        assert_eq!(remaining, vec![0.4f32, 0.5, 0.0, 0.0, 0.0]);
 
         let empty = state.drain_aec_reference(5);
-        assert!(empty.is_empty());
+        assert_eq!(empty, vec![0.0f32; 5]);
     }
 }

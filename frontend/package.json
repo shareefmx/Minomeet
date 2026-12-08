@@ -31,8 +31,8 @@
         "tauri:build:coreml": "node scripts/tauri-auto.js build coreml",
         "tauri:build:openblas": "node scripts/tauri-auto.js build openblas",
         "tauri:build:hipblas": "node scripts/tauri-auto.js build hipblas",
-        "test": "bun test",
-        "test:coverage": "bun test --coverage",
+        "test": "node ../scripts/run-frontend-tests.mjs",
+        "test:coverage": "node ../scripts/run-frontend-tests.mjs --coverage",
         "typecheck": "tsc --noEmit",
         "lint": "next lint"
     },

@@ -166,7 +166,7 @@ jobs:
       - name: Run OSV-Scanner on lockfiles and SBOM
         run: |
           curl -sSLf -o osv-scanner https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
-          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee  osv-scanner" | sha256sum -c -
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  osv-scanner" | sha256sum -c -
           chmod +x osv-scanner
           set +e
           ./osv-scanner scan -L Cargo.lock -L frontend/pnpm-lock.yaml -L sbom-reports/minomeet.cdx.json --format json --output osv-results.json

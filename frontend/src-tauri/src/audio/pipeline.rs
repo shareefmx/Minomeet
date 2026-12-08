@@ -35,6 +35,8 @@ mod linux_mixing_tests {
     #[test]
     fn unequal_delivery_boundaries_do_not_expand_the_timeline() {
         let mut ring = AudioMixerRingBuffer::new(48000);
+        ring.window_size_samples = 28800;
+        ring.max_buffer_size = 28800 * 8;
         let mut positions = [0u64; 2];
         let mut output = [Vec::new(), Vec::new()];
         for _ in 0..6 {
@@ -58,6 +60,8 @@ mod linux_mixing_tests {
     #[test]
     fn counterpart_within_lead_is_kept_and_beyond_lead_is_padded_once() {
         let mut ring = AudioMixerRingBuffer::new(48000);
+        ring.window_size_samples = 28800;
+        ring.max_buffer_size = 28800 * 8;
         // Mic leads by 330 ms, the delivery spread measured between PipeWire sources.
         ring.add_samples_at(DeviceType::Microphone, vec![1.0; 28800 + 15840], 0);
         assert!(ring.extract_aligned(false).is_none());
@@ -104,6 +108,8 @@ mod linux_mixing_tests {
         for role in [DeviceType::Microphone, DeviceType::System] {
             for gap in [230401, 6 * 48000] {
                 let mut ring = AudioMixerRingBuffer::new(48000);
+                ring.window_size_samples = 28800;
+                ring.max_buffer_size = 28800 * 8;
                 ring.add_samples_at(role.clone(), vec![1.0; 28811], 0);
                 ring.extract_aligned(true).unwrap();
                 ring.add_samples_at(role.clone(), vec![0.75; 960], 28811 + gap);

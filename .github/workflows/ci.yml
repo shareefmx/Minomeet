@@ -74,7 +74,7 @@ jobs:
 
       - name: Run frontend unit & security tests with coverage
         working-directory: frontend
-        run: bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --reporter=junit --reporter-outfile=frontend-junit.xml
+        run: node ../scripts/run-frontend-tests.mjs --coverage --junit frontend-junit.xml
 
       - name: Upload frontend test & coverage reports
         if: always()
