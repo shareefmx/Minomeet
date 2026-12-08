@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { toRepositoryCoveragePath } from './coverage-paths.mjs';
 
 const args = process.argv.slice(2);
 const wantCoverage = args.includes('--coverage');
@@ -40,7 +41,9 @@ function mergeLcov(lcovFiles, outPath) {
       const line = rawLine.trim();
       if (!line) continue;
       if (line.startsWith('SF:')) {
-        const sf = line.slice(3);
+        // Bun runs from frontend/, but Codecov parses uploads from the repo root.
+        // Store paths exactly as they appear in Git so frontend lines map correctly.
+        const sf = toRepositoryCoveragePath(line.slice(3), cwd, path.resolve(cwd, '..'));
         if (!records.has(sf)) {
           records.set(sf, { fnLines: new Map(), fnHits: new Map(), da: new Map() });
         }

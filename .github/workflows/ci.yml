@@ -155,6 +155,12 @@ jobs:
       - name: Run portable GGML verifier unit tests
         run: node --test .github/verify-portable-ggml.test.cjs
 
+      - name: Verify frontend LCOV repository paths
+        run: node scripts/test-coverage-paths.mjs
+
+      - name: Verify npm Package URL formatting in generated SBOMs
+        run: node scripts/test-package-url.mjs
+
       - name: Verify documentation links, required docs, and version parity
         run: node scripts/check-docs.mjs
 
@@ -220,6 +226,15 @@ jobs:
 
       - name: Run Rust backend unit tests with cargo-llvm-cov
         run: cargo llvm-cov --package minomeet --lib --lcov --output-path target/rust-lcov.info
+
+      - name: Archive Rust LCOV report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-coverage-report
+          path: target/rust-lcov.info
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload Rust coverage to Codecov
         if: always()

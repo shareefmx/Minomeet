@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { npmPackagePurl } from './package-url.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,7 +81,7 @@ function parsePnpmLock(lockContent) {
       version,
       source: 'https://registry.npmjs.org/',
       checksum: null,
-      purl: `pkg:npm/${name.startsWith('@') ? name.replaceAll('/', '%2F') : encodeURIComponent(name)}@${encodeURIComponent(version)}`,
+      purl: npmPackagePurl(name, version),
     });
   }
   return packages;
