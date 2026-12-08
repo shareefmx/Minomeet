@@ -449,6 +449,15 @@ fn decode_with_symphonia(
     progress_callback: Option<&ProgressCallback>,
     cancel_flag: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<DecodedAudio> {
+    let meta = std::fs::metadata(decode_path)
+        .map_err(|e| anyhow!("Failed to stat audio file '{}': {}", decode_path.display(), e))?;
+    if meta.len() < 44 {
+        return Err(anyhow!(
+            "Audio file '{}' is too small ({} bytes) to contain a valid audio header",
+            decode_path.display(),
+            meta.len()
+        ));
+    }
     // Open the file (use decode_path which may be the temp WAV)
     let file = std::fs::File::open(decode_path)
         .map_err(|e| anyhow!("Failed to open audio file '{}': {}", decode_path.display(), e))?;

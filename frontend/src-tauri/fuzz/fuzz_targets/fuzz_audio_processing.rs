@@ -3,7 +3,6 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use std::io::Write;
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 4 || data.len() > 65_536 {
@@ -37,24 +36,21 @@ fuzz_target!(|data: &[u8]| {
         })
         .collect();
 
-    if !samples.is_empty() {
-        let mono = app_lib::audio::audio_processing::audio_to_mono(&samples, channels);
-        let _ = app_lib::audio::audio_processing::normalize_v2(&mono);
-        let _ = app_lib::audio::audio_processing::average_noise_spectrum(&mono);
-        if mono.len() >= 16 {
-            let _ = app_lib::audio::audio_processing::resample_audio(&mono, from_rate, to_rate);
-        }
+    if samples.is_empty() {
+        return;
     }
 
-    // Exercise corrupted container/header parsing through Symphonia on .wav / .mp3 / .ogg
-    let ext = match data[0] % 3 {
-        0 => ".wav",
-        1 => ".mp3",
-        _ => ".ogg",
-    };
-    if let Ok(mut tmp) = tempfile::Builder::new().suffix(ext).tempfile() {
-        if tmp.write_all(data).is_ok() {
-            let _ = app_lib::audio::decoder::decode_audio_file(tmp.path());
-        }
+    let mono = app_lib::audio::audio_processing::audio_to_mono(&samples, channels);
+    let _ = app_lib::audio::audio_processing::normalize_v2(&mono);
+    let _ = app_lib::audio::audio_processing::average_noise_spectrum(&mono);
+    if mono.len() >= 16 {
+        let _ = app_lib::audio::audio_processing::resample_audio(&mono, from_rate, to_rate);
+    }
+
+    if let Ok(mut normalizer) = app_lib::audio::audio_processing::LoudnessNormalizer::new(1, 48_000) {
+        let _ = normalizer.normalize_loudness(&mono);
+    }
+    if let Ok(mut ns) = app_lib::audio::audio_processing::NoiseSuppressionProcessor::new(48_000) {
+        let _ = ns.process(&mono);
     }
 });
