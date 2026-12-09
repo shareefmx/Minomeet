@@ -234,6 +234,9 @@ jobs:
       - name: Run Clippy on minomeet tests
         run: cargo clippy -p minomeet --tests --message-format=short
 
+      - name: Run llama-helper API compatibility tests
+        run: cargo test -p llama-helper --locked
+
       - name: Run security fuzz, build idempotency, and upgrade migration tests
         run: cargo test -p minomeet --test security_fuzz --test build_idempotency --test upgrade_migration
 
