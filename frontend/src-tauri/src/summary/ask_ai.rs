@@ -378,3 +378,137 @@ Guidelines:
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::manager::DatabaseManager;
+    use tauri::Manager;
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        sqlx::query(
+            "INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) \
+             VALUES ('1', 'ollama', 'llama3', 'base', 'http://127.0.0.1:11434') \
+             ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, \
+             whisperModel = excluded.whisperModel, ollamaEndpoint = excluded.ollamaEndpoint",
+        )
+            .execute(&pool)
+            .await
+            .unwrap();
+        (dir, app)
+    }
+
+    #[tokio::test]
+    async fn ask_meetings_ai_rejects_blank_queries_and_handles_empty_or_missing_meetings() {
+        let (_dir, app) = test_app().await;
+        let state = app.state::<AppState>();
+
+        assert_eq!(
+            api_ask_meetings_ai(app.handle().clone(), state.clone(), " \n ".into(), None, None)
+                .await
+                .unwrap_err(),
+            "Query cannot be empty"
+        );
+
+        let empty = api_ask_meetings_ai(
+            app.handle().clone(),
+            state.clone(),
+            "What did we discuss?".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(empty.answer.contains("don't have any meeting notes"));
+        assert_eq!(empty.provider, "ollama");
+        assert_eq!(empty.model, "llama3");
+
+        let missing = api_ask_meetings_ai(
+            app.handle().clone(),
+            state,
+            "What did we decide?".into(),
+            Some("missing-meeting".into()),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing, "Meeting with ID 'missing-meeting' not found");
+    }
+
+    #[tokio::test]
+    async fn ask_meetings_ai_builds_archive_and_scoped_context_before_local_provider_errors() {
+        let (_dir, app) = test_app().await;
+        let state = app.state::<AppState>();
+        let pool = state.db_manager.pool().clone();
+
+        // A closed loopback port makes the provider error deterministic and ensures the
+        // test never sends meeting content to an external service.
+        sqlx::query("UPDATE settings SET ollamaEndpoint = 'http://127.0.0.1:1' WHERE id = '1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO meetings (id, title, created_at, updated_at, duration, folder_path) \
+             VALUES ('ask-context-coverage', 'Release review', '2026-12-08T10:00:00Z', \
+             '2026-12-08T10:00:00Z', 0, NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, \
+             audio_end_time, duration, speaker) VALUES ('ask-context-segment', \
+             'ask-context-coverage', 'We approved the staged release and Morgan will prepare metrics.', \
+             '00:00', 0, 65, 65, 'Morgan')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) \
+             VALUES ('ask-context-coverage', 'completed', '2026-12-08T10:00:00Z', \
+             '2026-12-08T10:00:00Z', '{\"markdown\":\"The rollout uses a staged release.\"}')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let history = (0..8)
+            .map(|i| ChatTurn {
+                role: if i == 6 { "USER".into() } else { "assistant".into() },
+                content: format!("Conversation turn {i}"),
+            })
+            .collect();
+        let archive_error = api_ask_meetings_ai(
+            app.handle().clone(),
+            state.clone(),
+            "Summarize the archive".into(),
+            Some("all".into()),
+            Some(history),
+        )
+        .await
+        .unwrap_err();
+        assert!(archive_error.contains("Failed to connect to Ollama at http://127.0.0.1:1"));
+
+        let scoped_error = api_ask_meetings_ai(
+            app.handle().clone(),
+            state,
+            "How long was the release review?".into(),
+            Some("ask-context-coverage".into()),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(scoped_error.contains("Failed to connect to Ollama at http://127.0.0.1:1"));
+    }
+}
+

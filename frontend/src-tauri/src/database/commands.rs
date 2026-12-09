@@ -293,3 +293,87 @@ pub async fn open_database_folder(app: AppHandle) -> Result<(), String> {
     info!("Opened database folder: {}", folder_path);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn legacy_database_detection_handles_file_and_repository_layouts() {
+        let temp = tempfile::tempdir().unwrap();
+        let direct_db = temp.path().join("legacy.db");
+        std::fs::write(&direct_db, b"database").unwrap();
+        assert_eq!(
+            detect_legacy_database(direct_db.to_string_lossy().into_owned())
+                .await
+                .unwrap(),
+            Some(direct_db.to_string_lossy().into_owned())
+        );
+
+        let direct_dir = temp.path().join("direct");
+        std::fs::create_dir_all(&direct_dir).unwrap();
+        let nested_db = direct_dir.join("meeting_minutes.db");
+        std::fs::write(&nested_db, b"legacy").unwrap();
+        assert_eq!(
+            detect_legacy_database(direct_dir.to_string_lossy().into_owned())
+                .await
+                .unwrap(),
+            Some(nested_db.to_string_lossy().into_owned())
+        );
+
+        let repo = temp.path().join("repo");
+        let backend = repo.join("backend");
+        std::fs::create_dir_all(&backend).unwrap();
+        let backend_db = backend.join("meeting_minutes.db");
+        std::fs::write(&backend_db, b"legacy").unwrap();
+        assert_eq!(
+            detect_legacy_database(repo.to_string_lossy().into_owned())
+                .await
+                .unwrap(),
+            Some(backend_db.to_string_lossy().into_owned())
+        );
+
+        let unrelated = temp.path().join("backup.sqlite");
+        std::fs::write(&unrelated, b"not a .db file").unwrap();
+        assert_eq!(
+            detect_legacy_database(unrelated.to_string_lossy().into_owned())
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            detect_legacy_database(temp.path().join("missing").to_string_lossy().into_owned())
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn homebrew_database_check_requires_a_nonempty_regular_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = temp.path().join("meeting_minutes.db");
+        std::fs::write(&database, b"sqlite").unwrap();
+        let result = check_homebrew_database(database.to_string_lossy().into_owned())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.exists);
+        assert_eq!(result.size, 6);
+
+        let empty = temp.path().join("empty.db");
+        std::fs::write(&empty, []).unwrap();
+        assert!(check_homebrew_database(empty.to_string_lossy().into_owned())
+            .await
+            .unwrap()
+            .is_none());
+        assert!(check_homebrew_database(temp.path().join("missing.db").to_string_lossy().into_owned())
+            .await
+            .unwrap()
+            .is_none());
+        assert!(check_homebrew_database(temp.path().to_string_lossy().into_owned())
+            .await
+            .unwrap()
+            .is_none());
+    }
+}

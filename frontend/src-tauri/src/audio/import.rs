@@ -2420,6 +2420,59 @@ mod tests {
         assert_eq!(status, "idle");
     }
 
+    #[tokio::test]
+    async fn test_create_meeting_without_speech_persists_placeholder_and_status() {
+        let dir = tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let pool = db.pool();
+
+        let meeting_id = create_meeting_with_transcripts(
+            pool,
+            "Silent recording",
+            &[],
+            "silent-recording".into(),
+            false,
+        )
+        .await
+        .unwrap();
+
+        let row: (String, Option<f64>, Option<String>) = sqlx::query_as(
+            "SELECT m.title, m.duration, m.folder_path FROM meetings m WHERE m.id = ?",
+        )
+        .bind(&meeting_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(row.0, "Silent recording");
+        assert_eq!(row.1, Some(0.0));
+        assert_eq!(row.2.as_deref(), Some("silent-recording"));
+
+        let transcript: (String, f64, f64, f64) = sqlx::query_as(
+            "SELECT transcript, audio_start_time, audio_end_time, duration FROM transcripts WHERE meeting_id = ?",
+        )
+        .bind(&meeting_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(transcript.0, "[No speech detected in audio recording]");
+        assert_eq!((transcript.1, transcript.2, transcript.3), (0.0, 0.0, 0.0));
+
+        let summary: (String, Option<String>) = sqlx::query_as(
+            "SELECT status, error FROM summary_processes WHERE meeting_id = ?",
+        )
+        .bind(&meeting_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(summary.0, "not_generated");
+        assert_eq!(summary.1.as_deref(), Some("No speech detected in recording"));
+    }
+
     #[test]
     fn test_decode_all_supported_audio_fixtures() {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

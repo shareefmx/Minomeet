@@ -895,4 +895,153 @@ mod tests {
         let out = aec.process(&mic, &silent_ref);
         assert_eq!(out, mic);
     }
+
+    #[test]
+    fn filename_folder_and_simple_normalization_helpers_handle_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(sanitize_filename("  Release:/\n Notes?  "), "Release Notes");
+        assert_eq!(sanitize_filename("..."), "Untitled Meeting");
+
+        let folder = create_meeting_folder(&root.path().to_path_buf(), "Release / Notes", true).unwrap();
+        assert!(folder.is_dir());
+        assert!(folder.join(".checkpoints").is_dir());
+        assert_eq!(folder.file_name().unwrap(), "Release Notes");
+
+        assert!(normalize_v2(&[]).is_empty());
+        assert_eq!(normalize_v2(&[0.0, 0.0]), vec![0.0, 0.0]);
+        let normalized = normalize_v2(&[0.1, -0.1]);
+        assert!((normalized[0] - 0.9).abs() < 1e-6);
+        assert!((normalized[1] + 0.9).abs() < 1e-6);
+        let clipped = normalize_v2(&[1.0, -1.0]);
+        assert!(clipped[0] < 1.0 && clipped[1] > -1.0);
+    }
+
+    #[test]
+    fn limiter_and_loudness_normalizer_keep_output_finite_and_limited() {
+        let mut limiter = TruePeakLimiter::new(1_000);
+        let mut output = Vec::new();
+        for _ in 0..12 {
+            output.push(limiter.process(2.0, 0.95));
+        }
+        assert!(output[..9].iter().all(|sample| *sample == 0.0));
+        assert!(output[9..].iter().all(|sample| sample.abs() <= 0.95));
+
+        let mut normalizer = LoudnessNormalizer::new(1, 48_000).unwrap();
+        assert!(normalizer.normalize_loudness(&[]).is_empty());
+        let samples = vec![0.2; 1_024];
+        let normalized = normalizer.normalize_loudness(&samples);
+        assert_eq!(normalized.len(), samples.len());
+        assert!(normalized.iter().all(|sample| sample.is_finite()));
+        assert!(LoudnessNormalizer::new(0, 48_000).is_err());
+    }
+
+    #[test]
+    fn noise_suppression_buffers_partial_frames_and_flushes_only_pending_samples() {
+        assert!(NoiseSuppressionProcessor::new(44_100).is_err());
+        let mut processor = NoiseSuppressionProcessor::new(48_000).unwrap();
+        assert!(processor.process(&[]).is_empty());
+
+        let partial = vec![0.01; 127];
+        assert!(processor.process(&partial).is_empty());
+        assert_eq!(processor.buffered_samples(), partial.len());
+        let flushed = processor.flush();
+        assert_eq!(flushed.len(), partial.len());
+        assert_eq!(processor.buffered_samples(), 0);
+        assert!(processor.flush().is_empty());
+
+        let full = vec![0.01; 480];
+        assert_eq!(processor.process(&full).len(), full.len());
+        assert_eq!(processor.buffered_samples(), 0);
+    }
+
+    #[test]
+    fn high_pass_filter_resets_and_mono_conversion_uses_only_primary_channels() {
+        let mut filter = HighPassFilter::new(48_000, 80.0);
+        assert!(filter.process(&[]).is_empty());
+        let first = filter.process(&[0.5, 0.5]);
+        assert_eq!(first.len(), 2);
+        filter.reset();
+        assert_eq!(filter.process(&[0.5])[0], first[0]);
+
+        assert_eq!(audio_to_mono(&[0.2, 0.4], 1), vec![0.2, 0.4]);
+        for mono in [
+            audio_to_mono(&[0.2, 0.4, 0.6, 0.8], 2),
+            audio_to_mono(&[0.2, 0.4, 9.0, 0.6, 0.8, 9.0], 3),
+        ] {
+            assert_eq!(mono.len(), 2);
+            assert!((mono[0] - 0.3).abs() < 1e-6);
+            assert!((mono[1] - 0.7).abs() < 1e-6);
+        }
+        assert_eq!(average_noise_spectrum(&[3.0, -4.0]), 12.5);
+    }
+
+    #[test]
+    fn spectral_subtraction_and_resampling_cover_empty_and_rate_ratio_paths() {
+        assert!(spectral_subtraction(&[], 0.5).unwrap().is_empty());
+        let short = vec![0.05; 800];
+        assert_eq!(spectral_subtraction(&short, 0.5).unwrap().len(), 1_600);
+        assert_eq!(spectral_subtraction(&vec![0.05; 2_000], 0.5).unwrap().len(), 1_600);
+
+        assert!(resample(&[], 48_000, 16_000).unwrap().is_empty());
+        let input = vec![0.1; 4_096];
+        assert_eq!(resample(&input, 16_000, 16_000).unwrap(), input);
+        for (from_rate, to_rate) in [
+            (8_000, 16_000),
+            (32_000, 48_000),
+            (44_100, 48_000),
+            (48_000, 16_000),
+            (48_000, 32_000),
+        ] {
+            let result = resample(&input, from_rate, to_rate).unwrap();
+            assert!(!result.is_empty());
+            assert!(result.iter().all(|sample| sample.is_finite()));
+        }
+        assert_eq!(resample_audio(&input, 48_000, 0), input);
+    }
+
+    #[test]
+    fn transcript_and_skip_encoded_audio_writers_create_sanitized_output_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().to_path_buf();
+
+        let audio = write_audio_to_file_with_meeting_name(
+            &[0.1, -0.1],
+            48_000,
+            &output,
+            "Built-in/Mic",
+            true,
+            Some("Release / Notes"),
+        )
+        .unwrap();
+        let audio_path = PathBuf::from(audio);
+        let audio_name = audio_path.file_name().unwrap().to_string_lossy();
+        assert!(audio_name.starts_with("Built-in_Mic_"));
+        assert!(audio_name.ends_with(".mp4"));
+        assert!(audio_path.parent().unwrap().is_dir());
+
+        let transcript = write_transcript_to_file("Agenda item", &output, Some("Minutes" )).unwrap();
+        assert_eq!(std::fs::read_to_string(&transcript).unwrap(), "Agenda item");
+        assert!(transcript.contains("Minutes/transcript_"));
+
+        let json_path = write_transcript_json_to_file(
+            &[super::super::recording_saver::TranscriptSegment {
+                id: "segment-1".into(),
+                text: "Hello".into(),
+                audio_start_time: 0.0,
+                audio_end_time: 1.0,
+                duration: 1.0,
+                display_time: "[00:00]".into(),
+                confidence: 0.9,
+                sequence_id: 1,
+            }],
+            &output,
+            None,
+            "meeting.mp4",
+            1.0,
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(json_path).unwrap()).unwrap();
+        assert_eq!(json["audio_file"], "meeting.mp4");
+        assert_eq!(json["segments"][0]["text"], "Hello");
+    }
 }

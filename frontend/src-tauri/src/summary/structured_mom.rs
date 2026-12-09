@@ -1086,6 +1086,22 @@ fn merge_chunk_extractions(chunks: &[(usize, ChunkMapExtraction)]) -> ChunkMapEx
 mod tests {
     use super::*;
 
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(AppState { db_manager: db });
+        (dir, app)
+    }
+
     #[test]
     fn prompts_support_all_five_templates_with_section_ids_columns_and_instructions() {
         let templates = vec![
@@ -1476,5 +1492,68 @@ mod tests {
         assert!(api_cancel_structured_mom(meeting_id.into()).await.unwrap());
         assert!(token.is_cancelled());
         get_mom_jobs().lock().unwrap().remove(meeting_id);
+    }
+
+    #[tokio::test]
+    async fn generate_command_rejects_empty_transcripts_and_uses_unconfigured_fallback() {
+        let (_dir, app) = test_app().await;
+        let state = app.state::<AppState>();
+
+        let error = api_generate_structured_mom(
+            app.handle().clone(),
+            state.clone(),
+            Some("mom-empty-transcript-coverage".into()),
+            vec![TranscriptInputSegment {
+                time: None,
+                speaker: None,
+                text: "   ".into(),
+            }],
+            Some("Custom title".into()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, "No transcript speech content available to summarize.");
+        assert!(!get_mom_jobs()
+            .lock()
+            .unwrap()
+            .contains_key("mom-empty-transcript-coverage"));
+
+        let result = api_generate_structured_mom(
+            app.handle().clone(),
+            state,
+            Some("mom-unconfigured-coverage".into()),
+            vec![TranscriptInputSegment {
+                time: Some("00:05".into()),
+                speaker: Some(" Alex ".into()),
+                text: "The team approved the staged release and assigned Morgan to prepare rollout metrics.".into(),
+            }],
+            Some("  Release review  ".into()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert!(result.used_fallback);
+        assert_eq!(result.title, "Release review");
+        assert_eq!(result.attendees, vec!["Alex"]);
+        assert!(result.summary.contains("approved the staged release"));
+        assert_eq!(result.ai_error.unwrap().code, "not_configured");
+        assert!(!get_mom_jobs()
+            .lock()
+            .unwrap()
+            .contains_key("mom-unconfigured-coverage"));
     }
 }

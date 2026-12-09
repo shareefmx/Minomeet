@@ -424,6 +424,19 @@ fn get_system_ram_gb() -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::Manager;
+
+    async fn test_app_with_model_manager() -> (
+        tempfile::TempDir,
+        tauri::App<tauri::test::MockRuntime>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ModelManager::new_with_models_dir(Some(dir.path().join("models"))).unwrap();
+        manager.init().await.unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(ModelManagerState(Arc::new(Mutex::new(Some(Arc::new(manager))))));
+        (dir, app)
+    }
 
     #[test]
     fn recommended_summary_model_uses_qwen2b_below_effective_16gb_floor() {
@@ -442,5 +455,54 @@ mod tests {
         assert!(summary_model_priority("qwen3.5:4b") > summary_model_priority("qwen3.5:2b"));
         assert!(summary_model_priority("qwen3.5:2b") > summary_model_priority("gemma3:4b"));
         assert!(summary_model_priority("gemma3:4b") > summary_model_priority("gemma3:1b"));
+    }
+
+    #[tokio::test]
+    async fn model_commands_list_inspect_check_cancel_and_delete_without_downloading() {
+        let (_dir, app) = test_app_with_model_manager().await;
+        let handle = app.handle().clone();
+        let state = app.state::<ModelManagerState>();
+
+        let models = builtin_ai_list_models(handle.clone(), state.clone()).await.unwrap();
+        assert!(!models.is_empty());
+        assert!(builtin_ai_get_model_info(handle.clone(), state.clone(), "qwen3.5:4b".into())
+            .await
+            .unwrap()
+            .is_some());
+        assert!(builtin_ai_get_model_info(handle.clone(), state.clone(), "not-a-model".into())
+            .await
+            .unwrap()
+            .is_none());
+
+        assert!(!builtin_ai_is_model_ready(
+            handle.clone(),
+            state.clone(),
+            "qwen3.5:4b".into(),
+            Some(true),
+        )
+        .await
+        .unwrap());
+        assert_eq!(
+            builtin_ai_get_available_summary_model(handle.clone(), state.clone())
+                .await
+                .unwrap(),
+            None
+        );
+
+        let download_error = builtin_ai_download_model(
+            handle.clone(),
+            state.clone(),
+            "not-a-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(download_error.contains("Unknown model"));
+
+        builtin_ai_cancel_download(handle.clone(), state.clone(), "qwen3.5:4b".into())
+            .await
+            .unwrap();
+        builtin_ai_delete_model(handle, state, "qwen3.5:4b".into())
+            .await
+            .unwrap();
     }
 }

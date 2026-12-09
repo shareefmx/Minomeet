@@ -920,4 +920,129 @@ mod tests {
         assert!(count_words(&body_pro) <= 150);
         assert!(count_words(&body_act) <= 150);
     }
+
+    #[test]
+    fn structured_input_reads_legacy_aliases_and_section_data_without_raw_prose() {
+        let raw = serde_json::json!({
+            "date": "  2026-12-08  ",
+            "attendees": ["  Alex  ", "", 12],
+            "key_decisions": ["  Approve release  ", null],
+            "action_items": [
+                {"text": "Publish notes", "owner": " ", "due": ""},
+                {"task": "", "owner": "Ignored"}
+            ],
+            "discussion_highlights": ["A blocker remains", "Informational highlight"],
+            "next_steps": ["Schedule review"],
+            "sectionsData": {
+                "Decision Log": [{"content": "Approve release"}, {"content": "Confirm owner"}],
+                "Open Questions": [{"content": "Can the migration ship Friday?"}],
+                "Next Steps": [{"content": "Schedule review"}, {"content": "Notify support"}]
+            },
+            "summary": "PRIVATE_RAW_SUMMARY_PROSE"
+        }).to_string();
+        let transcript = vec![(None, "TRANSCRIPT MUST NOT BE INCLUDED".into())];
+        let input = extract_structured_email_input(
+            "  Release Sync  ",
+            "2026-12-08T09:00:00Z",
+            Some(&raw),
+            &transcript,
+            true,
+        );
+
+        assert!(input.has_summary);
+        assert_eq!(input.title, "Release Sync");
+        assert_eq!(input.date, "2026-12-08");
+        assert_eq!(input.participants, vec!["Alex"]);
+        assert_eq!(input.decisions, vec!["Approve release", "Confirm owner"]);
+        assert_eq!(input.action_items.len(), 1);
+        assert_eq!(input.action_items[0].owner, "Unassigned");
+        assert_eq!(input.action_items[0].due, "TBD");
+        assert_eq!(input.open_questions.len(), 2);
+        assert_eq!(input.next_steps, vec!["Schedule review", "Notify support"]);
+        assert!(input.transcript_excerpt.is_none());
+
+        let (_, prompt) = build_followup_email_prompt(&input, "", "  ", -4);
+        assert!(prompt.contains("Confirm owner"));
+        assert!(!prompt.contains("PRIVATE_RAW_SUMMARY_PROSE"));
+        assert!(!prompt.contains("TRANSCRIPT MUST NOT BE INCLUDED"));
+    }
+
+    #[test]
+    fn transcript_excerpt_skips_blank_rows_and_respects_short_character_caps() {
+        let rows = vec![
+            (Some("  ".into()), " \n\t ".into()),
+            (Some(" Alex ".into()), "  We   approved   the plan. ".into()),
+            (None, "A second line".into()),
+        ];
+        assert_eq!(cap_transcript_excerpt(&rows, 100), "Alex: We approved the plan.\nA second line");
+        assert!(cap_transcript_excerpt(&rows, 12).chars().count() <= 12);
+        assert!(cap_transcript_excerpt(&rows, 0).is_empty());
+
+        let no_summary = extract_structured_email_input(" ", "unknown", Some("not JSON"), &rows, true);
+        assert_eq!(no_summary.title, "Meeting Sync");
+        assert_eq!(no_summary.date, "unknown");
+        assert!(no_summary.transcript_excerpt.is_some());
+        let disabled = extract_structured_email_input("Sync", "", None, &rows, false);
+        assert!(disabled.transcript_excerpt.is_none());
+    }
+
+    #[test]
+    fn subject_and_body_cleanup_handle_unicode_wrapping_signoffs_and_long_messages() {
+        assert_eq!(truncate_subject_under_70(" \"Release\r\nPlan\" "), "Release  Plan");
+        let unicode = format!("{} release readiness", "é".repeat(80));
+        assert!(truncate_subject_under_70(&unicode).chars().count() < 70);
+
+        let cleaned = clean_email_body_for_tone(
+            "# Meeting Overview:\\nHello team,\\nThe decision is final.\\n* Owner: Alex\\n* Due: Friday\\n\\n\\nSincerely,\\nTeam",
+            "concise",
+        );
+        assert!(!cleaned.contains('#'));
+        assert!(!cleaned.contains("* Owner"));
+        assert!(cleaned.contains("- Owner: Alex\n- Due: Friday"));
+        assert!(cleaned.contains("Sincerely,\nTeam"));
+
+        for (tone, expected) in [("concise", "Best,\nTeam"), ("action-oriented", "Thanks,\nTeam"), ("warm", "Best regards,\nTeam")] {
+            let body = clean_email_body_for_tone("Hi team,\\nA short update.", tone);
+            assert!(body.ends_with(expected));
+        }
+
+        let huge = format!("Hi team,\\n{}", "important detail ".repeat(230));
+        let limited = clean_email_body(&huge);
+        assert!(count_words(&limited) <= 180);
+        assert!(limited.contains("Best regards,\nTeam"));
+    }
+
+    #[test]
+    fn parser_rejects_missing_fields_and_fallback_handles_empty_structured_data() {
+        assert!(parse_followup_email_json("plain text only").is_none());
+        assert!(parse_followup_email_json(r#"{"subject":"Missing body"}"#).is_none());
+        assert!(parse_followup_email_json(r#"{"body":"Missing subject"}"#).is_none());
+        assert!(parse_followup_email_json(r#"{"subject":"","body":"   "}"#).is_none());
+        let wrapped = parse_followup_email_json_for_tone(
+            "```json\n{\"subject\":\"Status\",\"body\":\"Already complete.\\n\\nThanks,\\nAri\"}\n```",
+            "action-oriented",
+        )
+        .unwrap();
+        assert_eq!(wrapped.0, "Status");
+        assert!(wrapped.1.ends_with("Thanks,\nAri"));
+
+        let empty = StructuredEmailInput {
+            title: "Empty Sync".into(),
+            ..Default::default()
+        };
+        let (subject, body) = build_structured_fallback_email(&empty, "concise", 1);
+        assert!(subject.starts_with("Outcomes from"));
+        assert!(body.contains("Alignment reached on key priorities"));
+        assert!(body.contains("Owners will confirm timelines"));
+        assert!(body.starts_with("Hi team,"));
+
+        let many_people = StructuredEmailInput {
+            title: "Team Sync".into(),
+            participants: vec!["A".into(), "B".into(), "C".into(), "D".into()],
+            ..Default::default()
+        };
+        let (_, professional) = build_structured_fallback_email(&many_people, "professional", 0);
+        assert!(professional.starts_with("Hi A, B, C,"));
+        assert!(!professional.starts_with("Hi A, B, C, D"));
+    }
 }

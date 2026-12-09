@@ -751,4 +751,41 @@ mod command_tests {
         assert_eq!(result.duration_ms, 0);
         assert_eq!(result.message, "No local voice installed for 'xx'.");
     }
+
+    #[tokio::test]
+    async fn language_and_device_commands_report_supported_and_missing_resources() {
+        let languages = interpreter_get_supported_languages();
+        assert_eq!(languages.len(), 25);
+        assert!(languages.iter().any(|language| language.code == "en"));
+
+        let model = interpreter_get_model_status().await;
+        assert_eq!(model.id, crate::interpreter::types::FIXED_STT_MODEL_ID);
+        assert_eq!(
+            interpreter_get_parakeet_download_status().model_id,
+            crate::interpreter::types::FIXED_STT_MODEL_ID
+        );
+
+        let supported = interpreter_check_language_support("en".into(), "es".into()).await;
+        assert!(supported.compatible);
+        let unsupported = interpreter_check_language_support("en".into(), "ja".into()).await;
+        assert!(!unsupported.compatible);
+        assert!(unsupported.reason.unwrap().contains("25 Parakeet"));
+
+        let virtual_device = interpreter_classify_output_device(Some("BlackHole 2ch".into()));
+        assert_eq!(virtual_device.kind, "virtual");
+        let unknown = interpreter_classify_output_device(Some("Minomeet QA missing output".into()));
+        assert_eq!(unknown.kind, "unknown");
+
+        let microphone = interpreter_test_microphone(Some(
+            "Minomeet QA device that cannot exist".into(),
+        ))
+        .await
+        .unwrap();
+        assert!(!microphone.ok);
+        assert_eq!(
+            microphone.device_name.as_deref(),
+            Some("Minomeet QA device that cannot exist")
+        );
+        assert_eq!(microphone.message, "Selected microphone device not found.");
+    }
 }

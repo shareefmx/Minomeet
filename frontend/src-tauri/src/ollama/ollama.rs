@@ -290,21 +290,35 @@ pub async fn pull_ollama_model<R: Runtime>(
         "stream": true
     });
 
-    let response = client
+    let response = match client
         .post(&url)
         .json(&payload)
         .timeout(Duration::from_secs(600)) // 10 minutes timeout for pulling
         .send()
         .await
-        .map_err(|e| {
-            if e.is_timeout() {
+    {
+        Ok(response) => response,
+        Err(e) => {
+            let error = if e.is_timeout() {
                 format!("Download timed out. The model may be large, please try using the Ollama CLI: ollama pull {}", model_name)
             } else if e.is_connect() {
                 format!("Cannot connect to {}. Please check if the Ollama server is running.", base_url)
             } else {
                 format!("Failed to download model: {}", e)
+            };
+
+            // A failed connection must release the in-progress marker so the user can retry.
+            {
+                let mut downloading = DOWNLOADING_MODELS.write().await;
+                downloading.remove(&model_name);
             }
-        })?;
+            let _ = app_handle.emit(
+                "ollama-model-download-error",
+                serde_json::json!({"modelName": model_name, "error": error}),
+            );
+            return Err(error);
+        }
+    };
 
     if !response.status().is_success() {
         let status = response.status();
@@ -513,5 +527,161 @@ pub async fn get_ollama_model_context(
             // Return default instead of error for better UX
             Ok(4000)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tauri::Listener;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn serve_once(status: &str, body: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let status = status.to_string();
+        let body = body.to_string();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = stream.read(&mut request).await.unwrap();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        format!("http://{address}")
+    }
+
+    #[test]
+    fn endpoint_validation_localhost_detection_and_size_formatting_cover_boundaries() {
+        assert!(is_localhost_endpoint(None));
+        assert!(is_localhost_endpoint(Some("")));
+        assert!(is_localhost_endpoint(Some("http://localhost:11434")));
+        assert!(is_localhost_endpoint(Some("http://127.0.0.1:11434")));
+        assert!(is_localhost_endpoint(Some("http://[::1]:11434")));
+        assert!(!is_localhost_endpoint(Some("https://ollama.example")));
+
+        assert!(validate_endpoint_url("").is_ok());
+        assert!(validate_endpoint_url("http://localhost:11434").is_ok());
+        assert!(validate_endpoint_url("https://ollama.example").is_ok());
+        assert!(validate_endpoint_url("ftp://localhost").unwrap_err().to_string().contains("Invalid endpoint"));
+
+        assert_eq!(format_size(32), "32 B");
+        assert_eq!(format_size(2 * 1024), "2.0 KB");
+        assert_eq!(format_size(3 * 1024 * 1024), "3.0 MB");
+        assert_eq!(format_size(4 * 1024 * 1024 * 1024), "4.0 GB");
+        assert!(OllamaError::Timeout.to_string().contains("5 seconds"));
+        assert!(OllamaError::NoModelsFound.to_string().contains("No models found"));
+    }
+
+    #[tokio::test]
+    async fn model_listing_parses_http_responses_and_reports_status_or_json_errors() {
+        let good = serve_once(
+            "200 OK",
+            r#"{"models":[{"name":"llama3","model":"llama3:latest","modified_at":"today","size":1048576}]}"#,
+        )
+        .await;
+        let models = get_models_via_http_with_retry(Some(&good)).await.unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].name, "llama3");
+        assert_eq!(models[0].id, "llama3:latest");
+        assert_eq!(models[0].size, "1.0 MB");
+        assert_eq!(models[0].modified, "today");
+
+        let missing = serve_once("404 Not Found", "missing").await;
+        let error = get_models_via_http_with_retry(Some(&missing)).await.unwrap_err();
+        assert!(error.contains("HTTP 404"));
+
+        let malformed = serve_once("200 OK", "not json").await;
+        assert!(get_models_via_http_async(Some(&malformed)).await.unwrap_err().contains("Failed to parse server response"));
+
+        assert!(get_ollama_models(Some("ftp://localhost".into())).await.unwrap_err().contains("Invalid endpoint"));
+    }
+
+    #[tokio::test]
+    async fn pull_emits_progress_completion_and_http_failures_clear_download_state() {
+        let app = tauri::test::mock_app();
+        let progress = Arc::new(Mutex::new(Vec::<u64>::new()));
+        let completed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let progress_sink = progress.clone();
+        let complete_sink = completed.clone();
+        let progress_listener = app.handle().listen("ollama-model-download-progress", move |event| {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                if let Some(percent) = value.get("progress").and_then(|v| v.as_u64()) {
+                    progress_sink.lock().unwrap().push(percent);
+                }
+            }
+        });
+        let completed_listener = app.handle().listen("ollama-model-download-complete", move |event| {
+            complete_sink.lock().unwrap().push(event.payload().to_string());
+        });
+
+        let body = "{\"status\":\"pulling\",\"completed\":50,\"total\":100}\n{\"status\":\"success\",\"completed\":100,\"total\":100}\n";
+        let endpoint = serve_once("200 OK", body).await;
+        pull_ollama_model(
+            app.handle().clone(),
+            "coverage-pull-success".into(),
+            Some(endpoint),
+        )
+        .await
+        .unwrap();
+        assert_eq!(*progress.lock().unwrap(), vec![50, 100]);
+        assert_eq!(completed.lock().unwrap().len(), 1);
+        assert!(!DOWNLOADING_MODELS.read().await.contains("coverage-pull-success"));
+
+        let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_address = closed_listener.local_addr().unwrap();
+        drop(closed_listener);
+        let connection_failure = pull_ollama_model(
+            app.handle().clone(),
+            "coverage-pull-connection-failure".into(),
+            Some(format!("http://{closed_address}")),
+        )
+        .await
+        .unwrap_err();
+        assert!(connection_failure.contains("Cannot connect"));
+        assert!(!DOWNLOADING_MODELS
+            .read()
+            .await
+            .contains("coverage-pull-connection-failure"));
+
+        let failure_endpoint = serve_once("500 Internal Server Error", "model unavailable").await;
+        let failure = pull_ollama_model(
+            app.handle().clone(),
+            "coverage-pull-failure".into(),
+            Some(failure_endpoint),
+        )
+        .await
+        .unwrap_err();
+        assert!(failure.contains("HTTP 500"));
+        assert!(!DOWNLOADING_MODELS.read().await.contains("coverage-pull-failure"));
+        app.handle().unlisten(progress_listener);
+        app.handle().unlisten(completed_listener);
+    }
+
+    #[tokio::test]
+    async fn delete_and_context_fallback_work_with_local_http_responses() {
+        let success = serve_once("200 OK", "{}").await;
+        delete_ollama_model("coverage-delete".into(), Some(success))
+            .await
+            .unwrap();
+
+        let failure = serve_once("404 Not Found", "unknown model").await;
+        assert!(delete_ollama_model("missing-model".into(), Some(failure))
+            .await
+            .unwrap_err()
+            .contains("HTTP 404"));
+
+        let model = format!("context-fallback-{}", uuid::Uuid::new_v4());
+        assert_eq!(
+            get_ollama_model_context(model, Some("http://127.0.0.1:1".into()))
+                .await
+                .unwrap(),
+            4000
+        );
     }
 }

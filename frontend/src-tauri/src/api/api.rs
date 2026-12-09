@@ -2230,7 +2230,7 @@ mod external_url_tests {
         )
         .await
         .unwrap_err();
-        assert!(missing.starts_with("Failed to retrieve meeting:"));
+        assert_eq!(missing, "Meeting not found: missing");
 
         let metadata = api_get_meeting_metadata(
             app.handle().clone(),
@@ -2444,7 +2444,7 @@ mod external_url_tests {
             app.state::<AppState>(),
             "parakeet".into(),
             crate::config::DEFAULT_PARAKEET_MODEL.into(),
-            None,
+            Some(String::new()),
             None,
         )
         .await
@@ -2481,11 +2481,20 @@ mod external_url_tests {
         .await
         .is_err());
 
-        let pool = app.state::<AppState>().db_manager.pool().clone();
-        sqlx::query("INSERT INTO settings (id, provider, model, whisperModel) VALUES ('1', 'builtin-ai', 'qwen3.5:4b', 'base')")
-            .execute(&pool)
-            .await
-            .unwrap();
+        let saved_model = api_save_model_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "builtin".into(),
+            "qwen3.5:4b".into(),
+            "base".into(),
+            Some("...".into()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved_model["status"], "success");
+
         let model_config =
             api_get_model_config(app.handle().clone(), app.state::<AppState>(), None)
                 .await
@@ -2620,5 +2629,77 @@ mod external_url_tests {
             .await
             .unwrap();
         assert_eq!(stored, saved_title);
+    }
+
+    #[tokio::test]
+    async fn meeting_folder_commands_reject_missing_and_uncontained_paths_safely() {
+        let (_dir, app) = test_app().await;
+        let state = app.state::<AppState>();
+
+        assert_eq!(
+            open_meeting_folder(app.handle().clone(), state.clone(), "missing-folder-meeting".into())
+                .await
+                .unwrap_err(),
+            "Meeting not found"
+        );
+
+        let pool = state.db_manager.pool().clone();
+        insert_meeting(&pool, "folderless-meeting", "Folderless", None).await;
+        assert_eq!(
+            open_meeting_folder(app.handle().clone(), state.clone(), "folderless-meeting".into())
+                .await
+                .unwrap_err(),
+            "Recording folder path not available for this meeting"
+        );
+
+        insert_meeting(&pool, "unsafe-folder-meeting", "Unsafe", None).await;
+        sqlx::query("UPDATE meetings SET folder_path = '../outside-recordings' WHERE id = 'unsafe-folder-meeting'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let open_error = open_meeting_folder(
+            app.handle().clone(),
+            state.clone(),
+            "unsafe-folder-meeting".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(open_error.contains("Folder path must reference a direct subfolder"));
+
+        let delete_error = api_delete_meeting(
+            app.handle().clone(),
+            state.clone(),
+            "unsafe-folder-meeting".into(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(delete_error.contains("Folder path must reference a direct subfolder"));
+        let retained: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM meetings WHERE id = 'unsafe-folder-meeting'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(retained, 1, "unsafe folder metadata must not delete the meeting row");
+
+        let deleted = api_delete_meeting(
+            app.handle().clone(),
+            state.clone(),
+            "folderless-meeting".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(deleted["status"], "success");
+        assert!(api_delete_meeting(
+            app.handle().clone(),
+            state,
+            "missing-folder-meeting".into(),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .contains("Meeting not found or could not be deleted"));
     }
 }

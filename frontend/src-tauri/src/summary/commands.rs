@@ -853,6 +853,55 @@ mod tests {
         assert!(redacted["reasoning_stripped"].as_bool().unwrap());
     }
 
+    #[test]
+    fn suggested_title_cleanup_and_semantic_fallback_cover_topic_categories() {
+        assert_eq!(clean_suggested_title("  **Title:  Sprint Planning.**  "), "Sprint Planning");
+        assert_eq!(clean_suggested_title("Subject: Release Review."), "Release Review");
+        assert_eq!(clean_suggested_title(" "), "");
+        assert_eq!(clean_suggested_title(&"x".repeat(140)).len(), 120);
+
+        for (transcript, expected) in [
+            ("backlog grooming", "Sprint Planning & Standup Sync"),
+            ("release milestone", "Product Roadmap & Release Review"),
+            ("database architecture", "Technical Architecture & System Sync"),
+            ("quarterly revenue", "Quarterly Financial & Strategy Review"),
+            ("Figma prototype", "Design Review & UI/UX Alignment"),
+            ("client feedback", "Client Strategy & Project Sync"),
+            ("candidate interview", "Team Operations & Hiring Sync"),
+            ("security audit", "Security & Compliance Review"),
+            ("social media campaign", "Marketing & Growth Campaign Review"),
+        ] {
+            assert_eq!(semantic_title_fallback(transcript, None), expected);
+        }
+        assert_eq!(semantic_title_fallback("general discussion", Some("Weekly Sync".into())), "Weekly Sync");
+    }
+
+    #[tokio::test]
+    async fn suggested_title_returns_fallback_for_empty_text_and_reports_unready_ai() {
+        let (_dir, app) = test_app().await;
+        assert_eq!(
+            api_suggest_meeting_title(
+                app.handle().clone(),
+                app.state::<AppState>(),
+                "  \n ".into(),
+                Some("Fallback title".into()),
+            )
+            .await
+            .unwrap(),
+            "Fallback title"
+        );
+
+        let error = api_suggest_meeting_title(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "The team reviewed the rollout plan.".into(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("not installed"));
+    }
+
     #[tokio::test]
     async fn summary_command_restores_valid_results_and_normalizes_corrupt_completed_data() {
         let (_dir, app) = test_app().await;

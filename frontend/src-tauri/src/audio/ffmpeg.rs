@@ -828,6 +828,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_runtime_verification_reports_license_and_execution_errors() {
+        let temp = TempDir::new().unwrap();
+        let gpl_bin = temp.path().join("ffmpeg-gpl");
+        #[cfg(not(windows))]
+        {
+            fs::write(&gpl_bin, "#!/bin/sh\necho 'ffmpeg version 8.1.2 --enable-gpl'\n").unwrap();
+            ensure_executable_permissions(&gpl_bin);
+            let (version, is_lgpl) = verify_ffmpeg_executable(&gpl_bin).unwrap();
+            assert_eq!(version, "ffmpeg version 8.1.2 --enable-gpl");
+            assert!(!is_lgpl);
+
+            let failed_bin = temp.path().join("ffmpeg-failed");
+            fs::write(&failed_bin, "#!/bin/sh\necho 'invalid build' >&2\nexit 9\n").unwrap();
+            ensure_executable_permissions(&failed_bin);
+            let error = verify_ffmpeg_executable(&failed_bin).unwrap_err();
+            assert!(error.contains("exited with"));
+            assert!(error.contains("invalid build"));
+
+            let missing = temp.path().join("missing-ffmpeg");
+            assert!(verify_ffmpeg_executable(&missing).unwrap_err().contains("not found"));
+            let invalid_status = evaluate_ffmpeg_runtime(Some((failed_bin, FfmpegSource::AppData)));
+            assert!(!invalid_status.ffmpeg_ok);
+            assert_eq!(invalid_status.status, "idle");
+            assert!(invalid_status.error.is_some());
+        }
+    }
+
+    #[test]
+    fn test_zip_extraction_skips_traversal_entries_and_finds_runtime_binary() {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("../ffmpeg", options).unwrap();
+        writer.write_all(b"untrusted traversal entry").unwrap();
+        writer.start_file("bin/ffmpeg", options).unwrap();
+        writer.write_all(b"verified ffmpeg payload").unwrap();
+        let archive = writer.finish().unwrap().into_inner();
+
+        let spec = FfmpegTargetSpec {
+            url: String::new(),
+            archive_type: "zip".into(),
+            archive_sha256: String::new(),
+            binary_sha256: None,
+            sidecar_name: String::new(),
+            runtime_binary_name: "ffmpeg".into(),
+            version: "test".into(),
+            license: "LGPL-2.1".into(),
+        };
+        assert_eq!(extract_binary_from_archive(&archive, &spec).unwrap(), b"verified ffmpeg payload");
+
+        let missing_spec = FfmpegTargetSpec {
+            runtime_binary_name: "ffprobe".into(),
+            ..spec
+        };
+        assert!(extract_binary_from_archive(&archive, &missing_spec)
+            .unwrap_err()
+            .contains("Could not find 'ffprobe'"));
+    }
+
     #[tokio::test]
     async fn test_download_rejects_bad_checksum() {
         let temp = TempDir::new().unwrap();
