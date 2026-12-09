@@ -1,0 +1,633 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+
+const originalCore = { ...(await import('@tauri-apps/api/core')) };
+type NativeCall = { command: string; args?: Record<string, unknown> };
+const calls: NativeCall[] = [];
+const replies = new Map<string, unknown>();
+const failures = new Map<string, Error>();
+const invoke = mock(async (command: string, args?: Record<string, unknown>) => {
+  calls.push({ command, args });
+  const failure = failures.get(command);
+  if (failure) throw failure;
+  return replies.get(command);
+});
+
+mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
+const { api, defaultSettings, toCanonicalModelId, toTauriModelName } = await import('../../src/services/api');
+
+function memoryStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() { return values.size; },
+    clear() { values.clear(); },
+    getItem(key) { return values.get(key) ?? null; },
+    key(index) { return [...values.keys()][index] ?? null; },
+    removeItem(key) { values.delete(key); },
+    setItem(key, value) { values.set(key, String(value)); },
+  };
+}
+
+let store: Storage;
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+const originalSessionStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+const originalFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+
+function installWindow(tauri = true) {
+  store = memoryStorage();
+  const windowValue: Record<string, unknown> = {
+    localStorage: store,
+    navigator: {},
+    dispatchEvent: () => true,
+    open: () => null,
+  };
+  if (tauri) windowValue.__TAURI_INTERNALS__ = {};
+  Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: windowValue });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: store });
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, writable: true, value: memoryStorage() });
+}
+
+function setReply(command: string, value: unknown) {
+  replies.set(command, value);
+}
+
+function meeting(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    title: `Meeting ${id}`,
+    createdAt: '2026-12-08T10:00:00.000Z',
+    updatedAt: '2026-12-08T10:00:00.000Z',
+    duration: '01:00',
+    transcript: [],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  calls.length = 0;
+  replies.clear();
+  failures.clear();
+  installWindow();
+  invoke.mockClear();
+});
+
+afterEach(() => {
+  if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+  else Reflect.deleteProperty(globalThis, 'window');
+  if (originalLocalStorage) Object.defineProperty(globalThis, 'localStorage', originalLocalStorage);
+  else Reflect.deleteProperty(globalThis, 'localStorage');
+  if (originalSessionStorage) Object.defineProperty(globalThis, 'sessionStorage', originalSessionStorage);
+  else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  if (originalFetch) Object.defineProperty(globalThis, 'fetch', originalFetch);
+  else Reflect.deleteProperty(globalThis, 'fetch');
+});
+
+afterAll(() => mock.module('@tauri-apps/api/core', () => originalCore));
+
+describe('API service contracts across native and browser storage', () => {
+  test('canonicalizes shipped transcription model aliases and preserves unknown IDs', () => {
+    expect(toCanonicalModelId(' GGML-TINY.BIN ')).toBe('whisper-tiny');
+    expect(toCanonicalModelId('parakeet-tdt-0.6b-v3-int8-onnx')).toBe('parakeet-tdt-0.6b-v3-int8');
+    expect(toCanonicalModelId('Whisper Small Q5')).toBe('Whisper Small Q5');
+    expect(toTauriModelName('whisper-large-v3-turbo')).toBe('large-v3-turbo');
+    expect(toTauriModelName('parakeet-tdt-0.6b-v3-int8')).toBe('parakeet-tdt-0.6b-v3-int8');
+  });
+
+  test('validates, persists, updates, defaults, and deletes custom meeting templates', async () => {
+    installWindow(false);
+    const section = [{ id: 'summary', title: 'Summary', type: 'text' as const }];
+    const created = await api.createTemplate({ name: '  Weekly Sync  ', sections: section });
+    expect(created.name).toBe('Weekly Sync');
+    expect(created.isBuiltIn).toBe(false);
+    expect((await api.getTemplates()).some((item) => item.id === created.id)).toBe(true);
+
+    const updated = await api.updateTemplate(created.id, { name: 'Weekly Review' });
+    expect(updated.name).toBe('Weekly Review');
+    await expect(api.createTemplate({ name: '   ', sections: section })).rejects.toThrow('between 1 and 80');
+    await expect(api.updateTemplate(created.id, { name: '   ' })).rejects.toThrow('between 1 and 80');
+    await expect(api.updateTemplate('missing-template', { name: 'Missing' })).rejects.toThrow('Template not found');
+    await expect(api.updateTemplate('std-mom', { name: 'Changed' })).rejects.toThrow('read-only');
+
+    const changedDefault = await api.setDefaultTemplate(created.id);
+    expect(changedDefault.isDefault).toBe(true);
+    expect((await api.getSettings()).settings.defaultTemplateId).toBe(created.id);
+    expect(await api.deleteTemplate(created.id)).toBe(true);
+    await expect(api.deleteTemplate(created.id)).rejects.toThrow('Template not found');
+    await expect(api.deleteTemplate('std-mom')).rejects.toThrow('protected');
+  });
+
+  test('normalizes native meeting records, merges local cache rows, searches, and backfills', async () => {
+    setReply('api_get_meetings', [{
+      meeting_id: 'native-1',
+      title: 'Launch review',
+      duration: 125.6,
+      created_at: '2026-12-08T10:00:00.000Z',
+      transcript: [{ text: 'Ship the desktop build', speaker: '  Alex  ', timestamp: '00:10' }],
+      summary: JSON.stringify({ summary: 'Release plan' }),
+      is_pinned: true,
+    }]);
+    store.setItem('minomeet_meetings_store', JSON.stringify([
+      meeting('native-1', { title: 'stale cache row' }),
+      meeting('local-1', { title: 'Local launch notes', duration: '02:30', transcript: [{ text: 'Launch notes' }] }),
+    ]));
+
+    const results = await api.getMeetings('launch');
+    expect(results.map((row) => row.id)).toEqual(['native-1', 'local-1']);
+    expect(results[0].duration).toBe('02:06');
+    expect(results[0].transcript[0]).toMatchObject({ id: 't-0', speaker: 'Alex', time: '00:10', text: 'Ship the desktop build' });
+    expect(results[0].summary?.summary).toBe('Release plan');
+    expect(results[0].isPinned).toBe(true);
+    expect(calls.some((call) => call.command === 'api_save_transcript' && call.args?.id === 'local-1')).toBe(true);
+
+    setReply('api_get_meeting', {
+      id: 'native-1',
+      title: 'Launch review',
+      duration: 0,
+      transcripts: [{ audio_start_time: 62.2, audio_end_time: 70, transcript: 'Decision approved', speaker: ' Pat ', enhanced: true }],
+      summary: { summary: 'Decision' },
+    });
+    const detail = await api.getMeeting('native-1');
+    expect(detail.duration).toBe('01:10');
+    expect(detail.transcript[0]).toMatchObject({ time: '01:02', speaker: 'Pat', text: 'Decision approved', enhanced: true });
+  });
+
+  test('writes native meetings and summaries while keeping cache fields intact', async () => {
+    setReply('api_save_transcript', { meeting_id: 'db-id' });
+    const created = await api.createMeeting({
+      id: 'client-id', title: 'Review', duration: '01:02:03', audioPath: '/recordings/review.wav',
+      transcript: [{ id: 't-1', time: '00:02', speaker: 'Morgan', text: 'Review the launch plan' }],
+    });
+    expect(created.id).toBe('db-id');
+    const saveCall = calls.find((call) => call.command === 'api_save_transcript');
+    expect(saveCall?.args).toMatchObject({ duration: 3723, folderPath: '/recordings/review.wav' });
+    expect((JSON.parse(store.getItem('minomeet_meetings_store') || '[]') as Array<{ id: string }>)[0].id).toBe('db-id');
+
+    await api.saveMeetingSummary('db-id', {
+      title: 'Review', date: '2026-12-08', attendees: ['Morgan'], summary: 'Launch details',
+      keyDecisions: ['Ship safely'], actionItems: [{ task: 'Publish', owner: 'Morgan' }],
+    } as any);
+    const saved = calls.find((call) => call.command === 'api_save_meeting_summary');
+    expect(saved?.args?.summary).toMatchObject({ markdown: expect.stringContaining('Launch details') });
+    expect(JSON.parse(store.getItem('minomeet_meetings_store') || '[]')[0].summary.markdown).toContain('Ship safely');
+
+    await api.syncMeetingTranscriptToDb({
+      ...meeting('db-id'), duration: '02:03', transcript: [{ text: 'hello' }],
+    } as any);
+    expect(calls.findLast((call) => call.command === 'api_save_transcript')?.args).toMatchObject({ duration: 123 });
+
+    const updated = await api.updateMeeting('db-id', { title: 'Launch review', isPinned: true });
+    expect(updated).toMatchObject({ title: 'Launch review', isPinned: true, transcript: expect.any(Array) });
+    expect(calls.some((call) => call.command === 'api_save_meeting_title')).toBe(true);
+    expect(await api.deleteMeeting('db-id')).toBe(true);
+  });
+
+  test('handles import validation, job lifecycle, orphan folders, and bulk delete results', async () => {
+    const info = { path: '/tmp/talk.wav', filename: 'talk.wav', duration_seconds: 14, size_bytes: 900, format: 'WAV' };
+    setReply('validate_audio_file_command', info);
+    setReply('select_and_validate_audio_command', null);
+    setReply('import_start', 'job-42');
+    setReply('import_status', { jobId: 'job-42', status: 'processing' });
+    setReply('is_import_in_progress_command', true);
+    setReply('api_scan_orphan_folders', [{ name: 'lost', segmentCount: 3 }]);
+    setReply('api_trash_orphan_folders', { trashed: ['lost'], failed: [] });
+    setReply('api_import_orphan_folder', { meetingId: 'imported', title: 'Talk' });
+    setReply('api_bulk_delete_meetings', { deletedIds: ['old'], failed: [['stuck', 'locked']] });
+
+    expect(await api.validateAudioFile('/tmp/talk.wav')).toEqual(info);
+    expect(await api.selectAndValidateAudio()).toBeNull();
+    expect(await api.startImportAudio({ sourcePath: info.path, title: 'Talk' })).toEqual({ message: 'Import started', jobId: 'job-42' });
+    expect(await api.importStatus('job-42')).toEqual({ jobId: 'job-42', status: 'processing' });
+    expect(await api.isImportInProgress()).toBe(true);
+    await api.cancelImport('job-42');
+    expect(calls.some((call) => call.command === 'import_cancel' && call.args?.jobId === 'job-42')).toBe(true);
+    expect(await api.scanOrphanFolders()).toHaveLength(1);
+    expect(await api.trashOrphanFolders(['lost'])).toEqual({ trashed: ['lost'], failed: [] });
+    expect(await api.importOrphanFolder('lost')).toMatchObject({ meetingId: 'imported' });
+    expect(await api.bulkDeleteMeetings(['old', 'stuck'])).toEqual({ deletedIds: ['old'], failed: [['stuck', 'locked']] });
+    expect(await api.bulkDeleteMeetings([])).toEqual({ deletedIds: [], failed: [] });
+  });
+
+  test('hydrates native provider, recording, transcription, timing, and storage settings safely', async () => {
+    setReply('api_get_default_llm', { provider: 'gemini', model: 'gemini-2.5-flash', endpoint: 'https://ai.example/v1', keyPresent: true, ready: true });
+    setReply('ai_provider_load_status', { masked_key: '••••-masked' });
+    setReply('api_get_transcript_config', { model: 'whisper-medium' });
+    setReply('api_get_live_timing_settings', { livePauseMs: 900, liveMaxSegmentMs: 7000, liveSpeakerChangeCut: false });
+    setReply('get_recording_preferences', { default_audio_source: 'microphone', noise_suppression: false, echo_cancellation: true, auto_gain_control: false, system_audio_backend: 'native' });
+    setReply('api_get_storage_stats', { audioFilesCount: 4, audioFoldersCount: 3, audioStorageBytes: 1024, audioStorageFormatted: '1 KB', modelsCount: 1, modelsStorageBytes: 2048, dbSizeBytes: 50 });
+
+    const { settings, storageStats } = await api.getSettings();
+    expect(settings).toMatchObject({ activeAIProvider: 'google', selectedModel: 'gemini-2.5-flash', transcriptionEngine: 'whisper-medium', livePauseMs: 900, defaultAudioSource: 'microphone', noiseSuppression: false });
+    expect(settings.aiProviders?.google?.apiKey).toBe('••••-masked');
+    expect(storageStats?.audioFilesCount).toBe(4);
+
+    setReply('api_save_live_timing_settings', { livePauseMs: 1100, liveMaxSegmentMs: 8000, liveSpeakerChangeCut: true });
+    await api.updateSettings({
+      activeAIProvider: 'openai', selectedModel: 'gpt-4o', summaryProvider: 'openai', summaryModel: 'gpt-4o',
+      aiProviders: { openai: { apiKey: 'local-test-secret', selectedModel: 'gpt-4o', status: 'connected' } } as any,
+      noiseSuppression: true, echoCancellation: false, autoGainControl: true,
+      systemAudioBackend: 'coreaudio', defaultAudioSource: 'mixed', selectedMicDeviceId: 'default',
+      selectedSystemDeviceId: 'sink-1', transcriptionEngine: 'parakeet-tdt-0.6b-v3-int8', livePauseMs: 1100,
+    });
+    const persisted = store.getItem('minomeet_settings_store') || '';
+    expect(persisted).not.toContain('local-test-secret');
+    expect(calls.some((call) => call.command === 'set_recording_filters')).toBe(true);
+    expect(calls.some((call) => call.command === 'set_audio_backend' && call.args?.backend === 'coreaudio')).toBe(true);
+    expect(calls.some((call) => call.command === 'set_recording_preferences')).toBe(true);
+    expect(calls.some((call) => call.command === 'api_save_transcript_config' && call.args?.provider === 'parakeet')).toBe(true);
+    expect(calls.some((call) => call.command === 'api_save_live_timing_settings')).toBe(true);
+  });
+
+  test('tracks downloaded native models, selects only available models, and persists download state', async () => {
+    setReply('whisper_get_available_models', [{ name: 'medium', status: 'Available' }]);
+    setReply('parakeet_get_available_models', [{ name: 'parakeet-tdt-0.6b-v3-int8', status: { Available: null } }]);
+    store.setItem('minomeet_active_transcription_model', 'medium');
+    store.setItem('minomeet_download_state_whisper-base', JSON.stringify({ status: 'paused', downloadProgress: 40 }));
+
+    const { models, activeModel } = await api.getTranscriptionModels();
+    expect(activeModel?.id).toBe('whisper-medium');
+    expect(models.find((model) => model.id === 'whisper-medium')?.status).toBe('downloaded');
+    expect(models.find((model) => model.id === 'whisper-base')?.downloadProgress).toBe(40);
+    expect(models.find((model) => model.id === 'parakeet-tdt-0.6b-v3-int8')?.status).toBe('downloaded');
+
+    await expect(api.selectTranscriptionModel('whisper-tiny')).rejects.toThrow('is not downloaded yet');
+    const selected = await api.selectTranscriptionModel('medium');
+    expect(selected.id).toBe('whisper-medium');
+    expect(store.getItem('minomeet_active_transcription_model')).toBe('whisper-medium');
+    expect(calls.some((call) => call.command === 'whisper_load_model')).toBe(true);
+    expect(await api.pauseTranscriptionModel('whisper-base')).toBe(true);
+    expect(JSON.parse(store.getItem('minomeet_download_state_whisper-base') || '{}').status).toBe('paused');
+    expect(await api.resumeTranscriptionModel('whisper-base')).toBe(true);
+    expect(JSON.parse(store.getItem('minomeet_download_state_whisper-base') || '{}').status).toBe('downloading');
+    expect(await api.stopTranscriptionModel('whisper-base')).toBe(true);
+    expect(store.getItem('minomeet_download_state_whisper-base')).toBeNull();
+  });
+
+  test('returns normalized AI, calendar, FFmpeg, and reset results from native commands', async () => {
+    setReply('ai_provider_save', { provider: 'openai', model: 'gpt-4o', has_key: true, masked_key: '••••xyz' });
+    setReply('ai_provider_load_status', { provider: 'openai', model: 'gpt-4o', has_key: true, masked_key: '••••xyz' });
+    setReply('ai_provider_test', { success: true, status: 'connected', message: 'ok' });
+    setReply('api_get_default_llm', { provider: 'openai', model: 'gpt-4o', key_present: true, ready: true, last_ok: true });
+    setReply('api_set_default_llm', { provider: 'builtin-ai', model: 'qwen3.5:4b', ready: true });
+    setReply('calendar_get_providers_config', { googleConfigured: true, microsoftConfigured: false });
+    setReply('calendar_list_accounts', [{ id: 'cal-1', provider: 'google' }]);
+    setReply('calendar_start_sign_in', { ok: true, account: { id: 'cal-2', provider: 'google' } });
+    setReply('calendar_fetch_events', [{ id: 'event-1' }]);
+    setReply('calendar_get_use_keychain', true);
+    setReply('calendar_set_use_keychain', true);
+    setReply('calendar_clear_cached_events', 3);
+    setReply('calendar_sign_out_all', true);
+    const ffmpeg = { ffmpegOk: true, resolvedPath: '/app/ffmpeg', source: 'sidecar', version: '7.1', isLgpl: true, status: 'ready', progress: 100, downloadedBytes: 5, totalBytes: 5, error: null } as const;
+    setReply('get_ffmpeg_status', ffmpeg);
+    setReply('recheck_ffmpeg_status', ffmpeg);
+    setReply('download_ffmpeg_tool', ffmpeg);
+    setReply('reset_application_data', { removedEntries: 2, removedModels: true, clearedCache: true, clearedDatabase: true, deletedRecordings: false });
+
+    expect((await api.aiProviderSave({ provider: 'openai', model: 'gpt-4o' })).hasKey).toBe(true);
+    expect((await api.aiProviderLoadStatus('openai')).maskedKey).toBe('••••xyz');
+    expect((await api.aiProviderTest({ provider: 'openai', model: 'gpt-4o' })).success).toBe(true);
+    expect((await api.getDefaultLlm()).lastCheckOk).toBe(true);
+    expect((await api.setDefaultLlm({ provider: 'builtin-ai', model: 'qwen3.5:4b' })).kind).toBe('local');
+    expect(await api.saveAIModelSettings({ provider: 'openai', model: 'gpt-4o' })).toBe(true);
+    await api.aiProviderClear('openai');
+
+    expect((await api.getCalendarProvidersConfig()).microsoftConfigured).toBe(false);
+    expect(await api.getCalendarAccounts()).toHaveLength(1);
+    expect((await api.startCalendarSignIn('google')).id).toBe('cal-2');
+    expect(await api.fetchCalendarEvents('2026-12-01', '2026-12-31')).toHaveLength(1);
+    expect(await api.getCalendarUseKeychain()).toBe(true);
+    expect(await api.setCalendarUseKeychain(false)).toBe(true);
+    expect(await api.clearCalendarCache()).toBe(3);
+    expect(await api.signOutAllCalendar()).toBe(true);
+    expect(await api.getFfmpegStatus()).toEqual(ffmpeg);
+    expect(await api.recheckFfmpegStatus()).toEqual(ffmpeg);
+    expect(await api.downloadFfmpegTool()).toEqual(ffmpeg);
+    await api.pauseFfmpegDownload();
+    await api.cancelFfmpegDownload();
+    expect(await api.resetApplication(false)).toMatchObject({ removedEntries: 2, deletedRecordings: false });
+    expect(calls.some((call) => call.command === 'relaunch_application')).toBe(false);
+    await api.relaunchApplication();
+    expect(calls.some((call) => call.command === 'relaunch_application')).toBe(true);
+  });
+
+  test('summarizes through the structured native path and keeps grounded output on provider failure', async () => {
+    setReply('api_get_default_llm', { provider: 'builtin-ai', model: 'qwen3.5:4b', ready: true, keyPresent: false });
+    setReply('api_get_model_config', null);
+    setReply('ai_provider_load_status', null);
+    setReply('api_get_transcript_config', null);
+    setReply('api_get_live_timing_settings', null);
+    setReply('get_recording_preferences', null);
+    setReply('api_get_storage_stats', { audioFilesCount: 0 });
+    setReply('api_generate_structured_mom', {
+      title: 'Design review', attendees: ['Jo'], summary: 'Keep the rollout staged.',
+      keyDecisions: ['Use a canary'], actionItems: [{ task: 'Prepare metrics' }],
+    });
+    const transcript = [{ id: 't1', time: '00:01', speaker: 'Jo', text: 'We will keep the rollout staged and watch the error budget.' }];
+    const result = await api.summarize({ meetingId: 'm-1', title: 'Design review', transcript });
+    expect(result).toMatchObject({ title: 'Design review', summary: 'Keep the rollout staged.', attendees: ['Jo'], keyDecisions: ['Use a canary'] });
+    expect(calls.some((call) => call.command === 'api_generate_structured_mom')).toBe(true);
+
+    failures.set('api_generate_structured_mom', new Error('provider unavailable'));
+    const fallback = await api.summarize({ title: 'Design review', transcript });
+    expect(fallback.summary).toContain('grounded discussion points');
+    expect(fallback.discussionHighlights).toContain(transcript[0].text);
+    failures.set('api_generate_structured_mom', new Error('generation cancelled by user'));
+    await expect(api.summarize({ transcript })).rejects.toThrow('generation cancelled by user');
+  });
+
+  test('answers empty, native, scoped RAG, and cross-meeting action queries', async () => {
+    expect((await api.askMeetings('   ')).answer).toContain('Please enter a question');
+
+    setReply('api_ask_meetings_ai', {
+      answer: 'The recorded answer is long enough to use the native result directly.',
+      sources: [{ meeting_id: 'm-1', title: 'Launch' }],
+      suggested_follow_ups: ['What is next?'],
+      model_used: 'Local Qwen',
+    });
+    expect(await api.askMeetings('What was decided?', 'm-1')).toMatchObject({
+      answer: 'The recorded answer is long enough to use the native result directly.',
+      suggestedFollowUps: ['What is next?'],
+      modelUsed: 'Local Qwen',
+    });
+
+    failures.set('api_ask_meetings_ai', new Error('native model offline'));
+    setReply('api_get_default_llm', { provider: 'builtin-ai', model: 'qwen3.5:4b', ready: true });
+    setReply('api_get_model_config', null);
+    setReply('ai_provider_load_status', null);
+    setReply('api_get_transcript_config', null);
+    setReply('api_get_live_timing_settings', null);
+    setReply('get_recording_preferences', null);
+    setReply('api_get_storage_stats', { audioFilesCount: 0 });
+    setReply('api_get_meetings', [{
+      id: 'm-1', title: 'Launch plan', created_at: '2026-12-08T10:00:00.000Z', duration: '20:00',
+      transcript: [{ text: 'We reviewed the migration plan.' }],
+      summary: {
+        date: '2026-12-08', attendees: ['Jo', 'Mina'], summary: 'The team approved a staged release.',
+        keyDecisions: ['Use a canary rollout'],
+        actionItems: [{ task: 'Add rollout metrics', owner: 'Mina', due: 'Friday', completed: false }],
+        discussionHighlights: ['Monitoring will catch regressions early.'],
+      },
+    }]);
+
+    const actions = await api.askMeetings('Who owns the rollout task?', 'm-1');
+    expect(actions.answer).toContain('Add rollout metrics');
+    expect(actions.answer).toContain('Mina');
+    expect(actions.sources[0].type).toBe('action_item');
+
+    const decisions = await api.askMeetings('What decisions were approved?', 'm-1');
+    expect(decisions.answer).toContain('Use a canary rollout');
+
+    const allActions = await api.askMeetings('List all tasks across meetings');
+    expect(allActions.answer).toContain('Analyzed 1 recorded meetings');
+    expect(allActions.answer).toContain('Add rollout metrics');
+  });
+
+  test('normalizes native transcript enhancement and title responses and uses safe fallbacks', async () => {
+    setReply('transcript_enhance', {
+      meeting_id: 'm-5', total_segments: 2, changed_count: 1, kept_original_count: 1, partial_timeout: true,
+      segments: [{ id: 's-1', original_text: 'hello', enhanced_text: 'Hello.', changed: true }, { id: 's-2', reason_kept: 'already clear' }],
+    });
+    expect(await api.enhanceTranscript('m-5', { batchSize: 2 })).toEqual({
+      meetingId: 'm-5', totalSegments: 2, changedCount: 1, keptOriginalCount: 1, partialTimeout: true,
+      segments: [
+        { id: 's-1', originalText: 'hello', enhancedText: 'Hello.', changed: true, reasonKept: undefined },
+        { id: 's-2', originalText: '', enhancedText: '', changed: false, reasonKept: 'already clear' },
+      ],
+    });
+    setReply('meeting_transcript_revert', { meeting_id: 'm-5', reverted_count: 2 });
+    expect(await api.revertTranscript('m-5')).toEqual({ meetingId: 'm-5', revertedCount: 2 });
+    setReply('transcript_segment_revert', true);
+    expect(await api.revertTranscriptSegment('m-5', 's-1')).toBe(true);
+    setReply('cancel_transcript_enhance', false);
+    expect(await api.cancelEnhanceTranscript('m-5')).toBe(false);
+
+    setReply('api_suggest_meeting_title', '  Release Readiness Review.  ');
+    expect(await api.suggestMeetingTitle([{ id: 't', time: '00:00', speaker: 'Lee', text: 'The team will ship after QA.' }])).toBe('Release Readiness Review.');
+    failures.set('api_suggest_meeting_title', new Error('native title service unavailable'));
+    setReply('api_query_default_llm', { content: '  Sprint Planning Sync.  ' });
+    expect(await api.suggestMeetingTitle('We reviewed the backlog.')).toBe('Sprint Planning Sync');
+    expect(await api.suggestMeetingTitle('', 'Fallback title')).toBe('Fallback title');
+  });
+
+  test('covers AI provider discovery and connection result branches without real network calls', async () => {
+    expect(await api.fetchAIProviderModels({ provider: 'builtin-ai' })).toMatchObject({ success: true, models: ['qwen3.5:4b'] });
+    expect(await api.fetchAIProviderModels({ provider: 'openai' })).toMatchObject({ success: false, status: 'not_configured' });
+    await expect(api.fetchAIProviderModels({ provider: 'custom', baseUrl: 'http://169.254.169.254/latest' })).rejects.toThrow('Refusing link-local');
+    setReply('api_test_ai_connection', { success: false, status: 'invalid', message: 'API key required', fetchedModels: [] });
+    expect(await api.testAIConnection({ provider: 'openai', model: 'gpt-4o' })).toMatchObject({ success: false, status: 'invalid', message: 'API key required' });
+
+    let fetchCount = 0;
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async (_input: unknown, _init?: unknown) => {
+        fetchCount++;
+        if (fetchCount === 1) return { ok: true, status: 200, json: async () => ({ models: [{ name: 'qwen:latest' }, { model: 'llama:latest' }] }) };
+        if (fetchCount === 2) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'gpt-4o' }, { id: 'text-embedding-3-small' }] }) };
+        return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'pong' } }] }) };
+      },
+    });
+    expect(await api.fetchAIProviderModels({ provider: 'ollama', baseUrl: 'http://localhost:11434/' })).toMatchObject({ success: true, models: ['qwen:latest', 'llama:latest'] });
+    expect(await api.fetchAIProviderModels({ provider: 'custom', baseUrl: 'http://localhost:8000/v1' })).toMatchObject({ success: true, models: ['gpt-4o'] });
+    installWindow(false);
+    const connection = await api.testAIConnection({ provider: 'custom', model: 'gpt-4o', baseUrl: 'http://localhost:8000/v1' });
+    expect(connection).toMatchObject({ success: true, status: 'connected' });
+    expect(fetchCount).toBe(3);
+  });
+
+  test('queries configured browser AI providers using their expected response formats', async () => {
+    installWindow(false);
+    const requests: string[] = [];
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async (input: unknown) => {
+        const url = String(input);
+        requests.push(url);
+        if (url.startsWith('/api/settings/storage')) {
+          return { ok: true, status: 200, json: async () => ({ storageStats: { audioFilesCount: 0 } }) };
+        }
+        if (url.includes('generativelanguage.googleapis.com')) {
+          return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: ' Gemini reply ' }] } }] }) };
+        }
+        if (url.includes('api.anthropic.com')) {
+          return { ok: true, status: 200, json: async () => ({ content: [{ text: ' Claude reply ' }] }) };
+        }
+        if (url.includes('/api/chat')) {
+          return { ok: true, status: 200, json: async () => ({ message: { content: ' Ollama reply ' } }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: ' OpenAI reply ' } }] }) };
+      },
+    });
+
+    const setProvider = (provider: string, baseUrl?: string) => {
+      store.setItem('minomeet_settings_store', JSON.stringify({
+        activeAIProvider: provider,
+        selectedModel: 'default-chat-model',
+        aiProviders: { [provider]: { apiKey: 'unit-test-key', selectedModel: 'provider-chat-model', baseUrl } },
+      }));
+    };
+
+    setProvider('google');
+    expect(await api.queryActiveLLM('What changed?', 'Summarize')).toBe('Gemini reply');
+    setProvider('anthropic');
+    expect(await api.queryActiveLLM('What changed?', 'Summarize')).toBe('Claude reply');
+    setProvider('openai');
+    expect(await api.queryActiveLLM('What changed?', 'Summarize')).toBe('OpenAI reply');
+    setProvider('ollama', 'http://localhost:11434');
+    expect(await api.queryActiveLLM('What changed?', 'Summarize')).toBe('Ollama reply');
+    setProvider('custom', 'http://localhost:8000/v1');
+    expect(await api.queryActiveLLM('What changed?', 'Summarize')).toBe('OpenAI reply');
+    expect(requests.some((url) => url.includes('/chat/completions'))).toBe(true);
+    expect(requests.some((url) => url.endsWith('/api/chat'))).toBe(true);
+  });
+
+  test('discovers cloud provider model catalogs and classifies connection outcomes', async () => {
+    installWindow(false);
+    let connectionStatus = 401;
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async (input: unknown) => {
+        const url = String(input);
+        if (url.endsWith('/chat/completions')) {
+          return { ok: connectionStatus === 200, status: connectionStatus, json: async () => ({ error: { message: 'invalid key' } }), text: async () => 'invalid key' };
+        }
+        if (url.endsWith('/auth/key')) return { ok: true, status: 200, json: async () => ({ data: { label: 'test account' } }) };
+        if (url.includes('generativelanguage.googleapis.com')) {
+          return { ok: true, status: 200, json: async () => ({ models: [
+            { name: 'models/gemini-2.0-flash' }, { name: 'models/gemini-2.5-flash' }, { name: 'models/whisper-gemini' },
+          ] }) };
+        }
+        if (url.includes('anthropic.com')) {
+          return { ok: true, status: 200, json: async () => ({ data: [{ id: 'claude-sonnet' }, { id: 'gpt-4o' }, { id: 'claude-audio' }] }) };
+        }
+        if (url.includes('api.openai.com')) {
+          return { ok: true, status: 200, json: async () => ({ data: [{ id: 'gpt-4o' }, { id: 'o1-mini' }, { id: 'whisper-1' }, { id: 'text-embedding-3-small' }] }) };
+        }
+        if (url.includes('api.groq.com')) {
+          return { ok: true, status: 200, json: async () => ({ data: [{ id: 'llama-3.3-70b-versatile' }, { id: 'whisper-large-v3' }] }) };
+        }
+        if (url.includes('openrouter.ai')) {
+          return { ok: true, status: 200, json: async () => ({ data: [{ id: 'meta-llama/llama-3.3-70b-instruct' }, { id: 'openai/whisper' }] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({ error: { message: 'model missing' } }), text: async () => 'model missing' };
+      },
+    });
+
+    const key = 'unit-test-key';
+    expect(await api.fetchAIProviderModels({ provider: 'openai', apiKey: key })).toMatchObject({ success: true, models: ['gpt-4o', 'o1-mini'] });
+    expect(await api.fetchAIProviderModels({ provider: 'anthropic', apiKey: key })).toMatchObject({ success: true, models: ['claude-sonnet'] });
+    expect(await api.fetchAIProviderModels({ provider: 'google', apiKey: key })).toMatchObject({ success: true, models: ['gemini-2.5-flash', 'gemini-2.0-flash'] });
+    expect(await api.fetchAIProviderModels({ provider: 'groq', apiKey: key })).toMatchObject({ success: true, models: ['llama-3.3-70b-versatile'] });
+    expect(await api.fetchAIProviderModels({ provider: 'openrouter', apiKey: key })).toMatchObject({ success: true, models: ['meta-llama/llama-3.3-70b-instruct'] });
+    expect(await api.fetchAIProviderModels({ provider: 'unlisted-provider', apiKey: key })).toMatchObject({ success: false, status: 'error' });
+
+    expect(await api.testAIConnection({ provider: 'builtin' })).toMatchObject({ success: true, status: 'connected' });
+    expect(await api.testAIConnection({ provider: 'google', apiKey: key })).toMatchObject({ success: true, status: 'connected' });
+    const invalid = await api.testAIConnection({ provider: 'custom', baseUrl: 'http://localhost:8000/v1' });
+    expect(invalid).toMatchObject({ success: false, status: 'invalid' });
+    connectionStatus = 404;
+    const missing = await api.testAIConnection({ provider: 'custom', model: 'missing-model', baseUrl: 'http://localhost:8000/v1' });
+    expect(missing).toMatchObject({ success: false, status: 'error' });
+    expect(missing.message).toContain('not found');
+  });
+
+  test('returns deterministic follow-up drafts and safely merges a valid backup', async () => {
+    installWindow(false);
+    const withSummary = meeting('email-1', {
+      title: 'Launch sync',
+      summary: {
+        date: '2026-12-08', attendees: ['Ari', 'Lee'], summary: 'Prepare a safe launch.', modelUsed: 'Local model',
+        keyDecisions: ['Ship behind a flag'], actionItems: [{ task: 'Write rollback plan', owner: 'Lee', due: 'Friday' }],
+        nextSteps: ['Review the rollout dashboard'],
+      },
+    });
+    store.setItem('minomeet_meetings_store', JSON.stringify([withSummary]));
+    const needsSummary = await api.generateFollowUpEmail('missing-meeting');
+    expect(needsSummary).toMatchObject({ needsSummary: true, modelUsed: 'Not Generated' });
+    const professional = await api.generateFollowUpEmail('email-1', 'professional', undefined, 1);
+    expect(professional.subject).toBe('Meeting recap: Launch sync');
+    expect(professional.body).toContain('Lee: Write rollback plan');
+    expect(professional.modelUsed).toBe('Local model');
+    const actionEmail = await api.generateFollowUpEmail('email-1', 'action-oriented', undefined, 0);
+    expect(actionEmail.subject).toBe('Action items: Launch sync');
+
+    const backup = {
+      meetings: [meeting('restore-1', { title: 'Restored note' })],
+      templates: [{ id: 'custom-imported', name: 'Imported Template', sections: [{ id: 'summary', title: 'Summary', type: 'text' }] }],
+    };
+    const restored = await api.restoreBackup(JSON.stringify(backup));
+    expect(restored).toMatchObject({ success: true, restoredMeetings: 1, restoredTemplates: 1 });
+    expect((await api.getMeetings()).map((row) => row.id)).toContain('restore-1');
+    expect((await api.getTemplates()).map((row) => row.id)).toContain('custom-imported');
+    expect((await api.restoreBackup(JSON.stringify({ meetings: [meeting('restore-1')] }))).restoredMeetings).toBe(0);
+  });
+
+  test('checks release cache, update safety boundary, rate limits, and offline fallback', async () => {
+    installWindow(false);
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async () => ({
+        status: 200,
+        json: async () => ({ tag_name: 'v0.1.31', name: 'Maintenance release', body: 'Fixes', html_url: 'https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31' }),
+      }),
+    });
+    const available = await api.checkUpdate({ currentVersion: '0.1.30', force: true });
+    expect(available).toMatchObject({ status: 'update_available', latestVersion: 'v0.1.31', hasUpdate: true, isCached: false });
+    expect(await api.checkUpdate({ currentVersion: '0.1.30' })).toMatchObject({ status: 'update_available', isCached: true });
+
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async () => ({ status: 200, json: async () => ({ tag_name: 'v0.2.0' }) }),
+    });
+    expect(await api.checkUpdate({ currentVersion: '0.1.30', force: true })).toMatchObject({ status: 'up_to_date', hasUpdate: false });
+
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async () => ({ status: 429 }),
+    });
+    expect(await api.checkUpdate({ currentVersion: '0.1.30', force: true })).toMatchObject({ status: 'rate_limited', hasUpdate: false });
+
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async () => { throw new Error('network offline'); },
+    });
+    expect(await api.checkUpdate({ currentVersion: '0.1.30', force: true })).toMatchObject({ status: 'offline', hasUpdate: false });
+  });
+
+  test('purges old audio paths without deleting saved notes or transcripts', async () => {
+    installWindow(false);
+    const old = meeting('old-recording', {
+      createdAt: '2024-01-01T00:00:00.000Z', audioPath: '/recordings/old.wav',
+      transcript: [{ id: 't-1', text: 'Keep these notes' }],
+    });
+    const recent = meeting('recent-recording', { audioPath: '/recordings/recent.wav' });
+    store.setItem('minomeet_meetings_store', JSON.stringify([old, recent]));
+    expect(await api.purgeRecordings(30)).toMatchObject({ success: true, deletedCount: 1, freedFormatted: '18.0 MB' });
+    const rows = JSON.parse(store.getItem('minomeet_meetings_store') || '[]');
+    expect(rows.find((row: any) => row.id === 'old-recording').audioPath).toBeUndefined();
+    expect(rows.find((row: any) => row.id === 'old-recording').transcript).toEqual(old.transcript);
+    expect(rows.find((row: any) => row.id === 'recent-recording').audioPath).toBe('/recordings/recent.wav');
+    expect(await api.purgeRecordings(0)).toMatchObject({ success: true, deletedCount: 0, freedFormatted: '0 B' });
+  });
+
+  test('uses safe browser defaults and records the native calendar sign-in failure', async () => {
+    installWindow(false);
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: async () => ({ ok: false }) });
+    expect(await api.getCalendarProvidersConfig()).toEqual({ googleConfigured: true, microsoftConfigured: true });
+    expect(await api.getCalendarAccounts()).toEqual([]);
+    expect(await api.getCalendarUseKeychain()).toBe(false);
+    expect(await api.setCalendarUseKeychain(true)).toBe(true);
+    await expect(api.startCalendarSignIn('google')).rejects.toThrow('requires native');
+    expect(await api.getFfmpegStatus()).toMatchObject({ ffmpegOk: true, status: 'ready' });
+    expect(await api.openFolder('models')).toMatchObject({ success: true });
+    expect(defaultSettings.theme).toBe('light');
+  });
+});
