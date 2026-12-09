@@ -351,7 +351,9 @@ export const MeetingProvider: React.FC<{
         return [...filtered, account];
       });
       showToast('Calendar connected', `Signed in as ${account.email}`, 'success');
-      closeModal('connectCalendar');
+      // Closing through closeModal here would read the pre-update "idle" state
+      // and clear the success state set above before the UI can observe it.
+      setModals(prev => ({ ...prev, connectCalendar: false }));
       setCurrentScreen('meetings');
     } catch (err: any) {
       if (signInTimeoutRef.current) {

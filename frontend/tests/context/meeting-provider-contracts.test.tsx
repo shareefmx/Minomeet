@@ -1,0 +1,471 @@
+// SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+// SPDX-License-Identifier: MIT
+
+import React from 'react';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+
+const originalApi = await import('../../src/services/api');
+const originalSpeech = await import('../../src/services/speech');
+const originalInterpreter = await import('../../src/services/interpreter');
+const originalPreferences = await import('../../src/lib/summary-language-preferences');
+
+const calls: Array<{ name: string; args: unknown[] }> = [];
+const handlers = new Map<string, (...args: any[]) => unknown>();
+const defaultSettings = {
+  notifications: true,
+  defaultAudioSource: 'microphone',
+  defaultLanguage: 'English',
+  askToNameMeetings: false,
+  autoSummaryOnConclude: false,
+  saveAudio: false,
+};
+const defaultStorageStats = {
+  audioFilesCount: 0,
+  audioStorageBytes: 0,
+  audioStorageFormatted: '0 B',
+  modelsCount: 0,
+  modelsStorageBytes: 0,
+  modelsStorageFormatted: '0 B',
+  dbSizeBytes: 0,
+  dbSizeFormatted: '0 B',
+  realUploadsPath: '/tmp/uploads',
+  realModelsPath: '/tmp/models',
+  realDataPath: '/tmp/data',
+};
+const defaultMeeting = (id = 'meeting-1', title = 'Planning') => ({
+  id,
+  title,
+  transcript: [{ id: 'line-1', time: '00:01', speaker: 'Ari', text: 'Review the launch plan.' }],
+  duration: '00:01',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  summary: null,
+  summaryStatus: 'not_generated',
+  isPinned: false,
+});
+const defaultTemplate = { id: 'standard', name: 'Standard', sections: [], isDefault: true };
+
+function defaultResponse(name: string, args: unknown[]): unknown {
+  switch (name) {
+    case 'getMeetings': return [];
+    case 'getSettings': return { settings: defaultSettings, storageStats: defaultStorageStats };
+    case 'getStorageStats': return defaultStorageStats;
+    case 'getTranscriptionModels': return { models: [], activeModel: null };
+    case 'getTranscriptionEngineStatus': return { status: 'ready' };
+    case 'getTemplates': return [defaultTemplate];
+    case 'getCalendarAccounts': return [];
+    case 'getCalendarProvidersConfig': return { googleConfigured: true, microsoftConfigured: true };
+    case 'getMeeting': return null;
+    case 'createMeeting': return { ...defaultMeeting('created-1', String((args[0] as any)?.title || 'New meeting')), ...(args[0] as object) };
+    case 'updateMeeting': return { id: args[0], ...(args[1] as object) };
+    case 'createTemplate': return { ...defaultTemplate, ...(args[0] as object), id: (args[0] as any)?.id || 'created-template' };
+    case 'updateTemplate': return { ...defaultTemplate, id: args[0], ...(args[1] as object) };
+    case 'deleteTemplate': return true;
+    case 'setDefaultTemplate': return { id: args[0], name: 'Selected template' };
+    case 'startCalendarSignIn': return { id: 'account-google', provider: args[0], email: 'owner@example.test' };
+    case 'installPythonPackages': return { success: true, output: 'installed' };
+    case 'openFolder': return { path: '/tmp/minomeet' };
+    case 'purgeRecordings': return { message: 'Old recordings removed' };
+    case 'summarize': return { template: 'Standard', sections: [] };
+    default: return undefined;
+  }
+}
+
+const apiMock = new Proxy({}, {
+  get: (_target, property) => {
+    if (typeof property !== 'string') return undefined;
+    return (...args: unknown[]) => {
+      calls.push({ name: property, args });
+      try {
+        return Promise.resolve(handlers.has(property) ? handlers.get(property)!(...args) : defaultResponse(property, args));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+  },
+});
+
+const speechMock = {
+  setAudioSource: async () => undefined,
+  getIsPaused: () => false,
+  startCapture: async () => ({ success: false, hasSystemAudio: false }),
+  stopCapture: async () => null,
+};
+const interpreterMock = {
+  startSession: async () => 'session-1',
+  stopSession: async () => undefined,
+  pauseTranslation: async () => undefined,
+  resumeTranslation: async () => undefined,
+  setMute: async () => undefined,
+  setDirection: async () => undefined,
+  updateGains: async () => undefined,
+  attachMeeting: async () => undefined,
+};
+const preferencesMock = { saveMeetingSummaryLanguage: async () => undefined };
+
+mock.module('../../src/services/api', () => ({ ...originalApi, api: apiMock }));
+mock.module('../../src/services/speech', () => ({ ...originalSpeech, speechService: speechMock }));
+mock.module('../../src/services/interpreter', () => ({ ...originalInterpreter, interpreterService: interpreterMock }));
+mock.module('../../src/lib/summary-language-preferences', () => ({ ...originalPreferences, ...preferencesMock }));
+
+const { MeetingProvider, useMeeting } = await import('../../src/context/MeetingContext');
+const storage = new Map<string, string>();
+const originalStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, String(value)); },
+    removeItem: (key: string) => { storage.delete(key); },
+    clear: () => storage.clear(),
+  },
+});
+
+let current!: ReturnType<typeof useMeeting>;
+let renderer: ReactTestRenderer | undefined;
+function CaptureContext() {
+  current = useMeeting();
+  return null;
+}
+
+const flushPromises = async () => {
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+};
+
+async function mount(initialAccounts?: any[]) {
+  await act(async () => {
+    renderer = create(
+      <MeetingProvider initialAccounts={initialAccounts}>
+        <CaptureContext />
+      </MeetingProvider>,
+    );
+    await flushPromises();
+  });
+}
+
+beforeEach(() => {
+  calls.length = 0;
+  handlers.clear();
+  storage.clear();
+});
+
+afterEach(async () => {
+  if (renderer) {
+    await act(async () => renderer?.unmount());
+    renderer = undefined;
+  }
+});
+
+afterAll(() => {
+  mock.module('../../src/services/api', () => originalApi);
+  mock.module('../../src/services/speech', () => originalSpeech);
+  mock.module('../../src/services/interpreter', () => originalInterpreter);
+  mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
+  if (originalStorageDescriptor) Object.defineProperty(globalThis, 'localStorage', originalStorageDescriptor);
+  else Reflect.deleteProperty(globalThis, 'localStorage');
+  if (originalWindowDescriptor) Object.defineProperty(globalThis, 'window', originalWindowDescriptor);
+  else Reflect.deleteProperty(globalThis, 'window');
+});
+
+describe('MeetingProvider state and navigation', () => {
+  test('loads initial settings, templates and default state', async () => {
+    await mount();
+    expect(current.currentScreen).toBe('home');
+    expect(current.settings as any).toEqual(defaultSettings);
+    expect(current.templates as any).toEqual([defaultTemplate]);
+    expect(current.storageStats as any).toEqual(defaultStorageStats);
+    expect(calls.map(({ name }) => name)).toContain('getMeetings');
+    expect(calls.map(({ name }) => name)).toContain('getCalendarProvidersConfig');
+  });
+
+  test('updates navigation fields and redirects to model settings while closing related modals', async () => {
+    await mount();
+    await act(async () => {
+      current.setCurrentScreen('meetings');
+      current.setSettingsTab('transcription');
+      current.setSearchQuery('quarterly');
+      current.setAudioSource('system');
+      current.openModal('model');
+      current.openModal('ask');
+      current.openModal('email');
+      current.navigateToAIModelSettings();
+    });
+    expect(current.currentScreen).toBe('settings');
+    expect(current.settingsTab).toBe('model');
+    expect(current.searchQuery).toBe('quarterly');
+    expect(current.audioSource).toBe('system');
+    expect(current.modals.model).toBe(false);
+    expect(current.modals.ask).toBe(false);
+    expect(current.modals.email).toBe(false);
+  });
+
+  test('opens and closes modal state, creates a toast and removes it by ID', async () => {
+    await mount();
+    await act(async () => {
+      current.openModal('import');
+      current.openModal('rename');
+      current.showToast('Saved', 'Changes stored.', 'success');
+    });
+    expect(current.modals.import).toBe(true);
+    expect(current.modals.rename).toBe(true);
+    expect(current.toasts).toHaveLength(1);
+    await act(async () => current.removeToast(current.toasts[0].id));
+    expect(current.toasts).toHaveLength(0);
+    await act(async () => current.closeAllModals());
+    expect(Object.values(current.modals).every((open) => !open)).toBe(true);
+  });
+
+  test('suppresses toast notifications when the loaded preference disables them', async () => {
+    handlers.set('getSettings', () => ({ settings: { ...defaultSettings, notifications: false }, storageStats: null }));
+    await mount();
+    await act(async () => {
+      current.showToast('Hidden', 'Notifications are off.');
+      current.sendDesktopNotification('Hidden', 'No desktop notification expected.');
+    });
+    expect(current.toasts).toHaveLength(0);
+  });
+
+  test('persists the meetings navigation hint in local storage', async () => {
+    await mount();
+    expect(current.hasSeenMeetingsNav).toBe(false);
+    await act(async () => current.markMeetingsNavSeen());
+    expect(current.hasSeenMeetingsNav).toBe(true);
+    expect(storage.get('minomeet_has_seen_meetings')).toBe('true');
+  });
+});
+
+describe('calendar account flows', () => {
+  const account = { id: 'account-google', provider: 'google', email: 'owner@example.test' };
+
+  test('uses supplied accounts when the backend has none and reports disabled provider setup', async () => {
+    handlers.set('getCalendarProvidersConfig', () => ({ googleConfigured: false, microsoftConfigured: false }));
+    await mount([account]);
+    expect(current.calendarAccounts as any).toEqual([account]);
+    expect(current.isCalendarConnected).toBe(true);
+    await act(async () => current.startCalendarSignIn('google'));
+    expect(current.calendarSignInState.status).toBe('error');
+    expect(current.calendarSignInState.provider).toBe('google');
+    expect(calls.some(({ name }) => name === 'startCalendarSignIn')).toBe(false);
+  });
+
+  test('connects a calendar account and selects the meetings screen on success', async () => {
+    await mount();
+    await act(async () => {
+      current.openModal('connectCalendar');
+      await current.startCalendarSignIn('google');
+    });
+    expect(current.calendarAccounts as any).toEqual([account]);
+    expect(current.calendarSignInState.status).toBe('success');
+    expect(current.modals.connectCalendar).toBe(false);
+    expect(current.currentScreen).toBe('meetings');
+  });
+
+  test('keeps sign-in errors visible and cancellation returns to idle', async () => {
+    handlers.set('startCalendarSignIn', () => { throw new Error('Provider rejected the request'); });
+    await mount();
+    await act(async () => current.startCalendarSignIn('microsoft'));
+    expect(current.calendarSignInState).toMatchObject({ status: 'error', provider: 'microsoft', error: 'Provider rejected the request' });
+    await act(async () => current.cancelCalendarSignIn());
+    expect(current.calendarSignInState).toEqual({ status: 'idle' });
+    expect(calls.some(({ name }) => name === 'cancelCalendarSignIn')).toBe(true);
+  });
+
+  test('rolls a failed sign-out back and clears the final account after a successful sign-out', async () => {
+    await mount([account]);
+    handlers.set('signOutCalendar', () => { throw new Error('Network unavailable'); });
+    await act(async () => current.signOutCalendarAccount(account.id));
+    expect(current.calendarAccounts as any).toEqual([account]);
+    expect(current.toasts.some(({ title }) => title === 'Failed to sign out')).toBe(true);
+
+    handlers.set('signOutCalendar', () => undefined);
+    await act(async () => current.signOutCalendarAccount(account.id));
+    expect(current.calendarAccounts).toEqual([]);
+    expect(current.currentScreen).toBe('home');
+  });
+});
+
+describe('meeting CRUD and summary state', () => {
+  test('refreshes meetings and preserves a cached transcript when the backend omits it', async () => {
+    const existing = defaultMeeting();
+    handlers.set('getMeetings', () => [existing]);
+    await mount();
+    expect(current.activeMeeting?.id).toBe(existing.id);
+    handlers.set('getMeetings', () => [{ ...existing, title: 'Renamed remotely', transcript: [], summary: { template: 'Notes' } }]);
+    await act(async () => current.refreshMeetings());
+    expect(current.meetings[0].title).toBe('Renamed remotely');
+    expect(current.activeMeeting?.transcript).toEqual(existing.transcript);
+    expect(current.activeMeeting?.summary as any).toEqual({ template: 'Notes' });
+    expect(current.activeMeeting?.summaryStatus).toBe('completed');
+  });
+
+  test('selects a meeting and reconciles its full transcript and summary', async () => {
+    const compact = { ...defaultMeeting(), transcript: [], duration: '00:00' };
+    handlers.set('getMeetings', () => [compact]);
+    handlers.set('getMeeting', () => ({ ...compact, transcript: defaultMeeting().transcript, duration: '02:30', summary: { template: 'Standard' } }));
+    await mount();
+    await act(async () => current.selectMeeting(compact as any));
+    await flushPromises();
+    expect(current.currentScreen).toBe('notes');
+    expect(current.activeMeeting?.duration).toBe('02:30');
+    expect(current.activeMeeting?.summaryStatus).toBe('completed');
+  });
+
+  test('renames a meeting after cleaning controls and whitespace, then updates pin state', async () => {
+    const meeting = defaultMeeting();
+    handlers.set('getMeetings', () => [meeting]);
+    handlers.set('updateMeeting', (_id, updates) => ({ ...meeting, ...(updates as object) }));
+    await mount();
+    await act(async () => current.openRenameModal(meeting as any));
+    await act(async () => current.confirmRenameMeeting('  Q1\n Planning\t '));
+    expect(current.meetings[0].title).toBe('Q1 Planning');
+    expect(current.modals.rename).toBe(false);
+    expect(calls.find(({ name }) => name === 'updateMeeting')?.args[1]).toEqual({ title: 'Q1 Planning' });
+    await act(async () => current.togglePinMeeting(meeting.id));
+    expect(current.meetings[0].isPinned).toBe(true);
+  });
+
+  test('opens delete confirmation and removes the active meeting', async () => {
+    const first = defaultMeeting('meeting-1', 'First');
+    const second = defaultMeeting('meeting-2', 'Second');
+    handlers.set('getMeetings', () => [first, second]);
+    await mount();
+    await act(async () => current.deleteMeeting(first.id));
+    expect(current.meetingToDelete?.id).toBe(first.id);
+    expect(current.modals.delete).toBe(true);
+    await act(async () => current.confirmDeleteMeeting());
+    expect(current.meetings.map(({ id }) => id)).toEqual([second.id]);
+    expect(current.activeMeeting?.id).toBe(second.id);
+    expect(current.currentScreen).toBe('home');
+  });
+
+  test('returns false for absent summary history and safely ignores summary edits without a summary', async () => {
+    await mount();
+    expect(current.hasPreviousSummary()).toBe(false);
+    expect(await current.restorePreviousSummary()).toBe(false);
+    await act(async () => current.updateActiveSummary({ template: 'Changed' }));
+    expect(calls.some(({ name }) => name === 'saveMeetingSummary')).toBe(false);
+  });
+});
+
+describe('models, templates, and recording controls', () => {
+  test('updates transcription model state for pause, resume, stop, delete, and selection', async () => {
+    const model = { id: 'whisper-small', name: 'Whisper Small', status: 'downloading' };
+    let selectedModel = model;
+    handlers.set('getTranscriptionModels', () => ({ models: [selectedModel], activeModel: selectedModel }));
+    await mount();
+    await act(async () => {
+      await current.pauseTranscriptionModel(model.id);
+      await current.resumeTranscriptionModel(model.id);
+      await current.stopTranscriptionModel(model.id);
+    });
+    expect(current.transcriptionModels[0].status).toBe('not_downloaded');
+    handlers.set('selectTranscriptionModel', () => {
+      selectedModel = { ...model, name: 'Whisper Base' };
+      return selectedModel;
+    });
+    await act(async () => current.selectTranscriptionModel(model.id));
+    expect(current.activeTranscriptionModel?.name).toBe('Whisper Base');
+    await act(async () => current.deleteTranscriptionModel(model.id));
+    expect(calls.filter(({ name }) => name === 'deleteTranscriptionModel')).toHaveLength(1);
+  });
+
+  test('creates, updates, deletes, and selects a default template', async () => {
+    await mount();
+    const created = { id: 'custom-1', name: 'Sprint', sections: [] };
+    handlers.set('createTemplate', () => created);
+    let createdResult: unknown;
+    await act(async () => { createdResult = await current.createTemplate({ name: 'Sprint' } as any); });
+    expect(createdResult).toEqual(created);
+    handlers.set('updateTemplate', (_id, updates) => ({ ...created, ...(updates as object) }));
+    let updatedResult: unknown;
+    await act(async () => { updatedResult = await current.updateTemplate(created.id, { name: 'Sprint Review' } as any); });
+    expect(updatedResult).toMatchObject({ name: 'Sprint Review' });
+    await flushPromises();
+    expect(current.templates.find(({ id }) => id === created.id)?.name).toBe('Sprint Review');
+    let deleted: boolean | undefined;
+    await act(async () => { deleted = await current.deleteTemplate(created.id); });
+    expect(deleted).toBe(true);
+    handlers.set('setDefaultTemplate', () => ({ id: 'standard', name: 'Standard' }));
+    await act(async () => current.setDefaultTemplate('standard'));
+    expect(current.templates.every(({ isDefault }) => isDefault === (current.templates[0].id === 'standard'))).toBe(true);
+  });
+
+  test('rolls a failed recording start back to home and resets recording state', async () => {
+    speechMock.startCapture = async () => { throw new Error('No microphone'); };
+    await mount();
+    let startError: unknown;
+    await act(async () => {
+      try {
+        await current.startRecording('mic');
+      } catch (error) {
+        startError = error;
+      }
+    });
+    expect(startError).toBeInstanceOf(Error);
+    expect((startError as Error).message).toBe('No microphone');
+    expect(current.isRecording).toBe(false);
+    expect(current.currentScreen).toBe('home');
+    speechMock.startCapture = async () => ({ success: false, hasSystemAudio: false });
+  });
+
+  test('cancels a recording without creating a meeting', async () => {
+    await mount();
+    await act(async () => {
+      await current.startRecording('mic');
+      await current.cancelRecording();
+    });
+    expect(current.isRecording).toBe(false);
+    expect(current.liveTranscript).toEqual([]);
+    expect(current.currentScreen).toBe('home');
+    expect(calls.some(({ name }) => name === 'createMeeting')).toBe(false);
+  });
+
+  test('updates settings, refreshes storage, and operates on recording folders', async () => {
+    await mount();
+    handlers.set('updateSettings', (updates) => ({ ...defaultSettings, ...(updates as object) }));
+    await act(async () => {
+      await current.updateSettings({ storagePath: '/tmp/recordings' } as any);
+      await current.openStorageFolder('/tmp/recordings');
+      await current.purgeOldRecordings(30);
+    });
+    expect(current.settings?.storagePath).toBe('/tmp/recordings');
+    expect(calls.some(({ name, args }) => name === 'openFolder' && args[0] === '/tmp/recordings')).toBe(true);
+    expect(calls.some(({ name, args }) => name === 'purgeRecordings' && args[0] === 30)).toBe(true);
+  });
+});
+
+describe('interpreter session controls', () => {
+  test('starts a session, applies a safe direction and toggles pause, mute and gains', async () => {
+    await mount();
+    const config = {
+      direction: 'incoming',
+      participantLanguage: 'es',
+      myLanguage: 'en',
+      enableIncomingVoice: true,
+      enableOutgoingVoice: true,
+      masterVolume: 0.8,
+      audioDucking: true,
+    } as any;
+    await act(async () => current.startInterpreter(config));
+    expect(current.interpreterSessionId).toBe('session-1');
+    expect(current.isInterpreterActive).toBe(true);
+    expect(current.interpreterConfig?.enableOutgoingVoice).toBe(false);
+    await act(async () => {
+      await current.toggleInterpreterPause();
+      await current.toggleIncomingMute();
+      await current.toggleOutgoingMute();
+      await current.switchInterpreterDirection('subtitles_only');
+      await current.updateLiveInterpreterGains(0.6, 0.7);
+    });
+    expect(current.isInterpreterPaused).toBe(true);
+    expect(current.isIncomingMuted).toBe(true);
+    expect(current.isOutgoingMuted).toBe(true);
+    expect(current.interpreterConfig?.direction).toBe('subtitles_only');
+    expect(current.interpreterConfig?.incomingTranslatedVolume).toBe(0.7);
+    await act(async () => current.cancelRecording());
+    expect(current.isInterpreterActive).toBe(false);
+  });
+});

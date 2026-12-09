@@ -18,6 +18,14 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>) => {
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
 const { api, defaultSettings, toCanonicalModelId, toTauriModelName } = await import('../../src/services/api');
 
+function requestHostname(url: string): string {
+  try {
+    return new URL(url, 'https://minomeet.test').hostname;
+  } catch {
+    return '';
+  }
+}
+
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
   return {
@@ -449,10 +457,10 @@ describe('API service contracts across native and browser storage', () => {
         if (url.startsWith('/api/settings/storage')) {
           return { ok: true, status: 200, json: async () => ({ storageStats: { audioFilesCount: 0 } }) };
         }
-        if (url.includes('generativelanguage.googleapis.com')) {
+        if (requestHostname(url) === 'generativelanguage.googleapis.com') {
           return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: ' Gemini reply ' }] } }] }) };
         }
-        if (url.includes('api.anthropic.com')) {
+        if (requestHostname(url) === 'api.anthropic.com') {
           return { ok: true, status: 200, json: async () => ({ content: [{ text: ' Claude reply ' }] }) };
         }
         if (url.includes('/api/chat')) {
@@ -496,21 +504,21 @@ describe('API service contracts across native and browser storage', () => {
           return { ok: connectionStatus === 200, status: connectionStatus, json: async () => ({ error: { message: 'invalid key' } }), text: async () => 'invalid key' };
         }
         if (url.endsWith('/auth/key')) return { ok: true, status: 200, json: async () => ({ data: { label: 'test account' } }) };
-        if (url.includes('generativelanguage.googleapis.com')) {
+        if (requestHostname(url) === 'generativelanguage.googleapis.com') {
           return { ok: true, status: 200, json: async () => ({ models: [
             { name: 'models/gemini-2.0-flash' }, { name: 'models/gemini-2.5-flash' }, { name: 'models/whisper-gemini' },
           ] }) };
         }
-        if (url.includes('anthropic.com')) {
+        if (requestHostname(url) === 'api.anthropic.com') {
           return { ok: true, status: 200, json: async () => ({ data: [{ id: 'claude-sonnet' }, { id: 'gpt-4o' }, { id: 'claude-audio' }] }) };
         }
-        if (url.includes('api.openai.com')) {
+        if (requestHostname(url) === 'api.openai.com') {
           return { ok: true, status: 200, json: async () => ({ data: [{ id: 'gpt-4o' }, { id: 'o1-mini' }, { id: 'whisper-1' }, { id: 'text-embedding-3-small' }] }) };
         }
-        if (url.includes('api.groq.com')) {
+        if (requestHostname(url) === 'api.groq.com') {
           return { ok: true, status: 200, json: async () => ({ data: [{ id: 'llama-3.3-70b-versatile' }, { id: 'whisper-large-v3' }] }) };
         }
-        if (url.includes('openrouter.ai')) {
+        if (requestHostname(url) === 'openrouter.ai') {
           return { ok: true, status: 200, json: async () => ({ data: [{ id: 'meta-llama/llama-3.3-70b-instruct' }, { id: 'openai/whisper' }] }) };
         }
         return { ok: false, status: 404, json: async () => ({ error: { message: 'model missing' } }), text: async () => 'model missing' };
