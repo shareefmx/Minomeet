@@ -43,6 +43,7 @@ SPDX-License-Identifier = "MIT"
 path = [
   "*.json",
   "*.lock",
+  "frontend/pnpm-lock.yaml",
   "**/*.backup",
   ".github/workflows/*.txt",
   ".gitignore",
