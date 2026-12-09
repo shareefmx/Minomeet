@@ -95,15 +95,28 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
+      - name: Upload frontend test results to Codecov Test Analytics
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        with:
+          files: frontend/frontend-junit.xml
+          disable_search: true
+          report_type: test_results
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
       - name: Verify deterministic static Next.js build output
         working-directory: frontend
         env:
           SOURCE_DATE_EPOCH: "1700000000"
           NEXT_TELEMETRY_DISABLED: "1"
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+          CODECOV_ENABLE_BUNDLE_ANALYSIS: ${{ secrets.CODECOV_TOKEN != '' }}
         run: |
           rm -rf .next out
           pnpm build
           (cd out && find . -type f | sort | xargs sha256sum) > /tmp/frontend-repro-1.sha
+          unset CODECOV_TOKEN CODECOV_ENABLE_BUNDLE_ANALYSIS
           rm -rf .next out
           pnpm build
           (cd out && find . -type f | sort | xargs sha256sum) > /tmp/frontend-repro-2.sha

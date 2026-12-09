@@ -5,22 +5,22 @@ SPDX-License-Identifier: MIT
 
 # Minomeet Quality and Security Report
 
-**Measurement date:** 2026-12-08
+**Measurement date:** 2026-12-09
 
-**Implementation branch:** `quality/2026-12-08`
-**Base commit:** `beb03e08a11e39c67a77507ae45fd786ef818e8b` (`main` after PR #48)
+**Implementation branch:** `quality/2026-12-09`
+**Base commit:** `ea2e748dcac35fc207dd24f6629311fc6fa16a80` (`main` after PR #50)
 
 ## Current status
 
-The branch improves dependency security, makes both coverage reports usable in Codecov, adds focused regression tests, repairs npm package URLs in generated SBOMs, and aligns Tauri's JavaScript package versions with its resolved Rust plugins so the local Apple Silicon DMG build succeeds. Updater signing remains gated on the release secret. The branch does **not** reach the requested 85% coverage or 8.5 Scorecard targets. Those targets remain visible and informational; the project keeps all production source paths in scope.
+This follow-up adds Codecov Test Analytics for the existing merged Bun JUnit report and Next.js/Webpack bundle analysis during the production build. It retains the earlier dependency security, coverage reporting, SBOM, and Tauri release fixes already merged to `main`. Updater signing remains gated on the release secret. The project does **not** reach the requested 85% coverage or 8.5 Scorecard targets. Those targets remain visible and informational; all production source paths stay in scope.
 
 | Measure | Earlier evidence | Latest local evidence on this branch |
 |---|---:|---:|
-| Codecov main badge | 40% on `main` before this branch | No Codecov result for this branch yet; upload is pending PR CI |
+| Codecov main badge | 40% before PR #50 | No Codecov result for this follow-up branch yet; upload is pending PR CI |
 | Frontend line coverage | 6,786 / 20,603 = 32.94% in the pre-change LCOV run; older `docs/TEST_COVERAGE.md` reported 62.68% under its earlier collection method | 6,808 / 20,626 = **33.01%** |
 | Rust line coverage | Not measured locally before this branch | 18,898 / 43,691 = **43.25%** |
 | Combined observed LCOV lines | Not measured before this branch | 25,706 / 64,317 = **39.97%** (weighted raw LCOV records; Codecov may include additional missed files) |
-| OpenSSF Scorecard | 5.6/10 was the starting result described in the supplied brief; PR #48 later raised the published main result to 7.1/10 | Latest public result remains **7.1/10** for main commit `beb03e08`; this branch has not been scored by the published workflow |
+| OpenSSF Scorecard | 5.6/10 was the starting result described in the supplied brief; the latest measured result before PR #50 was 7.1/10 | Main commit `ea2e748` and this branch have not been rescored by the published workflow |
 
 The historical 62.68% frontend figure came from a different test/coverage collection method and is not directly comparable with the repository-relative merged LCOV produced by the current runner. The current Codecov badge and the local raw LCOV are therefore reported separately. The Codecov denominator cannot be reconstructed from the public badge alone.
 
@@ -31,6 +31,13 @@ The historical 62.68% frontend figure came from a different test/coverage collec
 - Coverage is uploaded with separate `frontend` and `backend` flags. Components report recording, import, summary, settings, storage, and calendar paths without removing any source from the overall denominator.
 - Bun's LCOV report contains line records only: it emits no branch or function records. Rust LCOV reports lines and functions but no branch records in this run. Rust functions measured **1,779 / 4,951 = 35.93%**. Do not read the absence of branch records as 100% branch coverage.
 - The frontend runner now rewrites Bun `SF:src/...` entries to repository paths such as `frontend/src/...`; four regression cases pass. The Rust report is generated with `cargo llvm-cov` and uploaded as an artifact and Codecov report in CI.
+
+## Test Analytics and bundle analysis
+
+- CI already creates a merged `frontend/frontend-junit.xml` from the Bun test batches. The frontend job now uploads that file through the pinned Codecov Action v5 with `report_type: test_results`; the upload runs after test failures unless the job is cancelled and does not turn an analytics outage into a test failure.
+- `@codecov/nextjs-webpack-plugin` is pinned to version `2.0.1`, which supports this repository's Next.js 15 and Webpack 5 versions. Bundle analysis runs only for the first production build when `CODECOV_TOKEN` is present; CI clears the token before the second deterministic build to avoid duplicate uploads.
+- `bundle_analysis` reports an informational status with a 5% warning threshold. It does not gate merges.
+- Test Analytics and bundle data will appear in Codecov after the branch is committed and GitHub Actions uploads the reports; they cannot be measured by the local test/build runs alone.
 
 ### Coverage changes and tests
 

@@ -40,7 +40,11 @@ const INLINE_HEADER_SKIP_PREFIXES = [
   'frontend/src-tauri/binaries/',
 ];
 
-const INLINE_HEADER_SKIP_EXACT = new Set(['vendor/cpal/Cargo.toml.orig']);
+// pnpm rewrites its YAML lockfile and removes inline comments; REUSE.toml carries its attribution.
+const INLINE_HEADER_SKIP_EXACT = new Set([
+  'vendor/cpal/Cargo.toml.orig',
+  'frontend/pnpm-lock.yaml',
+]);
 
 function collectRepoFiles() {
   const tracked = execFileSync('git', ['-C', ROOT, 'ls-files'], { encoding: 'utf8' })
@@ -149,6 +153,7 @@ function main() {
       'SPDX-License-Identifier = "Apache-2.0"',
       'frontend/src-tauri/binaries/ffmpeg*',
       'SPDX-License-Identifier = "LGPL-2.1-or-later"',
+      'frontend/pnpm-lock.yaml',
       'frontend/src-tauri/migrations/*.sql',
       'frontend/public/social-icons.svg',
     ]) {
