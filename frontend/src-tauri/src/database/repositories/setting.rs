@@ -107,7 +107,11 @@ impl SettingsRepository {
             }
         };
 
-        let sqlite_value: Option<&str> = if stored_in_keychain { None } else { Some(api_key) };
+        let sqlite_value: Option<&str> = if stored_in_keychain {
+            None
+        } else {
+            Some(api_key)
+        };
         let query = format!(
             r#"
             INSERT INTO settings (id, provider, model, whisperModel, "{}")
@@ -118,7 +122,10 @@ impl SettingsRepository {
             api_key_column, api_key_column
         );
         // The interpolated column is selected exclusively from the static whitelist above; API values remain bound.
-        sqlx::query(sqlx::AssertSqlSafe(query)).bind(sqlite_value).execute(pool).await?;
+        sqlx::query(sqlx::AssertSqlSafe(query))
+            .bind(sqlite_value)
+            .execute(pool)
+            .await?;
 
         Ok(())
     }
@@ -160,18 +167,19 @@ impl SettingsRepository {
             api_key_column
         );
         // api_key_column is a static identifier selected by the provider whitelist above.
-        let api_key = sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_optional(pool).await?;
+        let api_key = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .fetch_optional(pool)
+            .await?;
         Ok(api_key)
     }
 
     pub async fn get_live_timing_settings(
         pool: &SqlitePool,
     ) -> std::result::Result<LiveSegmentationConfig, sqlx::Error> {
-        let row = sqlx::query_as::<_, TranscriptSetting>(
-            "SELECT * FROM transcript_settings LIMIT 1",
-        )
-        .fetch_optional(pool)
-        .await?;
+        let row =
+            sqlx::query_as::<_, TranscriptSetting>("SELECT * FROM transcript_settings LIMIT 1")
+                .fetch_optional(pool)
+                .await?;
 
         Ok(match row {
             Some(ts) => LiveSegmentationConfig {
@@ -217,7 +225,6 @@ impl SettingsRepository {
                 .fetch_optional(pool)
                 .await?;
         Ok(setting)
-
     }
 
     pub async fn save_transcript_config(
@@ -263,7 +270,11 @@ impl SettingsRepository {
 
         let stored_in_keychain =
             crate::summary::keychain::set_transcript_key(provider, api_key).is_ok();
-        let sqlite_value: Option<&str> = if stored_in_keychain { None } else { Some(api_key) };
+        let sqlite_value: Option<&str> = if stored_in_keychain {
+            None
+        } else {
+            Some(api_key)
+        };
 
         let query = format!(
             r#"
@@ -272,10 +283,15 @@ impl SettingsRepository {
             ON CONFLICT(id) DO UPDATE SET
                 "{}" = $1
             "#,
-            api_key_column, crate::config::DEFAULT_PARAKEET_MODEL, api_key_column
+            api_key_column,
+            crate::config::DEFAULT_PARAKEET_MODEL,
+            api_key_column
         );
         // The interpolated column is selected exclusively from the static provider whitelist above; API values remain bound.
-        sqlx::query(sqlx::AssertSqlSafe(query)).bind(sqlite_value).execute(pool).await?;
+        sqlx::query(sqlx::AssertSqlSafe(query))
+            .bind(sqlite_value)
+            .execute(pool)
+            .await?;
 
         Ok(())
     }
@@ -309,7 +325,9 @@ impl SettingsRepository {
             api_key_column
         );
         // api_key_column is a static identifier selected by the provider whitelist above.
-        let legacy_key: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_optional(pool).await?;
+        let legacy_key: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .fetch_optional(pool)
+            .await?;
         if let Some(ref raw) = legacy_key {
             if !raw.trim().is_empty()
                 && crate::summary::keychain::set_transcript_key(provider, raw).is_ok()
@@ -319,7 +337,9 @@ impl SettingsRepository {
                     api_key_column
                 );
                 // api_key_column remains the whitelisted static identifier selected above.
-                let _ = sqlx::query(sqlx::AssertSqlSafe(clear_q)).execute(pool).await;
+                let _ = sqlx::query(sqlx::AssertSqlSafe(clear_q))
+                    .execute(pool)
+                    .await;
             }
         }
         Ok(legacy_key)
@@ -360,7 +380,9 @@ impl SettingsRepository {
             api_key_column
         );
         // api_key_column is a static identifier selected by the provider whitelist above.
-        sqlx::query(sqlx::AssertSqlSafe(query)).execute(pool).await?;
+        sqlx::query(sqlx::AssertSqlSafe(query))
+            .execute(pool)
+            .await?;
 
         Ok(())
     }
@@ -384,7 +406,7 @@ impl SettingsRepository {
             FROM settings
             WHERE id = '1'
             LIMIT 1
-            "#
+            "#,
         )
         .fetch_optional(pool)
         .await?;
@@ -395,10 +417,12 @@ impl SettingsRepository {
 
                 if let Some(json) = config_json {
                     // Parse JSON into CustomOpenAIConfig
-                    let mut config: CustomOpenAIConfig = serde_json::from_str(&json)
-                        .map_err(|e| sqlx::Error::Protocol(
-                            format!("Invalid JSON in customOpenAIConfig: {}", e).into()
-                        ))?;
+                    let mut config: CustomOpenAIConfig =
+                        serde_json::from_str(&json).map_err(|e| {
+                            sqlx::Error::Protocol(
+                                format!("Invalid JSON in customOpenAIConfig: {}", e).into(),
+                            )
+                        })?;
 
                     if let Some(kc_key) = crate::summary::keychain::get_key("custom-openai") {
                         if !kc_key.trim().is_empty() {
@@ -406,15 +430,18 @@ impl SettingsRepository {
                         }
                     } else if let Some(ref legacy_key) = config.api_key {
                         if !legacy_key.trim().is_empty()
-                            && crate::summary::keychain::set_key("custom-openai", legacy_key).is_ok()
+                            && crate::summary::keychain::set_key("custom-openai", legacy_key)
+                                .is_ok()
                         {
                             let mut scrubbed = config.clone();
                             scrubbed.api_key = None;
                             if let Ok(scrubbed_json) = serde_json::to_string(&scrubbed) {
-                                let _ = sqlx::query("UPDATE settings SET customOpenAIConfig = $1 WHERE id = '1'")
-                                    .bind(scrubbed_json)
-                                    .execute(pool)
-                                    .await;
+                                let _ = sqlx::query(
+                                    "UPDATE settings SET customOpenAIConfig = $1 WHERE id = '1'",
+                                )
+                                .bind(scrubbed_json)
+                                .execute(pool)
+                                .await;
                             }
                         }
                     }
@@ -454,10 +481,9 @@ impl SettingsRepository {
         }
 
         // Serialize scrubbed config to JSON
-        let config_json = serde_json::to_string(&stored_config)
-            .map_err(|e| sqlx::Error::Protocol(
-                format!("Failed to serialize config to JSON: {}", e).into()
-            ))?;
+        let config_json = serde_json::to_string(&stored_config).map_err(|e| {
+            sqlx::Error::Protocol(format!("Failed to serialize config to JSON: {}", e).into())
+        })?;
 
         // Upsert into settings table
         sqlx::query(
@@ -474,5 +500,164 @@ impl SettingsRepository {
         .await?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn test_pool() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::manager::MIGRATOR.run(&pool).await.unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn model_configuration_reads_empty_and_upserts_values() {
+        let pool = test_pool().await;
+        assert!(SettingsRepository::get_model_config(&pool)
+            .await
+            .unwrap()
+            .is_none());
+
+        SettingsRepository::save_model_config(
+            &pool,
+            "ollama",
+            "qwen3.5:4b",
+            "large-v3",
+            Some("http://localhost:11434"),
+        )
+        .await
+        .unwrap();
+        let first = SettingsRepository::get_model_config(&pool)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.provider, "ollama");
+        assert_eq!(first.model, "qwen3.5:4b");
+        assert_eq!(first.whisper_model, "large-v3");
+        assert_eq!(
+            first.ollama_endpoint.as_deref(),
+            Some("http://localhost:11434")
+        );
+        assert!(first.get_custom_openai_config().is_none());
+
+        SettingsRepository::save_model_config(&pool, "openai", "gpt-4o", "base", None)
+            .await
+            .unwrap();
+        let updated = SettingsRepository::get_model_config(&pool)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.provider, "openai");
+        assert_eq!(updated.model, "gpt-4o");
+        assert_eq!(updated.whisper_model, "base");
+        assert!(updated.ollama_endpoint.is_none());
+    }
+
+    #[tokio::test]
+    async fn live_timing_defaults_and_saved_values_are_sanitized() {
+        let pool = test_pool().await;
+        assert_eq!(
+            SettingsRepository::get_live_timing_settings(&pool)
+                .await
+                .unwrap(),
+            LiveSegmentationConfig::default()
+        );
+
+        let saved = SettingsRepository::save_live_timing_settings(
+            &pool,
+            LiveSegmentationConfig {
+                pause_ms: 100,
+                max_seg_ms: 40_000,
+                speaker_change_cut: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved.pause_ms, 1000);
+        assert_eq!(saved.max_seg_ms, 30_000);
+        assert!(!saved.speaker_change_cut);
+        assert_eq!(
+            SettingsRepository::get_live_timing_settings(&pool)
+                .await
+                .unwrap(),
+            saved
+        );
+    }
+
+    #[tokio::test]
+    async fn transcript_configuration_upserts_and_validates_provider_keys() {
+        let pool = test_pool().await;
+        assert!(SettingsRepository::get_transcript_config(&pool)
+            .await
+            .unwrap()
+            .is_none());
+
+        SettingsRepository::save_transcript_config(&pool, "deepgram", "nova-3")
+            .await
+            .unwrap();
+        let first = SettingsRepository::get_transcript_config(&pool)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.provider, "deepgram");
+        assert_eq!(first.model, "nova-3");
+
+        SettingsRepository::save_transcript_config(&pool, "localWhisper", "large-v3")
+            .await
+            .unwrap();
+        let updated = SettingsRepository::get_transcript_config(&pool)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.provider, "localWhisper");
+        assert_eq!(updated.model, "large-v3");
+
+        SettingsRepository::save_transcript_api_key(&pool, "parakeet", "unused")
+            .await
+            .unwrap();
+        assert!(
+            SettingsRepository::get_transcript_api_key(&pool, "parakeet")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            SettingsRepository::save_transcript_api_key(&pool, "unknown", "unused").await,
+            Err(sqlx::Error::Protocol(_))
+        ));
+        assert!(matches!(
+            SettingsRepository::get_transcript_api_key(&pool, "unknown").await,
+            Err(sqlx::Error::Protocol(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn custom_openai_configuration_reports_missing_and_invalid_json() {
+        let pool = test_pool().await;
+        assert!(SettingsRepository::get_custom_openai_config(&pool)
+            .await
+            .unwrap()
+            .is_none());
+
+        SettingsRepository::save_model_config(&pool, "openai", "gpt-4o", "base", None)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE settings SET customOpenAIConfig = ? WHERE id = '1'")
+            .bind("not-json")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            SettingsRepository::get_custom_openai_config(&pool).await,
+            Err(sqlx::Error::Protocol(_))
+        ));
     }
 }

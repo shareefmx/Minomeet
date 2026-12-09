@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+use anyhow::Result;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::mpsc;
-use anyhow::Result;
 
-use super::devices::AudioDevice;
 use super::buffer_pool::AudioBufferPool;
+use super::devices::AudioDevice;
 use super::recording_preferences::AudioCaptureMode;
 
 /// Device type for audio chunks
@@ -222,7 +222,10 @@ impl RecordingState {
         if let Some(pause_start) = self.pause_start.lock().unwrap().take() {
             let pause_duration = pause_start.elapsed();
             *self.total_pause_duration.lock().unwrap() += pause_duration;
-            log::info!("Recording resumed after pause of {:.2}s", pause_duration.as_secs_f64());
+            log::info!(
+                "Recording resumed after pause of {:.2}s",
+                pause_duration.as_secs_f64()
+            );
         }
 
         self.is_paused.store(false, Ordering::SeqCst);
@@ -351,7 +354,9 @@ impl RecordingState {
         }
 
         if let Some(sender) = self.audio_sender.lock().unwrap().as_ref() {
-            sender.send(chunk).map_err(|_| anyhow::anyhow!("Failed to send audio chunk"))?;
+            sender
+                .send(chunk)
+                .map_err(|_| anyhow::anyhow!("Failed to send audio chunk"))?;
 
             // Update statistics
             let mut stats = self.stats.lock().unwrap();
@@ -360,7 +365,9 @@ impl RecordingState {
             Ok(())
         } else {
             // Return an error when no sender is available (pipeline not ready)
-            Err(anyhow::anyhow!("Audio pipeline not ready - no sender available"))
+            Err(anyhow::anyhow!(
+                "Audio pipeline not ready - no sender available"
+            ))
         }
     }
 
@@ -387,12 +394,20 @@ impl RecordingState {
 
             // Track recoverable vs non-recoverable errors separately
             if error.is_recoverable() {
-                let recoverable_count = self.recoverable_error_count.fetch_add(1, Ordering::SeqCst) + 1;
-                log::warn!("Recoverable audio error ({}): {:?}", recoverable_count, error);
+                let recoverable_count =
+                    self.recoverable_error_count.fetch_add(1, Ordering::SeqCst) + 1;
+                log::warn!(
+                    "Recoverable audio error ({}): {:?}",
+                    recoverable_count,
+                    error
+                );
 
                 // Allow more recoverable errors before stopping
                 if recoverable_count >= 10 {
-                    log::error!("Too many recoverable errors ({}), stopping recording", recoverable_count);
+                    log::error!(
+                        "Too many recoverable errors ({}), stopping recording",
+                        recoverable_count
+                    );
                     self.stop_recording();
                 }
             } else {
@@ -412,7 +427,10 @@ impl RecordingState {
 
         // Fallback: stop recording after too many total errors
         if count >= 15 {
-            log::error!("Too many total audio errors ({}), stopping recording", count);
+            log::error!(
+                "Too many total audio errors ({}), stopping recording",
+                count
+            );
             self.stop_recording();
         }
     }
@@ -531,6 +549,260 @@ impl Default for RecordingState {
             recording_start: Mutex::new(None),
             pause_start: Mutex::new(None),
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
+        }
+    }
+}
+
+#[cfg(test)]
+mod state_contract_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn audio_chunk(chunk_id: u64) -> AudioChunk {
+        AudioChunk {
+            data: vec![0.25, -0.25],
+            sample_rate: 48_000,
+            timestamp: 1.0,
+            chunk_id,
+            device_type: DeviceType::Microphone,
+        }
+    }
+
+    #[test]
+    fn default_state_exposes_safe_recording_and_capture_defaults() {
+        let state = RecordingState::default();
+
+        assert!(!state.is_recording());
+        assert!(!state.is_paused());
+        assert!(!state.is_active());
+        assert_eq!(state.get_capture_mode(), AudioCaptureMode::Mixed);
+        assert!(state.get_noise_suppression());
+        assert!(state.get_echo_cancellation());
+        assert!(state.get_auto_gain_control());
+        assert_eq!(state.get_active_backend(), "coreaudio");
+        assert_eq!(state.get_error_count(), 0);
+        assert_eq!(state.get_recoverable_error_count(), 0);
+        assert!(state.get_last_error().is_none());
+        assert!(!state.has_fatal_error());
+        assert!(state.get_recording_duration().is_none());
+        assert!(state.get_active_recording_duration().is_none());
+        assert_eq!(state.get_total_pause_duration(), 0.0);
+        assert!(state.get_current_pause_duration().is_none());
+        assert_eq!(state.get_stats().chunks_processed, 0);
+    }
+
+    #[test]
+    fn recording_pause_resume_and_stop_enforce_valid_transitions() {
+        let state = RecordingState::new();
+
+        assert!(state.pause_recording().is_err());
+        assert!(state.resume_recording().is_err());
+        state.start_recording().unwrap();
+        assert!(state.is_recording());
+        assert!(state.is_active());
+        assert!(state.get_recording_duration().is_some());
+        assert!(state.get_active_recording_duration().is_some());
+        assert!(state.pause_recording().is_ok());
+        assert!(state.is_paused());
+        assert!(!state.is_active());
+        assert!(state.get_current_pause_duration().is_some());
+        assert!(state.pause_recording().is_err());
+
+        state.resume_recording().unwrap();
+        assert!(!state.is_paused());
+        assert!(state.is_active());
+        assert!(state.get_current_pause_duration().is_none());
+        assert!(state.get_total_pause_duration() >= 0.0);
+        assert!(state.resume_recording().is_err());
+
+        state.pause_recording().unwrap();
+        state.stop_recording();
+        assert!(!state.is_recording());
+        assert!(!state.is_paused());
+        assert!(!state.is_active());
+        assert!(state.get_current_pause_duration().is_none());
+    }
+
+    #[test]
+    fn capture_and_filter_settings_round_trip_all_supported_values() {
+        let state = RecordingState::new();
+        for mode in [
+            AudioCaptureMode::Mixed,
+            AudioCaptureMode::Mic,
+            AudioCaptureMode::System,
+        ] {
+            state.set_capture_mode(mode);
+            assert_eq!(state.get_capture_mode(), mode);
+        }
+
+        state.set_noise_suppression(false);
+        state.set_echo_cancellation(false);
+        state.set_auto_gain_control(false);
+        state.set_active_backend("portable-test-backend".to_owned());
+
+        assert!(!state.get_noise_suppression());
+        assert!(!state.get_echo_cancellation());
+        assert!(!state.get_auto_gain_control());
+        assert_eq!(state.get_active_backend(), "portable-test-backend");
+    }
+
+    #[test]
+    fn chunk_sending_updates_statistics_and_respects_pause_and_closed_channels() {
+        let state = RecordingState::new();
+        assert!(state.send_audio_chunk(audio_chunk(1)).is_err());
+
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        state.set_audio_sender(sender);
+        state.start_recording().unwrap();
+        state.send_audio_chunk(audio_chunk(2)).unwrap();
+        let received = receiver.try_recv().unwrap();
+        assert_eq!(received.chunk_id, 2);
+        assert_eq!(received.data, vec![0.25, -0.25]);
+        let stats = state.get_stats();
+        assert_eq!(stats.chunks_processed, 1);
+        assert!(stats.last_activity.is_some());
+
+        state.pause_recording().unwrap();
+        state.send_audio_chunk(audio_chunk(3)).unwrap();
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        state.resume_recording().unwrap();
+        drop(receiver);
+        assert!(state.send_audio_chunk(audio_chunk(4)).is_err());
+
+        state.stop_recording();
+        assert!(state.send_audio_chunk(audio_chunk(5)).is_err());
+    }
+
+    #[test]
+    fn error_callback_counts_errors_and_fatal_errors_stop_recording() {
+        let state = RecordingState::new();
+        let callback_count = Arc::new(AtomicUsize::new(0));
+        let callback_count_ref = callback_count.clone();
+        state.set_error_callback(move |_| {
+            callback_count_ref.fetch_add(1, Ordering::SeqCst);
+        });
+        state.start_recording().unwrap();
+
+        state.report_error(AudioError::ProcessingFailed);
+        assert!(state.is_active());
+        assert_eq!(state.get_error_count(), 1);
+        assert_eq!(state.get_recoverable_error_count(), 1);
+        assert!(!state.has_fatal_error());
+
+        state.report_error(AudioError::PermissionDenied);
+        assert!(!state.is_recording());
+        assert!(state.has_fatal_error());
+        assert_eq!(state.get_error_count(), 2);
+        assert_eq!(state.get_recoverable_error_count(), 1);
+        assert_eq!(callback_count.load(Ordering::SeqCst), 2);
+        assert!(matches!(
+            state.get_last_error(),
+            Some(AudioError::PermissionDenied)
+        ));
+    }
+
+    #[test]
+    fn restart_clears_prior_error_state_and_cleanup_resets_statistics() {
+        let state = RecordingState::new();
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        state.set_audio_sender(sender);
+        state.start_recording().unwrap();
+        state.send_audio_chunk(audio_chunk(1)).unwrap();
+        state.report_error(AudioError::ProcessingFailed);
+        assert_eq!(state.get_error_count(), 1);
+        state.start_recording().unwrap();
+        assert_eq!(state.get_error_count(), 0);
+        assert_eq!(state.get_recoverable_error_count(), 0);
+        assert!(state.get_last_error().is_none());
+
+        state.cleanup();
+        assert!(!state.is_recording());
+        assert_eq!(state.get_error_count(), 0);
+        assert_eq!(state.get_recoverable_error_count(), 0);
+        assert!(state.get_last_error().is_none());
+        assert_eq!(state.get_stats().chunks_processed, 0);
+        assert!(state.get_recording_duration().is_none());
+        assert!(state.get_current_pause_duration().is_none());
+        assert!(state.send_audio_chunk(audio_chunk(2)).is_err());
+    }
+
+    #[test]
+    fn aec_reference_buffer_keeps_latest_samples_and_zero_pads_short_drains() {
+        let state = RecordingState::new();
+        state.feed_aec_reference(&[1.0, 2.0, 3.0]);
+        assert_eq!(state.drain_aec_reference(2), vec![1.0, 2.0]);
+        assert_eq!(state.drain_aec_reference(3), vec![3.0, 0.0, 0.0]);
+
+        let samples: Vec<f32> = (0..48_001).map(|sample| sample as f32).collect();
+        state.feed_aec_reference(&samples);
+        let retained = state.drain_aec_reference(48_000);
+        assert_eq!(retained.len(), 48_000);
+        assert_eq!(retained.first(), Some(&1.0));
+        assert_eq!(retained.last(), Some(&48_000.0));
+    }
+
+    #[test]
+    fn audio_error_messages_and_recoverability_match_each_error_class() {
+        let cases = [
+            (
+                AudioError::DeviceDisconnected,
+                true,
+                "Audio device was disconnected",
+            ),
+            (
+                AudioError::StreamFailed,
+                true,
+                "Audio stream encountered an error",
+            ),
+            (
+                AudioError::ProcessingFailed,
+                true,
+                "Audio processing failed",
+            ),
+            (
+                AudioError::TranscriptionFailed,
+                true,
+                "Speech transcription failed",
+            ),
+            (
+                AudioError::ChannelClosed,
+                false,
+                "Audio channel was closed unexpectedly",
+            ),
+            (
+                AudioError::InitializationFailed,
+                false,
+                "Failed to initialize audio system",
+            ),
+            (
+                AudioError::ConfigurationError,
+                false,
+                "Audio configuration error",
+            ),
+            (
+                AudioError::PermissionDenied,
+                false,
+                "Microphone permission denied",
+            ),
+            (AudioError::BufferOverflow, true, "Audio buffer overflow"),
+            (
+                AudioError::SampleRateUnsupported,
+                false,
+                "Audio sample rate not supported",
+            ),
+        ];
+        for (error, recoverable, message) in cases {
+            assert_eq!(error.is_recoverable(), recoverable);
+            assert_eq!(error.user_message(), message);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let error = AudioError::LinuxCapture("Native capture failed".to_owned());
+            assert!(error.is_recoverable());
+            assert_eq!(error.user_message(), "Native capture failed");
         }
     }
 }
