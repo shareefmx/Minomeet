@@ -1938,6 +1938,131 @@ mod tests {
     }
 
     #[test]
+    fn test_import_validation_rejects_missing_empty_unsupported_and_oversized_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.wav");
+        assert!(validate_audio_file(&missing)
+            .unwrap_err()
+            .to_string()
+            .contains("File does not exist"));
+
+        let empty = dir.path().join("empty.wav");
+        std::fs::write(&empty, []).unwrap();
+        assert!(validate_audio_file(&empty)
+            .unwrap_err()
+            .to_string()
+            .contains("File is empty"));
+
+        let unsupported = dir.path().join("notes.txt");
+        std::fs::write(&unsupported, b"not audio").unwrap();
+        assert!(validate_audio_file(&unsupported)
+            .unwrap_err()
+            .to_string()
+            .contains("Unsupported format: .txt"));
+
+        let oversized = dir.path().join("oversized.mp3");
+        let file = std::fs::File::create(&oversized).unwrap();
+        file.set_len(MAX_FILE_SIZE_BYTES + 1).unwrap();
+        assert!(validate_audio_file(&oversized)
+            .unwrap_err()
+            .to_string()
+            .contains("File too large"));
+    }
+
+    #[test]
+    fn test_media_classification_and_ffmpeg_requirement_follow_file_type() {
+        assert!(has_video_stream(Path::new("meeting.MOV")));
+        assert!(has_video_stream(Path::new("clip.webm")));
+        assert!(!has_video_stream(Path::new("voice.wav")));
+
+        let wav = Path::new("voice.wav");
+        let resolver_called = std::cell::Cell::new(false);
+        ensure_ffmpeg_for_media(wav, || {
+            resolver_called.set(true);
+            Some(PathBuf::from("ffmpeg"))
+        })
+        .unwrap();
+        assert!(
+            !resolver_called.get(),
+            "simple WAV validation must not require FFmpeg"
+        );
+
+        let mp4 = Path::new("meeting.mp4");
+        assert!(ensure_ffmpeg_for_media(mp4, || None)
+            .unwrap_err()
+            .to_string()
+            .contains("Audio converter needed"));
+        ensure_ffmpeg_for_media(mp4, || Some(PathBuf::from("ffmpeg"))).unwrap();
+    }
+
+    #[test]
+    fn test_resolve_model_info_canonicalizes_parakeet_and_labels_whisper_models() {
+        assert_eq!(
+            resolve_model_info(None, None),
+            (
+                "parakeet-tdt-0.6b-v3-int8".to_string(),
+                "Parakeet TDT 0.6B v3 (FastConformer)".to_string()
+            )
+        );
+        assert_eq!(
+            resolve_model_info(Some("whisper-small"), None),
+            ("whisper-small".to_string(), "Whisper small".to_string())
+        );
+        assert_eq!(
+            resolve_model_info(Some("WhIsPeR-custom"), Some("parakeet")),
+            (
+                "parakeet-tdt-0.6b-v3-int8".to_string(),
+                "Parakeet TDT 0.6B v3 (FastConformer)".to_string()
+            )
+        );
+        assert_eq!(
+            resolve_model_info(Some("custom-model"), None),
+            ("custom-model".to_string(), "custom-model".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_await_cancellable_returns_results_errors_and_observes_late_cancellation() {
+        let token = Arc::new(AtomicBool::new(false));
+        assert_eq!(
+            await_cancellable(async { Ok::<_, anyhow::Error>(42) }, &token)
+                .await
+                .unwrap(),
+            42
+        );
+        assert!(
+            await_cancellable(async { Err::<(), _>(anyhow!("decoder failed")) }, &token)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("decoder failed")
+        );
+
+        let pre_cancelled = Arc::new(AtomicBool::new(true));
+        assert!(
+            await_cancellable(std::future::pending::<Result<()>>(), &pre_cancelled)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Import cancelled")
+        );
+
+        let delayed_cancel = Arc::new(AtomicBool::new(false));
+        let cancel_signal = Arc::clone(&delayed_cancel);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            cancel_signal.store(true, Ordering::SeqCst);
+        });
+        assert!(
+            await_cancellable(std::future::pending::<Result<()>>(), &delayed_cancel)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Import cancelled")
+        );
+    }
+
+    #[test]
     fn test_create_transcript_segments_empty() {
         let transcripts: Vec<(String, f64, f64)> = vec![];
         let segments = create_transcript_segments(&transcripts);

@@ -388,10 +388,36 @@ describe('API service contracts across native and browser storage', () => {
     const decisions = await api.askMeetings('What decisions were approved?', 'm-1');
     expect(decisions.answer).toContain('Use a canary rollout');
 
+    const attendees = await api.askMeetings('Who attended this meeting?', 'm-1');
+    expect(attendees.answer).toContain('Jo, Mina');
+    expect(attendees.answer).toContain('Task Ownership Breakdown');
+
+    const timeline = await api.askMeetings('When did this meeting occur?', 'm-1');
+    expect(timeline.answer).toContain('20:00');
+    expect(timeline.answer).toContain('Friday');
+
+    const singleOverview = await api.askMeetings('Summarize this meeting', 'm-1');
+    expect(singleOverview.answer).toContain('Executive Briefing');
+    expect(singleOverview.answer).toContain('The team approved a staged release.');
+
     const allActions = await api.askMeetings('List all tasks across meetings');
     expect(allActions.answer).toContain('Analyzed 1 recorded meetings');
     expect(allActions.answer).toContain('Add rollout metrics');
-  });
+
+    const allDecisions = await api.askMeetings('Show decisions agreed across all meetings');
+    expect(allDecisions.answer).toContain('Confirmed Strategic Decisions Across Meetings');
+    expect(allDecisions.answer).toContain('Use a canary rollout');
+
+    const archiveOverview = await api.askMeetings('Give an overview of the release');
+    expect(archiveOverview.answer).toContain('Cross-Meeting Intelligence Summary');
+    expect(archiveOverview.sources[0].meetingId).toBe('m-1');
+
+    setReply('api_get_meetings', []);
+    expect((await api.askMeetings('Summarize this meeting', 'missing-meeting')).answer)
+      .toContain('selected meeting does not have any notes');
+    expect((await api.askMeetings('Summarize all notes')).answer)
+      .toContain("don't have any meetings recorded");
+  }, 15_000);
 
   test('normalizes native transcript enhancement and title responses and uses safe fallbacks', async () => {
     setReply('transcript_enhance', {
