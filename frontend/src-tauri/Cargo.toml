@@ -150,7 +150,7 @@ rand = "0.8.5"
 aes-gcm = "0.10.3"
 zeroize = { version = "1.9.2", features = ["derive"] }
 rayon = "1.10"
-rubato = "0.15.0"
+rubato = "0.16.2"
 ringbuf = "0.6"
 tempfile = "3.3.0"
 whatlang = "0.16.4"
