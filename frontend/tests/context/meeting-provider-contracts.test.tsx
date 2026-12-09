@@ -4,6 +4,7 @@
 import React from 'react';
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import type { Meeting, MOMSummary } from '../../src/types/meeting';
 
 const originalApi = await import('../../src/services/api');
 const originalSpeech = await import('../../src/services/speech');
@@ -35,16 +36,30 @@ const defaultStorageStats = {
   realModelsPath: '/tmp/models',
   realDataPath: '/tmp/data',
 };
-const defaultMeeting = (id = 'meeting-1', title = 'Planning') => ({
+const defaultMeeting = (id = 'meeting-1', title = 'Planning'): Meeting => ({
   id,
   title,
   transcript: [{ id: 'line-1', time: '00:01', speaker: 'Ari', text: 'Review the launch plan.' }],
   duration: '00:01',
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  summary: null,
   summaryStatus: 'not_generated',
   isPinned: false,
+});
+const momSummary = (overrides: Partial<MOMSummary> = {}): MOMSummary => ({
+  title: 'Planning',
+  date: '2026-01-01',
+  attendees: ['Ari'],
+  summary: 'Meeting notes',
+  keyDecisions: [],
+  actionItems: [],
+  discussionHighlights: [],
+  nextSteps: [],
+  template: 'Standard',
+  language: 'English',
+  modelUsed: 'local',
+  generatedAt: '2026-01-01T00:00:00.000Z',
+  ...overrides,
 });
 const defaultTemplate = { id: 'standard', name: 'Standard', sections: [], isDefault: true };
 
@@ -359,6 +374,87 @@ describe('meeting CRUD and summary state', () => {
     expect(await current.restorePreviousSummary()).toBe(false);
     await act(async () => current.updateActiveSummary({ template: 'Changed' }));
     expect(calls.some(({ name }) => name === 'saveMeetingSummary')).toBe(false);
+  });
+
+  test('guards MOM generation for missing transcripts and an unavailable model', async () => {
+    handlers.set('getSettings', () => ({
+      settings: { ...defaultSettings, activeAIProvider: 'ollama', selectedModel: 'llama3', aiProviders: {} },
+      storageStats: defaultStorageStats,
+    }));
+    await mount();
+    let result: unknown;
+    await act(async () => { result = await current.generateMom('missing'); });
+    expect(result).toBeNull();
+    expect(current.toasts.some((toast) => toast.title === 'Meeting not found')).toBe(true);
+
+    const noTranscript = { ...defaultMeeting('empty-transcript'), transcript: [] };
+    await act(async () => { result = await current.generateMom(noTranscript.id, undefined, { targetMeeting: noTranscript }); });
+    expect(result).toBeNull();
+    expect(current.toasts.some((toast) => toast.title === 'No speech transcript')).toBe(true);
+
+    const modelNotReady = defaultMeeting('model-not-ready');
+    await act(async () => { result = await current.generateMom(modelNotReady.id, undefined, { targetMeeting: modelNotReady }); });
+    expect(result).toBeNull();
+    expect(current.currentScreen).toBe('settings');
+    expect(current.settingsTab).toBe('model');
+    expect(calls.some(({ name }) => name === 'summarize')).toBe(false);
+  });
+
+  test('generates a new MOM and can restore the saved previous summary', async () => {
+    const previous = momSummary({ template: 'Old format', summary: 'Original notes' });
+    const existing = { ...defaultMeeting(), summary: previous, templateId: 'standard' };
+    const generated = momSummary({
+      template: 'Standard', templateId: 'standard', templateName: 'Standard',
+      summary: 'Updated notes', sectionsData: { decisions: ['Ship'] },
+    });
+    handlers.set('getMeetings', () => [existing]);
+    handlers.set('getSettings', () => ({
+      settings: {
+        ...defaultSettings,
+        activeAIProvider: 'builtin-ai',
+        aiProviders: { 'builtin-ai': { status: 'connected' } },
+      },
+      storageStats: defaultStorageStats,
+    }));
+    handlers.set('summarize', () => generated);
+    await mount();
+
+    let result: unknown;
+    await act(async () => { result = await current.generateMom(existing.id, 'standard'); });
+    expect(result).toEqual(generated);
+    expect(current.activeMeeting?.summary).toEqual(generated);
+    expect(current.activeMeeting?.summaryStatus).toBe('completed');
+    expect(calls.find(({ name }) => name === 'summarize')?.args[0]).toMatchObject({
+      meetingId: existing.id, templateId: 'standard', template: 'Standard', agentId: 'mom_synthesis',
+    });
+    expect(current.hasPreviousSummary(existing.id)).toBe(true);
+
+    await act(async () => { expect(await current.restorePreviousSummary(existing.id)).toBe(true); });
+    expect(current.activeMeeting?.summary).toEqual(previous);
+    expect(current.hasPreviousSummary(existing.id)).toBe(false);
+    expect(calls.filter(({ name }) => name === 'saveMeetingSummary')).toHaveLength(2);
+  });
+
+  test('preserves an existing MOM when generation fails and clears the in-flight state', async () => {
+    const existing = { ...defaultMeeting(), summary: momSummary({ template: 'Previous', summary: 'Keep this' }) };
+    handlers.set('getMeetings', () => [existing]);
+    handlers.set('getSettings', () => ({
+      settings: {
+        ...defaultSettings,
+        activeAIProvider: 'builtin-ai',
+        aiProviders: { 'builtin-ai': { status: 'connected' } },
+      },
+      storageStats: defaultStorageStats,
+    }));
+    handlers.set('summarize', () => { throw new Error('provider offline'); });
+    await mount();
+
+    let result: unknown;
+    await act(async () => { result = await current.generateMom(existing.id); });
+    expect(result).toBeNull();
+    expect(current.activeMeeting?.summary).toEqual(existing.summary);
+    expect(current.isGeneratingSummary).toBe(false);
+    expect(current.toasts.some((toast: any) => toast.title === 'Generation failed')).toBe(true);
   });
 });
 

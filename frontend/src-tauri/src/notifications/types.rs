@@ -219,7 +219,10 @@ impl Notification {
 
 #[cfg(test)]
 mod tests {
-    use super::NotificationType;
+    use super::{
+        Notification, NotificationAction, NotificationActionType, NotificationPriority,
+        NotificationTimeout, NotificationType,
+    };
 
     #[test]
     fn system_error_log_label_omits_payload() {
@@ -227,5 +230,75 @@ mod tests {
             NotificationType::SystemError("SYSTEM_ERROR_SECRET".into()).log_label(),
             "system_error"
         );
+    }
+
+    #[test]
+    fn notification_types_labels_builders_and_helpers_are_consistent() {
+        let labels = [
+            (NotificationType::RecordingStarted, "recording_started"),
+            (NotificationType::RecordingStopped, "recording_stopped"),
+            (NotificationType::RecordingPaused, "recording_paused"),
+            (NotificationType::RecordingResumed, "recording_resumed"),
+            (NotificationType::TranscriptionComplete, "transcription_complete"),
+            (NotificationType::MeetingReminder(5), "meeting_reminder"),
+            (NotificationType::SystemError("details".into()), "system_error"),
+            (NotificationType::Test, "test"),
+        ];
+        for (notification_type, expected_label) in labels {
+            assert_eq!(notification_type.log_label(), expected_label);
+        }
+
+        let defaults = Notification::new("Title", "Body", NotificationType::Test);
+        assert!(defaults.id.is_none());
+        assert_eq!(defaults.title, "Title");
+        assert_eq!(defaults.body, "Body");
+        assert!(defaults.sound);
+        assert!(defaults.icon.is_none());
+        assert!(defaults.actions.is_empty());
+        assert!(matches!(defaults.priority, NotificationPriority::Normal));
+        assert!(matches!(defaults.timeout, NotificationTimeout::Default));
+        assert!(matches!(NotificationPriority::default(), NotificationPriority::Normal));
+        assert!(matches!(NotificationTimeout::default(), NotificationTimeout::Default));
+
+        let configured = defaults
+            .with_id("notification-1")
+            .with_icon("icon.png")
+            .with_sound(false)
+            .with_priority(NotificationPriority::Critical)
+            .with_timeout(NotificationTimeout::Never)
+            .add_action(NotificationAction {
+                id: "reply".into(),
+                title: "Reply".into(),
+                action_type: NotificationActionType::Reply,
+            });
+        assert_eq!(configured.id.as_deref(), Some("notification-1"));
+        assert_eq!(configured.icon.as_deref(), Some("icon.png"));
+        assert!(!configured.sound);
+        assert!(matches!(configured.priority, NotificationPriority::Critical));
+        assert!(matches!(configured.timeout, NotificationTimeout::Never));
+        assert_eq!(configured.actions.len(), 1);
+        assert!(matches!(configured.actions[0].action_type, NotificationActionType::Reply));
+        let button_action = NotificationActionType::Button;
+        assert!(matches!(button_action, NotificationActionType::Button));
+
+        let started_named = Notification::recording_started(Some("Planning".into()));
+        assert!(started_named.body.contains("Planning"));
+        assert!(matches!(started_named.priority, NotificationPriority::High));
+        assert!(matches!(started_named.timeout, NotificationTimeout::Seconds(5)));
+        let started_generic = Notification::recording_started(None);
+        assert!(started_generic.body.contains("inform others"));
+        assert!(Notification::recording_stopped().body.contains("stopped and saved"));
+        assert!(Notification::recording_paused().body.contains("paused"));
+        assert!(Notification::recording_resumed().body.contains("resumed"));
+        assert!(Notification::transcription_complete(Some("/tmp/out.txt".into())).body.contains("/tmp/out.txt"));
+        assert_eq!(Notification::transcription_complete(None).body, "Transcription has been completed");
+        assert!(Notification::meeting_reminder(15, Some("Planning".into())).body.contains("'Planning'"));
+        assert_eq!(Notification::meeting_reminder(5, None).body, "Meeting starts in 5 minutes");
+        let error = Notification::system_error("disk full");
+        assert_eq!(error.title, "Minomeet Error");
+        assert_eq!(error.body, "disk full");
+        assert!(matches!(error.priority, NotificationPriority::Critical));
+        assert!(matches!(error.timeout, NotificationTimeout::Never));
+        assert!(Notification::test_notification().body.contains("verify the system"));
     }
 }

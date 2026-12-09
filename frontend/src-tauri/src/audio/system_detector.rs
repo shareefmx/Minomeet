@@ -437,6 +437,66 @@ impl SystemAudioDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+
+    #[tokio::test]
+    async fn background_task_starts_once_and_stop_clears_its_handles() {
+        let mut background = BackgroundTask::default();
+        let starts = Arc::new(AtomicUsize::new(0));
+        let first_starts = Arc::clone(&starts);
+        background.start(move |_running, _stop_rx| {
+            Box::pin(async move {
+                first_starts.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+            })
+        });
+        let handle_id = background.handle.as_ref().unwrap().id();
+
+        let second_starts = Arc::clone(&starts);
+        background.start(move |_running, _stop_rx| {
+            Box::pin(async move {
+                second_starts.fetch_add(1, Ordering::SeqCst);
+            })
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert_eq!(background.handle.as_ref().unwrap().id(), handle_id);
+
+        background.stop();
+        assert!(background.handle.is_none());
+        assert!(background.stop_sender.is_none());
+        background.stop();
+    }
+
+    #[test]
+    fn callback_receives_system_audio_events() {
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = Arc::clone(&events);
+        let callback = new_system_audio_callback(move |event| {
+            observed.lock().unwrap().push(event);
+        });
+
+        callback(SystemAudioEvent::SystemAudioStarted(vec!["browser".into()]));
+        callback(SystemAudioEvent::SystemAudioStopped);
+        let events = events.lock().unwrap();
+        assert!(matches!(&events[0], SystemAudioEvent::SystemAudioStarted(apps) if apps == &["browser"]));
+        assert!(matches!(events[1], SystemAudioEvent::SystemAudioStopped));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn detector_state_debounces_output_activity_changes() {
+        let mut state = DetectorState::new();
+        assert!(!state.should_trigger(false));
+
+        state.last_change -= Duration::from_secs(1);
+        assert!(state.should_trigger(true));
+        assert!(!state.should_trigger(true));
+
+        state.last_change -= Duration::from_secs(1);
+        assert!(state.should_trigger(false));
+        assert!(!state.should_trigger(false));
+    }
 
     #[tokio::test]
     #[ignore] // Only run manually as it requires audio hardware

@@ -220,7 +220,7 @@ static TRANSCRIPTION_TASK: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static TRANSCRIPT_LISTENER_ID: Mutex<Option<tauri::EventId>> = Mutex::new(None);
 
 #[cfg(test)]
-static RECORDING_COMMANDS_TEST_LOCK: Mutex<()> = Mutex::new(());
+static RECORDING_COMMANDS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE: &str =
     "TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED";
@@ -2762,7 +2762,7 @@ mod idle_command_tests {
 
     #[tokio::test]
     async fn recording_commands_cover_idle_and_active_state_transitions() {
-        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().unwrap();
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
         struct Reset(Option<RecordingManager>);
         impl Drop for Reset {
             fn drop(&mut self) {
@@ -2923,7 +2923,7 @@ mod idle_command_tests {
 
     #[tokio::test]
     async fn transcript_update_listener_filters_bad_and_partial_events() {
-        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().unwrap();
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
         let app = tauri::test::mock_app();
         register_transcript_update_listener(&app.handle().clone());
         let listener_id = TRANSCRIPT_LISTENER_ID.lock().unwrap().unwrap();
@@ -2987,6 +2987,60 @@ mod idle_command_tests {
             RecordingStartError::TranscriptionRuntime(anyhow::anyhow!("runtime init failed")),
         );
         assert_eq!(runtime, TRANSCRIPTION_RUNTIME_START_ERROR_CODE);
+    }
+
+    #[tokio::test]
+    async fn stop_command_admission_handles_idle_missing_manager_and_stale_sessions() {
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
+        struct Reset {
+            manager: Option<RecordingManager>,
+            generation: u64,
+        }
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                *RECORDING_MANAGER.lock().unwrap() = self.manager.take();
+                START_GENERATION.store(self.generation, Ordering::SeqCst);
+                IS_RECORDING.store(false, Ordering::SeqCst);
+                IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
+            }
+        }
+
+        let previous_manager = RECORDING_MANAGER.lock().unwrap().take();
+        let previous_generation = START_GENERATION.load(Ordering::SeqCst);
+        let _reset = Reset { manager: previous_manager, generation: previous_generation };
+        IS_RECORDING.store(false, Ordering::SeqCst);
+        IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
+        let app = tauri::test::mock_app();
+        let args = || RecordingArgs { save_path: String::new() };
+
+        let idle_generation = START_GENERATION.load(Ordering::SeqCst);
+        assert_eq!(stop_recording(app.handle().clone(), args()).await.unwrap(), StopOutcome::NotActive);
+        assert_eq!(START_GENERATION.load(Ordering::SeqCst), idle_generation + 1);
+        assert!(!IS_RECORDING_STOPPING.load(Ordering::SeqCst));
+
+        IS_RECORDING.store(true, Ordering::SeqCst);
+        let missing_manager = stop_recording(app.handle().clone(), args()).await.unwrap_err();
+        assert_eq!(missing_manager, "Active recording has no recording manager");
+        assert!(!IS_RECORDING_STOPPING.load(Ordering::SeqCst));
+        IS_RECORDING.store(false, Ordering::SeqCst);
+
+        let manager = RecordingManager::new();
+        let current_session = Arc::clone(manager.get_state());
+        current_session.start_recording().unwrap();
+        *RECORDING_MANAGER.lock().unwrap() = Some(manager);
+        IS_RECORDING.store(true, Ordering::SeqCst);
+        let current_generation = START_GENERATION.load(Ordering::SeqCst);
+        let stale_session = Arc::new(super::super::RecordingState::new());
+        let outcome = stop_recording_for_session(app.handle().clone(), args(), Some(&stale_session))
+            .await
+            .unwrap();
+        assert_eq!(outcome, StopOutcome::NotActive);
+        assert_eq!(START_GENERATION.load(Ordering::SeqCst), current_generation);
+        assert!(!IS_RECORDING_STOPPING.load(Ordering::SeqCst));
+        assert!(RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|manager| {
+            Arc::ptr_eq(manager.get_state(), &current_session)
+        }));
+        current_session.stop_recording();
     }
 }
 
@@ -3324,7 +3378,7 @@ mod linux_recovery_tests {
 
     #[tokio::test]
     async fn stale_disconnect_cannot_take_a_replacement_microphone() {
-        let _global_guard = RECORDING_COMMANDS_TEST_LOCK.lock().unwrap();
+        let _global_guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
         struct Reset {
             manager: Option<RecordingManager>,
             worker: tokio::task::AbortHandle,

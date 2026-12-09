@@ -113,6 +113,14 @@ impl<R: Runtime> ConsentManager<R> {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn with_settings_path(app_handle: AppHandle<R>, settings_path: PathBuf) -> Self {
+        Self {
+            app_handle,
+            settings_path,
+        }
+    }
+
     /// Get the path where notification settings are stored
     fn get_settings_path() -> Result<PathBuf> {
         let mut path = dirs::config_dir()
@@ -276,5 +284,123 @@ pub fn merge_with_defaults(partial: NotificationSettings) -> NotificationSetting
         consent_given: partial.consent_given,
         manual_dnd_mode: partial.manual_dnd_mode,
         notification_preferences: partial.notification_preferences,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        get_default_settings, merge_with_defaults, validate_settings, ConsentManager,
+        NotificationPreferences, NotificationSettings,
+    };
+
+    fn temporary_settings_path() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "minomeet-notification-settings-{}-{}.json",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ))
+    }
+
+    #[test]
+    fn default_settings_validate_and_invalid_reminder_is_rejected() {
+        let defaults = get_default_settings();
+        assert!(defaults.recording_notifications);
+        assert!(defaults.time_based_reminders);
+        assert!(defaults.meeting_reminders);
+        assert!(defaults.respect_do_not_disturb);
+        assert!(defaults.notification_sound);
+        assert!(!defaults.system_permission_granted);
+        assert!(!defaults.consent_given);
+        assert!(!defaults.manual_dnd_mode);
+        assert_eq!(defaults.notification_preferences.meeting_reminder_minutes, [15, 5]);
+        validate_settings(&defaults).unwrap();
+
+        let mut invalid = defaults;
+        invalid.notification_preferences.meeting_reminder_minutes = vec![1441];
+        assert!(validate_settings(&invalid).unwrap_err().to_string().contains("1440 minutes"));
+    }
+
+    #[test]
+    fn merge_preserves_all_supplied_notification_preferences() {
+        let partial = NotificationSettings {
+            recording_notifications: false,
+            time_based_reminders: false,
+            meeting_reminders: false,
+            respect_do_not_disturb: false,
+            notification_sound: false,
+            system_permission_granted: true,
+            consent_given: true,
+            manual_dnd_mode: true,
+            notification_preferences: NotificationPreferences {
+                show_recording_started: true,
+                show_recording_stopped: true,
+                show_recording_paused: false,
+                show_recording_resumed: false,
+                show_transcription_complete: false,
+                show_meeting_reminders: false,
+                show_system_errors: false,
+                meeting_reminder_minutes: vec![30],
+            },
+        };
+
+        let merged = merge_with_defaults(partial);
+        assert!(!merged.recording_notifications);
+        assert!(!merged.time_based_reminders);
+        assert!(!merged.meeting_reminders);
+        assert!(!merged.respect_do_not_disturb);
+        assert!(!merged.notification_sound);
+        assert!(merged.system_permission_granted);
+        assert!(merged.consent_given);
+        assert!(merged.manual_dnd_mode);
+        assert_eq!(merged.notification_preferences.meeting_reminder_minutes, [30]);
+    }
+
+    #[tokio::test]
+    async fn consent_manager_loads_saves_and_falls_back_safely() {
+        let app = tauri::test::mock_app();
+        let path = temporary_settings_path();
+        let manager = ConsentManager {
+            app_handle: app.handle().clone(),
+            settings_path: path.clone(),
+        };
+
+        assert!(!manager.has_consent().await);
+        assert!(!manager.has_system_permission().await);
+        assert!(!manager.should_show_notifications().await);
+        let initialized = manager.initialize_on_first_launch().await.unwrap();
+        assert!(!initialized.consent_given);
+        assert_eq!(manager.load_settings().await.unwrap().notification_preferences.meeting_reminder_minutes, [15, 5]);
+
+        manager.set_consent(true).await.unwrap();
+        manager.set_system_permission(true).await.unwrap();
+        assert!(manager.has_consent().await);
+        assert!(manager.has_system_permission().await);
+        assert!(manager.should_show_notifications().await);
+
+        manager.set_dnd_mode(true).await.unwrap();
+        assert!(!manager.should_show_notifications().await);
+        manager.set_dnd_mode(false).await.unwrap();
+        manager
+            .update_preferences(NotificationPreferences {
+                show_recording_started: true,
+                ..NotificationPreferences::default()
+            })
+            .await
+            .unwrap();
+        let migrated = manager.get_settings_with_migration().await.unwrap();
+        assert!(migrated.consent_given);
+        assert!(migrated.system_permission_granted);
+        assert!(migrated.notification_preferences.show_recording_started);
+        assert_eq!(manager.initialize_on_first_launch().await.unwrap().consent_given, true);
+
+        tokio::fs::write(&path, "not valid json").await.unwrap();
+        assert!(manager.load_settings().await.is_err());
+        assert!(!manager.has_consent().await);
+        assert!(!manager.should_show_notifications().await);
+        manager.set_consent(true).await.unwrap();
+        assert!(manager.has_consent().await);
+
+        tokio::fs::remove_file(path).await.unwrap();
     }
 }

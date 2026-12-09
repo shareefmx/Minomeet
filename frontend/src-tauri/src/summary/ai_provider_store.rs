@@ -27,6 +27,10 @@ static AI_HEALTH_STATE: Lazy<RwLock<AiHealthState>> =
 static REPAIR_NOTICE_ONCE: Lazy<RwLock<Option<String>>> =
     Lazy::new(|| RwLock::new(None));
 
+#[cfg(test)]
+pub(crate) static AI_HEALTH_TEST_LOCK: Lazy<tokio::sync::Mutex<()>> =
+    Lazy::new(|| tokio::sync::Mutex::new(()));
+
 pub fn get_cached_health_state() -> AiHealthState {
     AI_HEALTH_STATE
         .read()
@@ -1141,11 +1145,6 @@ pub async fn api_query_default_llm<R: Runtime>(
 mod tests {
     use super::*;
 
-    // These status tests share the process-wide AI health cache. Serialize them so
-    // parallel test execution cannot clear or replace another test's cache state.
-    static HEALTH_STATE_TEST_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
-        once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
-
     #[test]
     fn test_mask_api_key_openai_format() {
         assert_eq!(mask_api_key("sk-1234567890abcdef"), "sk-...cdef");
@@ -1243,7 +1242,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_default_llm_status_truthful_readiness() {
-        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
         clear_cached_health_state();
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
@@ -1264,12 +1263,12 @@ mod tests {
             .await
             .unwrap();
         let status = get_default_llm_status_from_pool(&pool, false).await.unwrap();
-        assert_eq!(status.ready, false);
+        assert!(!status.ready);
         assert_eq!(status.provider_name, "Built-in Neural AI (Local)");
         assert_eq!(status.reason, Some("Built-in model not installed".to_string()));
 
         let status_ready = get_default_llm_status_from_pool(&pool, true).await.unwrap();
-        assert_eq!(status_ready.ready, true);
+        assert!(status_ready.ready);
         assert_eq!(status_ready.reason, None);
 
         sqlx::query("UPDATE settings SET provider = 'openai', model = 'gpt-4o' WHERE id = '1'")
@@ -1277,7 +1276,7 @@ mod tests {
             .await
             .unwrap();
         let status_api = get_default_llm_status_from_pool(&pool, false).await.unwrap();
-        assert_eq!(status_api.ready, false);
+        assert!(!status_api.ready);
         assert_eq!(status_api.provider_name, "OpenAI");
         assert_eq!(status_api.kind, "cloud");
         assert_eq!(status_api.model_display_name, "GPT-4o");
@@ -1308,7 +1307,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_builtin_model_ready_clears_stale_not_installed_health_cache() {
-        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
             "CREATE TABLE settings (
@@ -1333,7 +1332,7 @@ mod tests {
 
         // Once disk check reports the model is ready, status must become ready and heal the stale cache
         let status = get_default_llm_status_from_pool(&pool, true).await.unwrap();
-        assert_eq!(status.ready, true);
+        assert!(status.ready);
         assert_eq!(status.reason, None);
         assert_eq!(status.last_ok, Some(true));
         assert_eq!(status.last_error, None);
@@ -1472,7 +1471,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_default_status_custom_endpoint_empty_values_and_health_override() {
-        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
         clear_cached_health_state();
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
@@ -1532,7 +1531,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_default_llm_commands_return_status_and_normalized_not_ready_error() {
-        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
         clear_cached_health_state();
         let dir = tempfile::tempdir().unwrap();
         let db = crate::database::manager::DatabaseManager::new(

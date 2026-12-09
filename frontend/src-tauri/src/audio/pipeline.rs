@@ -1435,7 +1435,7 @@ impl AudioPipelineManager {
 
 #[cfg(test)]
 mod tests {
-    use super::{PipelineLogStats, VadOperation};
+    use super::{AudioMixerRingBuffer, DeviceType, PipelineLogStats, ProfessionalAudioMixer, VadOperation};
 
     #[test]
     fn logging_pipeline_diagnostics_aggregate_and_reset() {
@@ -1465,6 +1465,61 @@ mod tests {
         assert_eq!(reset.vad_process_inference_failures, 0);
         assert_eq!(reset.vad_flush_invalid_data_failures, 0);
         assert_eq!(reset.vad_flush_inference_failures, 0);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn ring_buffer_waits_for_active_streams_extracts_windows_and_tracks_overflow() {
+        let mut ring = AudioMixerRingBuffer::new(10_000);
+        let window = ring.window_size_samples;
+        ring.add_samples(DeviceType::Microphone, vec![0.25; window]);
+        ring.add_samples(DeviceType::System, vec![0.5; window - 1]);
+        assert!(!ring.can_mix());
+        assert!(ring.extract_window().is_none());
+
+        ring.add_samples(DeviceType::System, vec![0.5]);
+        assert!(ring.can_mix());
+        let (mic, system) = ring.extract_window().unwrap();
+        assert_eq!(mic, vec![0.25; window]);
+        assert_eq!(system, vec![0.5; window]);
+        assert_eq!(ring.take_dropped_samples(), (0, 0));
+
+        ring.max_buffer_size = window * 2;
+        ring.add_samples(DeviceType::Microphone, vec![0.75; window * 2 + 5]);
+        ring.add_samples(DeviceType::System, vec![0.5; window * 2 + 1]);
+        assert_eq!(ring.mic_buffer.len(), ring.max_buffer_size);
+        assert_eq!(ring.system_buffer.len(), ring.max_buffer_size);
+        assert_eq!(ring.take_dropped_samples(), (5, 1));
+        assert_eq!(ring.take_dropped_samples(), (0, 0));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn ring_buffer_flushes_a_stalled_counterpart_with_silence() {
+        let mut ring = AudioMixerRingBuffer::new(10_000);
+        let window = ring.window_size_samples;
+        ring.add_samples(DeviceType::Microphone, vec![0.75; window * 2]);
+        ring.add_samples(DeviceType::System, vec![0.25; window / 2]);
+
+        assert!(ring.can_mix());
+        let (mic, system) = ring.extract_window().unwrap();
+        assert_eq!(mic, vec![0.75; window]);
+        assert!(system.iter().all(|sample| *sample == 0.0));
+        ring.add_samples(DeviceType::System, vec![0.25; window / 2]);
+        let (remaining_mic, recovered_system) = ring.extract_window().unwrap();
+        assert_eq!(remaining_mic, vec![0.75; window]);
+        assert_eq!(recovered_system, vec![0.25; window]);
+        assert!(ring.mic_buffer.is_empty());
+    }
+
+    #[test]
+    fn professional_mixer_handles_unequal_channels_and_soft_clipping() {
+        let mut mixer = ProfessionalAudioMixer::new(48_000);
+        assert_eq!(
+            mixer.mix_window(&[0.75, -0.75, 0.25], &[-0.75, -0.75, 2.0]),
+            vec![0.0, -1.0, 1.0]
+        );
+        assert_eq!(mixer.mix_window(&[0.2], &[0.3, 0.4]), vec![0.5, 0.4]);
     }
 }
 

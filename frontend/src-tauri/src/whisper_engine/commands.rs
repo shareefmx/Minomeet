@@ -3,7 +3,7 @@
 
 use crate::whisper_engine::{is_download_cancelled, CancelDownloadOutcome, ModelInfo, WhisperEngine};
 use std::sync::{Arc, Mutex};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{command, Emitter, Manager, AppHandle, Runtime};
 use crate::config::WHISPER_MODEL_CATALOG;
 
@@ -76,13 +76,16 @@ pub async fn whisper_get_available_models() -> Result<Vec<ModelInfo>, String> {
 /// Discover Whisper models by scanning the models directory directly
 /// Used when the Whisper engine isn't initialized (e.g., when using Parakeet for live transcription)
 fn discover_models_standalone() -> Result<Vec<ModelInfo>, String> {
-    use crate::whisper_engine::ModelStatus;
-
     let models_dir = get_models_directory()
         .ok_or_else(|| "Models directory not initialized".to_string())?;
+    discover_models_standalone_in_dir(&models_dir)
+}
+
+fn discover_models_standalone_in_dir(models_dir: &Path) -> Result<Vec<ModelInfo>, String> {
+    use crate::whisper_engine::ModelStatus;
 
     // Whisper models are stored directly in the models directory (not in a whisper subdirectory)
-    let whisper_dir = models_dir.clone();
+    let whisper_dir = models_dir;
 
     log::info!("Scanning for Whisper models in: {}", whisper_dir.display());
 
@@ -543,4 +546,34 @@ pub async fn open_models_folder() -> Result<(), String> {
 
     log::info!("Opened models folder: {}", folder_path);
     Ok(())
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+    use crate::whisper_engine::ModelStatus;
+
+    #[test]
+    fn standalone_discovery_reports_missing_and_installed_catalog_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing_models = discover_models_standalone_in_dir(dir.path()).unwrap();
+        assert_eq!(missing_models.len(), WHISPER_MODEL_CATALOG.len());
+        assert!(missing_models
+            .iter()
+            .all(|model| matches!(model.status, ModelStatus::Missing)));
+
+        let tiny = missing_models
+            .iter()
+            .find(|model| model.name == "tiny")
+            .unwrap();
+        std::fs::write(&tiny.path, vec![0_u8; 1024 * 1024]).unwrap();
+        let installed_models = discover_models_standalone_in_dir(dir.path()).unwrap();
+        assert!(installed_models.iter().any(|model| {
+            model.name == "tiny" && matches!(model.status, ModelStatus::Available)
+        }));
+        assert!(installed_models
+            .iter()
+            .filter(|model| model.name != "tiny")
+            .all(|model| { matches!(model.status, ModelStatus::Missing) }));
+    }
 }

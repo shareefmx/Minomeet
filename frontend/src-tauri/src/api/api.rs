@@ -1985,7 +1985,10 @@ mod external_url_tests {
         )
         .await
         .unwrap();
-        let app = tauri::test::mock_app();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
         app.manage(AppState { db_manager: db });
         (dir, app)
     }
@@ -2537,5 +2540,85 @@ mod external_url_tests {
         .await
         .unwrap_err();
         assert!(error.starts_with("Invalid transcript data format:"));
+    }
+
+    #[tokio::test]
+    async fn transcript_save_persists_typed_segments_and_rejects_uncontained_recording_paths() {
+        let (_dir, app) = test_app().await;
+        let response = api_save_transcript(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "Coverage transcript".into(),
+            vec![serde_json::json!({
+                "id": "coverage-segment",
+                "text": "Persisted transcript text",
+                "timestamp": "00:02",
+                "audio_start_time": 2.0,
+                "audio_end_time": 3.25,
+                "duration": 1.25,
+                "speaker": "Sam",
+            })],
+            Some("../outside-recordings".into()),
+            None,
+            Some("coverage-transcript".into()),
+            Some(3.25),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response["status"], "success");
+        assert_eq!(response["meeting_id"], "coverage-transcript");
+        assert!(response["folder_path"].is_null());
+
+        let app_state = app.state::<AppState>();
+        let pool = app_state.db_manager.pool();
+        let row: (String, String, Option<f64>, Option<f64>, Option<String>) = sqlx::query_as(
+            "SELECT transcript, timestamp, audio_start_time, audio_end_time, speaker FROM transcripts WHERE id = 'coverage-transcript:coverage-segment'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(row.0, "Persisted transcript text");
+        assert_eq!(row.1, "00:02");
+        assert_eq!(row.2, Some(2.0));
+        assert_eq!(row.3, Some(3.25));
+        assert_eq!(row.4.as_deref(), Some("Sam"));
+    }
+
+    #[tokio::test]
+    async fn meeting_title_save_rejects_blank_input_and_sanitizes_and_truncates_titles() {
+        let (_dir, app) = test_app().await;
+        let blank = api_save_meeting_title(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "title-blank".into(),
+            " \n\t ".into(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(blank, "Meeting title cannot be empty");
+
+        let title = format!("  Release\n  readiness\u{0007} {}  ", "x".repeat(130));
+        let response = api_save_meeting_title(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "title-sanitized".into(),
+            title,
+            None,
+        )
+        .await
+        .unwrap();
+        let saved_title = response["title"].as_str().unwrap();
+        assert!(saved_title.starts_with("Release readiness "));
+        assert_eq!(saved_title.chars().count(), 120);
+
+        let app_state = app.state::<AppState>();
+        let pool = app_state.db_manager.pool();
+        let stored: String = sqlx::query_scalar("SELECT title FROM meetings WHERE id = 'title-sanitized'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, saved_title);
     }
 }

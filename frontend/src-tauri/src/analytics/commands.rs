@@ -374,3 +374,72 @@ pub async fn is_analytics_session_active() -> bool {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn analytics_commands_handle_uninitialized_and_initialized_client() {
+        disable_analytics().await.unwrap();
+        assert!(!is_analytics_enabled().await);
+        assert!(!is_analytics_session_active().await);
+
+        assert!(track_event("event".into(), None).await.is_err());
+        assert!(identify_user("user".into(), None).await.is_err());
+        assert!(track_meeting_started("meeting".into()).await.is_err());
+        assert!(track_recording_started("meeting".into()).await.is_err());
+        assert!(track_recording_stopped("meeting".into(), None).await.is_err());
+        assert!(track_meeting_deleted("meeting".into()).await.is_err());
+        assert!(track_settings_changed("theme".into(), "dark".into()).await.is_err());
+        assert!(track_feature_used("summary".into()).await.is_err());
+        assert!(start_analytics_session("user".into()).await.is_err());
+        assert!(end_analytics_session().await.is_err());
+        assert!(track_daily_active_user().await.is_err());
+        assert!(track_user_first_launch().await.is_err());
+        assert!(track_summary_generation_started("local".into(), "model".into(), 10).await.is_err());
+        assert!(track_summary_generation_completed("local".into(), "model".into(), false, None, Some("offline".into())).await.is_err());
+        assert!(track_summary_regenerated("local".into(), "model".into()).await.is_err());
+        assert!(track_model_changed("local".into(), "old".into(), "local".into(), "new".into()).await.is_err());
+        assert!(track_custom_prompt_used(20).await.is_err());
+        assert!(track_meeting_ended(
+            "whisper".into(), "tiny".into(), "local".into(), "model".into(), Some(10.0),
+            8.0, 2.0, "built-in".into(), "none".into(), 1, 2, false,
+        ).await.is_err());
+        assert!(track_analytics_enabled().await.is_err());
+        assert!(track_analytics_disabled().await.is_err());
+        assert!(track_analytics_transparency_viewed().await.is_err());
+
+        init_analytics().await.unwrap();
+        assert!(!is_analytics_enabled().await, "analytics defaults to disabled for privacy");
+        track_event("event".into(), Some(HashMap::from([("source".into(), "test".into())]))).await.unwrap();
+        identify_user("user".into(), None).await.unwrap();
+        track_meeting_started("meeting".into()).await.unwrap();
+        track_recording_started("meeting".into()).await.unwrap();
+        track_recording_stopped("meeting".into(), Some(10)).await.unwrap();
+        track_meeting_deleted("meeting".into()).await.unwrap();
+        track_settings_changed("theme".into(), "dark".into()).await.unwrap();
+        track_feature_used("summary".into()).await.unwrap();
+        let session_id = start_analytics_session("user".into()).await.unwrap();
+        assert!(!session_id.is_empty());
+        assert!(is_analytics_session_active().await);
+        end_analytics_session().await.unwrap();
+        assert!(!is_analytics_session_active().await);
+        track_daily_active_user().await.unwrap();
+        track_user_first_launch().await.unwrap();
+        track_summary_generation_started("local".into(), "model".into(), 10).await.unwrap();
+        track_summary_generation_completed("local".into(), "model".into(), true, Some(1), None).await.unwrap();
+        track_summary_regenerated("local".into(), "model".into()).await.unwrap();
+        track_model_changed("local".into(), "old".into(), "local".into(), "new".into()).await.unwrap();
+        track_custom_prompt_used(20).await.unwrap();
+        track_meeting_ended(
+            "whisper".into(), "tiny".into(), "local".into(), "model".into(), Some(10.0),
+            8.0, 2.0, "built-in".into(), "none".into(), 1, 2, false,
+        ).await.unwrap();
+        track_analytics_enabled().await.unwrap();
+        track_analytics_disabled().await.unwrap();
+        track_analytics_transparency_viewed().await.unwrap();
+        disable_analytics().await.unwrap();
+        assert!(track_event("after-disable".into(), None).await.is_err());
+    }
+}

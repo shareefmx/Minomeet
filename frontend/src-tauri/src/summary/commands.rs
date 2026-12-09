@@ -782,6 +782,20 @@ fn semantic_title_fallback(sample: &str, fallback_title: Option<String>) -> Stri
 mod tests {
     use super::*;
     use serde_json::json;
+    use tauri::Manager;
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+        (dir, app)
+    }
 
     #[test]
     fn redacts_only_flagged_historical_reasoning() {
@@ -836,6 +850,122 @@ mod tests {
             "markdown": "Visible\n<think>private</think>\nTail"
         }));
         assert_eq!(redacted["markdown"], "Visible\n\nTail");
-        assert_eq!(redacted["reasoning_stripped"], true);
+        assert!(redacted["reasoning_stripped"].as_bool().unwrap());
+    }
+
+    #[tokio::test]
+    async fn summary_command_restores_valid_results_and_normalizes_corrupt_completed_data() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('summary-coverage', 'Coverage Summary', '2026-12-09T00:00:00Z', '2026-12-09T00:00:00Z')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let idle = api_get_summary(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "summary-coverage".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(idle.status, "idle");
+        assert_eq!(idle.meeting_name.as_deref(), Some("Coverage Summary"));
+
+        let saved = api_save_meeting_summary(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "summary-coverage".into(),
+            json!({"markdown": "Visible meeting summary"}),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(saved["success"].as_bool().unwrap());
+
+        let completed = api_get_summary(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "summary-coverage".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(completed.status, "completed");
+        assert_eq!(completed.data.unwrap()["markdown"], "Visible meeting summary");
+
+        sqlx::query("UPDATE summary_processes SET status = 'failed', error = 'provider unavailable', result = 'not-json' WHERE meeting_id = 'summary-coverage'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let failed = api_get_summary(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "summary-coverage".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(failed.status, "failed");
+        assert!(failed.data.is_none());
+        assert_eq!(failed.error.as_deref(), Some("provider unavailable"));
+
+        sqlx::query("UPDATE summary_processes SET status = 'completed', error = NULL, result = '{\"markdown\":\"<think>private reasoning</think>\"}' WHERE meeting_id = 'summary-coverage'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let corrupt = api_get_summary(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "summary-coverage".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(corrupt.status, "error");
+        assert!(corrupt.data.is_none());
+        assert_eq!(
+            corrupt.error.as_deref(),
+            Some("Stored summary data is missing or invalid. Generate the summary again.")
+        );
+    }
+
+    #[tokio::test]
+    async fn meeting_language_commands_use_local_fallback_without_a_recording_folder() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('language-coverage', 'Language coverage', '2026-12-09T00:00:00Z', '2026-12-09T00:00:00Z')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let preferences = [
+            api_get_meeting_summary_language(
+                app.handle().clone(), app.state::<AppState>(), "language-coverage".into(),
+            ).await.unwrap(),
+            api_save_meeting_summary_language(
+                app.handle().clone(), app.state::<AppState>(), "language-coverage".into(), Some("fr".into()),
+            ).await.unwrap(),
+            api_get_meeting_detected_summary_language(
+                app.handle().clone(), app.state::<AppState>(), "language-coverage".into(),
+            ).await.unwrap(),
+            api_save_meeting_detected_summary_language(
+                app.handle().clone(), app.state::<AppState>(), "language-coverage".into(), Some("es".into()),
+            ).await.unwrap(),
+        ];
+        assert!(preferences.iter().all(|preference| {
+            preference.language.is_none()
+                && preference.storage == SummaryLanguageStorage::LocalFallback
+        }));
+
+        let missing = api_get_meeting_summary_language(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "missing-language-meeting".into(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing, "Meeting not found: missing-language-meeting");
     }
 }

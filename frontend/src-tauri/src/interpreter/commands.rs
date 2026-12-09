@@ -581,3 +581,174 @@ pub async fn interpreter_get_session_segments(
         })
         .collect())
 }
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+    use crate::database::manager::DatabaseManager;
+    use tauri::Manager;
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+        (dir, app)
+    }
+
+    #[tokio::test]
+    async fn settings_commands_default_repair_validate_sanitize_and_reset() {
+        let (_dir, app) = test_app().await;
+        let defaults = interpreter_get_settings(app.state()).await.unwrap();
+        assert_eq!(defaults.my_language, "en");
+        assert_eq!(defaults.participant_language, "es");
+
+        sqlx::query("INSERT INTO interpreter_settings (id, config_json, updated_at) VALUES ('default', '{bad json', 'now')")
+            .execute(app.state::<AppState>().db_manager.pool())
+            .await
+            .unwrap();
+        let malformed = interpreter_get_settings(app.state()).await.unwrap();
+        assert_eq!(malformed.my_language, "en");
+        assert_eq!(malformed.participant_language, "es");
+
+        let unsupported = InterpreterConfig {
+            my_language: "hi".into(),
+            participant_language: "hi".into(),
+            ..InterpreterConfig::default()
+        };
+        let serialized = serde_json::to_string(&unsupported).unwrap();
+        sqlx::query("UPDATE interpreter_settings SET config_json = ? WHERE id = 'default'")
+            .bind(serialized)
+            .execute(app.state::<AppState>().db_manager.pool())
+            .await
+            .unwrap();
+        let repaired = interpreter_get_settings(app.state()).await.unwrap();
+        assert_eq!(repaired.my_language, "en");
+        assert_eq!(repaired.participant_language, "es");
+
+        let persisted = InterpreterConfig {
+            allow_cloud_this_session: true,
+            use_builtin_local_this_session: true,
+            allow_speaker_output_warning: true,
+            ..InterpreterConfig::default()
+        };
+        interpreter_save_settings(app.state(), persisted.clone())
+            .await
+            .unwrap();
+        let loaded = interpreter_get_settings(app.state()).await.unwrap();
+        assert!(!loaded.allow_cloud_this_session);
+        assert!(!loaded.use_builtin_local_this_session);
+        assert!(!loaded.allow_speaker_output_warning);
+
+        let invalid = InterpreterConfig {
+            participant_language: persisted.my_language.clone(),
+            ..persisted
+        };
+        assert!(interpreter_save_settings(app.state(), invalid)
+            .await
+            .unwrap_err()
+            .contains("must be different"));
+
+        let reset = interpreter_reset_settings(app.state()).await.unwrap();
+        assert_eq!(reset.my_language, "en");
+        assert_eq!(reset.participant_language, "es");
+        let loaded_reset = interpreter_get_settings(app.state()).await.unwrap();
+        assert_eq!(loaded_reset.my_language, "en");
+        assert_eq!(loaded_reset.participant_language, "es");
+    }
+
+    #[tokio::test]
+    async fn attachment_moves_session_segments_and_transcript_conversion_is_safe() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        sqlx::query(
+            "INSERT INTO interpreter_sessions (id, meeting_id, my_language, participant_language, direction, processing_mode, status, started_at) VALUES ('session-1', NULL, 'en', 'es', 'incoming', 'subtitles', 'completed', 'now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        for (id, direction, sequence, revision, start, end, is_final) in [
+            (
+                "segment-1",
+                "outgoing",
+                -2_i64,
+                0_i64,
+                -1_i64,
+                -3_i64,
+                0_i64,
+            ),
+            ("segment-2", "legacy", 2_i64, 3_i64, 20_i64, 45_i64, 1_i64),
+        ] {
+            sqlx::query(
+                "INSERT INTO interpreter_segments (id, session_id, meeting_id, stream_id, direction, sequence_number, revision, configured_source_language, detected_language, target_language, original_text, translated_text, start_time_ms, end_time_ms, translation_status, is_final, created_at) VALUES (?, 'session-1', NULL, 'remote', ?, ?, ?, 'en', NULL, 'es', ?, NULL, ?, ?, 'pending', ?, 'now')",
+            )
+            .bind(id)
+            .bind(direction)
+            .bind(sequence)
+            .bind(revision)
+            .bind(format!("text for {id}"))
+            .bind(start)
+            .bind(end)
+            .bind(is_final)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        interpreter_attach_meeting(app.state(), "session-1".into(), "meeting-1".into())
+            .await
+            .unwrap();
+        let session_meeting: Option<String> = sqlx::query_scalar(
+            "SELECT meeting_id FROM interpreter_sessions WHERE id = 'session-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(session_meeting.as_deref(), Some("meeting-1"));
+
+        let segments = interpreter_get_session_segments(app.state(), "meeting-1".into())
+            .await
+            .unwrap();
+        assert_eq!(segments.len(), 2);
+        assert!(matches!(segments[0].direction, SegmentDirection::Outgoing));
+        assert_eq!(segments[0].sequence_number, 0);
+        assert_eq!(segments[0].revision, 1);
+        assert_eq!(segments[0].start_time_ms, 0);
+        assert_eq!(segments[0].end_time_ms, 0);
+        assert!(!segments[0].is_final);
+        assert!(matches!(segments[1].direction, SegmentDirection::Incoming));
+        assert_eq!(segments[1].sequence_number, 2);
+        assert_eq!(segments[1].revision, 3);
+        assert_eq!(segments[1].start_time_ms, 20);
+        assert!(segments[1].is_final);
+        assert!(
+            interpreter_get_session_segments(app.state(), "missing-meeting".into())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn unsupported_voice_preview_returns_without_opening_audio_devices() {
+        let result = interpreter_test_translated_audio(
+            "xx".into(),
+            None,
+            Some("virtual-output".into()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.device_name.as_deref(), Some("virtual-output"));
+        assert_eq!(result.duration_ms, 0);
+        assert_eq!(result.message, "No local voice installed for 'xx'.");
+    }
+}

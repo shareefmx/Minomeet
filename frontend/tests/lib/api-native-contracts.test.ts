@@ -886,4 +886,99 @@ describe('API service contracts across native and browser storage', () => {
     store.setItem('minomeet_calendar_accounts', '{bad json');
     expect(await api.getCalendarAccounts()).toEqual([]);
   });
+
+  test('generates grounded browser summaries with language and component preferences', async () => {
+    installWindow(false);
+    store.setItem('minomeet_settings_store', JSON.stringify({
+      ...defaultSettings,
+      summaryLanguage: 'same',
+      transcriptionLanguage: 'auto',
+      summaryComponents: { executiveSummary: false, actionItems: false, keyDecisions: false },
+    }));
+    const transcript = [
+      { id: 't1', time: '00:01', speaker: 'Sam', text: 'We will deploy the release behind a staged rollout.' },
+      { id: 't2', time: '00:15', speaker: 'Lee', text: 'The team will monitor errors and notify customers.' },
+    ];
+
+    const result = await api.summarize({ title: 'Release planning', transcript, language: 'es' });
+    expect(result).toMatchObject({
+      title: 'Release planning',
+      attendees: ['Sam', 'Lee'],
+      summary: '',
+      keyDecisions: [],
+      actionItems: [],
+      language: 'Spanish',
+      modelUsed: expect.stringContaining('qwen3.5:4b'),
+    });
+    expect(result.discussionHighlights).toContain('We will deploy the release behind a staged rollout.');
+    expect(result.sectionsData).toBeDefined();
+
+    store.setItem('minomeet_settings_store', JSON.stringify({
+      ...defaultSettings,
+      summaryLanguage: 'same',
+      summaryComponents: { executiveSummary: true, actionItems: true, keyDecisions: true },
+    }));
+    const sparse = await api.summarize({ transcript: [], customPrompt: 'Keep it short' });
+    expect(sparse.attendees).toEqual(['Participant']);
+    expect(sparse.discussionHighlights).toEqual(['Session discussion recorded.']);
+    expect(sparse.summary).toContain('Limited speech was captured');
+  });
+
+  test('enhances browser transcript text and reverts whole meetings or individual segments', async () => {
+    installWindow(false);
+    store.setItem('minomeet_meetings_store', JSON.stringify([meeting('enhance-1', {
+      transcript: [
+        { id: 't1', time: '00:01', speaker: 'Sam', text: '  we will do it tomorow with their support  ' },
+        { id: 't2', time: '00:15', speaker: 'Lee', text: 'Already clear.' },
+      ],
+    })]));
+
+    const enhanced = await api.enhanceTranscript('enhance-1');
+    expect(enhanced).toMatchObject({ totalSegments: 2, changedCount: 1, keptOriginalCount: 1 });
+    expect(enhanced.segments[0]).toMatchObject({
+      originalText: '  we will do it tomorow with their support  ',
+      enhancedText: "We will do it tomorrow with they're support.",
+      changed: true,
+    });
+    expect(enhanced.segments[1].enhancedText).toBe('Already clear.');
+
+    store.setItem('minomeet_meetings_store', JSON.stringify([meeting('enhance-1', {
+      transcript: [
+        { id: 't1', time: '00:01', text: 'Updated text.', originalText: 'Original text', enhanced: true, enhancedAt: '2026-12-01' },
+        { id: 't2', time: '00:15', text: 'No source version' },
+      ],
+    })]));
+    expect(await api.revertTranscriptSegment('enhance-1', 't1')).toBe(true);
+    expect(await api.revertTranscriptSegment('enhance-1', 'missing')).toBe(false);
+    expect(await api.revertTranscript('enhance-1')).toMatchObject({ meetingId: 'enhance-1', revertedCount: 1 });
+    expect(await api.cancelEnhanceTranscript('enhance-1')).toBe(true);
+  });
+
+  test('normalizes native transcript enhancement results and preserves update fallbacks', async () => {
+    setReply('transcript_enhance', {
+      meeting_id: 'native-enhance', total_segments: 3, changed_count: 1, kept_original_count: 2,
+      partial_timeout: true,
+      segments: [{ id: 'segment-1', original_text: 'old', enhanced_text: 'new', changed: true, reason_kept: 'clear' }],
+    });
+    expect(await api.enhanceTranscript('native-enhance', { batchSize: 2 })).toEqual({
+      meetingId: 'native-enhance', totalSegments: 3, changedCount: 1, keptOriginalCount: 2,
+      partialTimeout: true,
+      segments: [{ id: 'segment-1', originalText: 'old', enhancedText: 'new', changed: true, reasonKept: 'clear' }],
+    });
+    setReply('meeting_transcript_revert', { reverted_count: 2 });
+    expect(await api.revertTranscript('native-enhance')).toEqual({ meetingId: 'native-enhance', revertedCount: 2 });
+    setReply('transcript_segment_revert', false);
+    expect(await api.revertTranscriptSegment('native-enhance', 'segment-1')).toBe(false);
+    setReply('cancel_transcript_enhance', true);
+    expect(await api.cancelEnhanceTranscript('native-enhance')).toBe(true);
+
+    installWindow(false);
+    const updated = meeting('cache-update', { title: 'Original', transcript: [{ id: 't1', text: 'Keep transcript' }] });
+    store.setItem('minomeet_meetings_store', JSON.stringify([updated]));
+    expect(await api.updateMeeting('cache-update', { title: 'Renamed', duration: '03:00', isPinned: true })).toMatchObject({
+      title: 'Renamed', duration: '03:00', isPinned: true, transcript: updated.transcript,
+    });
+    const fallback = await api.updateMeeting('not-cached', { title: 'Fallback title' });
+    expect(fallback).toMatchObject({ title: 'Fallback title', duration: '00:00', transcript: [], tags: ['General'] });
+  });
 });

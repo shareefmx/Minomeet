@@ -499,3 +499,100 @@ impl Default for RecordingSaver {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metadata() -> MeetingMetadata {
+        MeetingMetadata {
+            version: "1.0".into(),
+            meeting_id: Some("meeting-1".into()),
+            meeting_name: Some("Coverage meeting".into()),
+            created_at: "2026-12-09T00:00:00Z".into(),
+            completed_at: None,
+            duration_seconds: None,
+            devices: DeviceInfo {
+                microphone: None,
+                system_audio: None,
+            },
+            audio_file: String::new(),
+            transcript_file: "transcripts.json".into(),
+            sample_rate: 48_000,
+            status: "recording".into(),
+        }
+    }
+
+    fn segment(id: &str, text: &str, sequence_id: u64) -> TranscriptSegment {
+        TranscriptSegment {
+            id: id.into(),
+            text: text.into(),
+            audio_start_time: 1.0,
+            audio_end_time: 2.5,
+            duration: 1.5,
+            display_time: "[00:01]".into(),
+            confidence: 0.95,
+            sequence_id,
+        }
+    }
+
+    #[tokio::test]
+    async fn transcript_segments_upsert_by_sequence_and_persist_atomic_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut saver = RecordingSaver::new();
+        saver.meeting_folder = Some(dir.path().to_path_buf());
+        saver.set_meeting_name(Some("Coverage meeting".into()));
+        saver.metadata = Some(metadata());
+
+        saver.set_device_info(Some("USB mic".into()), Some("Loopback".into()));
+        let written_metadata: MeetingMetadata =
+            serde_json::from_slice(&std::fs::read(dir.path().join("metadata.json")).unwrap())
+                .unwrap();
+        assert_eq!(written_metadata.devices.microphone.as_deref(), Some("USB mic"));
+        assert_eq!(written_metadata.devices.system_audio.as_deref(), Some("Loopback"));
+
+        saver.add_transcript_segment(segment("segment-1", "draft", 7));
+        saver.add_transcript_segment(segment("segment-2", "final", 7));
+        saver.add_transcript_chunk("legacy text".into());
+        let segments = saver.get_transcript_segments();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].id, "segment-2");
+        assert_eq!(segments[0].text, "final");
+        assert_eq!(segments[1].text, "legacy text");
+        assert_eq!(saver.get_meeting_name().as_deref(), Some("Coverage meeting"));
+        assert_eq!(saver.get_meeting_folder().map(PathBuf::as_path), Some(dir.path()));
+
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("transcripts.json")).unwrap())
+                .unwrap();
+        assert_eq!(json["total_segments"], 2);
+        assert_eq!(json["segments"][0]["text"], "final");
+        assert!(!dir.path().join(".transcripts.json.tmp").exists());
+
+        saver.set_meeting_name(None);
+        let (sender, receiver) = mpsc::unbounded_channel();
+        drop(sender);
+        saver.start_accumulation(false, receiver);
+        assert!(*saver.is_saving.lock().unwrap());
+        saver.stop_accumulation();
+        assert!(!*saver.is_saving.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn transcript_only_save_returns_meeting_folder_and_emits_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut saver = RecordingSaver::new();
+        saver.meeting_folder = Some(dir.path().join("meeting-folder"));
+        saver.meeting_name = Some("Coverage meeting".into());
+        saver.metadata = Some(metadata());
+        std::fs::create_dir_all(saver.meeting_folder.as_ref().unwrap()).unwrap();
+        saver.add_transcript_segment(segment("segment-1", "saved", 1));
+        assert_eq!(saver.get_stats(), (0, 48_000));
+
+        let app = tauri::test::mock_app();
+        let folder = saver.stop_and_save(app.handle(), Some(2.5)).await.unwrap();
+        assert_eq!(folder.as_deref(), Some("meeting-folder"));
+        assert_eq!(saver.get_transcript_segments().len(), 1);
+        assert!(saver.get_meeting_folder().unwrap().ends_with("meeting-folder"));
+    }
+}

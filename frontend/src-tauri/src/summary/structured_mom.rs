@@ -1424,4 +1424,57 @@ mod tests {
         );
         assert_eq!(merged.next_steps, vec!["Notify support", "Schedule review"]);
     }
+
+    #[test]
+    fn grounding_keeps_generic_items_for_empty_sources_and_normalizes_defaults() {
+        assert!(extract_grounding_keywords("the and will have").is_empty());
+        assert!(extract_grounding_keywords("2026 42").contains("2026"));
+
+        let (decisions, actions, dropped) = self_check_mom_grounding(
+            "the and will have",
+            vec!["D-09: Follow up".into(), "Uncoded short item".into()],
+            vec![MomActionItem {
+                id: "action-1".into(),
+                owner: "  ".into(),
+                task: "Follow up".into(),
+                due: "  ".into(),
+                notes: String::new(),
+                completed: false,
+            }
+            ],
+        );
+        assert_eq!(dropped, 0);
+        assert_eq!(decisions, vec!["D-01: Follow up", "D-02: Uncoded short item"]);
+        assert_eq!(actions[0].owner, "Unassigned");
+        assert_eq!(actions[0].due, "TBD");
+    }
+
+    #[test]
+    fn parser_handles_fences_without_labels_and_non_string_titles() {
+        let parsed = parse_structured_mom_json(
+            "```\n{\"title\": 7, \"summary\": \"Visible summary for the team\"}\n```",
+            "Fallback title",
+        )
+        .unwrap();
+        assert_eq!(parsed["title"], "Fallback title");
+        assert!(parse_structured_mom_json("```json {\"summary\":\"missing brace\"}", "Fallback")
+            .unwrap_err()
+            .contains("No JSON object"));
+    }
+
+    #[tokio::test]
+    async fn cancel_command_reports_missing_jobs_and_cancels_registered_jobs() {
+        let meeting_id = "mom-cancel-coverage";
+        get_mom_jobs().lock().unwrap().remove(meeting_id);
+        assert!(!api_cancel_structured_mom(meeting_id.into()).await.unwrap());
+
+        let token = CancellationToken::new();
+        get_mom_jobs()
+            .lock()
+            .unwrap()
+            .insert(meeting_id.into(), token.clone());
+        assert!(api_cancel_structured_mom(meeting_id.into()).await.unwrap());
+        assert!(token.is_cancelled());
+        get_mom_jobs().lock().unwrap().remove(meeting_id);
+    }
 }

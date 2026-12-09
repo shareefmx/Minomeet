@@ -112,3 +112,33 @@ impl From<&NotificationTimeout> for Option<Duration> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notifications::types::NotificationType;
+
+    #[tokio::test]
+    async fn permission_dnd_and_clear_operations_are_safe_defaults() {
+        let app = tauri::test::mock_app();
+        let handler = SystemNotificationHandler::new(app.handle().clone());
+        assert!(!handler.is_dnd_active().await);
+        assert!(!handler.get_system_dnd_status().await);
+        assert!(handler.request_permission().await.unwrap());
+        handler.clear_notifications().await.unwrap();
+
+        let ordinary = Notification::new("Info", "Body", NotificationType::Test);
+        let critical = ordinary
+            .clone()
+            .with_priority(NotificationPriority::Critical);
+        assert!(handler.should_respect_dnd(&ordinary));
+        assert!(!handler.should_respect_dnd(&critical));
+    }
+
+    #[test]
+    fn notification_timeouts_convert_to_expected_optional_durations() {
+        assert_eq!(Option::<Duration>::from(&NotificationTimeout::Never), None);
+        assert_eq!(Option::<Duration>::from(&NotificationTimeout::Seconds(17)), Some(Duration::from_secs(17)));
+        assert_eq!(Option::<Duration>::from(&NotificationTimeout::Default), Some(Duration::from_secs(5)));
+    }
+}

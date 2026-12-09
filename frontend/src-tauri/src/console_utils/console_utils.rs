@@ -157,3 +157,16 @@ pub fn toggle_console() -> Result<String, String> {
         Ok("Console control is only available on Windows and macOS".to_string())
     }
 }
+
+#[cfg(all(test, not(any(target_os = "windows", target_os = "macos"))))]
+mod tests {
+    use super::{hide_console, show_console, toggle_console};
+
+    #[test]
+    fn unsupported_platforms_return_clear_console_control_messages() {
+        let expected = "Console control is only available on Windows and macOS";
+        assert_eq!(show_console().unwrap(), expected);
+        assert_eq!(hide_console().unwrap(), expected);
+        assert_eq!(toggle_console().unwrap(), expected);
+    }
+}

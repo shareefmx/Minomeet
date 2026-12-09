@@ -93,3 +93,25 @@ pub async fn stop_monitoring() -> Result<()> {
 pub fn is_monitoring() -> bool {
     IS_MONITORING.load(Ordering::SeqCst)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{is_monitoring, start_monitoring, stop_monitoring};
+
+    #[tokio::test]
+    async fn monitoring_starts_emits_for_requested_devices_and_stops_cleanly() {
+        let app = tauri::test::mock_app();
+        assert!(!is_monitoring());
+        start_monitoring(app.handle().clone(), vec!["Built-in Mic".into(), "USB Mic".into()])
+            .await
+            .unwrap();
+        assert!(is_monitoring());
+
+        // Let the background sampler build and emit at least one representative level update.
+        tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+        stop_monitoring().await.unwrap();
+        assert!(!is_monitoring());
+        tokio::time::sleep(tokio::time::Duration::from_millis(120)).await;
+        assert!(!is_monitoring());
+    }
+}
