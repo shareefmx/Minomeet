@@ -175,15 +175,16 @@ describe('API service contracts across native and browser storage', () => {
 
     await api.saveMeetingSummary('db-id', {
       title: 'Review', date: '2026-12-08', attendees: ['Morgan'], summary: 'Launch details',
-      keyDecisions: ['Ship safely'], actionItems: [{ task: 'Publish', owner: 'Morgan' }],
-    } as any);
+      keyDecisions: ['Ship safely'], actionItems: [{ id: 'a-1', task: 'Publish', owner: 'Morgan', due: '', notes: '' }],
+      discussionHighlights: [], template: 'standard', language: 'en', modelUsed: 'test', generatedAt: '2026-12-08T10:00:00Z',
+    });
     const saved = calls.find((call) => call.command === 'api_save_meeting_summary');
     expect(saved?.args?.summary).toMatchObject({ markdown: expect.stringContaining('Launch details') });
     expect(JSON.parse(store.getItem('minomeet_meetings_store') || '[]')[0].summary.markdown).toContain('Ship safely');
 
     await api.syncMeetingTranscriptToDb({
-      ...meeting('db-id'), duration: '02:03', transcript: [{ text: 'hello' }],
-    } as any);
+      ...meeting('db-id'), duration: '02:03', transcript: [{ id: 't-1', time: '00:00', text: 'hello' }],
+    });
     expect(calls.findLast((call) => call.command === 'api_save_transcript')?.args).toMatchObject({ duration: 123 });
 
     const updated = await api.updateMeeting('db-id', { title: 'Launch review', isPinned: true });
@@ -234,7 +235,7 @@ describe('API service contracts across native and browser storage', () => {
     setReply('api_save_live_timing_settings', { livePauseMs: 1100, liveMaxSegmentMs: 8000, liveSpeakerChangeCut: true });
     await api.updateSettings({
       activeAIProvider: 'openai', selectedModel: 'gpt-4o', summaryProvider: 'openai', summaryModel: 'gpt-4o',
-      aiProviders: { openai: { apiKey: 'local-test-secret', selectedModel: 'gpt-4o', status: 'connected' } } as any,
+      aiProviders: { openai: { apiKey: 'local-test-secret', selectedModel: 'gpt-4o', status: 'connected' } },
       noiseSuppression: true, echoCancellation: false, autoGainControl: true,
       systemAudioBackend: 'coreaudio', defaultAudioSource: 'mixed', selectedMicDeviceId: 'default',
       selectedSystemDeviceId: 'sink-1', transcriptionEngine: 'parakeet-tdt-0.6b-v3-int8', livePauseMs: 1100,
@@ -430,7 +431,7 @@ describe('API service contracts across native and browser storage', () => {
     Object.defineProperty(globalThis, 'fetch', {
       configurable: true,
       writable: true,
-      value: async (_input: unknown, _init?: unknown) => {
+      value: async () => {
         fetchCount++;
         if (fetchCount === 1) return { ok: true, status: 200, json: async () => ({ models: [{ name: 'qwen:latest' }, { model: 'llama:latest' }] }) };
         if (fetchCount === 2) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'gpt-4o' }, { id: 'text-embedding-3-small' }] }) };
@@ -543,6 +544,153 @@ describe('API service contracts across native and browser storage', () => {
     expect(missing.message).toContain('not found');
   });
 
+  test('normalizes provider discovery authentication, endpoint, and network failures', async () => {
+    installWindow(false);
+    let mode = 'http-error';
+    let status = 401;
+    let openRouterCall = 0;
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async (input: unknown) => {
+        const url = String(input);
+        if (mode === 'network-error') throw new Error('provider offline');
+        if (url.includes('openrouter.ai')) {
+          openRouterCall += 1;
+          if (mode === 'openrouter-models-error' && url.endsWith('/models')) {
+            return { ok: false, status: 503, json: async () => ({ error: { message: 'model catalog unavailable' } }) };
+          }
+          if (mode === 'openrouter-auth-error' && url.endsWith('/auth/key')) {
+            return { ok: false, status: 401, json: async () => ({ error: { message: 'invalid OpenRouter key' } }) };
+          }
+          if (url.endsWith('/auth/key')) return { ok: true, status: 200, json: async () => ({ data: { label: 'account' } }) };
+        }
+        if (mode === 'empty-custom') return { ok: true, status: 200, json: async () => ({ data: [] }) };
+        if (mode === 'empty-ollama') return { ok: true, status: 200, json: async () => ({ models: [] }) };
+        return {
+          ok: false,
+          status,
+          json: async () => ({ error: { message: 'provider says no' } }),
+        };
+      },
+    });
+
+    expect(await api.fetchAIProviderModels({ provider: 'ollama' })).toMatchObject({ success: false, status: 'error' });
+    mode = 'empty-ollama';
+    expect(await api.fetchAIProviderModels({ provider: 'ollama' })).toMatchObject({ success: false, status: 'invalid', models: [] });
+    mode = 'empty-custom';
+    expect(await api.fetchAIProviderModels({ provider: 'custom', baseUrl: 'http://localhost:8000/v1' })).toMatchObject({
+      success: true, status: 'connected', models: ['custom-model'],
+    });
+
+    mode = 'http-error';
+    status = 401;
+    for (const provider of ['openai', 'anthropic', 'google', 'groq']) {
+      const result = await api.fetchAIProviderModels({ provider, apiKey: 'test-key' });
+      expect(result).toMatchObject({ success: false, status: 'invalid', models: [] });
+      expect(result.error).toContain('provider says no');
+    }
+
+    mode = 'openrouter-auth-error';
+    expect(await api.fetchAIProviderModels({ provider: 'openrouter', apiKey: 'test-key' })).toMatchObject({
+      success: false, status: 'invalid', error: 'OpenRouter authentication failed (401): invalid OpenRouter key',
+    });
+
+    mode = 'openrouter-models-error';
+    openRouterCall = 0;
+    expect(await api.fetchAIProviderModels({ provider: 'openrouter', apiKey: 'test-key' })).toMatchObject({
+      success: false, status: 'error', error: 'OpenRouter models request returned HTTP 503',
+    });
+    expect(openRouterCall).toBe(2);
+
+    mode = 'network-error';
+    for (const provider of ['ollama', 'custom', 'openai', 'anthropic', 'google', 'groq', 'openrouter']) {
+      const result = await api.fetchAIProviderModels({ provider, apiKey: 'test-key', baseUrl: 'http://localhost:8000/v1' });
+      expect(result.success).toBe(false);
+      expect(result.status).toBe('error');
+    }
+  });
+
+  test('covers browser AI connection response classes, Ollama fallbacks, Tauri errors, and engine diagnostics', async () => {
+    installWindow(false);
+    let status = 401;
+    let bodyFailure = false;
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async () => ({
+        ok: false,
+        status,
+        statusText: 'Gateway failure',
+        json: async () => {
+          if (bodyFailure) throw new Error('not json');
+          return { error: { message: 'invalid provider credential' } };
+        },
+        text: async () => 'plain provider response',
+      }),
+    });
+
+    expect(await api.testAIConnection({ provider: 'openai' })).toMatchObject({ success: false, status: 'invalid' });
+    for (const [code, message] of [
+      [401, 'Invalid API key'], [404, 'not found'], [429, 'Rate limit'], [500, 'temporarily unavailable'], [422, 'invalid provider credential'],
+    ] as const) {
+      status = code;
+      const result = await api.testAIConnection({ provider: 'openai', apiKey: 'test-key', model: 'gpt-test' });
+      expect(result).toMatchObject({ success: false, status: code === 401 ? 'invalid' : 'error' });
+      expect(result.message).toContain(message);
+    }
+    status = 422;
+    bodyFailure = true;
+    expect((await api.testAIConnection({ provider: 'openai', apiKey: 'test-key' })).message).toContain('plain provider response');
+
+    let ollamaMode = 'empty';
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async (input: unknown) => {
+        const url = String(input);
+        if (ollamaMode === 'network') throw new Error('daemon offline');
+        if (url.endsWith('/api/tags')) {
+          return ollamaMode === 'http-error'
+            ? { ok: false, status: 503 }
+            : { ok: true, status: 200, json: async () => ({ models: ollamaMode === 'empty' ? [] : [{ name: 'qwen:latest' }] }) };
+        }
+        if (ollamaMode === 'generation-error') return { ok: false, status: 500, statusText: 'generation rejected', text: async () => '' };
+        return { ok: true, status: 200, json: async () => ({ message: { content: 'pong' } }) };
+      },
+    });
+    expect(await api.testAIConnection({ provider: 'ollama' })).toMatchObject({ success: false, status: 'invalid' });
+    ollamaMode = 'http-error';
+    expect(await api.testAIConnection({ provider: 'ollama' })).toMatchObject({ success: false, status: 'error' });
+    ollamaMode = 'generation-error';
+    expect((await api.testAIConnection({ provider: 'ollama' })).message).toContain('generation rejected');
+    ollamaMode = 'ready';
+    expect(await api.testAIConnection({ provider: 'ollama' })).toMatchObject({ success: true, status: 'connected', fetchedModels: ['qwen:latest'] });
+    ollamaMode = 'network';
+    expect((await api.testAIConnection({ provider: 'ollama' })).message).toContain("Ensure 'ollama serve' is running");
+
+    installWindow(true);
+    failures.set('api_test_ai_connection', new Error('native test unavailable'));
+    expect(await api.testAIConnection({ provider: 'openai' })).toMatchObject({ success: false, status: 'error', message: 'native test unavailable', fetchedModels: [] });
+    failures.delete('api_test_ai_connection');
+    setReply('api_test_ai_connection', { success: true, status: 'connected', message: 'native connection', latencyMs: 7, fetchedModels: ['gpt-test'] });
+    expect(await api.testAIConnection({ provider: 'openai' })).toMatchObject({ success: true, status: 'connected', message: 'native connection', latencyMs: 7, fetchedModels: ['gpt-test'] });
+
+    setReply('whisper_get_available_models', [{ name: 'base', status: 'Available' }]);
+    setReply('parakeet_get_available_models', []);
+    store.setItem('minomeet_active_transcription_model', 'whisper-base');
+    setReply('whisper_is_model_loaded', false);
+    setReply('whisper_validate_model_ready', 'whisper-base');
+    setReply('whisper_get_models_directory', '/models/whisper');
+    const whisperDiagnostics = await api.testTranscriptionEngine();
+    expect(whisperDiagnostics).toMatchObject({ healthy: true, isLoaded: true, modelName: 'whisper-base', modelsDir: '/models/whisper', latencyMs: 185 });
+
+    failures.set('whisper_is_model_loaded', new Error('engine status unavailable'));
+    const diagnosticFallback = await api.testTranscriptionEngine();
+    expect(diagnosticFallback.healthy).toBe(true);
+    expect(diagnosticFallback.isLoaded).toBe(false);
+  });
+
   test('returns deterministic follow-up drafts and safely merges a valid backup', async () => {
     installWindow(false);
     const withSummary = meeting('email-1', {
@@ -619,10 +767,14 @@ describe('API service contracts across native and browser storage', () => {
     const recent = meeting('recent-recording', { audioPath: '/recordings/recent.wav' });
     store.setItem('minomeet_meetings_store', JSON.stringify([old, recent]));
     expect(await api.purgeRecordings(30)).toMatchObject({ success: true, deletedCount: 1, freedFormatted: '18.0 MB' });
-    const rows = JSON.parse(store.getItem('minomeet_meetings_store') || '[]');
-    expect(rows.find((row: any) => row.id === 'old-recording').audioPath).toBeUndefined();
-    expect(rows.find((row: any) => row.id === 'old-recording').transcript).toEqual(old.transcript);
-    expect(rows.find((row: any) => row.id === 'recent-recording').audioPath).toBe('/recordings/recent.wav');
+    const rows = JSON.parse(store.getItem('minomeet_meetings_store') || '[]') as Array<{
+      id: string;
+      audioPath?: string;
+      transcript: Array<{ id: string; text: string }>;
+    }>;
+    expect(rows.find((row) => row.id === 'old-recording')?.audioPath).toBeUndefined();
+    expect(rows.find((row) => row.id === 'old-recording')?.transcript).toEqual(old.transcript);
+    expect(rows.find((row) => row.id === 'recent-recording')?.audioPath).toBe('/recordings/recent.wav');
     expect(await api.purgeRecordings(0)).toMatchObject({ success: true, deletedCount: 0, freedFormatted: '0 B' });
   });
 

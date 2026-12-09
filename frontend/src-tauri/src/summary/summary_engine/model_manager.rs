@@ -72,7 +72,10 @@ pub enum ModelStatus {
     Available,
 
     /// Model file is corrupted and needs redownload
-    Corrupted { file_size: u64, expected_min_size: u64 },
+    Corrupted {
+        file_size: u64,
+        expected_min_size: u64,
+    },
 
     /// Error occurred with the model
     Error(String),
@@ -242,11 +245,16 @@ impl ModelManager {
                             expected_max
                         );
 
-                        if file_size_mb >= 50 && (file_size_mb >= expected_min && file_size_mb <= expected_max) {
+                        if file_size_mb >= 50
+                            && (file_size_mb >= expected_min && file_size_mb <= expected_max)
+                        {
                             log::info!("Model '{}': AVAILABLE", model_def.name);
                             ModelStatus::Available
                         } else if file_size_mb >= 100 {
-                            log::info!("Model '{}': AVAILABLE (custom or alternative quant build)", model_def.name);
+                            log::info!(
+                                "Model '{}': AVAILABLE (custom or alternative quant build)",
+                                model_def.name
+                            );
                             ModelStatus::Available
                         } else {
                             log::warn!(
@@ -262,11 +270,7 @@ impl ModelManager {
                         }
                     }
                     Err(e) => {
-                        log::error!(
-                            "Model '{}': Failed to read metadata: {}",
-                            model_def.name,
-                            e
-                        );
+                        log::error!("Model '{}': Failed to read metadata: {}", model_def.name, e);
                         ModelStatus::Error(format!("Failed to read metadata: {}", e))
                     }
                 }
@@ -330,7 +334,9 @@ impl ModelManager {
         // Direct case-insensitive key search
         let clean = model_name.trim().to_lowercase();
         for (k, v) in models.iter() {
-            if k.to_lowercase() == clean || k.replace(':', "-").to_lowercase() == clean.replace(':', "-") {
+            if k.to_lowercase() == clean
+                || k.replace(':', "-").to_lowercase() == clean.replace(':', "-")
+            {
                 return Some(v.clone());
             }
         }
@@ -362,11 +368,13 @@ impl ModelManager {
         progress_callback: Option<Box<dyn Fn(u8) + Send>>,
     ) -> Result<()> {
         // Wrap the simple callback to use detailed progress internally
-        let detailed_callback: Option<Box<dyn Fn(DownloadProgress) + Send>> =
-            progress_callback.map(|cb| {
-                Box::new(move |p: DownloadProgress| cb(p.percent)) as Box<dyn Fn(DownloadProgress) + Send>
+        let detailed_callback: Option<Box<dyn Fn(DownloadProgress) + Send>> = progress_callback
+            .map(|cb| {
+                Box::new(move |p: DownloadProgress| cb(p.percent))
+                    as Box<dyn Fn(DownloadProgress) + Send>
             });
-        self.download_model_detailed(model_name, detailed_callback).await
+        self.download_model_detailed(model_name, detailed_callback)
+            .await
     }
 
     /// Download a model with detailed progress (MB, speed, etc.)
@@ -483,10 +491,7 @@ impl ModelManager {
 
         // Check for existing partial download to resume
         let existing_size: u64 = if file_path.exists() {
-            fs::metadata(&file_path)
-                .await
-                .map(|m| m.len())
-                .unwrap_or(0)
+            fs::metadata(&file_path).await.map(|m| m.len()).unwrap_or(0)
         } else {
             0
         };
@@ -520,7 +525,10 @@ impl ModelManager {
         let (total_size, resuming) = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
             // Server supports resume - total size = existing + remaining
             let remaining = response.content_length().unwrap_or(0);
-            log::info!("Server supports resume, {} MB remaining", remaining / (1024 * 1024));
+            log::info!(
+                "Server supports resume, {} MB remaining",
+                remaining / (1024 * 1024)
+            );
             (existing_size + remaining, true)
         } else if response.status().is_success() {
             // Server doesn't support resume or fresh download
@@ -531,7 +539,10 @@ impl ModelManager {
         } else {
             let mut active = self.active_downloads.write().await;
             active.remove(model_name);
-            return Err(anyhow!("Download failed with status: {}", response.status()));
+            return Err(anyhow!(
+                "Download failed with status: {}",
+                response.status()
+            ));
         };
 
         log::info!("Total size: {} MB", total_size / (1024 * 1024));
@@ -612,7 +623,10 @@ impl ModelManager {
             let chunk = match next_result {
                 // Timeout - no data received for 30 seconds
                 Err(_) => {
-                    log::warn!("Download timeout for {}: no data received for 30 seconds", model_name);
+                    log::warn!(
+                        "Download timeout for {}: no data received for 30 seconds",
+                        model_name
+                    );
                     let _ = writer.flush().await;
 
                     // Cleanup: Remove from active downloads
@@ -623,12 +637,16 @@ impl ModelManager {
                     {
                         let mut models = self.available_models.write().await;
                         if let Some(model_info) = models.get_mut(model_name) {
-                            model_info.status = ModelStatus::Error("Download timeout - No data received for 30 seconds".to_string());
+                            model_info.status = ModelStatus::Error(
+                                "Download timeout - No data received for 30 seconds".to_string(),
+                            );
                         }
                     }
 
-                    return Err(anyhow!("Download timeout - No data received for 30 seconds"));
-                },
+                    return Err(anyhow!(
+                        "Download timeout - No data received for 30 seconds"
+                    ));
+                }
                 // Stream ended
                 Ok(None) => break,
                 // Got chunk result
@@ -694,7 +712,8 @@ impl ModelManager {
             if should_report {
                 // Calculate speed based on bytes downloaded since last report
                 let speed_mbps = if elapsed_since_report.as_secs_f64() > 0.0 {
-                    (bytes_since_last_report as f64 / (1024.0 * 1024.0)) / elapsed_since_report.as_secs_f64()
+                    (bytes_since_last_report as f64 / (1024.0 * 1024.0))
+                        / elapsed_since_report.as_secs_f64()
                 } else {
                     // Fallback to overall average speed
                     let total_elapsed = download_start_time.elapsed().as_secs_f64();
@@ -717,7 +736,11 @@ impl ModelManager {
                     let mut models = self.available_models.write().await;
                     if let Some(model_info) = models.get_mut(model_name) {
                         model_info.status = ModelStatus::Downloading {
-                            progress: if is_download_complete { 100 } else { progress_percent }
+                            progress: if is_download_complete {
+                                100
+                            } else {
+                                progress_percent
+                            },
                         };
                     }
                 }
@@ -870,5 +893,192 @@ impl ModelManager {
     /// Get models directory path
     pub fn get_models_directory(&self) -> PathBuf {
         self.models_dir.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tempfile::tempdir;
+
+    const MIB: u64 = 1024 * 1024;
+
+    async fn create_sized_file(path: &PathBuf, size_mib: u64) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).await.unwrap();
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(path)
+            .await
+            .unwrap();
+        file.set_len(size_mib * MIB).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scans_size_states_aliases_download_cache_and_lifecycle_operations() {
+        let temp = tempdir().unwrap();
+        let models_dir = temp.path().join("models");
+        let manager = ModelManager::new_with_models_dir(Some(models_dir.clone())).unwrap();
+        assert_eq!(manager.get_models_directory(), models_dir);
+        manager.init().await.unwrap();
+
+        let definitions = get_available_models();
+        assert_eq!(definitions.len(), 4);
+        create_sized_file(&models_dir.join(&definitions[0].gguf_file), 1200).await;
+        create_sized_file(&models_dir.join(&definitions[1].gguf_file), 20).await;
+        // A larger compatible quantization is accepted even when outside the catalog's expected range.
+        create_sized_file(&models_dir.join(&definitions[2].gguf_file), 4000).await;
+        manager.scan_models().await.unwrap();
+
+        let model_2b = manager.get_model_info("qwen3.5:2b").await.unwrap();
+        assert_eq!(model_2b.status, ModelStatus::Available);
+        assert!(manager.is_model_ready("qwen3.5:2b", false).await);
+        assert_eq!(
+            manager
+                .get_model_info("Qwen 3.5 2B (Balanced)")
+                .await
+                .unwrap()
+                .name,
+            "qwen3.5:2b"
+        );
+
+        let corrupted = manager.get_model_info("qwen3.5:4b").await.unwrap();
+        assert_eq!(
+            corrupted.status,
+            ModelStatus::Corrupted {
+                file_size: 20,
+                expected_min_size: 1307
+            }
+        );
+        assert_eq!(
+            manager.get_model_info("gemma3:4b").await.unwrap().status,
+            ModelStatus::Available
+        );
+        assert_eq!(
+            manager.get_model_info("gemma3:1b").await.unwrap().status,
+            ModelStatus::NotDownloaded
+        );
+        assert!(manager.get_model_info("no-such-model").await.is_none());
+        assert!(!manager.is_model_ready("no-such-model", false).await);
+        assert_eq!(manager.list_models().await.len(), definitions.len());
+
+        let progress = Arc::new(Mutex::new(Vec::<DownloadProgress>::new()));
+        let progress_sink = progress.clone();
+        manager
+            .download_model_detailed(
+                "qwen3.5:2b",
+                Some(Box::new(move |value| {
+                    progress_sink.lock().unwrap().push(value)
+                })),
+            )
+            .await
+            .unwrap();
+        assert_eq!(progress.lock().unwrap().last().unwrap().percent, 100);
+        assert_eq!(
+            manager.get_model_info("qwen3.5:2b").await.unwrap().status,
+            ModelStatus::Available
+        );
+
+        let simple_progress = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let simple_sink = simple_progress.clone();
+        manager
+            .download_model(
+                "qwen3.5:2b",
+                Some(Box::new(move |percent| {
+                    simple_sink.lock().unwrap().push(percent)
+                })),
+            )
+            .await
+            .unwrap();
+        assert_eq!(simple_progress.lock().unwrap().as_slice(), &[100]);
+
+        assert!(manager
+            .download_model("unknown", None)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Unknown model"));
+        manager
+            .active_downloads
+            .write()
+            .await
+            .insert("qwen3.5:2b".to_string());
+        assert!(manager
+            .download_model_detailed("qwen3.5:2b", None)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("already in progress"));
+        manager.active_downloads.write().await.clear();
+
+        let mut in_flight = manager.get_model_info("qwen3.5:2b").await.unwrap();
+        in_flight.status = ModelStatus::Downloading { progress: 42 };
+        manager
+            .available_models
+            .write()
+            .await
+            .insert(in_flight.name.clone(), in_flight);
+        manager
+            .active_downloads
+            .write()
+            .await
+            .insert("qwen3.5:2b".to_string());
+        manager.scan_models().await.unwrap();
+        assert_eq!(
+            manager.get_model_info("qwen3.5:2b").await.unwrap().status,
+            ModelStatus::Downloading { progress: 42 }
+        );
+        manager.active_downloads.write().await.clear();
+
+        manager.cancel_download("qwen3.5:2b").await.unwrap();
+        assert_eq!(
+            *manager.cancel_download_flag.read().await,
+            Some("qwen3.5:2b".to_string())
+        );
+        assert_eq!(
+            manager.get_model_info("qwen3.5:2b").await.unwrap().status,
+            ModelStatus::NotDownloaded
+        );
+        manager.delete_model("qwen3.5:2b").await.unwrap();
+        assert!(!models_dir.join(&definitions[0].gguf_file).exists());
+        assert!(manager.delete_model("unknown").await.is_err());
+        assert!(!manager.is_model_ready("qwen3.5:2b", true).await);
+    }
+
+    #[tokio::test]
+    async fn validates_current_and_legacy_model_headers_and_rejects_invalid_files() {
+        let temp = tempdir().unwrap();
+        let manager = ModelManager::new_with_models_dir(Some(temp.path().to_path_buf())).unwrap();
+
+        for magic in [b"GGUF", b"ggjt", b"ggla", b"ggml"] {
+            let path = temp
+                .path()
+                .join(format!("{}.gguf", std::str::from_utf8(magic).unwrap()));
+            fs::write(&path, magic).await.unwrap();
+            manager.validate_gguf_file(&path).await.unwrap();
+        }
+
+        let invalid = temp.path().join("invalid.gguf");
+        fs::write(&invalid, b"NOPE").await.unwrap();
+        assert!(manager
+            .validate_gguf_file(&invalid)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("doesn't match"));
+        let short = temp.path().join("short.gguf");
+        fs::write(&short, b"GG").await.unwrap();
+        assert!(manager.validate_gguf_file(&short).await.is_err());
+
+        let zero_total = DownloadProgress::new(80, 0, 1.5);
+        assert_eq!(zero_total.percent, 0);
+        let completed = DownloadProgress::new(25, 20, 0.25);
+        assert_eq!(completed.percent, 125);
+        assert_eq!(completed.downloaded_bytes, 25);
+        assert_eq!(completed.total_mb, 20.0 / MIB as f64);
     }
 }
