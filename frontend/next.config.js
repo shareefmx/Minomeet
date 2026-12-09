@@ -3,6 +3,7 @@
 
 const path = require('path');
 const { execSync } = require('child_process');
+const { codecovNextJSWebpackPlugin } = require('@codecov/nextjs-webpack-plugin');
 
 let gitCommit = '';
 try {
@@ -38,7 +39,8 @@ const nextConfig = {
   },
 
   // Add webpack configuration for Tauri
-  webpack: (config, { isServer }) => {
+  webpack: (config, options) => {
+    const { isServer } = options;
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
@@ -67,6 +69,22 @@ const nextConfig = {
         'prosemirror-dropcursor': resolveFromTiptapPm('prosemirror-dropcursor'),
       };
     }
+
+    if (
+      process.env.CODECOV_ENABLE_BUNDLE_ANALYSIS === 'true' &&
+      process.env.CODECOV_TOKEN
+    ) {
+      config.plugins.push(
+        codecovNextJSWebpackPlugin({
+          enableBundleAnalysis: true,
+          bundleName: 'minomeet-nextjs',
+          uploadToken: process.env.CODECOV_TOKEN,
+          webpack: options.webpack,
+          telemetry: false,
+        }),
+      );
+    }
+
     return config;
   },
 }

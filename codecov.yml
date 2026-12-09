@@ -20,6 +20,10 @@ coverage:
           - frontend/src/
           - frontend/src-tauri/src/
 
+bundle_analysis:
+  warning_threshold: "5%"
+  status: informational
+
 parsers:
   v1:
     # Count production source files that have no coverage record as fully uncovered.
