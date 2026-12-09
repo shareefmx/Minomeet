@@ -1340,4 +1340,235 @@ mod tests {
 
         clear_cached_health_state();
     }
+
+    #[test]
+    fn test_provider_aliases_model_ownership_kinds_and_defaults() {
+        let cases = [
+            (
+                "builtin",
+                "Built-in Neural AI (Local)",
+                "builtin-ai",
+                "local",
+            ),
+            ("ollama", "Ollama (Local)", "ollama", "local"),
+            ("openai", "OpenAI", "openai", "cloud"),
+            ("anthropic", "Anthropic Claude", "anthropic", "cloud"),
+            ("google", "Google Gemini", "google", "cloud"),
+            ("groq", "Groq", "groq", "cloud"),
+            ("openrouter", "OpenRouter", "openrouter", "cloud"),
+            (
+                "custom",
+                "Custom OpenAI-Compatible Server",
+                "custom",
+                "cloud",
+            ),
+            ("unknown-provider", "AI Provider", "builtin-ai", "cloud"),
+        ];
+        for (provider, display, frontend, kind) in cases {
+            assert_eq!(provider_display_name(provider), display, "{provider}");
+            assert_eq!(frontend_provider_id(provider), frontend, "{provider}");
+            assert_eq!(provider_kind(provider), kind, "{provider}");
+        }
+
+        for (model, provider) in [
+            ("  gemini-2.5-flash  ", "gemini"),
+            ("models/gemini-2.5-pro", "openrouter"),
+            ("claude-3-5-haiku-latest", "claude"),
+            ("gpt-4o", "openai"),
+            ("gpt-3.5-turbo", "openai"),
+            ("o1", "openai"),
+            ("o1-preview", "openai"),
+            ("o3", "openai"),
+            ("o3-mini", "openai"),
+            ("o4-mini", "openai"),
+            ("anthropic/claude-3.5-sonnet", "openrouter"),
+        ] {
+            assert_eq!(infer_provider_from_model(model), Some(provider), "{model}");
+        }
+        assert_eq!(infer_provider_from_model(" "), None);
+        assert_eq!(infer_provider_from_model("qwen3.5:4b"), None);
+
+        assert!(validate_provider_model_match("openai", " ").is_ok());
+        assert!(validate_provider_model_match("custom-openai", "any/model").is_ok());
+        assert!(validate_provider_model_match("openrouter", "any/model").is_ok());
+        assert!(validate_provider_model_match("openai", "google/gemini-2.5-flash").is_ok());
+        assert!(validate_provider_model_match("openai", "gemini-2.5-flash").is_err());
+        assert!(validate_provider_model_match("claude", "qwen3.5:4b").is_err());
+        assert!(validate_provider_model_match("groq", "gemma3:4b").is_err());
+
+        assert_eq!(
+            get_default_endpoint_for_provider("ollama"),
+            Some("http://127.0.0.1:11434")
+        );
+        assert_eq!(
+            get_default_endpoint_for_provider("custom"),
+            Some("http://localhost:8000/v1")
+        );
+        assert_eq!(get_default_endpoint_for_provider("openai"), None);
+        assert_eq!(
+            get_default_model_for_provider("groq"),
+            "llama-3.3-70b-versatile"
+        );
+        assert_eq!(
+            get_default_model_for_provider("openrouter"),
+            "anthropic/claude-3.5-sonnet"
+        );
+        assert_eq!(get_default_model_for_provider("ollama"), "llama3.2");
+        assert_eq!(get_default_model_for_provider("custom"), "custom-model");
+        assert_eq!(get_default_model_for_provider("unknown"), "gpt-4o");
+    }
+
+    #[test]
+    fn test_model_display_names_and_summary_error_synonyms_and_length_limit() {
+        for (model, expected) in [
+            ("", "Not selected"),
+            ("  qwen3.5:4b  ", "Qwen 3.5 4B"),
+            ("gemma3:4b", "Gemma 3 4B"),
+            ("gemini-2.5-flash", "Gemini 2.5 Flash"),
+            ("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
+            ("gemini-2.5-pro", "Gemini 2.5 Pro"),
+            ("gpt-4o", "GPT-4o"),
+            ("gpt-4o-mini", "GPT-4o mini"),
+            ("claude-3-5-haiku-latest", "Claude 3.5 Haiku"),
+            ("claude-3-7-sonnet-latest", "Claude 3.7 Sonnet"),
+            ("  provider/custom-model  ", "provider/custom-model"),
+        ] {
+            assert_eq!(format_model_display_name(model), expected, "{model}");
+        }
+
+        let categories = [
+            ("incorrect api key", "invalid_key"),
+            ("api key not valid", "invalid_key"),
+            ("api_key_invalid", "invalid_key"),
+            ("authentication failed", "invalid_key"),
+            ("api key is required", "invalid_key"),
+            ("insufficient_quota", "quota"),
+            ("too many requests", "quota"),
+            ("resource has been exhausted", "quota"),
+            ("dns lookup failed", "offline"),
+            ("cannot connect to host", "offline"),
+            ("failed to connect", "offline"),
+            ("no route to host", "offline"),
+            ("connection reset", "offline"),
+            ("error sending request", "offline"),
+            ("deadline has elapsed", "timeout"),
+            ("model not found", "model_not_loaded"),
+            ("model not installed", "model_not_loaded"),
+            ("failed to load model", "model_not_loaded"),
+            ("cannot find model", "model_not_loaded"),
+            ("token limit exceeded", "context_too_long"),
+            ("prompt too long", "context_too_long"),
+            ("context too long", "context_too_long"),
+        ];
+        for (message, expected_code) in categories {
+            assert_eq!(map_summary_error(message).code, expected_code, "{message}");
+        }
+        let long = "x".repeat(250);
+        let mapped = map_summary_error(&long);
+        assert_eq!(mapped.code, "provider_error");
+        assert_eq!(mapped.message.len(), 200);
+        assert!(mapped.message.ends_with("..."));
+    }
+
+    #[tokio::test]
+    async fn test_default_status_custom_endpoint_empty_values_and_health_override() {
+        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE settings (id TEXT PRIMARY KEY, provider TEXT, model TEXT, whisperModel TEXT, ollamaEndpoint TEXT)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO settings (id, provider, model, ollamaEndpoint) VALUES ('1', 'custom-openai', 'custom-model', NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let missing_endpoint = get_default_llm_status_from_pool(&pool, false)
+            .await
+            .unwrap();
+        assert!(!missing_endpoint.ready);
+        assert_eq!(
+            missing_endpoint.reason.as_deref(),
+            Some("Endpoint URL not set")
+        );
+        assert_eq!(missing_endpoint.frontend_provider, "custom");
+
+        sqlx::query("UPDATE settings SET provider = '', model = '' WHERE id = '1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let fallback = get_default_llm_status_from_pool(&pool, false)
+            .await
+            .unwrap();
+        assert_eq!(fallback.provider, "builtin-ai");
+        assert_eq!(fallback.model, "qwen3.5:4b");
+        assert!(!fallback.ready);
+
+        sqlx::query("UPDATE settings SET provider = 'ollama', model = '', ollamaEndpoint = 'http://127.0.0.1:11434' WHERE id = '1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut ollama = get_default_llm_status_from_pool(&pool, false)
+            .await
+            .unwrap();
+        assert_eq!(ollama.model, "llama3.2");
+        assert_eq!(ollama.kind, "local");
+        assert!(ollama.ready);
+
+        set_cached_health_state(false, Some("Provider health check failed".into()));
+        ollama = get_default_llm_status_from_pool(&pool, false)
+            .await
+            .unwrap();
+        assert!(!ollama.ready);
+        assert_eq!(
+            ollama.reason.as_deref(),
+            Some("Provider health check failed")
+        );
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn test_default_llm_commands_return_status_and_normalized_not_ready_error() {
+        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let pool = db.pool();
+        sqlx::query("INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', 'custom-openai', 'custom-model', 'whisper-base', NULL)")
+            .execute(pool)
+            .await
+            .unwrap();
+
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+        let app_state = app.state::<AppState>();
+        let status = api_get_default_llm(app.handle().clone(), app_state.clone())
+            .await
+            .unwrap();
+        assert!(!status.ready);
+        assert_eq!(status.reason.as_deref(), Some("Endpoint URL not set"));
+
+        let error = api_query_default_llm(
+            app.handle().clone(),
+            app_state,
+            "system prompt".into(),
+            "user prompt".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        let mapped: SummaryError = serde_json::from_str(&error).unwrap();
+        assert_eq!(mapped.code, "provider_error");
+        assert_eq!(mapped.message, "Endpoint URL not set");
+        clear_cached_health_state();
+    }
 }

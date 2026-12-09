@@ -816,4 +816,74 @@ describe('API service contracts across native and browser storage', () => {
     expect(await api.openFolder('models')).toMatchObject({ success: true });
     expect(defaultSettings.theme).toBe('light');
   });
+
+  test('exercises native calendar account and event commands with safe fallback behavior', async () => {
+    const account = {
+      id: 'account-1', provider: 'google' as const, email: 'alex@example.test',
+      displayName: 'Alex', color: '#4285f4', connectedAt: '2026-12-01T00:00:00Z', status: 'active' as const,
+    };
+    const event = {
+      id: 'event-1', accountId: account.id, provider: 'google' as const, title: 'Planning',
+      start: '2026-12-10T10:00:00Z', end: '2026-12-10T10:30:00Z', isAllDay: false,
+      attendeesCount: 2, status: 'confirmed' as const,
+    };
+    setReply('calendar_get_providers_config', { googleConfigured: true, microsoftConfigured: false });
+    setReply('calendar_list_accounts', [account]);
+    setReply('calendar_retry_keychain_access', account);
+    setReply('calendar_get_use_keychain', true);
+    setReply('calendar_set_use_keychain', true);
+    setReply('calendar_start_sign_in', { ok: false, error: 'Authorization declined' });
+    setReply('calendar_reauthenticate', { ok: true, account });
+    setReply('calendar_fetch_events', [event]);
+    setReply('calendar_clear_cached_events', 4);
+    setReply('calendar_sign_out_all', true);
+    failures.set('calendar_cancel_sign_in', new Error('already idle'));
+    failures.set('calendar_sign_out', new Error('remote sign-out failed'));
+    failures.set('calendar_proactive_refresh', new Error('no tokens to refresh'));
+
+    expect(await api.getCalendarProvidersConfig()).toEqual({ googleConfigured: true, microsoftConfigured: false });
+    expect(await api.getCalendarAccounts()).toEqual([account]);
+    expect(await api.retryKeychainAccess('account-1', 'google')).toEqual(account);
+    expect(await api.getCalendarUseKeychain()).toBe(true);
+    expect(await api.setCalendarUseKeychain(false)).toBe(true);
+    await expect(api.startCalendarSignIn('google')).rejects.toThrow('Authorization declined');
+    expect(await api.reauthenticateCalendar('account-1')).toEqual(account);
+    expect(await api.fetchCalendarEvents('2026-12-01', '2026-12-31')).toEqual([event]);
+    expect(await api.fetchCalendarEvents('2026-12-01', '2026-12-31', ['account-1'])).toEqual([event]);
+    expect(calls.filter((call) => call.command === 'calendar_fetch_events').at(-1)?.args).toMatchObject({ accountIds: ['account-1'] });
+    expect(await api.clearCalendarCache()).toBe(4);
+
+    store.setItem('minomeet_calendar_accounts', JSON.stringify([account, { ...account, id: 'account-2' }]));
+    await api.cancelCalendarSignIn();
+    await api.signOutCalendar('account-1');
+    expect(JSON.parse(store.getItem('minomeet_calendar_accounts') || '[]').map((row: { id: string }) => row.id)).toEqual(['account-2']);
+    await api.proactiveRefreshCalendar();
+    expect(await api.signOutAllCalendar()).toBe(true);
+    expect(calls.map((call) => call.command)).toContain('calendar_proactive_refresh');
+
+    const opened = mock(() => null);
+    (window as unknown as { open: typeof opened }).open = opened;
+    failures.set('open_external_url', new Error('shell unavailable'));
+    await api.openExternalUrl('https://example.test/docs');
+    expect(opened).toHaveBeenCalledWith('https://example.test/docs', '_blank', 'noopener,noreferrer');
+    expect(calls.find((call) => call.command === 'open_external_url')?.args).toEqual({ url: 'https://example.test/docs' });
+    await expect(api.openExternalUrl('file:///etc/passwd')).rejects.toThrow('Blocked unsafe external URL scheme');
+  });
+
+  test('uses local calendar cache and account-by-account sign-out in browser mode', async () => {
+    installWindow(false);
+    const account = {
+      id: 'browser-account', provider: 'google' as const, email: 'user@example.test',
+      displayName: 'Browser User', color: '#4285f4', connectedAt: '2026-12-01T00:00:00Z', status: 'active' as const,
+    };
+    store.setItem('minomeet_calendar_accounts', JSON.stringify([account]));
+    expect(await api.getCalendarAccounts()).toEqual([account]);
+    expect(await api.retryKeychainAccess('browser-account', 'google')).toEqual(account);
+    await expect(api.retryKeychainAccess('missing', 'google')).rejects.toThrow('Account not found');
+    expect(await api.signOutAllCalendar()).toBe(true);
+    expect(JSON.parse(store.getItem('minomeet_calendar_accounts') || '[]')).toEqual([]);
+
+    store.setItem('minomeet_calendar_accounts', '{bad json');
+    expect(await api.getCalendarAccounts()).toEqual([]);
+  });
 });

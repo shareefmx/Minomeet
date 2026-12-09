@@ -142,7 +142,8 @@ fi
 echo "=== Verify app bundle and nested Mach-O code ==="
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 while IFS= read -r -d '' executable; do
-  if file "$executable" | grep -q 'Mach-O'; then
+  executable_type="$(file "$executable")"
+  if [[ "$executable_type" == *Mach-O* ]]; then
     echo "Verifying nested code: $executable"
     codesign --verify --strict --verbose=2 "$executable"
   fi

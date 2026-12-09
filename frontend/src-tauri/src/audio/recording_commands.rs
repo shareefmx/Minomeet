@@ -219,6 +219,9 @@ static TRANSCRIPTION_TASK: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 // Listener ID for proper cleanup - prevents microphone from staying active after recording stops
 static TRANSCRIPT_LISTENER_ID: Mutex<Option<tauri::EventId>> = Mutex::new(None);
 
+#[cfg(test)]
+static RECORDING_COMMANDS_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE: &str =
     "TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED";
 const TRANSCRIPTION_RUNTIME_USER_MESSAGE: &str = "Speech recognition could not initialize. Restart Minomeet. If the problem continues, repair or reinstall the app.";
@@ -2740,6 +2743,254 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
 }
 
 #[cfg(test)]
+mod idle_command_tests {
+    use super::*;
+    use crate::database::manager::DatabaseManager;
+    use tauri::{Listener, Manager};
+    use tauri_plugin_store::StoreExt;
+
+    fn app_with_store(dir: &tempfile::TempDir) -> tauri::App<tauri::test::MockRuntime> {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn recording_commands_cover_idle_and_active_state_transitions() {
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().unwrap();
+        struct Reset(Option<RecordingManager>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                *RECORDING_MANAGER.lock().unwrap() = self.0.take();
+                IS_RECORDING.store(false, Ordering::SeqCst);
+                IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
+            }
+        }
+        let previous_manager = RECORDING_MANAGER.lock().unwrap().take();
+        let _reset = Reset(previous_manager);
+        IS_RECORDING.store(false, Ordering::SeqCst);
+        IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
+
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_store(&dir);
+        let mut prefs = super::super::recording_preferences::RecordingPreferences::default();
+        prefs.save_folder = dir.path().join("recordings");
+        let store = app.store("recording_preferences.json").unwrap();
+        store.set("preferences", serde_json::to_value(&prefs).unwrap());
+        store.save().unwrap();
+        assert!(!is_recording_active());
+        assert!(!is_recording().await);
+        let status = get_transcription_status().await;
+        assert_eq!(status.chunks_in_queue, 0);
+        assert!(!status.is_processing);
+        assert_eq!(status.last_activity_ms, 0);
+        assert!(!is_recording_paused().await);
+        assert_eq!(
+            get_active_audio_source(app.handle().clone()).await.unwrap(),
+            "mixed"
+        );
+        assert!(get_meeting_folder_path().await.unwrap().is_none());
+        assert!(get_transcript_history().await.unwrap().is_empty());
+        assert!(get_recording_meeting_name().await.unwrap().is_none());
+
+        let state = get_recording_state().await;
+        assert_eq!(state["is_recording"], false);
+        assert_eq!(state["is_paused"], false);
+        assert_eq!(state["is_active"], false);
+        assert!(state["recording_duration"].is_null());
+        assert_eq!(state["total_pause_duration"], 0.0);
+        assert!(state["current_pause_duration"].is_null());
+
+        assert_eq!(
+            pause_recording(app.handle().clone()).await.unwrap_err(),
+            "No recording is currently active"
+        );
+        assert_eq!(
+            resume_recording(app.handle().clone()).await.unwrap_err(),
+            "No recording is currently active"
+        );
+        assert!(switch_audio_source(app.handle().clone(), "invalid".into())
+            .await
+            .unwrap_err()
+            .starts_with("Invalid audio capture mode 'invalid':"));
+        assert_eq!(
+            switch_audio_source(app.handle().clone(), "mic".into())
+                .await
+                .unwrap(),
+            "mic"
+        );
+        set_recording_filters(app.handle().clone(), Some(false), Some(false), Some(true))
+            .await
+            .unwrap();
+        let recording_status = get_recording_engine_status(app.handle().clone())
+            .await
+            .unwrap();
+        assert!(!recording_status.is_recording);
+        assert_eq!(recording_status.capture_mode, "mic");
+        assert_eq!(
+            recording_status.backend,
+            if cfg!(target_os = "macos") {
+                "coreaudio"
+            } else {
+                "default"
+            }
+        );
+        assert!(!recording_status.noise_suppression);
+        assert!(!recording_status.echo_cancellation);
+        assert!(recording_status.auto_gain_control);
+        assert!(recording_status.filters_applicable);
+        assert_eq!(recording_status.mic_sample_rate, 48000);
+        let saved_prefs =
+            super::super::recording_preferences::load_recording_preferences(&app.handle().clone())
+                .await
+                .unwrap();
+        assert!(!saved_prefs.noise_suppression.unwrap());
+        assert!(!saved_prefs.echo_cancellation.unwrap());
+        assert!(saved_prefs.auto_gain_control.unwrap());
+
+        let config_without_state = load_live_segmentation_config(&app.handle().clone()).await;
+        assert_eq!(config_without_state.pause_ms, 2000);
+        assert_eq!(config_without_state.max_seg_ms, 15000);
+        assert!(config_without_state.speaker_change_cut);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            db_dir.path().join("app.sqlite").to_str().unwrap(),
+            db_dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        crate::database::repositories::setting::SettingsRepository::save_live_timing_settings(
+            db.pool(),
+            crate::database::models::LiveSegmentationConfig {
+                pause_ms: 1400,
+                max_seg_ms: 12000,
+                speaker_change_cut: false,
+            },
+        )
+        .await
+        .unwrap();
+        let app_with_db = tauri::test::mock_app();
+        app_with_db.manage(crate::state::AppState { db_manager: db });
+        let config_with_state = load_live_segmentation_config(&app_with_db.handle().clone()).await;
+        assert_eq!(config_with_state.pause_ms, 1400);
+        assert_eq!(config_with_state.max_seg_ms, 12000);
+        assert!(!config_with_state.speaker_change_cut);
+
+        let manager = RecordingManager::new();
+        let session = manager.get_state().clone();
+        session.start_recording().unwrap();
+        session.set_capture_mode(AudioCaptureMode::Mic);
+        session.set_noise_suppression(false);
+        session.set_echo_cancellation(false);
+        session.set_auto_gain_control(true);
+        session.set_microphone_device(Arc::new(super::super::AudioDevice::new(
+            "test-microphone".into(),
+            DeviceType::Input,
+        )));
+        *RECORDING_MANAGER.lock().unwrap() = Some(manager);
+        finalize_recording_start();
+
+        assert!(is_recording_active());
+        assert!(is_recording().await);
+        assert_eq!(
+            get_active_audio_source(app.handle().clone()).await.unwrap(),
+            "mic"
+        );
+        let active_status = get_recording_engine_status(app.handle().clone())
+            .await
+            .unwrap();
+        assert!(active_status.is_recording);
+        assert_eq!(active_status.capture_mode, "mic");
+        assert!(!active_status.noise_suppression);
+        assert!(!active_status.echo_cancellation);
+        assert!(active_status.auto_gain_control);
+        assert_eq!(active_status.mic_device.as_deref(), Some("test-microphone"));
+
+        pause_recording(app.handle().clone()).await.unwrap();
+        assert!(is_recording_paused().await);
+        assert!(!get_recording_state().await["is_active"].as_bool().unwrap());
+        resume_recording(app.handle().clone()).await.unwrap();
+        assert!(!is_recording_paused().await);
+        assert!(get_recording_state().await["is_active"].as_bool().unwrap());
+        assert!(is_recording_active());
+    }
+
+    #[tokio::test]
+    async fn transcript_update_listener_filters_bad_and_partial_events() {
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().unwrap();
+        let app = tauri::test::mock_app();
+        register_transcript_update_listener(&app.handle().clone());
+        let listener_id = TRANSCRIPT_LISTENER_ID.lock().unwrap().unwrap();
+
+        app.emit(
+            "transcript-update",
+            serde_json::json!({"text": "missing required fields"}),
+        )
+        .unwrap();
+        app.emit(
+            "transcript-update",
+            serde_json::json!({
+                "text": "partial preview",
+                "timestamp": "[00:03]",
+                "source": "microphone",
+                "sequence_id": 1,
+                "chunk_start_time": 3.0,
+                "is_partial": true,
+                "confidence": 0.8,
+                "audio_start_time": 3.0,
+                "audio_end_time": 3.8,
+                "duration": 0.8
+            }),
+        )
+        .unwrap();
+        app.emit(
+            "transcript-update",
+            serde_json::json!({
+                "text": "final segment without an active manager",
+                "timestamp": "[00:04]",
+                "source": "microphone",
+                "sequence_id": 2,
+                "chunk_start_time": 4.0,
+                "is_partial": false,
+                "confidence": 0.9,
+                "audio_start_time": 4.0,
+                "audio_end_time": 4.7,
+                "duration": 0.7
+            }),
+        )
+        .unwrap();
+
+        app.unlisten(listener_id);
+        *TRANSCRIPT_LISTENER_ID.lock().unwrap() = None;
+    }
+
+    #[tokio::test]
+    async fn startup_errors_map_to_stable_frontend_responses() {
+        let app = tauri::test::mock_app();
+        let ordinary = map_recording_start_error(
+            &app.handle().clone(),
+            RecordingStartError::Other(anyhow::anyhow!("microphone unavailable")),
+        );
+        assert_eq!(
+            ordinary,
+            "Failed to start recording: microphone unavailable"
+        );
+
+        let runtime = map_recording_start_error(
+            &app.handle().clone(),
+            RecordingStartError::TranscriptionRuntime(anyhow::anyhow!("runtime init failed")),
+        );
+        assert_eq!(runtime, TRANSCRIPTION_RUNTIME_START_ERROR_CODE);
+    }
+}
+
+#[cfg(test)]
 mod device_resolution_tests {
     use super::*;
     use crate::audio::AudioDevice;
@@ -3073,6 +3324,7 @@ mod linux_recovery_tests {
 
     #[tokio::test]
     async fn stale_disconnect_cannot_take_a_replacement_microphone() {
+        let _global_guard = RECORDING_COMMANDS_TEST_LOCK.lock().unwrap();
         struct Reset {
             manager: Option<RecordingManager>,
             worker: tokio::task::AbortHandle,

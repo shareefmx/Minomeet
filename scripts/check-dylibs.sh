@@ -81,14 +81,14 @@ checked=0
 failed=0
 while IFS= read -r -d '' binary; do
   file_desc="$("$FILE_BIN" "$binary")"
-  if ! printf '%s\n' "$file_desc" | grep -q 'Mach-O'; then
+  if ! grep -q 'Mach-O' <<<"$file_desc"; then
     continue
   fi
   checked=$((checked + 1))
   echo "Checking dylib references: $(basename "$binary")"
 
   if [[ -n "$EXPECTED_ARCH" ]]; then
-    if ! printf '%s\n' "$file_desc" | grep -Eq "(^|[^a-zA-Z0-9_])${EXPECTED_ARCH}([^a-zA-Z0-9_]|$)"; then
+    if ! grep -Eq "(^|[^a-zA-Z0-9_])${EXPECTED_ARCH}([^a-zA-Z0-9_]|$)" <<<"$file_desc"; then
       echo "ERROR: architecture mismatch in $(basename "$binary"): expected $EXPECTED_ARCH, got: $file_desc" >&2
       failed=1
     fi

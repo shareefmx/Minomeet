@@ -34,7 +34,8 @@ for binary in "${SIDECARS[@]}"; do
     exit 1
   fi
 
-  if ! file "$binary" | grep -q 'Mach-O'; then
+  binary_type="$(file "$binary")"
+  if [[ "$binary_type" != *Mach-O* ]]; then
     echo "Expected a Mach-O executable, got: $binary" >&2
     exit 1
   fi
