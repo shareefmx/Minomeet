@@ -371,8 +371,8 @@ export class Analytics {
     try {
       const { Store } = await import('@tauri-apps/plugin-store');
       const store = await Store.load('analytics.json');
-      const features = await store.get<Record<string, any>>('features_used') || {};
-      return !!features[featureName];
+      const features = await store.get<Record<string, unknown>>('features_used') || {};
+      return Boolean(features[featureName]);
     } catch (error) {
       console.error(`Failed to check feature usage for ${featureName}:`, error);
       return false;
@@ -383,15 +383,23 @@ export class Analytics {
     try {
       const { Store } = await import('@tauri-apps/plugin-store');
       const store = await Store.load('analytics.json');
-      const features = await store.get<Record<string, any>>('features_used') || {};
+      const features = await store.get<Record<string, unknown>>('features_used') || {};
+      const previous = features[featureName];
 
-      if (!features[featureName]) {
+      if (previous && typeof previous === 'object' && !Array.isArray(previous)) {
+        const record = previous as Record<string, unknown>;
+        const useCount = typeof record.use_count === 'number' && Number.isFinite(record.use_count)
+          ? record.use_count
+          : 0;
+        features[featureName] = {
+          ...record,
+          use_count: useCount + 1,
+        };
+      } else {
         features[featureName] = {
           first_used: new Date().toISOString(),
           use_count: 1
         };
-      } else {
-        features[featureName].use_count++;
       }
 
       await store.set('features_used', features);
@@ -481,7 +489,7 @@ export class Analytics {
   }
 
   // Feature usage tracking with platform info
-  static async trackFeatureUsedEnhanced(featureName: string, properties?: Record<string, any>): Promise<void> {
+  static async trackFeatureUsedEnhanced(featureName: string, properties?: Record<string, unknown>): Promise<void> {
     if (!this.initialized) return;
 
     try {
@@ -510,7 +518,7 @@ export class Analytics {
   }
 
   // Copy tracking with frequency
-  static async trackCopy(copyType: 'transcript' | 'summary', properties?: Record<string, any>): Promise<void> {
+  static async trackCopy(copyType: 'transcript' | 'summary', properties?: Record<string, unknown>): Promise<void> {
     if (!this.initialized) return;
 
     try {
@@ -520,7 +528,7 @@ export class Analytics {
 
       // Get today's date
       const today = new Date().toISOString().split('T')[0];
-      const copyCounts = await store.get<Record<string, any>>('copy_counts') || {};
+      const copyCounts = await store.get<Record<string, Record<string, number>>>('copy_counts') || {};
       const todayCounts = copyCounts[today] || {};
       const copyCount = todayCounts[copyType] || 0;
 
@@ -645,6 +653,9 @@ export class Analytics {
     this.initialized = false;
     this.currentUserId = null;
     this.initializationPromise = null;
+    this.sessionStartTime = null;
+    this.meetingsInSession = 0;
+    this.deviceInfo = null;
     this.reportedTranscriptionErrorCodes.clear();
   }
 
