@@ -19,9 +19,17 @@
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml/badge.svg?branch=main" height="20" alt="Release workflow status" /></a>
   &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/releases"><img src="https://badgen.net/github/assets-dl/shareefmx/Minomeet?color=4F46E5&label=downloads" height="20" alt="Total release downloads" /></a>
+  <a href="BUILD.md"><img src="https://badgen.net/badge/Stack/Tauri%20v2%20%7C%20Rust%20%7C%20React%20%7C%20TS/0B0F19" height="20" alt="Tauri v2, Rust, React, TypeScript" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet"><img src="https://badgen.net/github/stars/shareefmx/Minomeet?color=7C3AED" height="20" alt="GitHub stars" /></a>
+</p>
+
+<p align="center">
+  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/macOS/Apple%20Silicon%20%7C%20Intel/0B0F19" height="20" alt="macOS Apple Silicon and Intel" /></a>
+  &nbsp;
+  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/Windows/x64%20MSI%20%26%20EXE/312E81" height="20" alt="Windows x64" /></a>
+  &nbsp;
+  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/Linux/DEB%20%26%20AppImage/4F46E5" height="20" alt="Linux x64" /></a>
 </p>
 
 <p align="center">
@@ -42,6 +50,22 @@
   <a href="https://codecov.io/gh/shareefmx/Minomeet"><img src="https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg" height="20" alt="Codecov" /></a>
   &nbsp;
   <a href="https://api.reuse.software/info/github.com/shareefmx/Minomeet"><img src="https://api.reuse.software/badge/github.com/shareefmx/Minomeet" height="20" alt="REUSE status" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://img.shields.io/badge/Rust-Cargo%20Audit-DEA584?logo=rust&logoColor=white" height="20" alt="Cargo Audit configured in CI" /></a>
+</p>
+
+<p align="center">
+  <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing (Self-Certified)" /></a>
+  &nbsp;
+  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b" height="20" alt="OpenSSF Silver (Self-Certified)" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml/badge.svg?branch=main" height="20" alt="Security Scanning (Semgrep, Gitleaks, OSV)" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml/badge.svg?branch=main" height="20" alt="Dynamic Security and Fuzz Testing (ASan and cargo-fuzz)" /></a>
+  &nbsp;
+  <a href="docs/RELEASE_VERIFICATION.md"><img src="https://badgen.net/badge/Sigstore/Cosign%20%2B%20Attestations/4F46E5" height="20" alt="Sigstore Cosign and Build Provenance" /></a>
+  &nbsp;
+  <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/SBOM/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="SPDX and CycloneDX SBOMs" /></a>
 </p>
 
 <p align="center">
@@ -56,38 +80,9 @@
   <a href="#-how-you-can-support">Support</a>
 </p>
 
-<details>
-<summary>Security, Supply Chain, Platform &amp; Stack Badges</summary>
-<br />
 <p align="center">
-  <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing (Self-Certified)" /></a>
-  &nbsp;
-  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b" height="20" alt="OpenSSF Silver (Self-Certified)" /></a>
-  &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml/badge.svg?branch=main" height="20" alt="Security Scanning (Semgrep, Gitleaks, OSV)" /></a>
-  &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml/badge.svg?branch=main" height="20" alt="Fuzz Testing (ASan + cargo-fuzz)" /></a>
-  &nbsp;
-  <a href="docs/RELEASE_VERIFICATION.md"><img src="https://badgen.net/badge/Sigstore/Cosign%20%2B%20Attestations/4F46E5" height="20" alt="Sigstore Cosign and Build Provenance" /></a>
-  &nbsp;
-  <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/SBOM/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="SPDX and CycloneDX SBOMs" /></a>
+  <a href="https://youtu.be/Gtfbd8UOxIw"><img src="https://img.shields.io/badge/YouTube-Watch%20the%20Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the Minomeet demo on YouTube" /></a>
 </p>
-<p align="center">
-  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/macOS/Apple%20Silicon%20%7C%20Intel/0B0F19" height="20" alt="macOS Apple Silicon and Intel" /></a>
-  &nbsp;
-  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/Windows/x64%20MSI%20%26%20EXE/312E81" height="20" alt="Windows x64" /></a>
-  &nbsp;
-  <a href="https://www.minomeet.in/download/"><img src="https://badgen.net/badge/Linux/DEB%20%26%20AppImage/4F46E5" height="20" alt="Linux x64" /></a>
-  &nbsp;
-  <a href="BUILD.md"><img src="https://badgen.net/badge/Stack/Tauri%20v2%20%7C%20Rust%20%7C%20React%20%7C%20TS/0B0F19" height="20" alt="Tauri v2, Rust, React, TypeScript" /></a>
-  &nbsp;
-  <a href="docs/PRIVACY_ARCHITECTURE.md"><img src="https://badgen.net/badge/Privacy/Local-First%20%7C%20Zero%20Bots/7C3AED" height="20" alt="Privacy-first local-first processing" /></a>
-  &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/graphs/contributors"><img src="https://badgen.net/github/contributors/shareefmx/Minomeet?color=312E81" height="20" alt="Contributors" /></a>
-  &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/commits/main"><img src="https://badgen.net/github/last-commit/shareefmx/Minomeet?color=0B0F19" height="20" alt="Last Commit" /></a>
-</p>
-</details>
 
 <p align="center">
   <b>Bot-Free System &amp; Mic Capture • On-Device Parakeet &amp; Whisper STT • Local Built-In AI (Qwen 3.5) + 7 Providers • PDF / DOCX / Markdown Exports</b>
@@ -103,7 +98,7 @@ Minomeet helps you record live calls or import audio/video recordings, transcrib
 
 ## 🎬 Product Walkthrough
 
-Explore Minomeet's core desktop workflows captured directly from our interactive app preview:
+Explore five core workflows captured from the Minomeet desktop app:
 
 <table>
   <thead>
@@ -115,7 +110,7 @@ Explore Minomeet's core desktop workflows captured directly from our interactive
   <tbody>
     <tr>
       <td align="center" valign="middle">
-        <img src="docs/gifs/01-live-recording.gif" width="440" alt="Live recording, Parakeet real-time transcription, and AI meeting title suggestion" />
+        <img src="docs/gifs/minomeet_transcript_recording.gif" width="440" alt="Minomeet meeting recording and transcript workflow" />
       </td>
       <td valign="top">
         <h3>1. Live Bot-Free Recording &amp; On-Device Transcription</h3>
@@ -128,53 +123,53 @@ Explore Minomeet's core desktop workflows captured directly from our interactive
     </tr>
     <tr>
       <td align="center" valign="middle">
-        <img src="docs/gifs/02-import-media.gif" width="440" alt="Import MP3, WAV, M4A, MP4, MOV, or MKV audio and video files with bundled FFmpeg" />
+        <img src="docs/gifs/minomeet_mom_report_generation.gif" width="440" alt="Generating a structured Minutes of Meeting report from a transcript" />
       </td>
       <td valign="top">
-        <h3>2. Audio &amp; Video Recording Import (Bundled FFmpeg)</h3>
-        <p>Turn existing recordings and screen captures into searchable transcripts and MOM documents without needing to install FFmpeg manually.</p>
+        <h3>2. Structured Minutes of Meeting (MOM)</h3>
+        <p>Turn a completed transcript into organized minutes using built-in or custom MOM templates.</p>
         <ul>
-          <li><strong>Multi-Format Support:</strong> Drop in <code>.mp3</code>, <code>.wav</code>, <code>.m4a</code>, <code>.mp4</code>, <code>.mov</code>, or <code>.mkv</code> recordings.</li>
-          <li><strong>Offline Extraction &amp; Decoding:</strong> Uses bundled FFmpeg inside the app package and runs your chosen on-device Parakeet or Whisper model completely offline.</li>
+          <li><strong>Clear Meeting Outcomes:</strong> Review the executive summary, key decisions, and assigned action items.</li>
+          <li><strong>Flexible Exports:</strong> Export notes to <strong>PDF</strong>, <strong>Word (.docx)</strong>, or <strong>Markdown</strong>.</li>
         </ul>
       </td>
     </tr>
     <tr>
       <td align="center" valign="middle">
-        <img src="docs/gifs/03-mom-and-export.gif" width="440" alt="Side-by-side transcript, structured Minutes of Meeting, and PDF/Word/Markdown exports" />
+        <img src="docs/gifs/minomeet_email_draft.gif" width="440" alt="Drafting a follow-up email from meeting notes" />
       </td>
       <td valign="top">
-        <h3>3. Structured Minutes of Meeting (MOM) &amp; Paywall-Free Exports</h3>
-        <p>Inspect timestamped transcripts alongside structured executive minutes built from <strong>5 built-in or custom MOM templates</strong>.</p>
+        <h3>3. Follow-Up Email Drafting</h3>
+        <p>Prepare an editable recap from your meeting notes and choose a tone that fits the conversation.</p>
         <ul>
-          <li><strong>Clean Breakdown:</strong> Automatically extracts <em>Executive Summaries</em>, numbered <em>Key Decisions</em>, and <em>Action Items &amp; Ownership</em>, plus transcript editing with undo and enhancement.</li>
-          <li><strong>Flexible Exports:</strong> Export notes to <strong>PDF</strong>, <strong>Word (.docx)</strong>, or <strong>Markdown</strong>, or print directly without upgrade gates.</li>
+          <li><strong>Tone Presets:</strong> Generate professional, concise, or action-oriented follow-up drafts.</li>
+          <li><strong>Your Draft, Your Choice:</strong> Edit the message before opening it in your email app.</li>
         </ul>
       </td>
     </tr>
     <tr>
       <td align="center" valign="middle">
-        <img src="docs/gifs/04-followup-and-calendar.gif" width="440" alt="Follow-up email tone presets and read-only Google & Outlook calendar sync" />
+        <img src="docs/gifs/minomeet_chat_with_ai.gif" width="440" alt="Asking Minomeet AI questions about saved meeting notes" />
       </td>
       <td valign="top">
-        <h3>4. One-Click Follow-Up Emails &amp; Local Calendar Sync</h3>
-        <p>Close the loop immediately after calls while keeping schedule metadata strictly local.</p>
+        <h3>4. Ask Your Meetings AI</h3>
+        <p>Ask questions about a meeting note or query your past meetings for source-grounded answers.</p>
         <ul>
-          <li><strong>Follow-Up Drafts:</strong> Generate editable email recaps with selectable <strong>Professional</strong>, <strong>Concise</strong>, or <strong>Action-Oriented</strong> tones and open them in Apple Mail, Gmail, or Outlook.</li>
-          <li><strong>Google &amp; Outlook Calendars:</strong> Connect read-only primary calendar access locally to see upcoming meetings and <em>Quick Join</em> links without sharing calendar data with AI providers.</li>
+          <li><strong>Quick Prompts:</strong> Summarize a meeting, list decisions, or find action items and assignees.</li>
+          <li><strong>Local Notes:</strong> Search meeting content stored in your local library.</li>
         </ul>
       </td>
     </tr>
     <tr>
       <td align="center" valign="middle">
-        <img src="docs/gifs/05-ask-and-ai-panel.gif" width="440" alt="Ask Your Meetings AI Q&A and AI model control panel settings" />
+        <img src="docs/gifs/minomeet_translation_meeting.gif" width="440" alt="Setting up the AI Interpreter for a translated meeting" />
       </td>
       <td valign="top">
-        <h3>5. Ask Your Meetings AI &amp; Model Control Panel</h3>
-        <p>Query a single meeting note or search across your entire local SQLite library with source-grounded answers.</p>
+        <h3>5. AI Interpreter &amp; Meeting Translation</h3>
+        <p>Choose your language pair and interpretation mode before starting a live session.</p>
         <ul>
-          <li><strong>Conversational Meeting Q&amp;A:</strong> Use quick prompt chips or custom questions to pull decisions, owners, and action matrices across historical meetings.</li>
-          <li><strong>Local &amp; BYOK Flexibility:</strong> Switch seamlessly between <strong>Built-in Neural AI (Qwen 3.5 / Gemma 3)</strong>, <strong>Ollama</strong>, or 6 external/custom API providers.</li>
+          <li><strong>Flexible Modes:</strong> Choose subtitles-only or spoken interpretation, then set your microphone and output device.</li>
+          <li><strong>Beta Feature:</strong> Translated speech and subtitles can have a short processing delay.</li>
         </ul>
       </td>
     </tr>
@@ -421,7 +416,7 @@ Minomeet is engineered around strict local ownership of your meetings:
 | [![REUSE status](https://api.reuse.software/badge/github.com/shareefmx/Minomeet)](https://api.reuse.software/info/github.com/shareefmx/Minomeet) | **FSFE REUSE (`REUSE 3.3`)** | **Machine-Readable Copyright & Licensing ([REUSE API](https://api.reuse.software/info/github.com/shareefmx/Minomeet)):** Per-file SPDX copyright/license headers + [`REUSE.toml`](REUSE.toml) and [`LICENSES/`](LICENSES/) validated in CI by [`.github/workflows/reuse.yml`](.github/workflows/reuse.yml) and `scripts/check-licensing.mjs`. |
 | [![CodeQL Static Analysis](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml) | **CodeQL (`Active`)** | **GitHub CodeQL Static Analysis ([Workflow](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml)):** Automated SAST scanning across `javascript-typescript`, `rust`, and `actions` configured in [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml). |
 | [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard)](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet) | **OpenSSF Scorecard (`Live`)** | **Automated OpenSSF Security Score ([Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet)):** Live independent automated OpenSSF Scorecard security health assessment for `shareefmx/Minomeet`. |
-| [![Codecov](https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg)](https://codecov.io/gh/shareefmx/Minomeet) | **Codecov (`Live`)** | **Automated Frontend and Rust Coverage ([Codecov Dashboard](https://codecov.io/gh/shareefmx/Minomeet)):** CI uploads separate `frontend` and `backend` LCOV reports from [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Coverage scope and the current baseline are documented in [`docs/QUALITY_REPORT.md`](docs/QUALITY_REPORT.md). |
+| [![Codecov](https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg)](https://codecov.io/gh/shareefmx/Minomeet) | **Codecov (`Live`)** | **Coverage, Test Analytics, and Bundle Analysis ([Codecov Dashboard](https://codecov.io/gh/shareefmx/Minomeet)):** CI uploads separate `frontend` and `backend` LCOV reports, Bun JUnit test results, and Next.js/Webpack bundle data from [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Coverage scope and the current baseline are documented in [`docs/QUALITY_REPORT.md`](docs/QUALITY_REPORT.md). |
 
 See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md), [Security Acknowledgments](docs/SECURITY_ACKNOWLEDGMENTS.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
