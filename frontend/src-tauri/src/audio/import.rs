@@ -1889,6 +1889,38 @@ pub async fn is_import_in_progress_command() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+    use tempfile::tempdir;
+
+    fn test_active_job(job_id: &str, last_payload: Option<ImportProgressPayload>, file: Option<PathBuf>) -> Arc<ActiveJobHandle> {
+        Arc::new(ActiveJobHandle {
+            job_id: job_id.to_string(),
+            cancellation_token: Arc::new(AtomicBool::new(false)),
+            child_pid: Arc::new(Mutex::new(None)),
+            temp_files: Arc::new(Mutex::new(file.into_iter().collect())),
+            meeting_folder: Arc::new(Mutex::new(None)),
+            meeting_id: Arc::new(Mutex::new(None)),
+            last_payload: Arc::new(Mutex::new(last_payload)),
+        })
+    }
+
+    fn write_test_wav(path: &Path, sample_rate: u32, frames: u32) {
+        let data_size = frames * 2;
+        let mut file = std::fs::File::create(path).unwrap();
+        file.write_all(b"RIFF").unwrap();
+        file.write_all(&(36 + data_size).to_le_bytes()).unwrap();
+        file.write_all(b"WAVEfmt ").unwrap();
+        file.write_all(&16_u32.to_le_bytes()).unwrap();
+        file.write_all(&1_u16.to_le_bytes()).unwrap();
+        file.write_all(&1_u16.to_le_bytes()).unwrap();
+        file.write_all(&sample_rate.to_le_bytes()).unwrap();
+        file.write_all(&(sample_rate * 2).to_le_bytes()).unwrap();
+        file.write_all(&2_u16.to_le_bytes()).unwrap();
+        file.write_all(&16_u16.to_le_bytes()).unwrap();
+        file.write_all(b"data").unwrap();
+        file.write_all(&data_size.to_le_bytes()).unwrap();
+        file.write_all(&vec![0_u8; data_size as usize]).unwrap();
+    }
 
     #[test]
     fn test_pipeline_weights_sum_to_100() {
@@ -2915,5 +2947,153 @@ mod tests {
             );
             assert!(ensure_ffmpeg_for_media(Path::new(file), present_resolver).is_ok());
         }
+    }
+
+    #[test]
+    fn test_progress_tracker_clamps_percent_and_keeps_progress_monotonic() {
+        let mut tracker = ProgressTracker::new(
+            "job-123".into(),
+            false,
+            false,
+            "whisper-base".into(),
+            "Whisper Base".into(),
+        );
+        let prepare = tracker.make_payload(ImportStage::Preparing, 150, "Starting", Some(900));
+        assert_eq!(prepare.stage_percent, 100);
+        assert_eq!(prepare.phase_percent, 100);
+        assert_eq!(prepare.overall_percent, 2);
+        assert_eq!(prepare.stage_index, 1);
+        assert_eq!(prepare.stage_count, 5);
+        assert_eq!(prepare.eta_ms, Some(900));
+        assert_eq!(prepare.job_id, "job-123");
+        assert_eq!(prepare.model_id, "whisper-base");
+
+        let advanced = tracker.make_payload(ImportStage::Transcribing, 100, "Transcribing", None);
+        assert_eq!(advanced.overall_percent, 95);
+        let backwards = tracker.make_payload(ImportStage::Decoding, 0, "Retrying decode", None);
+        assert_eq!(backwards.overall_percent, advanced.overall_percent);
+        let warning = tracker.make_payload(ImportStage::Saving, 100, "Saved with warnings", None);
+        assert_eq!(warning.overall_percent, 99);
+        let done = tracker.make_payload(ImportStage::Done, 0, "Finished", None);
+        assert_eq!(done.overall_percent, 100);
+        assert_eq!(done.progress_percentage, 100);
+    }
+
+    #[test]
+    fn test_import_stage_names_and_serialization_are_stable() {
+        let cases = [
+            (ImportStage::Queued, "queued"),
+            (ImportStage::Preparing, "preparing"),
+            (ImportStage::ExtractingAudio, "extracting_audio"),
+            (ImportStage::Decoding, "decoding"),
+            (ImportStage::DetectingSpeech, "detecting_speech"),
+            (ImportStage::Transcribing, "transcribing"),
+            (ImportStage::Saving, "saving"),
+            (ImportStage::Summarizing, "summarizing"),
+            (ImportStage::Done, "done"),
+            (ImportStage::DoneWithWarnings, "done_with_warnings"),
+            (ImportStage::Failed, "failed"),
+            (ImportStage::Cancelled, "cancelled"),
+        ];
+        for (stage, expected) in cases {
+            assert_eq!(stage.as_str(), expected);
+            assert_eq!(serde_json::to_string(&stage).unwrap(), format!("\"{expected}\""));
+        }
+    }
+
+    #[test]
+    fn test_validate_audio_file_reads_duration_and_reports_normalized_metadata() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("standup.WAV");
+        write_test_wav(&path, 16_000, 8_000);
+
+        let duration = extract_duration_from_metadata(&path).unwrap();
+        assert!((duration - 0.5).abs() < 0.0001);
+        let info = validate_audio_file(&path).unwrap();
+        assert_eq!(info.filename, "standup");
+        assert_eq!(info.format, "WAV");
+        assert_eq!(info.size_bytes, std::fs::metadata(&path).unwrap().len());
+        assert!((info.duration_seconds - 0.5).abs() < 0.0001);
+    }
+
+    #[test]
+    fn test_import_metadata_is_written_atomically_with_source_and_model_details() {
+        let dir = tempdir().unwrap();
+        write_import_metadata(
+            dir.path(),
+            "meeting-1",
+            "Weekly Review",
+            42.5,
+            "recording.wav",
+            "drag_drop",
+            "whisper-base",
+            "Whisper Base",
+        )
+        .unwrap();
+        assert!(!dir.path().join(".metadata.json.tmp").exists());
+        let metadata: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join("metadata.json")).unwrap()).unwrap();
+        assert_eq!(metadata["meeting_id"], "meeting-1");
+        assert_eq!(metadata["meeting_name"], "Weekly Review");
+        assert_eq!(metadata["duration_seconds"], 42.5);
+        assert_eq!(metadata["audio_file"], "recording.wav");
+        assert_eq!(metadata["transcript_file"], "transcripts.json");
+        assert_eq!(metadata["source"], "drag_drop");
+        assert_eq!(metadata["model_id"], "whisper-base");
+        assert_eq!(metadata["model_name"], "Whisper Base");
+    }
+
+    #[tokio::test]
+    async fn test_import_job_status_targeted_and_global_cancellation_clean_temp_files() {
+        let dir = tempdir().unwrap();
+        let first_file = dir.path().join("first.part");
+        let second_file = dir.path().join("second.part");
+        std::fs::write(&first_file, b"partial").unwrap();
+        std::fs::write(&second_file, b"partial").unwrap();
+
+        let mut tracker = ProgressTracker::new("job-active".into(), false, true, "model".into(), "Model".into());
+        let payload = tracker.make_payload(ImportStage::Transcribing, 25, "Working", Some(1000));
+        let first = test_active_job("job-active", Some(payload), Some(first_file.clone()));
+        let second = test_active_job("job-other", None, Some(second_file.clone()));
+        {
+            let mut jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
+            jobs.insert(first.job_id.clone(), first.clone());
+            jobs.insert(second.job_id.clone(), second.clone());
+        }
+
+        assert!(is_import_in_progress());
+        let status = import_status("job-active".into()).await.unwrap().unwrap();
+        assert_eq!(status.stage, "transcribing");
+        assert_eq!(status.overall_percent, 42);
+        assert!(import_status("unknown-job".into()).await.unwrap().is_none());
+        import_cancel(Some("missing-job".into())).await.unwrap();
+        assert!(!first.cancellation_token.load(Ordering::SeqCst));
+
+        import_cancel(Some("job-active".into())).await.unwrap();
+        assert!(first.cancellation_token.load(Ordering::SeqCst));
+        assert!(!second.cancellation_token.load(Ordering::SeqCst));
+        assert!(!first_file.exists());
+        assert!(second_file.exists());
+
+        cancel_import();
+        assert!(second.cancellation_token.load(Ordering::SeqCst));
+        assert!(second_file.exists(), "the legacy synchronous cancellation only stops the child process");
+        import_cancel(None).await.unwrap();
+        assert!(!second_file.exists());
+
+        let mut jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
+        jobs.remove("job-active");
+        jobs.remove("job-other");
+    }
+
+    #[test]
+    fn test_temp_file_guard_removes_partial_file_when_dropped() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("temporary.wav");
+        std::fs::write(&path, b"partial media").unwrap();
+        {
+            let _guard = TempFileGuard(path.clone());
+            assert!(path.exists());
+        }
+        assert!(!path.exists());
     }
 }

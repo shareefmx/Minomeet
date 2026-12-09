@@ -853,3 +853,58 @@ pub async fn calendar_fetch_events(
     let deduped = super::normalization::deduplicate_and_sort_events(merged_events);
     Ok(deduped)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{Row, SqlitePool};
+
+    #[tokio::test]
+    async fn account_status_update_persists_and_clears_reason() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE calendar_accounts (id TEXT PRIMARY KEY, status TEXT, status_reason TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO calendar_accounts (id, status, status_reason) VALUES ('account-1', 'active', NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        update_account_status(&pool, "account-1", "reconnect_needed", Some("Refresh token expired"))
+            .await
+            .unwrap();
+        let row = sqlx::query("SELECT status, status_reason FROM calendar_accounts WHERE id = 'account-1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(row.get::<String, _>("status"), "reconnect_needed");
+        assert_eq!(row.get::<String, _>("status_reason"), "Refresh token expired");
+
+        update_account_status(&pool, "account-1", "active", None).await.unwrap();
+        let row = sqlx::query("SELECT status, status_reason FROM calendar_accounts WHERE id = 'account-1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(row.get::<String, _>("status"), "active");
+        assert!(row.get::<Option<String>, _>("status_reason").is_none());
+
+        // Updating a deleted account is an idempotent no-op.
+        update_account_status(&pool, "missing-account", "active", None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn calendar_sign_in_cancellation_reports_idle_and_signals_active_listener() {
+        let app = tauri::test::mock_app();
+        app.manage(CalendarState::new());
+        let state = app.state::<CalendarState>();
+
+        assert!(!calendar_cancel_sign_in(state.clone()).await.unwrap());
+
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        *state.active_signin.lock().await = Some(sender);
+        assert!(calendar_cancel_sign_in(state.clone()).await.unwrap());
+        receiver.await.unwrap();
+        assert!(!calendar_cancel_sign_in(state).await.unwrap());
+    }
+}
