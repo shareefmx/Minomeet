@@ -95,15 +95,28 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
+      - name: Upload frontend test results to Codecov Test Analytics
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        with:
+          files: frontend/frontend-junit.xml
+          disable_search: true
+          report_type: test_results
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
       - name: Verify deterministic static Next.js build output
         working-directory: frontend
         env:
           SOURCE_DATE_EPOCH: "1700000000"
           NEXT_TELEMETRY_DISABLED: "1"
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+          CODECOV_ENABLE_BUNDLE_ANALYSIS: ${{ secrets.CODECOV_TOKEN != '' }}
         run: |
           rm -rf .next out
           pnpm build
           (cd out && find . -type f | sort | xargs sha256sum) > /tmp/frontend-repro-1.sha
+          unset CODECOV_TOKEN CODECOV_ENABLE_BUNDLE_ANALYSIS
           rm -rf .next out
           pnpm build
           (cd out && find . -type f | sort | xargs sha256sum) > /tmp/frontend-repro-2.sha
@@ -186,7 +199,7 @@ jobs:
             libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # stable
         with:
           components: rustfmt, clippy, llvm-tools-preview
 

@@ -50,7 +50,7 @@ jobs:
             libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev
 
       - name: Setup nightly Rust toolchain for ASan + assertions
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # stable
         with:
           toolchain: nightly
           targets: x86_64-unknown-linux-gnu
@@ -95,7 +95,7 @@ jobs:
             libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev
 
       - name: Setup nightly Rust toolchain for libFuzzer
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # stable
         with:
           toolchain: nightly
 

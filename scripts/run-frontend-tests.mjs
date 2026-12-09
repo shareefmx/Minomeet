@@ -104,13 +104,81 @@ function mergeLcov(lcovFiles, outPath) {
 
 function mergeJunit(xmlFiles, outPath) {
   const suites = [];
+  const totals = { tests: 0, failures: 0, errors: 0, skipped: 0, time: 0 };
+
+  const readAttributes = (tag) => {
+    const attributes = {};
+    const matcher = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    for (const match of tag.matchAll(matcher)) {
+      attributes[match[1]] = match[2] ?? match[3] ?? '';
+    }
+    return attributes;
+  };
+
+  const extractTopLevelSuites = (xml, file) => {
+    const rootStart = xml.indexOf('<testsuites');
+    const rootOpenEnd = rootStart >= 0 ? xml.indexOf('>', rootStart) : -1;
+    const rootCloseStart = xml.lastIndexOf('</testsuites>');
+    if (rootStart < 0 || rootOpenEnd < 0 || rootCloseStart < rootOpenEnd) {
+      throw new Error(`Invalid Bun JUnit report in ${file}: missing testsuites root`);
+    }
+
+    const content = xml.slice(rootOpenEnd + 1, rootCloseStart);
+    const tags = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<[^>]+>/g;
+    const extracted = [];
+    let suiteDepth = 0;
+    let suiteStart = -1;
+
+    for (const match of content.matchAll(tags)) {
+      const tag = match[0];
+      if (tag.startsWith('<!--') || tag.startsWith('<?') || tag.startsWith('<![CDATA[')) continue;
+
+      if (/^<testsuite\b/.test(tag)) {
+        if (suiteDepth === 0) suiteStart = match.index;
+        if (/\/\s*>$/.test(tag)) {
+          if (suiteDepth === 0) extracted.push(tag);
+        } else {
+          suiteDepth += 1;
+        }
+      } else if (/^<\/testsuite\s*>$/.test(tag)) {
+        suiteDepth -= 1;
+        if (suiteDepth < 0) {
+          throw new Error(`Invalid Bun JUnit report in ${file}: unmatched testsuite close`);
+        }
+        if (suiteDepth === 0) {
+          extracted.push(content.slice(suiteStart, match.index + tag.length));
+          suiteStart = -1;
+        }
+      }
+    }
+
+    if (suiteDepth !== 0 || extracted.length === 0) {
+      throw new Error(`Invalid Bun JUnit report in ${file}: incomplete or empty testsuites`);
+    }
+    return extracted;
+  };
+
   for (const file of xmlFiles) {
     if (!fs.existsSync(file)) continue;
     const xml = fs.readFileSync(file, 'utf8');
-    const matches = xml.match(/<testsuite\b[\s\S]*?<\/testsuite>/g) || [];
-    suites.push(...matches);
+    for (const suite of extractTopLevelSuites(xml, file)) {
+      const openingTag = suite.match(/^<testsuite\b[^>]*>/)?.[0];
+      if (!openingTag) continue;
+      const attributes = readAttributes(openingTag);
+      for (const key of ['tests', 'failures', 'errors', 'skipped']) {
+        totals[key] += Number(attributes[key]) || 0;
+      }
+      totals.time += Number(attributes.time) || 0;
+      suites.push(suite);
+    }
   }
-  const body = `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites>\n${suites.join('\n')}\n</testsuites>\n`;
+
+  if (suites.length === 0) {
+    throw new Error('No valid Bun JUnit test suites were produced');
+  }
+
+  const time = totals.time.toFixed(6).replace(/0+$/, '').replace(/\.$/, '') || '0';
+  const body = `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="Minomeet frontend tests" tests="${totals.tests}" failures="${totals.failures}" errors="${totals.errors}" skipped="${totals.skipped}" time="${time}">\n${suites.join('\n')}\n</testsuites>\n`;
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, body, 'utf8');
 }
