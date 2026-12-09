@@ -9,9 +9,11 @@ const originalApi = await import('../../src/services/api');
 const originalSpeech = await import('../../src/services/speech');
 const originalInterpreter = await import('../../src/services/interpreter');
 const originalPreferences = await import('../../src/lib/summary-language-preferences');
+const originalEvent = await import('@tauri-apps/api/event');
 
 const calls: Array<{ name: string; args: unknown[] }> = [];
 const handlers = new Map<string, (...args: any[]) => unknown>();
+const eventListeners = new Map<string, (event: { payload: Record<string, unknown> }) => void>();
 const defaultSettings = {
   notifications: true,
   defaultAudioSource: 'microphone',
@@ -108,6 +110,13 @@ mock.module('../../src/services/api', () => ({ ...originalApi, api: apiMock }));
 mock.module('../../src/services/speech', () => ({ ...originalSpeech, speechService: speechMock }));
 mock.module('../../src/services/interpreter', () => ({ ...originalInterpreter, interpreterService: interpreterMock }));
 mock.module('../../src/lib/summary-language-preferences', () => ({ ...originalPreferences, ...preferencesMock }));
+mock.module('@tauri-apps/api/event', () => ({
+  ...originalEvent,
+  listen: async (name: string, callback: (event: { payload: Record<string, unknown> }) => void) => {
+    eventListeners.set(name, callback);
+    return () => { eventListeners.delete(name); };
+  },
+}));
 
 const { MeetingProvider, useMeeting } = await import('../../src/context/MeetingContext');
 const storage = new Map<string, string>();
@@ -149,7 +158,9 @@ async function mount(initialAccounts?: any[]) {
 beforeEach(() => {
   calls.length = 0;
   handlers.clear();
+  eventListeners.clear();
   storage.clear();
+  Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
 });
 
 afterEach(async () => {
@@ -164,6 +175,7 @@ afterAll(() => {
   mock.module('../../src/services/speech', () => originalSpeech);
   mock.module('../../src/services/interpreter', () => originalInterpreter);
   mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
+  mock.module('@tauri-apps/api/event', () => originalEvent);
   if (originalStorageDescriptor) Object.defineProperty(globalThis, 'localStorage', originalStorageDescriptor);
   else Reflect.deleteProperty(globalThis, 'localStorage');
   if (originalWindowDescriptor) Object.defineProperty(globalThis, 'window', originalWindowDescriptor);
@@ -351,6 +363,53 @@ describe('meeting CRUD and summary state', () => {
 });
 
 describe('models, templates, and recording controls', () => {
+  test('handles native model progress, failures, completions, built-in readiness, and listener cleanup', async () => {
+    const whisper = { id: 'whisper-base', name: 'Whisper Base', status: 'not_downloaded' };
+    const parakeet = { id: 'parakeet-tdt-0.6b-v3-int8', name: 'Parakeet', status: 'not_downloaded' };
+    handlers.set('getTranscriptionModels', () => ({ models: [whisper, parakeet], activeModel: whisper }));
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {} });
+    await mount();
+
+    expect(eventListeners.size).toBe(7);
+    await act(async () => {
+      eventListeners.get('model-download-progress')?.({ payload: { modelName: 'base', progress: 37 } });
+      eventListeners.get('parakeet-model-download-progress')?.({
+        payload: { modelName: parakeet.id, progress: 63, downloaded_mb: 126, total_mb: 200, speed_mbps: 2.5 },
+      });
+    });
+    expect(current.transcriptionModels.find(({ id }) => id === whisper.id)).toMatchObject({
+      status: 'downloading', downloadProgress: 37, downloadSpeed: '12.5 MB/s',
+    });
+    expect(current.transcriptionModels.find(({ id }) => id === parakeet.id)).toMatchObject({
+      status: 'downloading', downloadProgress: 63, downloadedMB: 126, totalMB: 200, downloadSpeed: '2.5 MB/s',
+    });
+    expect(JSON.parse(storage.get('minomeet_download_state_whisper-base') || '{}')).toMatchObject({ downloadProgress: 37 });
+    expect(JSON.parse(storage.get(`minomeet_download_state_${parakeet.id}`) || '{}')).toMatchObject({ downloadedMB: 126 });
+
+    await act(async () => {
+      eventListeners.get('model-download-error')?.({ payload: { modelName: 'base', error: 'Network interrupted' } });
+    });
+    expect(current.transcriptionModels.find(({ id }) => id === whisper.id)).toMatchObject({
+      status: 'error', errorMessage: 'Network interrupted', downloadProgress: 0,
+    });
+    expect(storage.has('minomeet_download_state_whisper-base')).toBe(false);
+    expect(current.toasts.some(({ title, type }) => title === 'Download failed' && type === 'error')).toBe(true);
+
+    await act(async () => {
+      eventListeners.get('parakeet-model-download-complete')?.({ payload: { modelName: parakeet.id } });
+      eventListeners.get('builtin-ai-download-progress')?.({ payload: { status: 'completed', model: 'Qwen 3.5' } });
+      await flushPromises();
+    });
+    expect(storage.has(`minomeet_download_state_${parakeet.id}`)).toBe(false);
+    expect(current.toasts.some(({ title }) => title === 'Model Ready!')).toBe(true);
+    expect(current.toasts.some(({ title, subtitle }) => title === 'AI Model Ready' && subtitle?.includes('Qwen 3.5') === true)).toBe(true);
+    expect(calls.some(({ name }) => name === 'getTranscriptionEngineStatus')).toBe(true);
+
+    await act(async () => renderer?.unmount());
+    renderer = undefined;
+    expect(eventListeners.size).toBe(0);
+  });
+
   test('updates transcription model state for pause, resume, stop, delete, and selection', async () => {
     const model = { id: 'whisper-small', name: 'Whisper Small', status: 'downloading' };
     let selectedModel = model;

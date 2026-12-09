@@ -1664,4 +1664,128 @@ mod tests {
         let enh = "Wednesday's build is ready for the client.";
         assert!(check_safety(orig, enh).is_ok());
     }
+
+    #[test]
+    fn test_local_prepass_handles_empty_input_stutters_and_sentence_boundaries() {
+        assert_eq!(local_cleanup_prepass(" \t\n "), "");
+        assert_eq!(
+            local_cleanup_prepass("  i i think we we should wait... next step is ready! i will send it? yes.  "),
+            "I think we should wait... Next step is ready! I will send it? Yes."
+        );
+        assert_eq!(
+            local_cleanup_prepass("i'm ready, i'll send notes and i've checked the build"),
+            "I'm ready, I'll send notes and I've checked the build"
+        );
+    }
+
+    #[test]
+    fn test_error_classifier_maps_auth_quota_connectivity_timeout_and_unknown_errors() {
+        let cases = [
+            ("request cancelled by user", "cancelled"),
+            ("HTTP 401 Unauthorized", "invalid_key"),
+            ("HTTP 403 forbidden", "invalid_key"),
+            ("missing API key", "invalid_key"),
+            ("429 too many requests", "quota"),
+            ("provider quota exhausted", "quota"),
+            ("rate limit reached", "quota"),
+            ("service offline", "offline"),
+            ("network is unreachable", "offline"),
+            ("connection refused", "offline"),
+            ("request timed out", "timeout"),
+            ("timeout while waiting", "timeout"),
+            ("unexpected response", "model_error"),
+        ];
+        for (message, expected_code) in cases {
+            let error = classify_llm_error(message);
+            assert_eq!(error.code, expected_code, "message: {message}");
+            assert_eq!(error.message, message);
+        }
+    }
+
+    #[test]
+    fn test_cache_key_is_stable_model_scoped_and_does_not_expose_transcript_text() {
+        let first = cache_key("fast-model", "Confidential meeting notes");
+        assert_eq!(first, cache_key("fast-model", "Confidential meeting notes"));
+        assert_ne!(first, cache_key("other-model", "Confidential meeting notes"));
+        assert_ne!(first, cache_key("fast-model", "Different meeting notes"));
+        assert!(!first.contains("Confidential"));
+        assert_eq!(first.len(), 64);
+    }
+
+    #[test]
+    fn test_tolerant_parser_reports_malformed_unmatched_and_empty_chunks() {
+        let chunk = vec![EnhanceSegmentItem { id: "seg-1".into(), text: "Original line".into() }];
+        assert!(parse_batch_json_tolerant("plain response", &chunk).unwrap_err().contains("No JSON array"));
+        assert!(parse_batch_json_tolerant("[{broken}]", &chunk).unwrap_err().contains("Failed to parse JSON items"));
+        assert!(parse_batch_json_tolerant("{broken}", &chunk).unwrap_err().contains("Failed to parse JSON object"));
+        assert!(parse_batch_json_tolerant("[{\"id\":\"other\",\"text\":\"Ignored\"}]", &chunk)
+            .unwrap_err().contains("zero matching segment IDs"));
+        assert!(parse_batch_json_tolerant("[]", &[]).unwrap().is_empty());
+
+        let keyed = parse_batch_json_tolerant(
+            "prefix {\"seg-1\":\"Edited line\"} suffix",
+            &chunk,
+        )
+        .unwrap();
+        assert_eq!(keyed.get("seg-1").unwrap(), "Edited line");
+    }
+
+    #[tokio::test]
+    async fn test_chunk_runner_reports_worker_errors_timeouts_and_pre_cancelled_jobs() {
+        let item = EnhanceSegmentItem { id: "one".into(), text: "spoken words".into() };
+        let (partial, timeout_error) = run_chunks_with_concurrency(
+            vec![(0, vec![item.clone()])],
+            1,
+            Duration::from_millis(5),
+            Duration::from_secs(1),
+            CancellationToken::new(),
+            |_, _| async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                Ok(HashMap::new())
+            },
+            |_| {},
+        )
+        .await;
+        assert!(!partial);
+        assert_eq!(timeout_error.unwrap().code, "timeout");
+
+        let fatal_token = CancellationToken::new();
+        let (_, fatal_error) = run_chunks_with_concurrency(
+            vec![(0, vec![item.clone()])],
+            1,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            fatal_token.clone(),
+            |_, _| async move {
+                Err(EnhanceError { code: "invalid_key".into(), message: "bad credential".into() })
+            },
+            |_| {},
+        )
+        .await;
+        assert_eq!(fatal_error.unwrap().code, "invalid_key");
+        assert!(fatal_token.is_cancelled());
+
+        let cancelled_token = CancellationToken::new();
+        cancelled_token.cancel();
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let called_by_worker = Arc::clone(&called);
+        let (_, cancelled_error) = run_chunks_with_concurrency(
+            vec![(0, vec![item])],
+            1,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            cancelled_token,
+            move |_, _| {
+                let called = Arc::clone(&called_by_worker);
+                async move {
+                    called.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(HashMap::new())
+                }
+            },
+            |_| {},
+        )
+        .await;
+        assert_eq!(cancelled_error.unwrap().code, "cancelled");
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+    }
 }

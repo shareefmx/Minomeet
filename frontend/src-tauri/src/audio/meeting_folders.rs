@@ -1142,4 +1142,177 @@ mod tests {
         assert!(root.join("Q1 Strategy Sync").exists());
         assert!(!legacy_dir.exists());
     }
+
+    #[test]
+    fn test_folder_size_counts_nested_audio_and_transcript_segments_but_skips_symlinks() {
+        let tmp = tempdir().unwrap();
+        let folder = tmp.path().join("Meeting");
+        let nested = folder.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let audio = nested.join("capture.FLAC");
+        fs::write(&audio, b"audio-bytes").unwrap();
+        let transcript = nested.join("transcripts.json");
+        fs::write(&transcript, br#"{"segments":[{"text":"one"},{"text":"two"}]}"#).unwrap();
+
+        #[cfg(unix)]
+        {
+            let outside_audio = tmp.path().join("outside.mp3");
+            fs::write(&outside_audio, b"must not count").unwrap();
+            std::os::unix::fs::symlink(outside_audio, nested.join("linked.mp3")).unwrap();
+        }
+
+        let (bytes, has_audio, has_transcript, segment_count) = folder_size_bytes(&folder);
+        assert_eq!(bytes, fs::metadata(audio).unwrap().len() + fs::metadata(transcript).unwrap().len());
+        assert!(has_audio);
+        assert!(has_transcript);
+        assert_eq!(segment_count, 2);
+    }
+
+    #[tokio::test]
+    async fn test_orphan_scan_skips_hidden_and_linked_folders_and_counts_transcripts() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("recordings");
+        fs::create_dir_all(&root).unwrap();
+        let pool = setup_test_pool(tmp.path()).await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES ('active', 'Active', ?, ?, 'Active')")
+            .bind(&now).bind(&now).execute(&pool).await.unwrap();
+
+        let active = root.join("Active");
+        let hidden = root.join(".internal");
+        let orphan = root.join("Client Review_2026-12-08_09-30");
+        fs::create_dir_all(&active).unwrap();
+        fs::create_dir_all(&hidden).unwrap();
+        fs::create_dir_all(orphan.join("nested")).unwrap();
+        fs::write(hidden.join("audio.wav"), b"hidden").unwrap();
+        fs::write(orphan.join("nested").join("transcripts.json"), br#"[{"text":"Follow up"}]"#).unwrap();
+
+        let scanned = scan_orphan_folders_impl(&pool, &root).await.unwrap();
+        assert_eq!(scanned.len(), 1);
+        assert_eq!(scanned[0].name, "Client Review_2026-12-08_09-30");
+        assert_eq!(scanned[0].suggested_title, "Client Review");
+        assert!(scanned[0].has_transcript);
+        assert!(!scanned[0].has_audio);
+        assert_eq!(scanned[0].segment_count, 1);
+        assert!(scanned[0].bytes_formatted.ends_with("B"));
+    }
+
+    #[tokio::test]
+    async fn test_trash_orphans_rejects_active_and_unsafe_paths_and_removes_unlinked_folder() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("recordings");
+        fs::create_dir_all(&root).unwrap();
+        let pool = setup_test_pool(tmp.path()).await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES ('active', 'Active', ?, ?, 'Active')")
+            .bind(&now).bind(&now).execute(&pool).await.unwrap();
+        fs::create_dir_all(root.join("Active")).unwrap();
+        fs::create_dir_all(root.join("Unlinked")).unwrap();
+        fs::write(root.join("Unlinked").join("notes.txt"), b"orphan").unwrap();
+
+        let result = trash_orphan_folders_impl(
+            &pool,
+            &root,
+            &["Active".into(), "../escape".into(), "Unlinked".into()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.trashed, vec!["Unlinked"]);
+        assert_eq!(result.failed.len(), 2);
+        assert!(result.failed.iter().any(|(name, reason)| name == "Active" && reason.contains("active meeting")));
+        assert!(result.failed.iter().any(|(name, reason)| name == "../escape" && reason == "Invalid folder path"));
+        assert!(!root.join("Unlinked").exists());
+        assert!(root.join("Active").exists());
+    }
+
+    #[tokio::test]
+    async fn test_import_orphan_folder_preserves_metadata_and_transcript_fields() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("recordings");
+        fs::create_dir_all(&root).unwrap();
+        let pool = setup_test_pool(tmp.path()).await;
+        let folder = root.join("Quarterly Review_2026-12-08");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("metadata.json"), br#"{"meeting_name":"  Quarterly Review  ","duration_seconds":30.0}"#).unwrap();
+        fs::write(
+            folder.join("transcripts.json"),
+            br#"{"segments":[{"id":"segment-1","text":"  Confirm launch date.  ","timestamp":"00:04","audio_start_time":3.5,"audio_end_time":6.5,"duration":3.0},{"transcript":"Owner will update the plan.","display_time":"00:09","audio_end_time":12.0},{"text":"   "}]}"#,
+        )
+        .unwrap();
+
+        let imported = import_orphan_folder_impl(&pool, &root, "Quarterly Review_2026-12-08")
+            .await
+            .unwrap();
+        let meeting_id = imported["meetingId"].as_str().unwrap();
+        assert_eq!(imported["title"], "Quarterly Review");
+        assert_eq!(imported["folderPath"], "Quarterly Review");
+        assert_eq!(imported["segmentsCount"], 2);
+        assert_eq!(imported["durationSeconds"], 30.0);
+        assert!(!folder.exists());
+
+        let meeting = sqlx::query("SELECT title, folder_path, duration FROM meetings WHERE id = ?")
+            .bind(meeting_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        use sqlx::Row;
+        assert_eq!(meeting.get::<String, _>("title"), "Quarterly Review");
+        assert_eq!(meeting.get::<String, _>("folder_path"), "Quarterly Review");
+        assert_eq!(meeting.get::<f64, _>("duration"), 30.0);
+
+        let transcripts = sqlx::query("SELECT id, transcript, timestamp, audio_start_time, audio_end_time, duration FROM transcripts WHERE meeting_id = ? ORDER BY rowid")
+            .bind(meeting_id).fetch_all(&pool).await.unwrap();
+        assert_eq!(transcripts.len(), 2);
+        assert_eq!(transcripts[0].get::<String, _>("id"), "segment-1");
+        assert_eq!(transcripts[0].get::<String, _>("transcript"), "Confirm launch date.");
+        assert_eq!(transcripts[0].get::<String, _>("timestamp"), "00:04");
+        assert_eq!(transcripts[1].get::<String, _>("transcript"), "Owner will update the plan.");
+        assert_eq!(transcripts[1].get::<String, _>("timestamp"), "00:09");
+        assert_eq!(transcripts[1].get::<f64, _>("audio_start_time"), 2.0);
+        assert_eq!(transcripts[1].get::<f64, _>("audio_end_time"), 12.0);
+        assert_eq!(transcripts[1].get::<f64, _>("duration"), 10.0);
+
+        let metadata: serde_json::Value = serde_json::from_slice(&fs::read(root.join("Quarterly Review").join("metadata.json")).unwrap()).unwrap();
+        assert_eq!(metadata["title"], "Quarterly Review");
+        assert_eq!(metadata["meeting_name"], "Quarterly Review");
+        let initialized: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM summary_processes WHERE meeting_id = ?")
+            .bind(meeting_id).fetch_one(&pool).await.unwrap();
+        assert_eq!(initialized, 1);
+
+        let duplicate = import_orphan_folder_impl(&pool, &root, "Quarterly Review").await.unwrap_err();
+        assert!(duplicate.contains("already linked"));
+    }
+
+    #[tokio::test]
+    async fn test_import_orphan_folder_requires_content_and_creates_placeholder_for_audio_only() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("recordings");
+        fs::create_dir_all(&root).unwrap();
+        let pool = setup_test_pool(tmp.path()).await;
+        let empty = root.join("Empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert!(import_orphan_folder_impl(&pool, &root, "Empty").await.unwrap_err().contains("neither audio nor transcript"));
+        assert!(import_orphan_folder_impl(&pool, &root, "Missing").await.unwrap_err().contains("does not exist"));
+        assert!(import_orphan_folder_impl(&pool, &root, "../outside").await.is_err());
+
+        let audio_only = root.join("Audio Only_2026-12-08");
+        fs::create_dir_all(&audio_only).unwrap();
+        fs::write(audio_only.join("audio.wav"), b"audio").unwrap();
+        fs::write(audio_only.join("metadata.json"), b"malformed json").unwrap();
+        fs::write(audio_only.join("transcripts.json"), b"[]").unwrap();
+
+        let imported = import_orphan_folder_impl(&pool, &root, "Audio Only_2026-12-08")
+            .await
+            .unwrap();
+        assert_eq!(imported["title"], "Audio Only");
+        assert_eq!(imported["segmentsCount"], 0);
+        assert_eq!(imported["durationSeconds"], 0.0);
+        let transcript: String = sqlx::query_scalar("SELECT transcript FROM transcripts WHERE meeting_id = ?")
+            .bind(imported["meetingId"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(transcript, "[Imported audio folder without transcript segments]");
+        assert!(root.join("Audio Only").join("metadata.json").exists());
+    }
 }

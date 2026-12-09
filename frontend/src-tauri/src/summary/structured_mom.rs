@@ -1211,4 +1211,217 @@ mod tests {
         let empty = "{\"summary\":\"\",\"sectionsData\":{}}";
         assert!(parse_structured_mom_json(empty, "Staging Review").is_err());
     }
+
+    #[test]
+    fn transcript_formatter_skips_empty_lines_and_fills_missing_time_and_speaker() {
+        let segments = vec![
+            TranscriptInputSegment {
+                time: Some(" 00:12 ".into()),
+                speaker: Some("  Morgan  ".into()),
+                text: "  We agreed to move the release.  ".into(),
+            },
+            TranscriptInputSegment {
+                time: None,
+                speaker: Some("   ".into()),
+                text: "Check the deployment dashboard tomorrow.".into(),
+            },
+            TranscriptInputSegment {
+                time: None,
+                speaker: None,
+                text: "  \n ".into(),
+            },
+        ];
+
+        assert_eq!(
+            format_transcript_for_mom(&segments),
+            "[ 00:12 ] Morgan: We agreed to move the release.\n[00:00] Speaker: Check the deployment dashboard tomorrow."
+        );
+    }
+
+    #[test]
+    fn default_prompts_include_standard_sections_language_and_trimmed_custom_guidance() {
+        let (system, user) = build_structured_mom_prompts(
+            "Sprint Review",
+            "Custom",
+            "custom-1",
+            &[],
+            &[],
+            Some("  \n "),
+            "  ",
+            Some("  Keep names exact.  "),
+            "Alex moved the review to Friday.",
+        );
+
+        assert!(system.contains("Target Language: English"));
+        assert!(system.contains("Produce crisp, executive-ready Minutes of Meeting."));
+        assert!(system.contains("`exec-summary`"));
+        assert!(system.contains("`key-decisions`"));
+        assert!(system.contains("Owner, Task, Due Date, Notes"));
+        assert!(user.contains("Additional Guidance: Keep names exact."));
+        assert!(user.contains("Alex moved the review to Friday."));
+
+        let section = TemplateSectionSpec {
+            id: "risks".into(),
+            title: "Risks".into(),
+            section_type: "bullets".into(),
+            instruction: Some("   ".into()),
+        };
+        let (section_prompt, _) = build_structured_mom_prompts(
+            "Review",
+            "Custom",
+            "custom-1",
+            &[section],
+            &["Risk".into()],
+            None,
+            " Arabic ",
+            Some("  "),
+            "Notes",
+        );
+        assert!(section_prompt.contains("Target Language: Arabic"));
+        assert!(section_prompt.contains("Synthesize only facts grounded in the transcript."));
+        assert!(section_prompt.contains("[Risk]"));
+    }
+
+    #[test]
+    fn parser_reports_invalid_shapes_and_uses_a_fallback_title() {
+        assert!(parse_structured_mom_json("no object here", "Fallback")
+            .unwrap_err()
+            .contains("No JSON object"));
+        assert!(parse_structured_mom_json("{broken}", "Fallback")
+            .unwrap_err()
+            .contains("Invalid MOM JSON"));
+        assert!(parse_structured_mom_json("[1, 2]", "Fallback")
+            .unwrap_err()
+            .contains("No JSON object"));
+
+        let value = parse_structured_mom_json(
+            "prefix {\"title\":\"  \",\"summary\":\"  \",\"sectionsData\":{\"risks\":[\"Review access\"]}} suffix",
+            "Fallback title",
+        )
+        .unwrap();
+        assert_eq!(value["title"], "Fallback title");
+    }
+
+    #[test]
+    fn grounded_fallback_handles_duplicate_speakers_long_topics_and_empty_transcripts() {
+        let long_topic = format!(
+            "{} additional context about the quarterly migration.",
+            "Database migration ".repeat(12)
+        );
+        let segments = vec![
+            TranscriptInputSegment {
+                time: None,
+                speaker: Some("Alex".into()),
+                text: long_topic.clone(),
+            },
+            TranscriptInputSegment {
+                time: None,
+                speaker: Some(" alex ".into()),
+                text: "The team will verify migration backups tomorrow.".into(),
+            },
+            TranscriptInputSegment {
+                time: None,
+                speaker: Some("Unknown".into()),
+                text: "Morgan will publish the performance report after testing.".into(),
+            },
+            TranscriptInputSegment {
+                time: None,
+                speaker: Some("Speaker".into()),
+                text: "Operations will confirm the rollout schedule before deployment.".into(),
+            },
+            TranscriptInputSegment {
+                time: None,
+                speaker: None,
+                text: "The release owner will notify support teams.".into(),
+            },
+            TranscriptInputSegment {
+                time: None,
+                speaker: None,
+                text: "This fifth topic is intentionally outside the highlight cap.".into(),
+            },
+        ];
+        let response = build_grounded_fallback_mom(
+            "Migration Review",
+            &segments,
+            "Standard",
+            "std-mom",
+            "English",
+            "offline",
+            120,
+            None,
+        );
+        assert_eq!(response.attendees, vec!["Alex"]);
+        assert!(response.summary.contains("6 spoken segments"));
+        assert_eq!(response.discussion_highlights.len(), 3);
+        assert!(response.discussion_highlights[0].len() <= 143);
+        assert!(response.used_fallback);
+        assert_eq!(response.generation_time_ms, 120);
+
+        let minimal = build_grounded_fallback_mom(
+            "Empty Review",
+            &[TranscriptInputSegment {
+                time: None,
+                speaker: Some("Unknown".into()),
+                text: "um".into(),
+            }],
+            "Standard",
+            "std-mom",
+            "English",
+            "offline",
+            0,
+            Some(MomAiError {
+                code: "offline".into(),
+                message: "No provider".into(),
+            }),
+        );
+        assert_eq!(minimal.attendees, vec!["Participant"]);
+        assert!(minimal.summary.contains("minimal spoken content"));
+        assert_eq!(minimal.ai_error.unwrap().code, "offline");
+        assert_eq!(minimal.discussion_highlights.len(), 1);
+    }
+
+    #[test]
+    fn chunk_merge_deduplicates_all_normalized_fields_and_keeps_topics_in_order() {
+        let first = ChunkMapExtraction {
+            participants: vec![" Alex ".into(), " ".into()],
+            topics: vec![" Release planning ".into(), "Risk review".into()],
+            decisions: vec!["Approve staging".into()],
+            actions: vec![RawActionCandidate {
+                task: "Publish dashboard".into(),
+                owner: "Jo".into(),
+                ..Default::default()
+            }],
+            highlights: vec!["Monitor latency".into()],
+            next_steps: vec!["Notify support".into()],
+        };
+        let second = ChunkMapExtraction {
+            participants: vec!["alex".into(), "Mina".into()],
+            topics: vec!["Release planning".into()],
+            decisions: vec![" approve staging ".into(), "Confirm rollback".into()],
+            actions: vec![RawActionCandidate {
+                task: " publish dashboard ".into(),
+                owner: "Other".into(),
+                ..Default::default()
+            }],
+            highlights: vec![" monitor latency ".into(), "Check error rate".into()],
+            next_steps: vec!["notify support".into(), "Schedule review".into()],
+        };
+
+        let merged = merge_chunk_extractions(&[(0, first), (1, second)]);
+        assert_eq!(merged.participants, vec!["Alex", "Mina"]);
+        assert_eq!(
+            merged.topics,
+            vec!["Release planning", "Risk review", "Release planning"]
+        );
+        assert_eq!(
+            merged.decisions,
+            vec!["Approve staging", "Confirm rollback"]
+        );
+        assert_eq!(merged.actions.len(), 1);
+        assert_eq!(
+            merged.highlights,
+            vec!["Monitor latency", "Check error rate"]
+        );
+        assert_eq!(merged.next_steps, vec!["Notify support", "Schedule review"]);
+    }
 }
