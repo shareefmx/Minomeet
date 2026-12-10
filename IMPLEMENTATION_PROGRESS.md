@@ -3,7 +3,7 @@
 
 # Minomeet v0.1.31 — Live Progress
 
-Updated: 11/12/2026 00:29:29 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracking file; its original start timestamp was not persisted, so total elapsed figures below only cover the continuation tracker.
+Updated: 11/12/2026 01:40:45 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
 
 ## Current status
 
@@ -12,7 +12,7 @@ Updated: 11/12/2026 00:29:29 IST. The initial tracking start is 10/12/2026 22:22
 | Overall verified completion | 89% |
 | Implementation | 100% |
 | Testing and verification | 100% |
-| Build and release | 70% |
+| Build and release | 60% |
 | Website and deployment | 80% |
 | Tasks completed | 22 / 25 |
 | Tasks in progress | 1 |
@@ -20,16 +20,16 @@ Updated: 11/12/2026 00:29:29 IST. The initial tracking start is 10/12/2026 22:22
 | Tasks failed | 0 |
 
 **Tracking started:** 10/12/2026 22:22:47 IST (continuation; original execution start unavailable)
-**Current time:** 11/12/2026 00:29:29 IST
-**Elapsed under this tracker:** 02h 06m 42s
-**Estimated remaining:** 1–3 hours; uncertain because the Linux/Intel release builds, publication, website deployment, and final verification remain.
-**Estimated completion:** 11/12/2026 01:30–03:30 IST; uncertain while release and deployment workflows are running.
-**Current task:** Finish v0.1.31 Linux and Intel macOS release builds, validate and publish the release evidence, then refresh and deploy the production website.
-**Current task duration:** about 27 minutes
-**Last completed task:** All post-merge main workflows and the Linux, Windows, and Apple Silicon `Build Test` matrix passed on `45b65e0`. Main Codecov is 80.05% (60,605/75,700). Windows and Apple Silicon v0.1.31 installers are uploaded to the draft release.
-**Next task:** Finish Linux and Intel macOS installers, checksum/signature/SBOM/provenance validation, and publication; then update site metrics/version, deploy, and verify public endpoints.
-**Last successful verification:** PR #58 had all 17 checks pass. Post-merge main CI, package builds for Linux/Windows/Apple Silicon, CodeQL, continuous LibFuzzer, fuzz boundary/ASan, security scans, audits, REUSE, DCO, portability, SonarCloud, and Scorecard all pass. Codecov API on main SHA `45b65e0`: 80.05% (60,605/75,700), frontend 91.08% (19,325/21,217), backend 75.76% (41,280/54,483). The release draft has Windows and Apple Silicon assets; Linux and Intel macOS builds remain in progress.
-**Blockers:** None. The remaining release builds and deployment checks are active.
+**Current time:** 11/12/2026 01:40:45 IST
+**Elapsed under this tracker:** 03h 18m 00s
+**Estimated remaining:** 2–4 hours; uncertain because Intel macOS still needs a successful build, followed by release publication, website deployment, and final verification.
+**Estimated completion:** 11/12/2026 03:40–05:40 IST; uncertain while release and deployment workflows are active.
+**Current task:** Increase the reusable Intel build timeout, merge the fix, recreate the unpublished v0.1.31 draft, and rerun release validation before updating the website.
+**Current task duration:** about 1h 38m
+**Last completed task:** All post-merge main workflows and Linux, Windows, and Apple Silicon package tests passed on `45b65e0`; Codecov is 80.05%. Three platform asset sets built successfully, but both Intel release attempts were cancelled at the 45-minute job timeout during Tauri compilation, with no compiler error.
+**Next task:** Merge the timeout fix, remove and recreate the unpublished release draft/tag, run v0.1.31 with the extended timeout, validate all release evidence, publish, then deploy and verify the website.
+**Last successful verification:** All 17 PR #58 checks and all post-merge main workflows/build tests passed. Main Codecov is 80.05% (60,605/75,700). Release secret and migration checks passed; Windows, Linux, and Apple Silicon installers built. Intel macOS was cancelled twice at the 45-minute job limit while compiling Tauri; no compiler failure was reported. The reusable timeout fix is being added to PR #59.
+**Blockers:** None requiring user input. The Intel release timeout is being addressed in code and the draft will be recreated for a full workflow run.
 **Status:** IN PROGRESS
 
 ## Acceptance checklist
@@ -60,7 +60,7 @@ Percentages below reflect verified work available in the resumed execution recor
 | 20 | P3 | DCO-signed PR #57 is merged and main is the verified release base. | 100% | Commit `108d27c` signed; PR #57 merged to `2faa68bf`. |
 | 21 | P3 | Release branch passes full frontend/Rust/security/compliance/coverage/build validation after current changes. | 100% | Local frontend suite/typecheck/lint/build pass. All 17 PR #58 checks passed, including current Rust tests, CodeQL, continuous LibFuzzer, security, compliance, and Codecov at 80.03%. Post-merge main CI is running. |
 | 22 | P3 | Commit release changes with `git commit -s`, push branch, pass CI/Codecov, and merge authorized PR. | 100% | DCO-signed commits `dc17842`, `c3607db`, and `7d93538` are pushed. PR #58 merged as `45b65e0` after all 17 checks passed; PR Codecov was 80.03%. |
-| 23 | P3 | Publish GitHub release `v0.1.31` with all available verified packages, checksums, release notes, provenance, and SBOMs. | 35% | Release workflow `48617446792`: secret and migration checks passed; draft release exists; Windows and Apple Silicon assets uploaded. Linux and Intel macOS builds are running, followed by checksum, signature, SBOM, provenance, and publish validation. |
+| 23 | P3 | Publish GitHub release `v0.1.31` with all available verified packages, checksums, release notes, provenance, and SBOMs. | 35% | Release workflow `48617446792`: secret and migration checks passed; Windows, Linux, and Apple Silicon asset sets built. Intel macOS hit the 45-minute Tauri build timeout twice without a compiler error. Increase `build.yml` timeout to 75 minutes, recreate the unpublished draft/tag, and rerun the release matrix before publishing. |
 | 24 | P3 | Update website/README current version and live metrics, deploy to Vercel production, and verify deployment. | 0% | Existing website is live; version-specific update follows task 23. |
 | 25 | P3 | Verify final Actions, Codecov, release assets, public download links, installer endpoints, and production deployment. | 0% | Final end-to-end release verification is pending. |
 
@@ -92,10 +92,12 @@ Percentages below reflect verified work available in the resumed execution recor
 | 26 | Confirmed Codecov’s project total on `c3607db` is 79.97% (60,540/75,700). Added isolated behavioral tests for ConfigService and useTemplates covering 29 and 30 production lines, respectively. Full frontend suite now passes 805 tests across 120 files; frontend LCOV is 91.08%. Typecheck, configured lint, targeted test ESLint, and diff checks pass. Standalone `eslint src tests` also surfaced 173 existing test-only errors and 268 warnings outside the configured lint command; no repo lint config was changed. |
 | 27 | Merged PR #58 to `main` as `45b65e0` after all 17 PR checks passed. PR Codecov was 80.03% (60,587/75,700); initial main snapshot was 79.92% while Rust upload was pending. |
 | 28 | Verified the final main Codecov total at 80.05% with frontend/backend reports, and confirmed all post-merge workflows and Linux/Windows/Apple Silicon package tests passed. Release secret/migration checks passed; Windows and Apple Silicon v0.1.31 packages are in the draft release, with Linux and Intel builds still running. |
+| 29 | The v0.1.31 release secret and migration checks passed, and Windows/Linux/Apple Silicon assets built. Both Intel macOS attempts were cancelled at the 45-minute Tauri build timeout without a compiler error; extending the reusable timeout before recreating the draft and rerunning the release. |
 
 ## Next actions
 
-1. Finish Linux and Intel macOS release builds; validate checksums, updater signatures, Sigstore, SBOMs, and provenance before publication.
-2. Publish v0.1.31 and verify all attached platform assets and public download links.
-3. Refresh website release/coverage/workflow metrics, update its latest-version fallback, run all website checks, merge the website PR, and verify production deployment and installer endpoints.
-4. Update this tracker to final verified status, merge its DCO-signed PR, and verify the resulting main workflows and Codecov remain green.
+1. Raise the reusable build timeout to 75 minutes in a DCO-signed PR and verify its checks.
+2. Merge the timeout fix; delete the unpublished draft release and tag, then dispatch a fresh v0.1.31 workflow on updated main.
+3. Validate Intel macOS plus the other platform builds, checksums, updater signatures, Sigstore, SBOMs, and provenance; publish only after all pass.
+4. Refresh website release/coverage/workflow metrics, update the latest-version fallback, run website checks, deploy production, and verify public URLs.
+5. Update this tracker to final verified status, merge its DCO-signed PR, and verify resulting main workflows and Codecov remain green.
