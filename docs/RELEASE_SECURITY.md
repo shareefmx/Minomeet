@@ -1,6 +1,8 @@
 # Release Security & Distribution Integrity
 
-This document summarizes `.github/workflows/release.yml` integrity controls. See [docs/RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) for full user verification commands, public key fingerprints, and our signed Git tag policy.
+This document summarizes controls configured in `.github/workflows/release.yml`; it does not assert every output is attached to every historical release. See [docs/RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) and the [live release inventory](https://minomeet.in/security/) for current attachment status.
+
+**Current attachment status checked 2026-12-10:** `v0.1.30` includes `SHA256SUMS.txt` and Tauri updater signature sidecars. It does not include `SHA256SUMS.txt.sigstore.json`, SPDX/CycloneDX SBOM files, a GitHub build-provenance bundle, or offline GPG signature files. The release workflow is configured to generate the Sigstore bundle, SBOMs, and provenance for new releases and now fails rather than publishing if its provenance bundle or required evidence files are missing.
 
 ## Release Workflow Controls (`.github/workflows/release.yml`)
 
@@ -17,5 +19,5 @@ This document summarizes `.github/workflows/release.yml` integrity controls. See
    - **Offline / Optional GPG:** Supports detached-signing `SHA256SUMS.txt.asc` offline via `scripts/sign-release-offline.sh`.
 
 ## Platform Signing Disclosure
-- OpenSSF checksums, Minisign, Cosign, SBOMs, and GitHub Attestations verify integrity **but do not suppress** Windows SmartScreen or Apple Gatekeeper dialogs without paid commercial Authenticode / Apple Developer ID certificates.
+- SHA-256 manifests verify file digests; attached Minisign/Cosign signatures and GitHub attestations provide their documented signature or provenance checks; SBOMs list software components. None suppresses Windows SmartScreen or Apple Gatekeeper dialogs. Current binaries do not have Apple notarization or Windows Authenticode signing.
 - Windows releases set `sign-binaries: false` by default cleanly ([`sign-windows.ps1`](../frontend/src-tauri/scripts/sign-windows.ps1) is pre-wired for DigiCert KeyLocker when configured).

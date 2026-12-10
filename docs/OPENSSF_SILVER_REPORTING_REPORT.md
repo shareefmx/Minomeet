@@ -1,5 +1,7 @@
 # OpenSSF Best Practices Silver Reporting Compliance Report — Minomeet AI
 
+> **Historical tier report:** This report records its original Silver Reporting audit. Project 17654 now reports **Gold** (updated 2026-12-08); see [`SECURITY_AND_TRUST.md`](SECURITY_AND_TRUST.md) for current status.
+
 **Project:** Minomeet AI (`0.1.30`)  
 **Repository:** https://github.com/shareefmx/Minomeet  
 **Website:** https://www.minomeet.in/  

@@ -1,72 +1,87 @@
-# Release Verification & Signed Git Tag Policy (`signed_releases` & `version_tags_signed`)
+# Release verification
 
-Minomeet AI distributes cross-platform installers verified with **SHA-256 checksums**, **Minisign updater signatures**, **keyless Sigstore Cosign signatures**, **SLSA Build Provenance attestations**, **SPDX/CycloneDX SBOMs**, and optional **offline GPG signatures**.
+This guide distinguishes files that are attached to the current release from evidence that the release workflow is configured to generate. Check the [live security page](https://minomeet.in/security/) and [GitHub release](https://github.com/shareefmx/Minomeet/releases/latest) for the current stable version and exact asset list before using optional verification steps.
 
----
+## Current published release
 
-## 1. Public Key Fingerprints & Verification Channels
+Last verified: **2026-12-10**, stable release `v0.1.30`.
 
-| Mechanism | Verification Scope | Public Verification Material |
-|---|---|---|
-| **Tauri Updater / Minisign (Ed25519)** | Auto-updater tarballs/installers & `latest.json` | Embedded in `frontend/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`): `RWUK+k9g+5X4Qb1j6F0/y4HehIvqTc6F/1pmFxyf08iMRQ7WWDUNzAvUN` (Minisign key ID `6F107EE53ED893FE`) |
-| **Sigstore Cosign (Keyless OIDC)** | `SHA256SUMS.txt` covering all DMG, MSI, EXE, DEB, AppImage installers | Ephemeral OIDC certificate bound to `.github/workflows/release.yml` on `https://github.com/shareefmx/Minomeet` (`SHA256SUMS.txt.sigstore.json`) |
-| **SLSA Build Provenance** | Every release DMG, MSI, EXE, DEB, AppImage | GitHub Artifact Attestations (`actions/attest-build-provenance`, verifiable via `gh attestation verify`) |
-| **Offline GPG (Maintainer Key)** | Optional detached signature `SHA256SUMS.txt.asc` + annotated signed Git tags (`git tag -s`) | Release asset `minomeet-release.asc` signed by maintainer offline key (`scripts/sign-release-offline.sh`) |
+| Evidence or file | Attached to `v0.1.30`? | What it verifies |
+|---|---:|---|
+| `SHA256SUMS.txt` | Yes | File contents match the release's published SHA-256 values. The manifest itself is not signed in this release. |
+| Tauri updater `.sig` sidecars and `latest.json` | Yes | Tauri updater signature material for supported auto-update artifacts. These are not Sigstore signatures for the checksum manifest. |
+| `SHA256SUMS.txt.sigstore.json` | No | The release's checksum manifest cannot currently be verified with the workflow's Sigstore identity. |
+| `minomeet-sbom.spdx.json` and `minomeet-sbom.cdx.json` | No | No SPDX or CycloneDX SBOM file is attached to this release. |
+| GitHub build provenance bundle | No | This release has no attached build-provenance bundle. |
+| GPG detached checksum signature | No | Optional offline GPG signatures are not attached. |
 
-*(Note on OS Trust Prompts: OpenSSF release signatures, Minisign, Cosign, and GPG verify publisher integrity and download authenticity cleanly, **but do not remove Windows SmartScreen or Apple Gatekeeper dialogs**, which require paid Microsoft Authenticode / Apple Developer ID notarization credentials.)*
+The Apple Silicon DMG `Minomeet_0.1.30_aarch64.dmg` was downloaded and checked against the manifest. Its SHA-256 is `74c5c09b82675c5ab61d31b770f36b6ab3e73b9138055de5f84d6ca4477667fd`. The mounted app bundle identifier is `ai.minomeet.desktop`, its version is `0.1.30`, and its `LSMinimumSystemVersion` is `10.13`. `codesign --verify --deep --strict` passed. This is an ad-hoc signature check, not Apple Developer ID signing or notarization.
 
----
+## Official command-line installers
 
-## 2. User Verification Commands
+The platform-aware commands on the website fetch the official installer scripts from `minomeet.in`; each script selects the current stable release and verifies the platform asset against `SHA256SUMS.txt`. Inspect the [macOS](https://minomeet.in/install.sh), [Linux](https://minomeet.in/install-linux.sh), or [Windows](https://minomeet.in/install.ps1) script before running it if you want to review its behavior. Linux defaults to a per-user x86_64 AppImage install; its optional Debian package path asks before using `sudo apt-get`. Windows installs the x64 MSI with the normal UAC flow and does not change execution policy.
 
-Download your installer plus `SHA256SUMS.txt` (and `SHA256SUMS.txt.sigstore.json` / `SHA256SUMS.txt.asc` + `minomeet-release.asc` if present) from [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/latest):
+The installers check any Sigstore checksum bundle or GitHub build-provenance bundle attached to a release. If such evidence is present but its verifier is unavailable or verification fails, installation stops. The `--check`/`-Check` mode reads release metadata and the checksum manifest without downloading the package. The `--dry-run`/`-DryRun` mode downloads and verifies the package without installing it. Neither mode converts a checksum match into independent proof of publisher identity; see [the evidence table](#verify-stronger-evidence-when-a-release-includes-it) for what is attached to each release.
+
+## Verify an attached checksum manifest
+
+Download the platform installer and `SHA256SUMS.txt` from the same official GitHub release. Use the matching command:
 
 ### macOS
-```sh
-shasum -a 256 -c SHA256SUMS.txt --ignore-missing
-# Optional Sigstore bundle check (requires cosign CLI):
-cosign verify-blob --bundle SHA256SUMS.txt.sigstore.json \
-  --certificate-identity-regexp "^https://github\.com/shareefmx/Minomeet/\.github/workflows/release\.yml@" \
-  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" SHA256SUMS.txt
-# Optional GitHub CLI provenance check:
-gh attestation verify Minomeet_*_aarch64.dmg --repo shareefmx/Minomeet
-```
 
-### Windows (PowerShell)
-```powershell
-Get-FileHash .\Minomeet_*_x64-setup.exe -Algorithm SHA256
-# Compare output hash with the corresponding line in SHA256SUMS.txt
-# Optional GitHub CLI provenance check:
-gh attestation verify .\Minomeet_*_x64-setup.exe --repo shareefmx/Minomeet
+```sh
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt
 ```
 
 ### Linux
+
 ```sh
-sha256sum -c SHA256SUMS.txt --ignore-missing
-# If GPG signature is attached:
-gpg --import minomeet-release.asc
-gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
-# Or test Sigstore bundle:
-cosign verify-blob --bundle SHA256SUMS.txt.sigstore.json \
-  --certificate-identity-regexp "^https://github\.com/shareefmx/Minomeet/\.github/workflows/release\.yml@" \
-  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
 ```
 
----
+### Windows PowerShell
 
-## 3. Private Key Separation & Compromised Key Response
+```powershell
+Get-FileHash .\Minomeet_0.1.30_x64-setup.exe -Algorithm SHA256
+```
 
-- **Private Key Separation:** No private GPG key or signing password is ever committed to Git or bundled in installers. Keyless Cosign & SLSA provenance rely on short-lived GitHub OIDC tokens (`id-token: write`) with zero stored private key material; offline GPG signing uses [`scripts/sign-release-offline.sh`](../scripts/sign-release-offline.sh) on the maintainer's local machine. Only `TAURI_SIGNING_PRIVATE_KEY` (used exclusively by Tauri updater `.sig` generation in protected release builds) resides in GitHub Actions Secrets, separate from public distribution URLs.
-- **Compromise / Rotation Response:** Immediately revoke compromised keys, publish a GitHub Security Advisory, rotate `TAURI_SIGNING_PRIVATE_KEY` + `tauri.conf.json` `pubkey` (or new GPG subkey), and re-issue signed checksums cleanly.
+Compare the displayed hash to the exact installer entry in `SHA256SUMS.txt`. A matching digest detects file corruption or a mismatch with that manifest. If the downloaded file is absent from the manifest, a checksum does not match, or the current release page lists unexpected assets, stop and report the problem.
 
----
+## Verify stronger evidence when a release includes it
 
-## 4. Signed Git Tag Release Policy (`version_tags_signed`)
+The release workflow is configured to generate a keyless Cosign bundle, SPDX and CycloneDX SBOMs, and GitHub build provenance. It attaches the GitHub Actions provenance bundle as `minomeet-v<VERSION>-provenance.sigstore.json`; the platform installers look for that exact filename and require verification when it exists. For each release, the workflow now requires its provenance bundle and required evidence files before making the release public. These files are usable only after they appear in that release's attachment list.
 
-- **Policy:** Going forward, every major (`vX.0.0`), minor (`v0.Y.0`), and publicly disclosed security-fix release tag **must** be an annotated GPG-signed Git tag created offline via `git tag -s vX.Y.Z` (helper: [`scripts/sign-release-offline.sh`](../scripts/sign-release-offline.sh)) before running `.github/workflows/release.yml`, which verifies `git verify-tag "v${VERSION}"`.
-- **Verify Any Signed Tag:**
-  ```sh
-  git fetch --tags
-  git verify-tag vX.Y.Z
-  ```
-- **Honest Historical Status:** Existing historical tags created automatically by prior GitHub Release workflows (`v0.1.18`–`v0.1.30`) are lightweight/unsigned (`git verify-tag` returns non-zero). Published tags are preserved unmodified to avoid rewriting immutable release history; future releases enforce `git tag -s`.
+If `SHA256SUMS.txt.sigstore.json` is attached, verify the manifest with Cosign:
+
+```sh
+cosign verify-blob \
+  --bundle SHA256SUMS.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/shareefmx/Minomeet/\.github/workflows/release\.yml@' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  SHA256SUMS.txt
+```
+
+If GitHub build provenance is attached for a downloaded artifact, install the GitHub CLI and verify that artifact against this repository:
+
+```sh
+gh attestation verify Minomeet_0.1.30_aarch64.dmg --repo shareefmx/Minomeet
+```
+
+If either file is absent, do not substitute a badge, workflow configuration, or a sidecar for another signature type. The current status is listed on the [security page](https://minomeet.in/security/).
+
+## Platform signing limitations
+
+- **macOS:** Releases use an ad-hoc signature. They are not signed with an Apple Developer ID certificate and are not notarized by Apple. After verifying the source and checksum, macOS may require the documented **System Settings → Privacy & Security → Open Anyway** flow. If it says the app is damaged or the checksum does not match, stop; do not remove quarantine or bypass Gatekeeper. See [Apple's instructions](https://support.apple.com/en-us/102445) and the [installation guide](INSTALLATION.md).
+- **Windows:** The EXE and MSI installers do not have an Authenticode publisher certificate. SmartScreen may warn. Verify the exact file and source; do not disable SmartScreen.
+- **Linux:** Use the published DEB or AppImage only after verifying its manifest entry. No RPM is currently attached.
+
+## Key handling and tags
+
+No private key or password belongs in the source tree or release assets. Keyless Cosign and GitHub attestations use short-lived GitHub Actions OIDC identity. The Tauri updater signing key is stored only in protected GitHub Actions secrets and has a corresponding public key in `frontend/src-tauri/tauri.conf.json`.
+
+Historical release tags `v0.1.18` through `v0.1.30` were created as unsigned lightweight tags. They are preserved. New public release tags follow the signed-tag policy in `.github/workflows/release.yml`; verify a tag with:
+
+```sh
+git fetch --tags
+git verify-tag vX.Y.Z
+```

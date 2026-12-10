@@ -1,5 +1,7 @@
 # Final release QA report — Minomeet 0.1.26
 
+> Historical test record. Any quarantine-removal steps or results below describe the tested app copy at that time and are not current user instructions. Follow [current installation guidance](INSTALLATION.md) and [troubleshooting](TROUBLESHOOTING.md): verify the official checksum, use Apple's supported approval flow when appropriate, and stop/report a damaged or integrity warning. Do not run `xattr` to bypass Gatekeeper.
+
 ## Environment
 
 - macOS 27.0.1, Apple Silicon (Apple M5); local target `aarch64-apple-darwin`.

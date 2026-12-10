@@ -54,19 +54,25 @@
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://img.shields.io/badge/Rust-Cargo%20Audit-DEA584?logo=rust&logoColor=white" height="20" alt="Cargo Audit configured in CI" /></a>
 </p>
 
+<details>
+<summary><b>Additional Security, Supply Chain & Certification Badges</b></summary>
+<br />
+
 <p align="center">
   <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing (Self-Certified)" /></a>
   &nbsp;
-  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b" height="20" alt="OpenSSF Silver (Self-Certified)" /></a>
+  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b" height="20" alt="OpenSSF Best Practices Silver (Historical Self-Certified Snapshot)" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml/badge.svg?branch=main" height="20" alt="Security Scanning (Semgrep, Gitleaks, OSV)" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml/badge.svg?branch=main" height="20" alt="Dynamic Security and Fuzz Testing (ASan and cargo-fuzz)" /></a>
   &nbsp;
-  <a href="docs/RELEASE_VERIFICATION.md"><img src="https://badgen.net/badge/Sigstore/Cosign%20%2B%20Attestations/4F46E5" height="20" alt="Sigstore Cosign and Build Provenance" /></a>
+  <a href="docs/RELEASE_VERIFICATION.md"><img src="https://badgen.net/badge/Release%20workflow/Sigstore%20%2B%20provenance/4F46E5" height="20" alt="Release workflow for Sigstore and build provenance; check current release assets" /></a>
   &nbsp;
-  <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/SBOM/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="SPDX and CycloneDX SBOMs" /></a>
+  <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/Release%20workflow/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="Release workflow generates SPDX and CycloneDX SBOMs; check current release assets" /></a>
 </p>
+
+</details>
 
 <p align="center">
   <a href="https://www.minomeet.in">Website</a> •
@@ -93,6 +99,42 @@
 ---
 
 Minomeet helps you record live calls or import audio/video recordings, transcribe locally on your device, structure Minutes of Meeting (MOM), draft follow-up emails, and chat across your past meetings — without sending a visible meeting bot into your calls or locking your notes behind subscriptions.
+
+## ⚡ Quick Install
+
+Use the command for your platform. Each official installer selects a stable release and verifies the exact package against its SHA-256 manifest. See the [installation guide](docs/INSTALLATION.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), and [security and release evidence](https://minomeet.in/security/); review the linked installer source before running it.
+
+### macOS (10.13 or later)
+
+The installer detects Apple Silicon, Intel, or Rosetta, checks the DMG and app bundle, asks before replacing an existing app, and never uses `sudo` or removes quarantine attributes.
+
+```sh
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install.sh -o "$d/install.sh" && bash "$d/install.sh")
+```
+
+Review the [macOS installer source](https://minomeet.in/install.sh) before use if you want to inspect it.
+
+### Linux (x86_64)
+
+The default installs the verified AppImage under `~/.local` without `sudo`. To choose the Debian package on Debian or Ubuntu, add `--format deb` after the script path; it asks before using `sudo apt`.
+
+```sh
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install-linux.sh -o "$d/install-linux.sh" && bash "$d/install-linux.sh")
+```
+
+Review the [Linux installer source](https://minomeet.in/install-linux.sh). The release currently provides x64 DEB and AppImage files, not RPM.
+
+### Windows (x64, PowerShell 5.1 or later)
+
+The installer verifies the MSI and uses the normal Windows Installer/UAC flow. It does not change the PowerShell execution policy or disable SmartScreen.
+
+```powershell
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://minomeet.in/install.ps1').Content))
+```
+
+Review the [Windows installer source](https://minomeet.in/install.ps1). Windows MSI/EXE files do not have a trusted Authenticode publisher signature; if Windows reports malware or file damage, stop and report it. Do not disable SmartScreen.
+
+> Minomeet is independently developed and open source. Current macOS releases do not have Apple Developer ID distribution signing or notarization because the project does not currently have a paid Apple Developer Program membership. Current Windows releases do not have publicly trusted publisher signing through Microsoft Azure Artifact Signing or another trusted certificate. Your operating system may ask for additional approval because it cannot establish publisher identity or notarization status, or because the application has insufficient reputation. Download only from official sources and verify release integrity. Stop and report malware, invalid-signature, damaged-app, or other genuine integrity warnings. Ad-hoc signing, SHA-256 checksums, Sigstore/Cosign, build attestations, SBOMs, and OpenSSF badges do not replace platform signing or notarization; lack of signing alone does not establish safety or danger. Sponsorship can help fund signing, independent reviews, infrastructure, and maintenance ([GitHub Sponsors](https://github.com/sponsors/shareefmx)).
 
 ---
 
@@ -211,14 +253,10 @@ Get official desktop installers from the [Minomeet Download Page](https://www.mi
 Minomeet is ad-hoc signed without a paid Apple Developer certificate and is **not notarized by Apple**, so macOS Gatekeeper may ask for a one-time approval:
 1. Verify your downloaded `aarch64` or `x64` DMG against `SHA256SUMS.txt`, open it, and drag **Minomeet** into `Applications`.
 2. Open Minomeet. If macOS says it cannot verify the app, click **Done**, then open **System Settings → Privacy &amp; Security**, scroll to **Security**, and click **Open Anyway** next to Minomeet ([Apple guide](https://support.apple.com/en-us/102445)).
-3. If macOS instead reports the app is “damaged,” run the per-app quarantine command in Terminal, then Control-click **Minomeet** in Applications and choose **Open**:
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/Minomeet.app
-   ```
-   *(This affects Minomeet only; it never disables SIP or Gatekeeper globally.)*
+3. If macOS reports the app is “damaged” or the checksum does not match, stop. Do not remove quarantine or bypass Gatekeeper. Delete the file, download it again from the official release, verify the checksum, and [report the problem](https://github.com/shareefmx/Minomeet/issues/new/choose) if the warning remains.
 
 #### Windows (SmartScreen)
-Run the `.exe` or `.msi` installer. Because installers are currently unsigned, SmartScreen may appear — verify `SHA256SUMS.txt` and choose **More info → Run anyway** ([Microsoft guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)).
+Run the `.exe` or `.msi` installer after verifying it against `SHA256SUMS.txt`. The installers do not have a trusted Authenticode publisher signature, so SmartScreen may warn. Do not disable SmartScreen; stop and report a malware or file-damage warning. See [Microsoft guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
 
 #### Linux
 - **Debian / Ubuntu:** Install with `sudo apt install ./Minomeet_*.deb`.
@@ -397,7 +435,7 @@ Minomeet/
 
 ## 🔒 Privacy & Security
 
-> **Security & Trust Center:** See [`docs/SECURITY_AND_TRUST.md`](docs/SECURITY_AND_TRUST.md) for verified Scorecard & OpenSSF status, Cosign/provenance verification commands, SBOM downloads, fuzzing scope, and known limitations.
+> **Security & Trust Center:** See [`docs/SECURITY_AND_TRUST.md`](docs/SECURITY_AND_TRUST.md) and the [live security page](https://minomeet.in/security/) for dated Scorecard and OpenSSF status, exact current release assets, verification steps, fuzzing scope, and signing limitations.
 
 Minomeet is engineered around strict local ownership of your meetings:
 
@@ -406,13 +444,13 @@ Minomeet is engineered around strict local ownership of your meetings:
 - **Calendar OAuth Protection:** Google Calendar and Microsoft Outlook integrations use OAuth with PKCE over a local loopback callback (`calendar.readonly` primary-calendar scope on Google). Access and refresh tokens are encrypted locally with **AES-256-GCM** (with `0600` Unix permissions on the key/ciphertext files) or can optionally use your OS Keychain in **Settings → Meetings**. Calendar data stays on your device and is never sent to AI providers, complying with the [Google API Services User Data Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) including Limited Use requirements.
 - **Credential Handling:** On macOS, API keys for optional cloud AI providers are stored via macOS Keychain (`summary/keychain.rs` using `/usr/bin/security -i` over `stdin`), and the frontend receives masked key status while stripping `apiKey` fields from `localStorage` and JSON backups.
 - **Explicit Network Boundaries:** Minomeet collects no third-party telemetry. Outbound network requests occur only when you connect a calendar account, download models from Hugging Face, use an optional cloud AI provider, check GitHub for updates, or explicitly send selected action items to a user-configured webhook URL.
-- **Portable, Verified Release Builds:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`, and ship with `SHA256SUMS.txt`, SPDX/CycloneDX SBOMs, and GitHub Artifact Attestations.
+- **Release Build Verification:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, and pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`. The release workflow generates checksums, a Sigstore bundle, SPDX/CycloneDX SBOMs, and GitHub build provenance. Check the [live release inventory](https://minomeet.in/security/) before assuming an attachment exists; v0.1.30 has `SHA256SUMS.txt`, while its Sigstore bundle, SBOMs, and provenance bundle are not attached.
 
 | Badge | Current Status | Compliance & Documentation |
 |---|---|---|
-| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Official Live Badge (`Silver`)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** Official live badge dynamically rendered by `bestpractices.dev` reflecting the project's currently achieved **Silver** certification level. *(Not an independent third-party audit.)* |
+| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Official Live Badge (`Gold`)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** The official project badge currently reports Gold. This public self-assessment is not an independent security audit. |
 | [![OpenSSF Best Practices Passing](https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green)](https://www.bestpractices.dev/projects/17654) | **Passing (`100%` Passed)** | Core FLOSS practices, public repo, bug reporting, HTTPS docs, security policy, and baseline tests/static checks. See [`OPENSSF_COMPLIANCE_REPORT.md`](docs/OPENSSF_COMPLIANCE_REPORT.md) and [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md). |
-| [![OpenSSF Best Practices Silver](https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b)](https://www.bestpractices.dev/projects/17654) | **Silver (`100%` Passed)** | Governance, DCO, upgrade/migration safety, vulnerability response/credit, accessibility/i18n, SBOMs, TLS 1.2+, input validation, and assurance case. See [`OPENSSF_SILVER_BASICS_REPORT.md`](docs/OPENSSF_SILVER_BASICS_REPORT.md), [`OPENSSF_SILVER_REPORTING_REPORT.md`](docs/OPENSSF_SILVER_REPORTING_REPORT.md), [`OPENSSF_SILVER_QUALITY_REPORT.md`](docs/OPENSSF_SILVER_QUALITY_REPORT.md), and [`OPENSSF_SILVER_SECURITY_REPORT.md`](docs/OPENSSF_SILVER_SECURITY_REPORT.md). |
+| [![OpenSSF Best Practices Gold](https://badgen.net/badge/OpenSSF%20Gold/Achieved/F4B400)](https://www.bestpractices.dev/projects/17654) | **Gold (current official level)** | The official OpenSSF Best Practices project page reports Gold. Historical Silver reports remain available in [`docs/`](docs/) for their original audit snapshots. |
 | [![REUSE status](https://api.reuse.software/badge/github.com/shareefmx/Minomeet)](https://api.reuse.software/info/github.com/shareefmx/Minomeet) | **FSFE REUSE (`REUSE 3.3`)** | **Machine-Readable Copyright & Licensing ([REUSE API](https://api.reuse.software/info/github.com/shareefmx/Minomeet)):** Per-file SPDX copyright/license headers + [`REUSE.toml`](REUSE.toml) and [`LICENSES/`](LICENSES/) validated in CI by [`.github/workflows/reuse.yml`](.github/workflows/reuse.yml) and `scripts/check-licensing.mjs`. |
 | [![CodeQL Static Analysis](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml) | **CodeQL (`Active`)** | **GitHub CodeQL Static Analysis ([Workflow](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml)):** Automated SAST scanning across `javascript-typescript`, `rust`, and `actions` configured in [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml). |
 | [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard)](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet) | **OpenSSF Scorecard (`Live`)** | **Automated OpenSSF Security Score ([Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet)):** Live independent automated OpenSSF Scorecard security health assessment for `shareefmx/Minomeet`. |

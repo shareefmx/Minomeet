@@ -43,13 +43,7 @@ Sealed Resources version=2 rules=13 files=8
 
 The local `spctl --assess --type execute` check rejected this ad-hoc app, as expected for a build that is not notarized. This Gatekeeper assessment is separate from the valid bundle signature and from the observed Launch Services launch result.
 
-The requested `xattr -cr` check returned `Operation not permitted` on protected files in the signed bundle. A fresh app copy passed when only the quarantine attribute was removed with `xattr -dr com.apple.quarantine`; its code signature remained valid and Launch Services started it. The website and README therefore use this narrower, tested command instead of clearing every extended attribute:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Minomeet.app
-```
-
-Use that command only for the checksum-verified release app. Then Control-click Minomeet in Applications and choose **Open**.
+The requested `xattr -cr` check returned `Operation not permitted` on protected files in the signed bundle. In this historical lab test, a fresh app copy was launched after the quarantine attribute was removed with `xattr -dr`; this experiment is not an end-user recommendation. Current website and README instructions no longer recommend changing quarantine attributes. They direct users to verify the official checksum, use Apple's supported **Open Anyway** flow for an unidentified developer, and stop/report a “damaged” warning.
 
 ## Test results
 

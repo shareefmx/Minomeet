@@ -1,6 +1,6 @@
 # Minomeet AI documentation
 
-This documentation describes the checked-out desktop repository from its source, migrations, manifests, workflows, and measured repository scans. The source tree already contained uncommitted edits when this documentation work began; those files were not changed for these docs.
+This documentation describes the desktop repository from its source, migrations, manifests, workflows, and measured repository scans. The current coverage and security status are in [`QUALITY_REPORT.md`](QUALITY_REPORT.md) and [`SECURITY_AND_TRUST.md`](SECURITY_AND_TRUST.md); historical audit reports are dated snapshots.
 
 ## Reading order
 
@@ -17,6 +17,8 @@ This documentation describes the checked-out desktop repository from its source,
 
 ## Core reference
 
+- [Installation and update guide](INSTALLATION.md), [troubleshooting](TROUBLESHOOTING.md), and [release verification](RELEASE_VERIFICATION.md)
+- [Security and trust snapshot](SECURITY_AND_TRUST.md), [quality report](QUALITY_REPORT.md), and [test coverage](TEST_COVERAGE.md)
 - [Coverage check](COVERAGE_CHECK.md)
 - [Standalone Mermaid diagrams](diagrams/)
 - [Architecture decision records](adr/)
@@ -52,4 +54,4 @@ These short records describe choices visible in source; they do not claim access
 - [ADR-0005: Default transcription engine](adr/ADR-0005-default-transcription-engine.md)
 - [ADR-0006: Live transcript segmentation](adr/ADR-0006-live-transcript-segmentation.md)
 
-The Tauri app and website were not built or run as part of this documentation pass, and tests were not executed. Windows and Linux desktop runtime behavior, exact resolved app-data paths on those systems, model-card license terms, live deployment behavior, and production network requests are **Not verified**. See [known issues and limitations](11-known-issues-and-limitations.md) and the [web companion limits](web-companion/04-build-testing-deployment.md).
+The figures in the current reports are dated source/API or workflow snapshots and must be rechecked after changes. This documentation update does not claim fresh interactive runtime verification on Intel macOS, Windows, or Linux; see [known issues and limitations](11-known-issues-and-limitations.md) and the [web companion limits](web-companion/04-build-testing-deployment.md). The public installer and security page are deployed and verified at [minomeet.in/install.sh](https://minomeet.in/install.sh) and [minomeet.in/security/](https://minomeet.in/security/). The installer completed a v0.1.30 checksum, bundle, version, and signature dry run without installing or launching the app.

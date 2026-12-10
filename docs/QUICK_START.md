@@ -6,21 +6,44 @@ Get up and running with **Minomeet AI (`0.1.30`)** in under 10 minutes—record 
 
 ## 1. Download & Install (5 Minutes)
 
-Download the installer for your OS from [minomeet.in/download](https://www.minomeet.in/download/) or [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/latest), then verify its SHA-256 checksum against the release `SHA256SUMS.txt`.
+Download the installer for your OS from [minomeet.in/download](https://minomeet.in/download/) or [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/latest), then verify its SHA-256 checksum against the release `SHA256SUMS.txt`. The [security page](https://minomeet.in/security/) shows the exact evidence attached to the current release.
 
 ### macOS (Apple Silicon & Intel)
+On macOS 10.13 or later, the official installer detects Apple Silicon, Intel, or Rosetta and downloads the matching stable DMG:
+
+```sh
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install.sh -o "$d/install.sh" && bash "$d/install.sh")
+```
+
+The script checks the official release checksum before installing. It asks before replacing an existing app and never uses `sudo` or removes quarantine. To install manually:
+
 1. Download `Minomeet_<version>_aarch64.dmg` (Apple Silicon) or `Minomeet_<version>_x64.dmg` (Intel).
 2. Open the DMG and drag **Minomeet.app** into **Applications**.
-3. **First launch (ad-hoc signed build):** Minomeet uses free ad-hoc signing (`-`) rather than paid Apple notarization. If Gatekeeper blocks first launch, open **System Settings → Privacy & Security → Open Anyway**, or run:
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/Minomeet.app
-   ```
+3. **First launch (ad-hoc signed build):** Minomeet is ad-hoc signed and not notarized by Apple. After verifying the checksum, use Apple's supported **System Settings → Privacy & Security → Open Anyway** process if prompted ([Apple instructions](https://support.apple.com/en-us/102445)). If macOS says the app is damaged or the checksum does not match, stop; do not remove quarantine or bypass Gatekeeper. Download again from the official release and report the issue if it continues.
 
 ### Windows (64-bit)
-1. Download the `.exe` (NSIS setup) or `.msi` installer from GitHub Releases.
-2. Run the installer. If Windows SmartScreen warns on a new open-source release, click **More info → Run anyway** after verifying `SHA256SUMS.txt`.
+
+For a verified CLI install with the official x64 MSI, open PowerShell 5.1 or later and run:
+
+```powershell
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://minomeet.in/install.ps1').Content))
+```
+
+Review the [installer source](https://minomeet.in/install.ps1) before use if preferred. The normal Windows Installer/UAC flow is used; the script does not change the execution policy or disable SmartScreen. The MSI and EXE lack a trusted Authenticode publisher signature, so stop and report a malware or file-damage warning.
+
+1. Download the `.exe` (NSIS setup) or `.msi` installer from the official GitHub release.
+2. Verify the exact file against `SHA256SUMS.txt`, then run the installer. The installers are unsigned and SmartScreen may warn; do not disable SmartScreen. See [Microsoft's guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
 
 ### Linux (x64)
+
+For a verified per-user AppImage install on x86_64, run:
+
+```sh
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install-linux.sh -o "$d/install-linux.sh" && bash "$d/install-linux.sh")
+```
+
+The default does not use `sudo`. On Debian or Ubuntu, add `--format deb` after the script path to use the checksum-verified DEB; the installer asks before invoking `sudo apt-get`. Review the [Linux installer source](https://minomeet.in/install-linux.sh). No RPM package is currently attached.
+
 - **Debian / Ubuntu (`.deb`):**
   ```bash
   sudo apt install ./Minomeet_<version>_amd64.deb
@@ -80,7 +103,8 @@ On first launch, Minomeet opens the Setup Wizard (`4` steps on macOS; `3` steps 
 | Symptom | Fix |
 |---|---|
 | **macOS cannot capture system audio** | Open **System Settings → Privacy & Security → Screen & System Audio Recording**, enable Minomeet, and quit & reopen the app. |
-| **macOS says app is damaged / unverified** | Verify `SHA256SUMS.txt`, then run `xattr -dr com.apple.quarantine /Applications/Minomeet.app`. |
+| **macOS says app is damaged** | Stop. Do not remove quarantine or bypass Gatekeeper. Re-download the file from the official release, verify `SHA256SUMS.txt`, and report the issue if the warning continues. |
+| **macOS cannot verify developer** | Verify the source and checksum, then follow Apple's supported **System Settings → Privacy & Security → Open Anyway** flow. |
 | **Slow local summary on CPU-only machine** | Switch to a smaller quantized model in **Model Settings**, connect local **Ollama**, or select an API provider. |
 | **Linux AppImage fails to open (`FUSE` error)** | Install `libfuse2` (`sudo apt install libfuse2`) or run with `--appimage-extract-and-run`. |
 | **Need deeper developer / build help** | See [BUILD.md](../BUILD.md), [SUPPORT.md](../SUPPORT.md), or open an issue at [github.com/shareefmx/Minomeet/issues](https://github.com/shareefmx/Minomeet/issues). |

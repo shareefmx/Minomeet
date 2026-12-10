@@ -1,5 +1,7 @@
 # OpenSSF Best Practices Gold — Basics Compliance Report (Minomeet AI)
 
+> **Historical audit snapshot:** This report records the Silver-level state observed during its audit. Project 17654 now reports **Gold** (updated 2026-12-08); the current status is in [`SECURITY_AND_TRUST.md`](SECURITY_AND_TRUST.md) and the official [Project 17654 page](https://www.bestpractices.dev/projects/17654).
+
 **Project:** Minomeet AI (`shareefmx/Minomeet`)  
 **Website:** https://www.minomeet.in/  
 **OpenSSF Project:** https://www.bestpractices.dev/projects/17654  

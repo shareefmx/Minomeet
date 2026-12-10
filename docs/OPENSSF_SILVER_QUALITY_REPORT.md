@@ -1,5 +1,7 @@
 # OpenSSF Best Practices Silver — Quality Criteria Compliance Report (Minomeet AI)
 
+> **Historical coverage snapshot:** The percentages and test counts below are from the earlier audit. Codecov main totals checked 2026-12-10 are **80.03% combined**, **91.29% frontend**, and **75.77% backend**. Branch coverage remains unmeasured. See [`QUALITY_REPORT.md`](QUALITY_REPORT.md) for current measurements; no production paths were excluded to raise them.
+
 **Project:** Minomeet AI (`shareefmx/Minomeet`)  
 **OpenSSF Entry:** https://www.bestpractices.dev/projects/17654  
 **Website:** https://www.minomeet.in/  
