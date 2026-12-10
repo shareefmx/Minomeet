@@ -139,8 +139,8 @@ describe('Minomeet Notes & MOM Generation Redesign Verification Suite', () => {
     });
 
     test('api.getMeetings loads summaries from summary_processes and maps summaryStatus to completed', () => {
-      expect(apiCode).toContain("summary: m.summary ? (typeof m.summary === 'string' ? JSON.parse(m.summary) : m.summary) : undefined");
-      expect(apiCode).toContain("summaryStatus: m.summary_status || (m.summary ? 'completed' : 'not_generated')");
+      expect(apiCode).toContain('const summary = parseMOMSummary(m.summary)');
+      expect(apiCode).toContain('summaryStatus: parseSummaryStatus(m.summary_status, summary !== undefined)');
     });
 
     test('Rust api_get_meetings queries summary_processes and returns summary object in Meeting payload', () => {

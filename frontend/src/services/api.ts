@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import {
   Meeting,
   AppSettings,
@@ -14,7 +15,9 @@ import {
   CalendarAccount,
   CalendarEvent,
   CalendarProvidersConfig,
-  CalendarSignInResult
+  CalendarSignInResult,
+  ActionItem,
+  ProviderCredential
 } from '../types/meeting';
 import { invoke } from '@tauri-apps/api/core';
 import { AI_PROVIDERS_CONFIG, getEffectiveModelForAgent, isNonChatOrTranscriptionModel } from '../utils/aiModelConfig';
@@ -22,6 +25,387 @@ import { DEFAULT_MOM_TEMPLATES, migrateTemplates, isBuiltInTemplateId, normalize
 import { LATEST_RELEASE_API, RELEASES_URL, REPO_URL } from '../config/app';
 import { isNewerVersion } from '../utils/semver';
 import packageJson from '../../package.json';
+
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function getString(record: UnknownRecord | null | undefined, key: string): string | undefined {
+  const value = record?.[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function getStringProperty(value: unknown, key: string): string | undefined {
+  return isRecord(value) ? getString(value, key) : undefined;
+}
+
+function firstString(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === 'string' && value.length > 0);
+}
+
+function getNumber(record: UnknownRecord | null | undefined, key: string): number | undefined {
+  const value = record?.[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function getBoolean(record: UnknownRecord | null | undefined, key: string): boolean | undefined {
+  const value = record?.[key];
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function getStringArray(record: UnknownRecord | null | undefined, key: string): string[] {
+  const value = record?.[key];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function getRecordArray(record: UnknownRecord | null | undefined, key: string): UnknownRecord[] {
+  const value = record?.[key];
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+function getArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function getModelNames(value: unknown, arrayKeys: string[], nameKeys: string[], allowStringEntries = false): string[] {
+  const record = isRecord(value) ? value : null;
+  const list = arrayKeys.map((key) => record?.[key]).find(Array.isArray);
+  return getArray(list).flatMap((item) => {
+    if (isRecord(item)) {
+      const name = firstString(...nameKeys.map((key) => item[key]));
+      return name ? [name] : [];
+    }
+    return allowStringEntries && typeof item === 'string' && item ? [item] : [];
+  });
+}
+
+function getNestedString(value: unknown, parentKey: string, key: string): string | undefined {
+  return isRecord(value) && isRecord(value[parentKey]) ? getString(value[parentKey], key) : undefined;
+}
+
+function getOptionalNumber(value: unknown, key: string): number | undefined {
+  return isRecord(value) ? getNumber(value, key) : undefined;
+}
+
+function getObjectArray(value: unknown): UnknownRecord[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+function isAudioCaptureMode(value: unknown): value is NonNullable<AppSettings['defaultAudioSource']> {
+  return value === 'mixed' || value === 'mic' || value === 'system';
+}
+
+function parseAudioCaptureMode(value: unknown): AppSettings['defaultAudioSource'] | undefined {
+  if (isAudioCaptureMode(value)) return value;
+  if (value === 'microphone' || value === 'microphone_only' || value === 'MICROPHONE_ONLY') return 'mic';
+  if (value === 'system_only' || value === 'SYSTEM_ONLY') return 'system';
+  if (value === 'MIXED') return 'mixed';
+  return undefined;
+}
+
+function isSystemAudioBackend(value: unknown): value is NonNullable<AppSettings['systemAudioBackend']> {
+  return value === 'screencapturekit' || value === 'coreaudio';
+}
+
+function parseAskSources(value: unknown): AskQuestionResponse['sources'] {
+  return getObjectArray(value).flatMap((source) => {
+    const meetingId = firstString(source.meetingId, source.meeting_id);
+    const meetingTitle = firstString(source.meetingTitle, source.meeting_title);
+    const snippet = firstString(source.snippet);
+    if (!meetingId || !meetingTitle || !snippet) return [];
+    const rawType = firstString(source.type);
+    const type = rawType === 'summary' || rawType === 'decision' || rawType === 'action_item' || rawType === 'transcript' || rawType === 'highlight'
+      ? rawType
+      : undefined;
+    const timestamp = firstString(source.timestamp);
+    return [{
+      meetingId,
+      meetingTitle,
+      snippet,
+      ...(timestamp ? { timestamp } : {}),
+      ...(type ? { type } : {})
+    }];
+  });
+}
+
+function parseSummaryStatus(value: unknown, hasSummary: boolean): Meeting['summaryStatus'] {
+  if (value === 'not_generated' || value === 'generating' || value === 'completed' || value === 'error') {
+    return value;
+  }
+  return hasSummary ? 'completed' : 'not_generated';
+}
+
+function parseMeeting(value: unknown): Meeting | undefined {
+  if (!isRecord(value)) return undefined;
+  const id = getString(value, 'id');
+  if (!id) return undefined;
+  const summary = parseMOMSummary(value.summary);
+  const transcript = getObjectArray(value.transcript).map((line, index) => ({
+    id: firstString(line.id) || `t-${index}`,
+    time: firstString(line.time) || '00:00',
+    ...(typeof line.speaker === 'string' ? { speaker: line.speaker } : {}),
+    text: firstString(line.text) || '',
+    ...(getNumber(line, 'sequenceId') !== undefined ? { sequenceId: getNumber(line, 'sequenceId') } : {}),
+    ...(getNumber(line, 'startMs') !== undefined ? { startMs: getNumber(line, 'startMs') } : {}),
+    ...(getNumber(line, 'endMs') !== undefined ? { endMs: getNumber(line, 'endMs') } : {}),
+    ...(typeof line.originalText === 'string' ? { originalText: line.originalText } : {}),
+    ...(typeof line.enhanced === 'boolean' ? { enhanced: line.enhanced } : {}),
+    ...(typeof line.enhancedAt === 'string' ? { enhancedAt: line.enhancedAt } : {})
+  }));
+  const tags = getStringArray(value, 'tags');
+  return {
+    id,
+    title: firstString(value.title) || 'Untitled Meeting',
+    createdAt: firstString(value.createdAt, value.created_at) || new Date().toISOString(),
+    updatedAt: firstString(value.updatedAt, value.updated_at) || new Date().toISOString(),
+    duration: firstString(value.duration) || '00:00',
+    transcript,
+    ...(summary ? { summary } : {}),
+    summaryStatus: parseSummaryStatus(value.summaryStatus ?? value.summary_status, summary !== undefined),
+    ...(firstString(value.templateId, value.template_id) ? { templateId: firstString(value.templateId, value.template_id) } : {}),
+    ...(firstString(value.templateName, value.template_name) ? { templateName: firstString(value.templateName, value.template_name) } : {}),
+    ...(isRecord(value.sectionsData) ? { sectionsData: value.sectionsData } : {}),
+    ...(firstString(value.audioPath, value.audio_path) ? { audioPath: firstString(value.audioPath, value.audio_path) } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(typeof value.isPinned === 'boolean' || typeof value.is_pinned === 'boolean' ? { isPinned: Boolean(value.isPinned || value.is_pinned) } : {})
+  };
+}
+
+function parseTemplateSections(value: unknown): MOMTemplate['sections'] {
+  const sections: MOMTemplate['sections'] = [];
+  for (const section of getArray(value)) {
+    if (typeof section === 'string') {
+      sections.push(section);
+      continue;
+    }
+    if (!isRecord(section)) continue;
+    const type = section.type;
+    if (type !== 'text' && type !== 'bullets' && type !== 'table' && type !== 'numbered') continue;
+    const columns = getStringArray(section, 'columns');
+    sections.push({
+      ...(getString(section, 'id') ? { id: getString(section, 'id') } : {}),
+      ...(getString(section, 'title') ? { title: getString(section, 'title') } : {}),
+      ...(getString(section, 'name') ? { name: getString(section, 'name') } : {}),
+      type,
+      ...(Array.isArray(section.columns) ? { columns } : {})
+    });
+  }
+  return sections;
+}
+
+function parseMOMSummary(value: unknown): MOMSummary | undefined {
+  let raw = value;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!isRecord(raw)) return undefined;
+
+  const actionItems: ActionItem[] = getArray(raw.actionItems).flatMap((item, index) => {
+    if (typeof item === 'string') {
+      const task = item.trim();
+      return task ? [{ id: `action-${index + 1}`, owner: '', task, due: '', notes: '' }] : [];
+    }
+    if (!isRecord(item)) return [];
+    return [{
+      id: firstString(item.id) ?? `action-${index + 1}`,
+      owner: firstString(item.owner) ?? '',
+      task: firstString(item.task) ?? '',
+      due: firstString(item.due) ?? '',
+      notes: firstString(item.notes) ?? '',
+      ...(typeof item.completed === 'boolean' ? { completed: item.completed } : {}),
+      ...(typeof item.status === 'string' ? { status: item.status } : {})
+    }];
+  });
+  const participants = getObjectArray(raw.participants).flatMap((participant) => {
+    const name = firstString(participant.name);
+    if (!name) return [];
+    return [{
+      name,
+      ...(typeof participant.role === 'string' ? { role: participant.role } : {}),
+      ...(typeof participant.evidence === 'string' ? { evidence: participant.evidence } : {})
+    }];
+  });
+  const aiError = isRecord(raw.aiError) && typeof raw.aiError.code === 'string' && typeof raw.aiError.message === 'string'
+    ? { code: raw.aiError.code, message: raw.aiError.message }
+    : null;
+
+  return {
+    title: firstString(raw.title) ?? '',
+    date: firstString(raw.date) ?? '',
+    attendees: Array.isArray(raw.attendees) ? raw.attendees.filter((item): item is string => typeof item === 'string') : [],
+    ...(participants.length > 0 ? { participants } : {}),
+    summary: firstString(raw.summary) ?? '',
+    keyDecisions: Array.isArray(raw.keyDecisions) ? raw.keyDecisions.filter((item): item is string => typeof item === 'string') : [],
+    actionItems,
+    discussionHighlights: Array.isArray(raw.discussionHighlights) ? raw.discussionHighlights.filter((item): item is string => typeof item === 'string') : [],
+    ...(Array.isArray(raw.nextSteps) ? { nextSteps: raw.nextSteps.filter((item): item is string => typeof item === 'string') } : {}),
+    template: firstString(raw.template) ?? '',
+    ...(typeof raw.templateId === 'string' ? { templateId: raw.templateId } : {}),
+    ...(typeof raw.templateName === 'string' ? { templateName: raw.templateName } : {}),
+    ...(isRecord(raw.sectionsData) ? { sectionsData: raw.sectionsData } : {}),
+    language: firstString(raw.language) ?? '',
+    modelUsed: firstString(raw.modelUsed) ?? '',
+    generatedAt: firstString(raw.generatedAt) ?? '',
+    ...(typeof raw.generationTimeMs === 'number' ? { generationTimeMs: raw.generationTimeMs } : {}),
+    ...(typeof raw.usedFallback === 'boolean' ? { usedFallback: raw.usedFallback } : {}),
+    aiError
+  };
+}
+
+function parseModelsScanResult(value: unknown): StorageStats['modelsDetails'] {
+  if (!isRecord(value)) return undefined;
+  const path = getString(value, 'path');
+  const installedCount = getNumber(value, 'installedCount');
+  const totalBytes = getNumber(value, 'totalBytes');
+  const totalFormatted = getString(value, 'totalFormatted');
+  if (path === undefined || installedCount === undefined || totalBytes === undefined || totalFormatted === undefined || typeof value.exists !== 'boolean') {
+    return undefined;
+  }
+  const installed = getRecordArray(value, 'installed').flatMap((model) => {
+    const id = getString(model, 'id');
+    const name = getString(model, 'name');
+    const family = getString(model, 'family');
+    const files = getNumber(model, 'files');
+    const bytes = getNumber(model, 'bytes');
+    const bytesFormatted = getString(model, 'bytesFormatted');
+    if (id === undefined || name === undefined || family === undefined || files === undefined || bytes === undefined || bytesFormatted === undefined || typeof model.verified !== 'boolean') {
+      return [];
+    }
+    return [{ id, name, family, files, bytes, bytesFormatted, verified: model.verified }];
+  });
+  const partial = getRecordArray(value, 'partial').flatMap((item) => {
+    const name = getString(item, 'name');
+    const bytes = getNumber(item, 'bytes');
+    const bytesFormatted = getString(item, 'bytesFormatted');
+    return name !== undefined && bytes !== undefined && bytesFormatted !== undefined ? [{ name, bytes, bytesFormatted }] : [];
+  });
+  const otherFiles = getRecordArray(value, 'otherFiles').flatMap((item) => {
+    const name = getString(item, 'name');
+    const bytes = getNumber(item, 'bytes');
+    const bytesFormatted = getString(item, 'bytesFormatted');
+    return name !== undefined && bytes !== undefined && bytesFormatted !== undefined ? [{ name, bytes, bytesFormatted }] : [];
+  });
+  return {
+    path,
+    exists: value.exists,
+    installedCount,
+    installed,
+    partial,
+    otherFiles,
+    totalBytes,
+    totalFormatted,
+    ...(getString(value, 'lastModified') !== undefined ? { lastModified: getString(value, 'lastModified') } : {}),
+    issues: getStringArray(value, 'issues')
+  };
+}
+
+function parseDatabaseScanResult(value: unknown): StorageStats['databaseDetails'] {
+  if (!isRecord(value)) return undefined;
+  const path = getString(value, 'path');
+  const kind = getString(value, 'kind');
+  const fileCount = getNumber(value, 'fileCount');
+  const totalBytes = getNumber(value, 'totalBytes');
+  const totalFormatted = getString(value, 'totalFormatted');
+  const integrity = getString(value, 'integrity');
+  if (path === undefined || kind === undefined || fileCount === undefined || totalBytes === undefined || totalFormatted === undefined || integrity === undefined || typeof value.exists !== 'boolean' || typeof value.healthy !== 'boolean') {
+    return undefined;
+  }
+  return {
+    path,
+    exists: value.exists,
+    kind,
+    fileCount,
+    totalBytes,
+    totalFormatted,
+    healthy: value.healthy,
+    integrity,
+    ...(getNumber(value, 'meetingCount') !== undefined ? { meetingCount: getNumber(value, 'meetingCount') } : {}),
+    ...(getString(value, 'schemaVersion') !== undefined ? { schemaVersion: getString(value, 'schemaVersion') } : {}),
+    ...(getString(value, 'lastBackup') !== undefined ? { lastBackup: getString(value, 'lastBackup') } : {}),
+    ...(getString(value, 'lastModified') !== undefined ? { lastModified: getString(value, 'lastModified') } : {}),
+    issues: getStringArray(value, 'issues')
+  };
+}
+
+function parseStorageStats(value: unknown): StorageStats | undefined {
+  if (!isRecord(value)) return undefined;
+  const audioFilesCount = getNumber(value, 'audioFilesCount');
+  const audioStorageBytes = getNumber(value, 'audioStorageBytes');
+  const audioStorageFormatted = getString(value, 'audioStorageFormatted');
+  const modelsCount = getNumber(value, 'modelsCount');
+  const modelsStorageBytes = getNumber(value, 'modelsStorageBytes');
+  const modelsStorageFormatted = getString(value, 'modelsStorageFormatted');
+  const dbSizeBytes = getNumber(value, 'dbSizeBytes');
+  const dbSizeFormatted = getString(value, 'dbSizeFormatted');
+  const realUploadsPath = getString(value, 'realUploadsPath');
+  const realModelsPath = getString(value, 'realModelsPath');
+  const realDataPath = getString(value, 'realDataPath');
+  if ([audioFilesCount, audioStorageBytes, modelsCount, modelsStorageBytes, dbSizeBytes].some((n) => n === undefined) ||
+      [audioStorageFormatted, modelsStorageFormatted, dbSizeFormatted, realUploadsPath, realModelsPath, realDataPath].some((s) => s === undefined)) {
+    return undefined;
+  }
+  const audioFoldersCount = getNumber(value, 'audioFoldersCount');
+  const audioLastModified = getString(value, 'audioLastModified');
+  const audioSampleNames = getStringArray(value, 'audioSampleNames');
+  const modelsDetails = parseModelsScanResult(value.modelsDetails);
+  const databaseDetails = parseDatabaseScanResult(value.databaseDetails);
+  return {
+    audioFilesCount: audioFilesCount!,
+    audioStorageBytes: audioStorageBytes!,
+    audioStorageFormatted: audioStorageFormatted!,
+    modelsCount: modelsCount!,
+    modelsStorageBytes: modelsStorageBytes!,
+    modelsStorageFormatted: modelsStorageFormatted!,
+    dbSizeBytes: dbSizeBytes!,
+    dbSizeFormatted: dbSizeFormatted!,
+    realUploadsPath: realUploadsPath!,
+    realModelsPath: realModelsPath!,
+    realDataPath: realDataPath!,
+    ...(audioFoldersCount !== undefined ? { audioFoldersCount } : {}),
+    ...(audioLastModified !== undefined ? { audioLastModified } : {}),
+    ...(Array.isArray(value.audioSampleNames) ? { audioSampleNames } : {}),
+    ...(modelsDetails ? { modelsDetails } : {}),
+    ...(databaseDetails ? { databaseDetails } : {})
+  };
+}
+
+function parseDefaultLlmStatus(value: unknown): DefaultLlmStatus | undefined {
+  if (!isRecord(value)) return undefined;
+  const provider = firstString(value.provider);
+  const model = firstString(value.model);
+  if (!provider || !model) return undefined;
+  const rawKind = firstString(value.kind);
+  const checkOk = [value.lastCheckOk, value.last_check_ok, value.lastOk, value.last_ok].find((item) => typeof item === 'boolean') as boolean | undefined;
+  return {
+    provider,
+    providerName: firstString(value.providerName, value.provider_name),
+    frontendProvider: firstString(value.frontendProvider, value.frontend_provider),
+    model,
+    modelDisplayName: firstString(value.modelDisplayName, value.model_display_name, value.model),
+    kind: rawKind === 'local' || rawKind === 'cloud' ? rawKind : (provider === 'builtin-ai' || provider === 'ollama' ? 'local' : 'cloud'),
+    endpoint: typeof value.endpoint === 'string' ? value.endpoint : null,
+    keyPresent: Boolean(value.keyPresent || value.key_present),
+    ready: Boolean(value.ready),
+    reason: firstString(value.reason) || null,
+    lastOk: checkOk ?? null,
+    lastCheckOk: checkOk ?? null,
+    lastError: firstString(value.lastError, value.last_error) || null,
+    lastCheckedAt: firstString(value.lastCheckedAt, value.last_checked_at) || null,
+    repairedNotice: firstString(value.repairedNotice, value.repaired_notice) || null
+  };
+}
+
+function parseAIConnectionStatus(value: unknown): 'not_configured' | 'testing' | 'connected' | 'invalid' | 'error' | undefined {
+  return value === 'not_configured' || value === 'testing' || value === 'connected' || value === 'invalid' || value === 'error'
+    ? value
+    : undefined;
+}
 
 export function stripApiKeysFromSettings(settings: AppSettings): AppSettings {
   const { apiKey: _legacyTopKey, ...baseSettings } = settings as AppSettings & { apiKey?: unknown };
@@ -31,8 +415,8 @@ export function stripApiKeysFromSettings(settings: AppSettings): AppSettings {
   const sanitizedProviders: NonNullable<AppSettings['aiProviders']> = {};
   for (const [providerId, config] of Object.entries(settings.aiProviders)) {
     if (!config) continue;
-    const { apiKey: _removed, ...rest } = config as Record<string, any>;
-    sanitizedProviders[providerId] = rest as any;
+    const { apiKey: _removed, ...rest } = config as ProviderCredential;
+    sanitizedProviders[providerId] = rest;
   }
   return {
     ...(baseSettings as AppSettings),
@@ -632,13 +1016,14 @@ export const api = {
     // 1. Try Tauri backend
     if (isTauri()) {
       try {
-        const res = await invoke<any[]>('api_get_meetings');
+        const res: unknown = await invoke<unknown>('api_get_meetings');
         if (Array.isArray(res) && res.length > 0) {
-          meetings = res.map((m: any) => {
-            let dur = m.formatted_duration || (typeof m.duration === 'string' ? m.duration : '');
+          meetings = res.filter(isRecord).map((m) => {
+            const durationValue = m.duration;
+            let dur = firstString(m.formatted_duration, durationValue) ?? '';
             if (!dur || dur === '00:00') {
-              if (typeof m.duration === 'number' && m.duration > 0) {
-                const total = Math.round(m.duration);
+              if (typeof durationValue === 'number' && durationValue > 0) {
+                const total = Math.round(durationValue);
                 const mins = Math.floor(total / 60);
                 const secs = total % 60;
                 dur = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
@@ -646,22 +1031,23 @@ export const api = {
                 dur = '00:00';
               }
             }
+            const summary = parseMOMSummary(m.summary);
             return {
-              id: m.id || m.meeting_id || 'm-' + Date.now(),
-              title: m.title || 'Untitled Meeting',
-              createdAt: m.created_at || m.createdAt || new Date().toISOString(),
-              updatedAt: m.updated_at || m.updatedAt || new Date().toISOString(),
+              id: firstString(m.id, m.meeting_id) || 'm-' + Date.now(),
+              title: firstString(m.title) || 'Untitled Meeting',
+              createdAt: firstString(m.created_at, m.createdAt) || new Date().toISOString(),
+              updatedAt: firstString(m.updated_at, m.updatedAt) || new Date().toISOString(),
               duration: dur,
-              transcript: (m.transcript || []).map((t: any, idx: number) => ({
-                id: t.id || `t-${idx}`,
-                time: t.time || t.timestamp || '00:00',
+              transcript: getObjectArray(m.transcript).map((t, idx) => ({
+                id: firstString(t.id) || `t-${idx}`,
+                time: firstString(t.time, t.timestamp) || '00:00',
                 speaker: typeof t.speaker === 'string' ? t.speaker.trim() : '',
-                text: t.text || ''
+                text: firstString(t.text) || ''
               })),
-              summary: m.summary ? (typeof m.summary === 'string' ? JSON.parse(m.summary) : m.summary) : undefined,
-              summaryStatus: m.summary_status || (m.summary ? 'completed' : 'not_generated'),
-              audioPath: m.audio_path || m.audioPath,
-              tags: m.tags || ['Meeting'],
+              summary,
+              summaryStatus: parseSummaryStatus(m.summary_status, summary !== undefined),
+              audioPath: firstString(m.audio_path, m.audioPath),
+              tags: getStringArray(m, 'tags').length > 0 ? getStringArray(m, 'tags') : ['Meeting'],
               isPinned: Boolean(m.isPinned || m.is_pinned)
             };
           });
@@ -738,13 +1124,12 @@ export const api = {
   async getMeeting(id: string): Promise<Meeting> {
     if (isTauri()) {
       try {
-        const m: any = await invoke('api_get_meeting', { meetingId: id });
+        const rawMeeting: unknown = await invoke<unknown>('api_get_meeting', { meetingId: id });
+        const m = isRecord(rawMeeting) ? rawMeeting : null;
         if (m) {
-          const rawTranscripts = Array.isArray(m.transcripts)
-            ? m.transcripts
-            : (Array.isArray(m.transcript) ? m.transcript : []);
+          const rawTranscripts = getObjectArray(Array.isArray(m.transcripts) ? m.transcripts : m.transcript);
 
-          let formattedDuration = m.formatted_duration || (typeof m.duration === 'string' ? m.duration : '');
+          let formattedDuration = firstString(m.formatted_duration, m.duration) ?? '';
           if (!formattedDuration || formattedDuration === '00:00') {
             if (typeof m.duration === 'number' && m.duration > 0) {
               const total = Math.round(m.duration);
@@ -753,7 +1138,7 @@ export const api = {
               formattedDuration = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
             } else if (rawTranscripts.length > 0) {
               const last = rawTranscripts[rawTranscripts.length - 1];
-              const endSec = last.audio_end_time || last.audio_start_time || 0;
+              const endSec = getNumber(last, 'audio_end_time') || getNumber(last, 'audio_start_time') || 0;
               if (endSec > 0) {
                 const total = Math.round(endSec);
                 const mins = Math.floor(total / 60);
@@ -765,38 +1150,38 @@ export const api = {
           if (!formattedDuration) formattedDuration = '00:00';
 
           return {
-            id: m.id || m.meeting_id || id,
-            title: m.title || 'Untitled Meeting',
-            createdAt: m.created_at || m.createdAt || new Date().toISOString(),
-            updatedAt: m.updated_at || m.updatedAt || new Date().toISOString(),
+            id: firstString(m.id, m.meeting_id) || id,
+            title: firstString(m.title) || 'Untitled Meeting',
+            createdAt: firstString(m.created_at, m.createdAt) || new Date().toISOString(),
+            updatedAt: firstString(m.updated_at, m.updatedAt) || new Date().toISOString(),
             duration: formattedDuration,
-            transcript: rawTranscripts.map((t: any, idx: number) => {
+            transcript: rawTranscripts.map((t, idx) => {
               let timeStr = '00:00';
               if (typeof t.audio_start_time === 'number' && !isNaN(t.audio_start_time)) {
                 const s = Math.floor(t.audio_start_time);
                 const mins = Math.floor(s / 60);
                 const secs = s % 60;
                 timeStr = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-              } else if (t.time && !t.time.includes('T')) {
+              } else if (typeof t.time === 'string' && t.time && !t.time.includes('T')) {
                 timeStr = t.time;
-              } else if (t.timestamp && !t.timestamp.includes('T')) {
+              } else if (typeof t.timestamp === 'string' && t.timestamp && !t.timestamp.includes('T')) {
                 timeStr = t.timestamp;
               }
               const rawSpeaker = typeof t.speaker === 'string' ? t.speaker.trim() : '';
               return {
-                id: t.id || `t-${idx}`,
+                id: firstString(t.id) || `t-${idx}`,
                 time: timeStr,
                 speaker: rawSpeaker,
-                text: t.text || t.transcript || '',
-                originalText: t.original_text || t.originalText || undefined,
+                text: firstString(t.text, t.transcript) || '',
+                originalText: firstString(t.original_text, t.originalText),
                 enhanced: Boolean(t.enhanced),
-                enhancedAt: t.enhanced_at || t.enhancedAt || undefined
+                enhancedAt: firstString(t.enhanced_at, t.enhancedAt)
               };
             }),
-            summary: m.summary ? (typeof m.summary === 'string' ? JSON.parse(m.summary) : m.summary) : undefined,
-            summaryStatus: m.summary ? 'completed' : 'not_generated',
-            audioPath: m.audio_path || m.audioPath,
-            tags: m.tags || ['Meeting'],
+            summary: parseMOMSummary(m.summary),
+            summaryStatus: parseSummaryStatus(undefined, m.summary !== undefined && m.summary !== null),
+            audioPath: firstString(m.audio_path, m.audioPath),
+            tags: getStringArray(m, 'tags').length > 0 ? getStringArray(m, 'tags') : ['Meeting'],
             isPinned: Boolean(m.isPinned || m.is_pinned)
           };
         }
@@ -869,24 +1254,24 @@ export const api = {
           }
         }
 
-        const res = await invoke<any>('api_save_transcript', {
+        const rawResult: unknown = await invoke<unknown>('api_save_transcript', {
           meetingTitle: title,
           transcripts: (payload.transcript || []).map((t, idx) => ({
             id: t.id || `t-${idx}`,
             text: t.text || '',
             timestamp: t.time || '00:00',
             speaker: t.speaker || '',
-            audio_start_time: (t as any).audio_start_time ?? (idx * 2.0),
-            audio_end_time: (t as any).audio_end_time ?? ((idx + 1) * 2.0),
-            duration: (t as any).duration ?? 2.0,
+            audio_start_time: getOptionalNumber(t, 'audio_start_time') ?? (idx * 2.0),
+            audio_end_time: getOptionalNumber(t, 'audio_end_time') ?? ((idx + 1) * 2.0),
+            duration: getOptionalNumber(t, 'duration') ?? 2.0,
           })),
           folderPath: payload.audioPath || null,
           id: id,
           duration: durSecs > 0 ? durSecs : null
         });
 
-        if (res && res.meeting_id) {
-          meeting.id = res.meeting_id;
+        if (isRecord(rawResult) && typeof rawResult.meeting_id === 'string' && rawResult.meeting_id) {
+          meeting.id = rawResult.meeting_id;
         }
 
         if (summary) {
@@ -925,7 +1310,7 @@ export const api = {
   },
 
   async saveMeetingSummary(meetingId: string, summary: MOMSummary): Promise<MOMSummary> {
-    const enrichedSummary: any = { ...summary };
+    const enrichedSummary: MOMSummary & { markdown?: string } = { ...summary };
     if (!enrichedSummary.markdown && summary.summary) {
       const decStr = (summary.keyDecisions || []).map(d => `- ${d}`).join('\n');
       const actStr = (summary.actionItems || []).map(a => `- **${a.task}** (${a.owner || 'Unassigned'}, due: ${a.due || 'TBD'})`).join('\n');
@@ -989,15 +1374,15 @@ export const api = {
         durSecs = parts[0] * 3600 + parts[1] * 60 + parts[2];
       }
     }
-    await invoke<any>('api_save_transcript', {
+    await invoke<unknown>('api_save_transcript', {
       meetingTitle: meeting.title || 'Meeting',
       transcripts: meeting.transcript.map((t, idx) => ({
         id: t.id || `t-${idx}`,
         text: t.text || '',
         timestamp: t.time || '00:00',
         speaker: t.speaker || '',
-        audio_start_time: (t as any).audio_start_time ?? idx * 2.0,
-        audio_end_time: (t as any).audio_end_time ?? (idx + 1) * 2.0,
+        audio_start_time: getOptionalNumber(t, 'audio_start_time') ?? idx * 2.0,
+        audio_end_time: getOptionalNumber(t, 'audio_end_time') ?? (idx + 1) * 2.0,
         duration: 2.0,
       })),
       folderPath: meeting.audioPath || null,
@@ -1037,7 +1422,7 @@ export const api = {
     if (typeof window !== 'undefined') {
       try {
         const raw = localStorage.getItem(STORAGE_KEYS.MEETINGS);
-        let list: Meeting[] = raw ? JSON.parse(raw) : [];
+        const list: Meeting[] = raw ? JSON.parse(raw) : [];
         const idx = list.findIndex(m => m.id === id);
         if (idx !== -1) {
           const existingTranscript = list[idx].transcript;
@@ -1222,9 +1607,9 @@ export const api = {
     }
   },
 
-  async importStatus(jobId: string): Promise<any> {
+  async importStatus(jobId: string): Promise<unknown> {
     if (isTauri()) {
-      return await invoke('import_status', { jobId });
+      return await invoke<unknown>('import_status', { jobId });
     }
     return null;
   },
@@ -1381,14 +1766,16 @@ export const api = {
     // 1. In Tauri: run structured map-reduce MOM generator (default AI + template + self-check)
     if (isTauri()) {
       try {
-        const normSecs = normalizeSections(resolvedTemplate.sections).map((s: any, idx: number) => ({
-          id: s.id || `sec-${idx + 1}`,
-          title: s.title || s.name || `Section ${idx + 1}`,
-          type: s.type || 'text',
-          instruction: s.instruction || s.prompt || ''
-        }));
+        const normSecs = normalizeSections(resolvedTemplate.sections).map((s, idx: number) => {
+          return {
+            id: s.id || `sec-${idx + 1}`,
+            title: s.title || s.name || `Section ${idx + 1}`,
+            type: s.type || 'text',
+          instruction: firstString(getStringProperty(s, 'instruction'), getStringProperty(s, 'prompt')) || ''
+          };
+        });
 
-        const res = await invoke<any>('api_generate_structured_mom', {
+        const rawResponse: unknown = await invoke<unknown>('api_generate_structured_mom', {
           meetingId,
           transcript: transcript.map((t) => ({
             time: t.time || '00:00',
@@ -1404,29 +1791,32 @@ export const api = {
           language: targetLangName || 'English',
           customPrompt: combinedCustomPrompt || null
         });
+        const res = isRecord(rawResponse) ? rawResponse : null;
+        if (!res) throw new Error('Invalid structured MOM response');
+        const generatedSummary = parseMOMSummary(res);
 
         return {
-          title: res.title || meetingTitle || 'Meeting Minutes',
-          date: res.date || new Date().toLocaleDateString(),
-          attendees: Array.isArray(res.attendees) && res.attendees.length > 0 ? res.attendees : ['Participant'],
-          summary: components.executiveSummary ? (res.summary || '') : '',
-          keyDecisions: components.keyDecisions ? (Array.isArray(res.keyDecisions) ? res.keyDecisions : []) : [],
-          actionItems: components.actionItems ? (Array.isArray(res.actionItems) ? res.actionItems : []) : [],
-          discussionHighlights: Array.isArray(res.discussionHighlights) ? res.discussionHighlights : [],
-          nextSteps: Array.isArray(res.nextSteps) ? res.nextSteps : [],
-          sectionsData: res.sectionsData || {},
-          template: res.template || templateName,
-          templateId: res.templateId || templateId,
-          templateName: res.template || templateName,
-          language: res.language || targetLangName,
-          modelUsed: res.modelUsed || `${provider} • ${modelName}`,
+          title: firstString(res.title) || meetingTitle || 'Meeting Minutes',
+          date: firstString(res.date) || new Date().toLocaleDateString(),
+          attendees: generatedSummary?.attendees.length ? generatedSummary.attendees : ['Participant'],
+          summary: components.executiveSummary ? (firstString(res.summary) || '') : '',
+          keyDecisions: components.keyDecisions ? (generatedSummary?.keyDecisions || []) : [],
+          actionItems: components.actionItems ? (generatedSummary?.actionItems || []) : [],
+          discussionHighlights: generatedSummary?.discussionHighlights || [],
+          nextSteps: generatedSummary?.nextSteps || [],
+          sectionsData: isRecord(res.sectionsData) ? res.sectionsData : {},
+          template: firstString(res.template) || templateName,
+          templateId: firstString(res.templateId) || templateId,
+          templateName: firstString(res.template) || templateName,
+          language: firstString(res.language) || targetLangName,
+          modelUsed: firstString(res.modelUsed) || `${provider} • ${modelName}`,
           generatedAt: new Date().toISOString(),
-          generationTimeMs: res.generationTimeMs,
+          generationTimeMs: getNumber(res, 'generationTimeMs'),
           usedFallback: Boolean(res.usedFallback),
-          aiError: res.aiError || null
+          aiError: generatedSummary?.aiError || null
         };
-      } catch (e: any) {
-        const msg = e?.message || String(e || 'MOM generation failed');
+      } catch (e: unknown) {
+        const msg = getErrorMessage(e) || String(e || 'MOM generation failed');
         if (msg.toLowerCase().includes('cancel')) {
           throw new Error(msg);
         }
@@ -1474,7 +1864,7 @@ export const api = {
       : `Participants convened for "${meetingTitle || 'Meeting Sync'}". Limited speech was captured; add notes or regenerate once full audio is available.`;
 
     const normSections = normalizeSections(resolvedTemplate.sections);
-    const sectionsData: Record<string, any> = {};
+    const sectionsData: Record<string, unknown> = {};
     for (const sec of normSections) {
       const secKey = sec.id || sec.name || sec.title || 'Section';
       if (sec.type === 'table') {
@@ -1713,18 +2103,19 @@ export const api = {
       // 6. Built-in Neural AI (Local in Tauri)
       if ((provId === 'builtin-ai' || provId === 'builtin') && isTauri()) {
         try {
-          const res = await invoke<any>('api_ask_meetings_ai', {
+          const rawResponse: unknown = await invoke<unknown>('api_ask_meetings_ai', {
             query: prompt,
             meetingId: null,
             history: []
           });
-          if (res?.answer) return res.answer.trim();
+          const res = isRecord(rawResponse) ? rawResponse : null;
+          if (typeof res?.answer === 'string' && res.answer) return res.answer.trim();
         } catch (e) {
           console.warn('[API] Built-in AI native execution failed:', e);
         }
       }
-    } catch (e: any) {
-      if (e?.name === 'AbortError') {
+    } catch (e: unknown) {
+      if (isAbortError(e)) {
         throw new Error('AI generation cancelled by user.');
       }
       console.warn('[API] queryActiveLLM warning, using local RAG synthesis:', e);
@@ -1766,7 +2157,7 @@ export const api = {
     try {
       const llmResult = await this.queryActiveLLM(prompt, systemPrompt);
       if (llmResult) {
-        let cleaned = llmResult
+        const cleaned = llmResult
           .replace(/^["'#*`\s]+|["'#*`\s]+$/g, '')
           .replace(/^(meeting\s+title|title|subject):\s*/i, '')
           .replace(/\.+$/, '')
@@ -1836,22 +2227,23 @@ export const api = {
     }>;
   }> {
     if (isTauri()) {
-      const res = await invoke<any>('transcript_enhance', {
+        const rawResponse: unknown = await invoke<unknown>('transcript_enhance', {
         meetingId,
         options: options || null
       });
+      const res = isRecord(rawResponse) ? rawResponse : {};
       return {
-        meetingId: res.meeting_id || res.meetingId,
-        totalSegments: res.total_segments || res.totalSegments || 0,
-        changedCount: res.changed_count ?? res.changedCount ?? 0,
-        keptOriginalCount: res.kept_original_count ?? res.keptOriginalCount ?? 0,
+        meetingId: firstString(res.meeting_id, res.meetingId) || meetingId,
+        totalSegments: getNumber(res, 'total_segments') ?? getNumber(res, 'totalSegments') ?? 0,
+        changedCount: getNumber(res, 'changed_count') ?? getNumber(res, 'changedCount') ?? 0,
+        keptOriginalCount: getNumber(res, 'kept_original_count') ?? getNumber(res, 'keptOriginalCount') ?? 0,
         partialTimeout: Boolean(res.partial_timeout ?? res.partialTimeout),
-        segments: (res.segments || []).map((s: any) => ({
-          id: s.id,
-          originalText: s.original_text || s.originalText || '',
-          enhancedText: s.enhanced_text || s.enhancedText || '',
+        segments: getObjectArray(res.segments).map((s) => ({
+          id: firstString(s.id) || '',
+          originalText: firstString(s.original_text, s.originalText) || '',
+          enhancedText: firstString(s.enhanced_text, s.enhancedText) || '',
           changed: Boolean(s.changed),
-          reasonKept: s.reason_kept || s.reasonKept
+          reasonKept: firstString(s.reason_kept, s.reasonKept)
         }))
       };
     }
@@ -1901,10 +2293,11 @@ export const api = {
 
   async revertTranscript(meetingId: string): Promise<{ meetingId: string; revertedCount: number }> {
     if (isTauri()) {
-      const res = await invoke<any>('meeting_transcript_revert', { meetingId });
+      const rawResponse: unknown = await invoke<unknown>('meeting_transcript_revert', { meetingId });
+      const res = isRecord(rawResponse) ? rawResponse : {};
       return {
-        meetingId: res.meeting_id || res.meetingId || meetingId,
-        revertedCount: res.reverted_count ?? res.revertedCount ?? 0
+        meetingId: firstString(res.meeting_id, res.meetingId) || meetingId,
+        revertedCount: getNumber(res, 'reverted_count') ?? getNumber(res, 'revertedCount') ?? 0
       };
     }
     const meeting = await this.getMeeting(meetingId);
@@ -1968,17 +2361,20 @@ export const api = {
     // 1. Try native backend in Tauri if available
     if (isTauri()) {
       try {
-        const res = await invoke<any>('api_ask_meetings_ai', {
+        const rawResponse: unknown = await invoke<unknown>('api_ask_meetings_ai', {
           query: rawQuery,
           meetingId: meetingId || null,
           history: history || []
         });
-        if (res && res.answer && !res.answer.includes("You don't have any meeting notes") && res.answer.length > 30) {
+        const res = isRecord(rawResponse) ? rawResponse : null;
+        if (typeof res?.answer === 'string' && res.answer && !res.answer.includes("You don't have any meeting notes") && res.answer.length > 30) {
           return {
             answer: res.answer,
-            sources: res.sources || [],
-            suggestedFollowUps: res.suggested_follow_ups || ['What are the key deadlines?', 'Who is assigned to each action item?'],
-            modelUsed: res.model_used || 'Built-in Neural LLM'
+            sources: parseAskSources(res.sources),
+            suggestedFollowUps: getStringArray(res, 'suggested_follow_ups').length > 0
+              ? getStringArray(res, 'suggested_follow_ups')
+              : ['What are the key deadlines?', 'Who is assigned to each action item?'],
+            modelUsed: firstString(res.model_used) || 'Built-in Neural LLM'
           };
         }
       } catch (e) {
@@ -2020,6 +2416,8 @@ export const api = {
     const isAskingSummary = /summar|overview|topic|what happen|about|discuss|briefing|recap|what was/i.test(lowerQuery);
     const isAskingAttendees = /attend|participant|who was there|who joined|people|member/i.test(lowerQuery);
     const isAskingTimeline = /when|date|time|duration|schedule|how long/i.test(lowerQuery);
+    const responseSourceType: NonNullable<AskQuestionResponse['sources'][number]['type']> =
+      isAskingDecisions ? 'decision' : isAskingActions ? 'action_item' : 'summary';
 
     // 3. Compile context for LLM prompt
     let systemContext = '';
@@ -2106,7 +2504,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         meetingId: targetMeeting.id,
         meetingTitle: targetMeeting.title,
         snippet: summary?.summary ? summary.summary.slice(0, 140) + '…' : `Meeting recording: ${targetMeeting.title}`,
-        type: (isAskingDecisions ? 'decision' : isAskingActions ? 'action_item' : 'summary') as any
+        type: responseSourceType
       }];
 
       if (isAskingDecisions) {
@@ -2198,7 +2596,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       meeting: Meeting;
       score: number;
       matchedDecisions: string[];
-      matchedActions: any[];
+      matchedActions: ActionItem[];
       matchedHighlights: string[];
     }
 
@@ -2211,7 +2609,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       const summary = m.summary;
       let score = 0;
       const matchedDecisions: string[] = [];
-      const matchedActions: any[] = [];
+      const matchedActions: ActionItem[] = [];
       const matchedHighlights: string[] = [];
 
       const fullText = `${m.title} ${summary?.summary || ''} ${summary?.keyDecisions?.join(' ') || ''} ${summary?.actionItems?.map(a => `${a.owner} ${a.task}`).join(' ') || ''}`.toLowerCase();
@@ -2252,11 +2650,11 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       meetingId: r.meeting.id,
       meetingTitle: r.meeting.title,
       snippet: r.meeting.summary?.summary ? (r.meeting.summary.summary.slice(0, 130) + '…') : `Meeting note: ${r.meeting.title}`,
-      type: (isAskingDecisions ? 'decision' : isAskingActions ? 'action_item' : 'summary') as any
+      type: responseSourceType
     }));
 
     if (isAskingActions) {
-      const allActions: { meeting: string; date: string; task: any }[] = [];
+      const allActions: { meeting: string; date: string; task: ActionItem }[] = [];
       allMeetings.forEach(m => {
         const d = m.summary?.date || (m.createdAt ? new Date(m.createdAt).toLocaleDateString() : 'Recent');
         m.summary?.actionItems?.forEach(a => {
@@ -2425,20 +2823,23 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     // Sync with Tauri native configuration if available
     if (isTauri()) {
       try {
-        const defaultLlm = await invoke<any>('api_get_default_llm').catch(() => null);
-        const modelConf = await invoke<any>('api_get_model_config').catch(() => null);
+        const defaultLlmRaw: unknown = await invoke<unknown>('api_get_default_llm').catch(() => null);
+        const modelConfRaw: unknown = await invoke<unknown>('api_get_model_config').catch(() => null);
+        const defaultLlm = isRecord(defaultLlmRaw) ? defaultLlmRaw : null;
+        const modelConf = isRecord(modelConfRaw) ? modelConfRaw : null;
 
         const activeConf = defaultLlm || modelConf;
-        if (activeConf && activeConf.provider) {
+        const providerValue = firstString(activeConf?.provider);
+        if (activeConf && providerValue) {
           // Normalize native provider name to frontend provider ID
-          const rawProvider = (activeConf.provider || '').toLowerCase().trim();
+          const rawProvider = providerValue.toLowerCase().trim();
           let frontendProvider = rawProvider;
           if (rawProvider === 'gemini') frontendProvider = 'google';
           else if (rawProvider === 'claude') frontendProvider = 'anthropic';
           else if (rawProvider === 'custom-openai') frontendProvider = 'custom';
           else if (rawProvider === 'builtin') frontendProvider = 'builtin-ai';
 
-          const activeModelName = activeConf.model || modelConf?.model || 'qwen3.5:4b';
+          const activeModelName = firstString(activeConf.model, modelConf?.model) || 'qwen3.5:4b';
           settings.activeAIProvider = frontendProvider;
           settings.selectedModel = activeModelName;
           settings.summaryProvider = frontendProvider;
@@ -2451,7 +2852,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           const isBuiltin = frontendProvider === 'builtin-ai';
           let isBuiltinReady = false;
           if (isBuiltin) {
-            isBuiltinReady = defaultLlm?.ready ?? await invoke<boolean>('builtin_ai_is_model_ready', {
+            isBuiltinReady = getBoolean(defaultLlm, 'ready') ?? await invoke<boolean>('builtin_ai_is_model_ready', {
               modelName: activeModelName,
               refresh: true
             }).catch(() => false);
@@ -2460,20 +2861,21 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           // Fetch masked key from unified keychain/backend store
           let maskedKey = '';
           try {
-            const statusObj = await invoke<any>('ai_provider_load_status', { provider: rawProvider });
-            if (statusObj && statusObj.masked_key) {
+            const statusRaw: unknown = await invoke<unknown>('ai_provider_load_status', { provider: rawProvider });
+            const statusObj = isRecord(statusRaw) ? statusRaw : null;
+            if (statusObj && typeof statusObj.masked_key === 'string') {
               maskedKey = statusObj.masked_key;
             }
           } catch (e) {}
 
-          const hasKey = defaultLlm?.keyPresent || Boolean(maskedKey) || Boolean(modelConf?.api_key);
-          const healthFailed = defaultLlm?.lastOk === false;
-          const isReady = !healthFailed && (defaultLlm ? defaultLlm.ready : (isBuiltin ? isBuiltinReady : hasKey));
+          const hasKey = getBoolean(defaultLlm, 'keyPresent') === true || Boolean(maskedKey) || Boolean(getString(modelConf, 'api_key'));
+          const healthFailed = getBoolean(defaultLlm, 'lastOk') === false;
+          const isReady = !healthFailed && (defaultLlm ? getBoolean(defaultLlm, 'ready') === true : (isBuiltin ? isBuiltinReady : hasKey));
 
           const providerEntry = {
-            apiKey: maskedKey || (typeof modelConf?.api_key === 'string' ? modelConf.api_key : ''),
+            apiKey: maskedKey || getString(modelConf, 'api_key') || '',
             selectedModel: activeModelName,
-            baseUrl: activeConf.endpoint || modelConf?.ollama_endpoint || undefined,
+            baseUrl: firstString(activeConf.endpoint, modelConf?.ollama_endpoint),
             status: isBuiltin
               ? (isBuiltinReady ? ('connected' as const) : ('invalid' as const))
               : healthFailed
@@ -2482,8 +2884,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             statusMessage: isBuiltin
               ? (isBuiltinReady ? 'Ready (On-Device Neural Engine)' : 'AI model not installed. Install a model from Settings → AI Models to enable this feature.')
               : healthFailed
-              ? (defaultLlm?.lastError || 'AI connection failed. Check Settings → AI Model.')
-              : (isReady || hasKey ? 'Connected & Active' : (defaultLlm?.reason || 'API Key required. Please enter your API key in Settings.'))
+              ? (getString(defaultLlm, 'lastError') || 'AI connection failed. Check Settings → AI Model.')
+              : (isReady || hasKey ? 'Connected & Active' : (getString(defaultLlm, 'reason') || 'API Key required. Please enter your API key in Settings.'))
           };
 
           settings.aiProviders[frontendProvider] = { ...settings.aiProviders[frontendProvider], ...providerEntry };
@@ -2491,17 +2893,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             settings.aiProviders[rawProvider] = { ...settings.aiProviders[rawProvider], ...providerEntry };
           }
         }
-        const transConf = await invoke<any>('api_get_transcript_config');
-        if (transConf && transConf.model) {
+        const transConfRaw: unknown = await invoke<unknown>('api_get_transcript_config');
+        const transConf = isRecord(transConfRaw) ? transConfRaw : null;
+        if (transConf && typeof transConf.model === 'string') {
           settings.transcriptionEngine = transConf.model;
         }
 
-        const liveTiming = await invoke<any>('api_get_live_timing_settings').catch(() => null);
+        const liveTimingRaw: unknown = await invoke<unknown>('api_get_live_timing_settings').catch(() => null);
+        const liveTiming = isRecord(liveTimingRaw) ? liveTimingRaw : null;
         if (liveTiming) {
-          if (typeof liveTiming.livePauseMs === 'number') {
+          if (typeof liveTiming.livePauseMs === 'number' && Number.isFinite(liveTiming.livePauseMs)) {
             settings.livePauseMs = liveTiming.livePauseMs;
           }
-          if (typeof liveTiming.liveMaxSegmentMs === 'number') {
+          if (typeof liveTiming.liveMaxSegmentMs === 'number' && Number.isFinite(liveTiming.liveMaxSegmentMs)) {
             settings.liveMaxSegmentMs = liveTiming.liveMaxSegmentMs;
           }
           if (typeof liveTiming.liveSpeakerChangeCut === 'boolean') {
@@ -2509,21 +2913,21 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           }
         }
 
-        const recPrefs = await invoke<any>('get_recording_preferences').catch(() => null);
+        const recPrefsRaw: unknown = await invoke<unknown>('get_recording_preferences').catch(() => null);
+        const recPrefs = isRecord(recPrefsRaw) ? recPrefsRaw : null;
         if (recPrefs) {
-          if (recPrefs.default_audio_source) {
-            settings.defaultAudioSource = recPrefs.default_audio_source;
-          }
-          if (recPrefs.noise_suppression !== undefined && recPrefs.noise_suppression !== null) {
+            const defaultAudioSource = parseAudioCaptureMode(recPrefs.default_audio_source);
+            if (defaultAudioSource) settings.defaultAudioSource = defaultAudioSource;
+          if (typeof recPrefs.noise_suppression === 'boolean') {
             settings.noiseSuppression = recPrefs.noise_suppression;
           }
-          if (recPrefs.echo_cancellation !== undefined && recPrefs.echo_cancellation !== null) {
+          if (typeof recPrefs.echo_cancellation === 'boolean') {
             settings.echoCancellation = recPrefs.echo_cancellation;
           }
-          if (recPrefs.auto_gain_control !== undefined && recPrefs.auto_gain_control !== null) {
+          if (typeof recPrefs.auto_gain_control === 'boolean') {
             settings.autoGainControl = recPrefs.auto_gain_control;
           }
-          if (recPrefs.system_audio_backend) {
+          if (isSystemAudioBackend(recPrefs.system_audio_backend)) {
             settings.systemAudioBackend = recPrefs.system_audio_backend;
           }
         }
@@ -2603,7 +3007,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         updates.selectedSystemDeviceId !== undefined
       ) {
         try {
-          const prefs = await invoke<any>('get_recording_preferences').catch(() => null);
+          const prefsRaw: unknown = await invoke<unknown>('get_recording_preferences').catch(() => null);
+          const prefs = isRecord(prefsRaw) ? prefsRaw : null;
           if (prefs) {
             if (updates.defaultAudioSource !== undefined) prefs.default_audio_source = updates.defaultAudioSource;
             if (updates.noiseSuppression !== undefined) prefs.noise_suppression = updates.noiseSuppression !== false;
@@ -2641,15 +3046,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         updates.liveSpeakerChangeCut !== undefined
       ) {
         try {
-          const savedTiming = await invoke<any>('api_save_live_timing_settings', {
+          const savedTimingRaw: unknown = await invoke<unknown>('api_save_live_timing_settings', {
             livePauseMs: updated.livePauseMs ?? 2000,
             liveMaxSegmentMs: updated.liveMaxSegmentMs ?? 15000,
             liveSpeakerChangeCut: updated.liveSpeakerChangeCut !== false,
           });
+          const savedTiming = isRecord(savedTimingRaw) ? savedTimingRaw : null;
           if (savedTiming) {
-            updated.livePauseMs = savedTiming.livePauseMs;
-            updated.liveMaxSegmentMs = savedTiming.liveMaxSegmentMs;
-            updated.liveSpeakerChangeCut = savedTiming.liveSpeakerChangeCut;
+            const livePauseMs = getNumber(savedTiming, 'livePauseMs');
+            const liveMaxSegmentMs = getNumber(savedTiming, 'liveMaxSegmentMs');
+            const liveSpeakerChangeCut = getBoolean(savedTiming, 'liveSpeakerChangeCut');
+            if (livePauseMs !== undefined) updated.livePauseMs = livePauseMs;
+            if (liveMaxSegmentMs !== undefined) updated.liveMaxSegmentMs = liveMaxSegmentMs;
+            if (liveSpeakerChangeCut !== undefined) updated.liveSpeakerChangeCut = liveSpeakerChangeCut;
             if (typeof window !== 'undefined') {
               const sanitizedForStorage = isTauri() ? stripApiKeysFromSettings(updated) : updated;
               localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(sanitizedForStorage));
@@ -2667,26 +3076,10 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   async getStorageStats(force?: boolean): Promise<StorageStats> {
     if (isTauri()) {
       try {
-        const stats = await invoke<any>('api_get_storage_stats', { force: !!force });
-        if (stats && typeof stats.audioFilesCount === 'number') {
-          return {
-            audioFilesCount: stats.audioFilesCount,
-            audioFoldersCount: stats.audioFoldersCount,
-            audioStorageBytes: stats.audioStorageBytes,
-            audioStorageFormatted: stats.audioStorageFormatted,
-            audioLastModified: stats.audioLastModified,
-            audioSampleNames: stats.audioSampleNames,
-            modelsCount: stats.modelsCount,
-            modelsStorageBytes: stats.modelsStorageBytes,
-            modelsStorageFormatted: stats.modelsStorageFormatted,
-            dbSizeBytes: stats.dbSizeBytes,
-            dbSizeFormatted: stats.dbSizeFormatted,
-            realUploadsPath: stats.realUploadsPath,
-            realModelsPath: stats.realModelsPath,
-            realDataPath: stats.realDataPath,
-            modelsDetails: stats.modelsDetails,
-            databaseDetails: stats.databaseDetails,
-          };
+        const statsRaw: unknown = await invoke<unknown>('api_get_storage_stats', { force: !!force });
+        const stats = parseStorageStats(statsRaw);
+        if (stats) {
+          return stats;
         }
       } catch (e) {
         console.warn('[API] api_get_storage_stats failed, falling back:', e);
@@ -2716,7 +3109,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     let audioCount = 0;
     try {
       const meetings = await this.getMeetings();
-      audioCount = meetings.filter(m => !!m.audioPath || !!(m as any).folder_path).length;
+      audioCount = meetings.filter(m => !!m.audioPath || !!getStringProperty(m, 'folder_path')).length;
     } catch (e) {}
 
     const { models } = await this.getTranscriptionModels();
@@ -2855,10 +3248,11 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
 
   async restoreBackup(backupJson: string): Promise<{ success: boolean; restoredMeetings: number; restoredTemplates: number; message: string }> {
     try {
-      const parsed = JSON.parse(backupJson);
-      if (!parsed || typeof parsed !== 'object') {
+      const parsedRaw: unknown = JSON.parse(backupJson);
+      if (!isRecord(parsedRaw)) {
         throw new Error('Invalid JSON backup file format');
       }
+      const parsed = parsedRaw;
 
       let restoredMeetings = 0;
       let restoredTemplates = 0;
@@ -2866,7 +3260,10 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       if (Array.isArray(parsed.meetings)) {
         const existing = await this.getMeetings();
         const existingIds = new Set(existing.map(m => m.id));
-        const toAdd = parsed.meetings.filter((m: any) => m && m.id && !existingIds.has(m.id));
+        const toAdd = getArray(parsed.meetings).flatMap((value) => {
+          const meeting = parseMeeting(value);
+          return meeting && !existingIds.has(meeting.id) ? [meeting] : [];
+        });
         if (toAdd.length > 0 && typeof window !== 'undefined') {
           const updatedList = [...toAdd, ...existing];
           localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(updatedList));
@@ -2877,16 +3274,28 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       if (Array.isArray(parsed.templates)) {
         const existingT = await this.getTemplates();
         const existingIds = new Set(existingT.map(t => t.id));
-        for (const t of parsed.templates) {
-          if (t && t.id && !existingIds.has(t.id)) {
-            await this.createTemplate(t);
+        for (const t of getObjectArray(parsed.templates)) {
+          const id = getString(t, 'id');
+          if (id && !existingIds.has(id)) {
+            await this.createTemplate({
+              id,
+              name: firstString(t.name) || '',
+              category: firstString(t.category) || 'Custom',
+              description: firstString(t.description) || '',
+              icon: getString(t, 'icon'),
+              accentColor: getString(t, 'accentColor'),
+              sections: parseTemplateSections(t.sections),
+              tableColumns: getStringArray(t, 'tableColumns'),
+              actionItemsColumns: getStringArray(t, 'actionItemsColumns'),
+              promptInstructions: firstString(t.promptInstructions) || ''
+            });
             restoredTemplates++;
           }
         }
       }
 
-      if (parsed.settings && typeof parsed.settings === 'object') {
-        await this.updateSettings(parsed.settings);
+      if (isRecord(parsed.settings)) {
+        await this.updateSettings(parsed.settings as Partial<AppSettings>);
       }
 
       return {
@@ -2895,12 +3304,12 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         restoredTemplates,
         message: `Restored ${restoredMeetings} meetings and ${restoredTemplates} templates successfully.`
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       return {
         success: false,
         restoredMeetings: 0,
         restoredTemplates: 0,
-        message: err.message || 'Failed to restore backup'
+        message: getErrorMessage(err) || 'Failed to restore backup'
       };
     }
   },
@@ -2914,24 +3323,26 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     if (isTauri()) {
       try {
         const [whisperRes, parakeetRes] = await Promise.allSettled([
-          invoke<Array<{ name: string; status: any }>>('whisper_get_available_models'),
-          invoke<Array<{ name: string; status: any }>>('parakeet_get_available_models')
+          invoke<unknown>('whisper_get_available_models'),
+          invoke<unknown>('parakeet_get_available_models')
         ]);
 
-        if (whisperRes.status === 'fulfilled' && Array.isArray(whisperRes.value)) {
-          for (const m of whisperRes.value) {
-            const isAvail = m.status === 'Available' || (typeof m.status === 'object' && m.status !== null && 'Available' in m.status);
+        if (whisperRes.status === 'fulfilled') {
+          for (const m of getObjectArray(whisperRes.value)) {
+            const isAvail = m.status === 'Available' || (isRecord(m.status) && 'Available' in m.status);
             if (isAvail) {
-              downloadedNames.add(m.name.toLowerCase());
+              const name = getString(m, 'name');
+              if (name) downloadedNames.add(name.toLowerCase());
             }
           }
         }
 
-        if (parakeetRes.status === 'fulfilled' && Array.isArray(parakeetRes.value)) {
-          for (const m of parakeetRes.value) {
-            const isAvail = m.status === 'Available' || (typeof m.status === 'object' && m.status !== null && 'Available' in m.status);
+        if (parakeetRes.status === 'fulfilled') {
+          for (const m of getObjectArray(parakeetRes.value)) {
+            const isAvail = m.status === 'Available' || (isRecord(m.status) && 'Available' in m.status);
             if (isAvail) {
-              downloadedNames.add(m.name.toLowerCase());
+              const name = getString(m, 'name');
+              if (name) downloadedNames.add(name.toLowerCase());
             }
           }
         }
@@ -3345,7 +3756,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
       clearTimeout(timeoutId);
 
       if (res.status === 200) {
-        let data: any;
+        let data: unknown;
         try {
           data = await res.json();
         } catch {
@@ -3360,7 +3771,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             errorMessage: 'Invalid release response from GitHub'
           };
         }
-        if (!data || typeof data !== 'object') {
+        if (!isRecord(data)) {
           return {
             status: 'error',
             currentVersion,
@@ -3389,7 +3800,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           };
         }
 
-        const latestTag = data.tag_name || currentVersion;
+        const latestTag = firstString(data.tag_name) || currentVersion;
         let hasUpdate = isNewerVersion(latestTag, currentVersion);
 
         // Stage 3 Safety Net:
@@ -3403,7 +3814,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
 
           const isUnexpectedJump = (curMaj === 0 && curMin === 1) && (latMaj > 0 || latMin > 1);
           const allowMajor = (typeof process !== 'undefined' && (process.env?.MINOMEET_ALLOW_MAJOR_UPGRADE === '1' || process.env?.NEXT_PUBLIC_MINOMEET_ALLOW_MAJOR_UPGRADE === '1')) ||
-            (typeof window !== 'undefined' && ((window as any).__MINOMEET_ALLOW_MAJOR_UPGRADE__ === '1' || (window as any).MINOMEET_ALLOW_MAJOR_UPGRADE === '1'));
+            (typeof window !== 'undefined' && (getStringProperty(window, '__MINOMEET_ALLOW_MAJOR_UPGRADE__') === '1' || getStringProperty(window, 'MINOMEET_ALLOW_MAJOR_UPGRADE') === '1'));
 
           if (isUnexpectedJump && !allowMajor) {
             console.warn(`[UpdateCheck] Safety net: unexpected major/minor upgrade from ${currentVersion} to ${latestTag}. Suppressing update notice (set MINOMEET_ALLOW_MAJOR_UPGRADE=1 to override).`);
@@ -3416,11 +3827,11 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           currentVersion,
           latestVersion: latestTag,
           hasUpdate,
-          releaseName: data.name || latestTag,
-          releaseNotes: data.body || '',
-          releaseUrl: data.html_url || RELEASES_URL,
+          releaseName: firstString(data.name) || latestTag,
+          releaseNotes: firstString(data.body) || '',
+          releaseUrl: firstString(data.html_url) || RELEASES_URL,
           repoUrl: REPO_URL,
-          publishedAt: data.published_at ? new Date(data.published_at).toLocaleDateString() : undefined,
+          publishedAt: firstString(data.published_at) ? new Date(firstString(data.published_at)!).toLocaleDateString() : undefined,
           lastCheckedTime,
           isCached: false
         };
@@ -3469,7 +3880,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         lastCheckedTime,
         errorMessage: `GitHub returned status ${res.status}`
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       clearTimeout(timeoutId);
 
       // Check if we have previous cache to fallback on
@@ -3533,8 +3944,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             status: 'error'
           };
         }
-        const data = await res.json();
-        const models: string[] = (data.models || []).map((m: any) => m.name || m.model);
+        const data: unknown = await res.json();
+        const models = getModelNames(data, ['models'], ['name', 'model']);
         if (models.length === 0) {
           return {
             success: false,
@@ -3544,7 +3955,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           };
         }
         return { success: true, models, status: 'connected' };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           models: [],
@@ -3583,21 +3994,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             status: 'error'
           };
         }
-        const data = await res.json();
-        const rawList = data.data || data.models || [];
-        const models: string[] = rawList
-          .map((m: any) => m.id || m.name || m)
-          .filter((id: string) => typeof id === 'string' && !isNonChatOrTranscriptionModel(id));
+        const data: unknown = await res.json();
+        const models = getModelNames(data, ['data', 'models'], ['id', 'name'], true)
+          .filter(id => !isNonChatOrTranscriptionModel(id));
         return {
           success: true,
           models: models.length > 0 ? models : ['custom-model'],
           status: 'connected'
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           models: [],
-          error: `Could not reach custom endpoint at ${cleanBase}: ${err.message}`,
+          error: `Could not reach custom endpoint at ${cleanBase}: ${getErrorMessage(err)}`,
           status: 'error'
         };
       }
@@ -3620,8 +4029,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           headers: { 'Authorization': `Bearer ${key}` }
         });
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          const msg = errData.error?.message || (res.status === 401 ? 'Invalid API key provided.' : `OpenAI returned HTTP ${res.status}`);
+          const errData: unknown = await res.json().catch(() => ({}));
+          const msg = getNestedString(errData, 'error', 'message') || (res.status === 401 ? 'Invalid API key provided.' : `OpenAI returned HTTP ${res.status}`);
           return {
             success: false,
             models: [],
@@ -3629,22 +4038,20 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             status: 'invalid'
           };
         }
-        const data = await res.json();
-        const rawModels: any[] = data.data || [];
-        const gptModels = rawModels
-          .map((m: any) => m.id)
-          .filter((id: string) => typeof id === 'string' && (id.startsWith('gpt-') || id.startsWith('o1') || id.startsWith('o3') || id.startsWith('chatgpt')) && !isNonChatOrTranscriptionModel(id))
+        const data: unknown = await res.json();
+        const gptModels = getModelNames(data, ['data'], ['id'])
+          .filter(id => (id.startsWith('gpt-') || id.startsWith('o1') || id.startsWith('o3') || id.startsWith('chatgpt')) && !isNonChatOrTranscriptionModel(id))
           .sort();
         return {
           success: true,
           models: gptModels,
           status: 'connected'
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           models: [],
-          error: `Network error connecting to OpenAI API: ${err.message}`,
+          error: `Network error connecting to OpenAI API: ${getErrorMessage(err)}`,
           status: 'error'
         };
       }
@@ -3660,8 +4067,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           }
         });
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          const msg = errData.error?.message || (res.status === 401 ? 'Invalid API key provided.' : `Anthropic returned HTTP ${res.status}`);
+          const errData: unknown = await res.json().catch(() => ({}));
+          const msg = getNestedString(errData, 'error', 'message') || (res.status === 401 ? 'Invalid API key provided.' : `Anthropic returned HTTP ${res.status}`);
           return {
             success: false,
             models: [],
@@ -3669,21 +4076,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             status: 'invalid'
           };
         }
-        const data = await res.json();
-        const rawModels: any[] = data.data || [];
-        const claudeModels = rawModels
-          .map((m: any) => m.id)
-          .filter((id: string) => typeof id === 'string' && id.startsWith('claude-') && !isNonChatOrTranscriptionModel(id));
+        const data: unknown = await res.json();
+        const claudeModels = getModelNames(data, ['data'], ['id'])
+          .filter(id => id.startsWith('claude-') && !isNonChatOrTranscriptionModel(id));
         return {
           success: true,
           models: claudeModels,
           status: 'connected'
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           models: [],
-          error: `Network error connecting to Anthropic API: ${err.message}`,
+          error: `Network error connecting to Anthropic API: ${getErrorMessage(err)}`,
           status: 'error'
         };
       }
@@ -3696,8 +4101,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           headers: { 'x-goog-api-key': key },
         });
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          const msg = errData.error?.message || (res.status === 400 || res.status === 403 ? 'API key not valid. Please pass a valid API key from Google AI Studio.' : `Google API returned HTTP ${res.status}`);
+          const errData: unknown = await res.json().catch(() => ({}));
+          const msg = getNestedString(errData, 'error', 'message') || (res.status === 400 || res.status === 403 ? 'API key not valid. Please pass a valid API key from Google AI Studio.' : `Google API returned HTTP ${res.status}`);
           return {
             success: false,
             models: [],
@@ -3705,11 +4110,10 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             status: 'invalid'
           };
         }
-        const data = await res.json();
-        const rawModels: any[] = data.models || [];
-        let geminiModels = rawModels
-          .map((m: any) => (m.name || '').replace(/^models\//, ''))
-          .filter((name: string) => typeof name === 'string' && name.toLowerCase().includes('gemini') && !isNonChatOrTranscriptionModel(name));
+        const data: unknown = await res.json();
+        const geminiModels = getModelNames(data, ['models'], ['name'])
+          .map(name => name.replace(/^models\//, ''))
+          .filter(name => name.toLowerCase().includes('gemini') && !isNonChatOrTranscriptionModel(name));
 
         const priority = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash'];
         geminiModels.sort((a, b) => {
@@ -3722,11 +4126,11 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         });
 
         return { success: true, models: geminiModels, status: 'connected' };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           models: [],
-          error: `Network error connecting to Google Gemini API: ${err.message}`,
+          error: `Network error connecting to Google Gemini API: ${getErrorMessage(err)}`,
           status: 'error'
         };
       }
@@ -3739,8 +4143,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           headers: { 'Authorization': `Bearer ${key}` }
         });
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          const msg = errData.error?.message || (res.status === 401 ? 'Invalid API key provided.' : `Groq returned HTTP ${res.status}`);
+          const errData: unknown = await res.json().catch(() => ({}));
+          const msg = getNestedString(errData, 'error', 'message') || (res.status === 401 ? 'Invalid API key provided.' : `Groq returned HTTP ${res.status}`);
           return {
             success: false,
             models: [],
@@ -3748,21 +4152,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             status: 'invalid'
           };
         }
-        const data = await res.json();
-        const rawModels: any[] = data.data || [];
-        const groqModels = rawModels
-          .map((m: any) => m.id)
-          .filter((id: string) => typeof id === 'string' && !isNonChatOrTranscriptionModel(id));
+        const data: unknown = await res.json();
+        const groqModels = getModelNames(data, ['data'], ['id'])
+          .filter(id => !isNonChatOrTranscriptionModel(id));
         return {
           success: true,
           models: groqModels,
           status: 'connected'
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           models: [],
-          error: `Network error connecting to Groq API: ${err.message}`,
+          error: `Network error connecting to Groq API: ${getErrorMessage(err)}`,
           status: 'error'
         };
       }
@@ -3775,8 +4177,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           headers: { 'Authorization': `Bearer ${key}` }
         });
         if (!authRes.ok) {
-          const errData = await authRes.json().catch(() => ({}));
-          const msg = errData.error?.message || (authRes.status === 401 ? 'Invalid API key provided.' : `OpenRouter returned HTTP ${authRes.status}`);
+          const errData: unknown = await authRes.json().catch(() => ({}));
+          const msg = getNestedString(errData, 'error', 'message') || (authRes.status === 401 ? 'Invalid API key provided.' : `OpenRouter returned HTTP ${authRes.status}`);
           return {
             success: false,
             models: [],
@@ -3796,21 +4198,19 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             status: 'error'
           };
         }
-        const data = await res.json();
-        const rawModels: any[] = data.data || [];
-        const orModels = rawModels
-          .map((m: any) => m.id)
-          .filter((id: string) => typeof id === 'string' && !isNonChatOrTranscriptionModel(id));
+        const data: unknown = await res.json();
+        const orModels = getModelNames(data, ['data'], ['id'])
+          .filter(id => !isNonChatOrTranscriptionModel(id));
         return {
           success: true,
           models: orModels,
           status: 'connected'
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           models: [],
-          error: `Network error connecting to OpenRouter API: ${err.message}`,
+          error: `Network error connecting to OpenRouter API: ${getErrorMessage(err)}`,
           status: 'error'
         };
       }
@@ -3841,25 +4241,27 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
     // 1. In Tauri Desktop environment, execute native generation test & Keychain integration
     if (isTauri()) {
       try {
-        const res = await invoke<any>('api_test_ai_connection', {
+        const rawResponse: unknown = await invoke<unknown>('api_test_ai_connection', {
           provider: payload.provider,
           model: payload.model || (payload.provider === 'custom' ? 'custom-model' : 'qwen3.5:4b'),
           apiKey: payload.apiKey || null,
           baseUrl: payload.baseUrl || null
         });
+        const res = isRecord(rawResponse) ? rawResponse : {};
+        const success = Boolean(res.success);
         return {
-          success: !!res.success,
-          status: res.status || (res.success ? 'connected' : 'error'),
-          message: res.message || (res.success ? 'Connected' : 'Connection failed'),
-          latencyMs: res.latencyMs || Math.round(performance.now() - startTime),
-          fetchedModels: res.fetchedModels
+          success,
+          status: parseAIConnectionStatus(res.status) || (success ? 'connected' : 'error'),
+          message: firstString(res.message) || (success ? 'Connected' : 'Connection failed'),
+          latencyMs: getNumber(res, 'latencyMs') || Math.round(performance.now() - startTime),
+          ...(Array.isArray(res.fetchedModels) ? { fetchedModels: getStringArray(res, 'fetchedModels') } : {})
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           status: 'error',
           latencyMs: Math.round(performance.now() - startTime),
-          message: err.message || String(err),
+          message: getErrorMessage(err) || String(err),
           fetchedModels: []
         };
       }
@@ -3893,8 +4295,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
             fetchedModels: []
           };
         }
-        const data = await pingRes.json();
-        const models: string[] = (data.models || []).map((m: any) => m.name || m.model);
+        const data: unknown = await pingRes.json();
+        const models = getModelNames(data, ['models'], ['name', 'model']);
         if (models.length === 0) {
           return {
             success: false,
@@ -3932,7 +4334,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           message: `Connected (${elapsed}ms) · Ollama Verified`,
           fetchedModels: models
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
           status: 'error',
@@ -3954,8 +4356,8 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
 
     try {
       let testUrl = '';
-      let testHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-      let testBody: any = null;
+      const testHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      let testBody: Record<string, unknown> | null = null;
 
       if (provider === 'google' || provider === 'gemini') {
         testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(effectiveModel)}:generateContent`;
@@ -4071,13 +4473,13 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         latencyMs: elapsed,
         message: `Connected (${elapsed}ms) · Verified`
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       const elapsed = Math.round(performance.now() - startTime);
       return {
         success: false,
         status: 'error',
         latencyMs: elapsed,
-        message: `Network error connecting to ${payload.provider}: ${err.message}`
+        message: `Network error connecting to ${payload.provider}: ${getErrorMessage(err)}`
       };
     }
   },
@@ -4183,12 +4585,12 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
           window.dispatchEvent(new CustomEvent('ai-settings-changed'));
         }
         return res;
-      } catch (e: any) {
+      } catch (e: unknown) {
         return {
           success: false,
           status: 'error',
           latencyMs: 0,
-          message: e?.message || String(e) || 'Connection test failed'
+          message: getErrorMessage(e) || String(e) || 'Connection test failed'
         };
       }
     }
@@ -4206,25 +4608,10 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   async getDefaultLlm(): Promise<DefaultLlmStatus> {
     if (isTauri()) {
       try {
-        const res = await invoke<any>('api_get_default_llm');
-        const checkOk = res.lastCheckOk ?? res.last_check_ok ?? res.lastOk ?? res.last_ok ?? null;
-        return {
-          provider: res.provider,
-          providerName: res.providerName || res.provider_name,
-          frontendProvider: res.frontendProvider || res.frontend_provider,
-          model: res.model,
-          modelDisplayName: res.modelDisplayName || res.model_display_name || res.model,
-          kind: res.kind || (res.provider === 'builtin-ai' || res.provider === 'ollama' ? 'local' : 'cloud'),
-          endpoint: res.endpoint,
-          keyPresent: Boolean(res.keyPresent || res.key_present),
-          ready: Boolean(res.ready),
-          reason: res.reason || null,
-          lastOk: checkOk,
-          lastCheckOk: checkOk,
-          lastError: res.lastError || res.last_error || null,
-          lastCheckedAt: res.lastCheckedAt || res.last_checked_at || null,
-          repairedNotice: res.repairedNotice || res.repaired_notice || null
-        };
+        const rawResponse: unknown = await invoke<unknown>('api_get_default_llm');
+        const parsed = parseDefaultLlmStatus(rawResponse);
+        if (parsed) return parsed;
+        throw new Error('Invalid default LLM response');
       } catch (e) {
         console.error('[API] getDefaultLlm failed:', e);
       }
@@ -4258,7 +4645,7 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
   }): Promise<DefaultLlmStatus> {
     if (isTauri()) {
       try {
-        const res = await invoke<any>('api_set_default_llm', {
+        const rawResponse: unknown = await invoke<unknown>('api_set_default_llm', {
           provider: payload.provider,
           model: payload.model,
           endpoint: payload.endpoint || null,
@@ -4267,20 +4654,9 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('ai-settings-changed'));
         }
-        return {
-          provider: res.provider,
-          providerName: res.providerName || res.provider_name,
-          frontendProvider: res.frontendProvider || res.frontend_provider,
-          model: res.model,
-          modelDisplayName: res.modelDisplayName || res.model_display_name || res.model,
-          kind: res.kind || (res.provider === 'builtin-ai' || res.provider === 'ollama' ? 'local' : 'cloud'),
-          endpoint: res.endpoint,
-          keyPresent: Boolean(res.keyPresent || res.key_present),
-          ready: Boolean(res.ready),
-          reason: res.reason || null,
-          lastOk: res.lastCheckOk ?? res.lastOk ?? null,
-          lastCheckOk: res.lastCheckOk ?? res.lastOk ?? null
-        };
+        const parsed = parseDefaultLlmStatus(rawResponse);
+        if (parsed) return parsed;
+        throw new Error('Invalid default LLM response');
       } catch (e) {
         console.error('[API] setDefaultLlm failed:', e);
         throw e;
@@ -4505,7 +4881,9 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         console.warn('Failed to open external url via Tauri:', e);
       }
     }
-    window.open(validatedUrl, '_blank', 'noopener,noreferrer');
+    if (typeof window !== 'undefined') {
+      window.open(validatedUrl, '_blank', 'noopener,noreferrer');
+    }
   },
 
   async getFfmpegStatus(): Promise<FfmpegRuntimeStatus> {

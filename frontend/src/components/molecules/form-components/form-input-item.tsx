@@ -10,13 +10,16 @@ import {
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Eye, EyeOff } from 'lucide-react';
-import { Control } from 'react-hook-form'; // Import Control type
+import type { Control, FieldPathValue, FieldValues, Path } from 'react-hook-form';
 import { Textarea } from '@/components/ui/textarea';
 
-type IInpuItemProps = {
-  name: string;
+type IInpuItemProps<
+  TFieldValues extends FieldValues,
+  TName extends Path<TFieldValues>,
+> = {
+  name: TName;
   placeholder?: string;
-  control: Control<any>; // Add control prop of type Control
+  control: Control<TFieldValues>;
   type:
     | 'button'
     | 'checkbox'
@@ -46,7 +49,7 @@ type IInpuItemProps = {
   formLabelStyle?: string;
   formControlStyle?: string;
   formMessageStyle?: string;
-  defaultValue?: string | number;
+  defaultValue?: FieldPathValue<TFieldValues, TName>;
   disabled?: boolean;
   togglePasswordVisibility?: () => void;
   showPassword?: boolean;
@@ -54,7 +57,10 @@ type IInpuItemProps = {
   inputStyle?: string;
 };
 
-export const FormInputItem = ({
+export const FormInputItem = <
+  TFieldValues extends FieldValues,
+  TName extends Path<TFieldValues>,
+>({
   name,
   showPassword,
   togglePasswordVisibility,
@@ -70,7 +76,7 @@ export const FormInputItem = ({
   disabled,
   accept,
   inputStyle,
-}: IInpuItemProps) => {
+}: IInpuItemProps<TFieldValues, TName>) => {
   return (
     <div>
       <FormField

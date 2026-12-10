@@ -18,6 +18,10 @@ import {
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 
+type RecordingStopWindow = Window & {
+  handleRecordingStop?: (callApi?: boolean) => void;
+};
+
 interface UseRecordingStopReturn {
   handleRecordingStop: (callApi: boolean) => Promise<void>;
   isStopping: boolean;
@@ -447,13 +451,14 @@ export function useRecordingStop(
   });
 
   useEffect(() => {
-    (window as any).handleRecordingStop = (callApi: boolean = true) => {
+    const recordingStopWindow = window as RecordingStopWindow;
+    recordingStopWindow.handleRecordingStop = (callApi: boolean = true) => {
       handleRecordingStopRef.current(callApi);
     };
 
     // Cleanup on unmount
     return () => {
-      delete (window as any).handleRecordingStop;
+      delete recordingStopWindow.handleRecordingStop;
     };
   }, []);
 

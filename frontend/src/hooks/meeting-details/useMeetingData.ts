@@ -10,7 +10,13 @@ import { toast } from 'sonner';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
 interface UseMeetingDataProps {
-  meeting: any;
+  meeting: {
+    id: string;
+    title: string;
+    created_at: string;
+    updated_at: string;
+    transcripts: Transcript[];
+  };
   summaryData: MeetingSummary | null;
   onMeetingUpdated?: () => Promise<void>;
 }

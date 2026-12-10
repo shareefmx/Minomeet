@@ -10,7 +10,11 @@ import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
 interface UseCopyOperationsProps {
-  meeting: any;
+  meeting: {
+    id: string;
+    title: string;
+    created_at: string;
+  };
   transcripts: Transcript[];
   meetingTitle: string;
   aiSummary: MeetingSummary | null;
@@ -143,10 +147,19 @@ export function useCopyOperations({
           })
           .map(([, section]) => {
             if (section && typeof section === 'object' && 'title' in section && 'blocks' in section) {
-              const sectionTitle = `## ${section.title}\n\n`;
-              const sectionContent = section.blocks
-                .map((block: any) => `- ${block.content}`)
-                .join('\n');
+              const sectionData = section as { title: unknown; blocks: unknown };
+              const sectionTitle = `## ${String(sectionData.title)}\n\n`;
+              const sectionContent = Array.isArray(sectionData.blocks)
+                ? sectionData.blocks
+                    .map((block: unknown) => {
+                      if (block && typeof block === 'object' && 'content' in block) {
+                        return `- ${String(block.content)}`;
+                      }
+                      return '';
+                    })
+                    .filter(Boolean)
+                    .join('\n')
+                : '';
               return sectionTitle + sectionContent;
             }
             return '';

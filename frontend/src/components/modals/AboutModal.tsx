@@ -104,7 +104,7 @@ export const AboutModal: React.FC = () => {
           showToast('Rate Limited', 'GitHub API rate limit reached, try again later.', 'warning');
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setHasChecked(true);
       if (settings?.notifications !== false && force) {
         showToast('Update Check', 'Could not query GitHub releases.', 'warning');

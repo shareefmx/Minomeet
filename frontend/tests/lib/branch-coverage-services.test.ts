@@ -36,6 +36,14 @@ import {
 } from '../../src/utils/calendarHelpers';
 import type { CalendarEvent } from '../../src/types/meeting';
 
+function setTestGlobal(name: 'window' | 'localStorage', value: unknown): void {
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    writable: true,
+    value,
+  });
+}
+
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
   return {
@@ -77,19 +85,19 @@ describe('Branch Coverage: lib/utils & isOllamaNotInstalledError', () => {
 });
 
 describe('Branch Coverage: summary-languages & pinned preference error branches', () => {
-  const originalWindow = (globalThis as any).window;
-  const originalLocalStorage = (globalThis as any).localStorage;
+  const originalWindow = globalThis.window;
+  const originalLocalStorage = globalThis.localStorage;
   let storage: Storage;
 
   beforeEach(() => {
     storage = createMemoryStorage();
-    (globalThis as any).window = { localStorage: storage };
-    (globalThis as any).localStorage = storage;
+    setTestGlobal('window', { localStorage: storage });
+    setTestGlobal('localStorage', storage);
   });
 
   afterEach(() => {
-    (globalThis as any).window = originalWindow;
-    (globalThis as any).localStorage = originalLocalStorage;
+    setTestGlobal('window', originalWindow);
+    setTestGlobal('localStorage', originalLocalStorage);
   });
 
   it('normalizes summary language codes and resolves human labels', () => {
@@ -114,7 +122,7 @@ describe('Branch Coverage: summary-languages & pinned preference error branches'
     writePinnedSummaryLanguageDefault(null);
     expect(storage.getItem(SUMMARY_LANGUAGE_DEFAULT_KEY)).toBeNull();
 
-    (globalThis as any).window = {
+    setTestGlobal('window', {
       localStorage: {
         getItem() {
           throw new Error('Quota/security failure');
@@ -126,7 +134,7 @@ describe('Branch Coverage: summary-languages & pinned preference error branches'
           throw new Error('Security failure');
         },
       },
-    };
+    });
     expect(readPinnedSummaryLanguageDefault()).toBeNull();
     expect(() => writePinnedSummaryLanguageDefault('fr')).not.toThrow();
     expect(() => writePinnedSummaryLanguageDefault(null)).not.toThrow();
@@ -228,7 +236,7 @@ describe('Branch Coverage: aiErrorNotifier & navigation helpers', () => {
 });
 
 describe('Branch Coverage: calendarHelpers edge & status branches', () => {
-  const originalWindow = (globalThis as any).window;
+  const originalWindow = globalThis.window;
   const now = new Date('2026-12-07T12:00:00.000Z');
 
   const baseEvent = (overrides: Partial<CalendarEvent> = {}): CalendarEvent => ({
@@ -245,7 +253,7 @@ describe('Branch Coverage: calendarHelpers edge & status branches', () => {
   });
 
   afterEach(() => {
-    (globalThis as any).window = originalWindow;
+    setTestGlobal('window', originalWindow);
   });
 
   it('covers 12h/24h/default/invalid date formatting and calendar day bounds', () => {
@@ -322,10 +330,10 @@ describe('Branch Coverage: calendarHelpers edge & status branches', () => {
     expect(await openCalendarJoinUrl(undefined)).toBe(false);
     expect(await openCalendarJoinUrl('http://insecure.example')).toBe(false);
 
-    (globalThis as any).window = { confirm: () => false, open: () => null };
+    setTestGlobal('window', { confirm: () => false, open: () => null });
     expect(await openCalendarJoinUrl('https://meet.google.com/abc', true)).toBe(false);
 
-    (globalThis as any).window = { confirm: () => true, open: () => null };
+    setTestGlobal('window', { confirm: () => true, open: () => null });
     expect(await openCalendarJoinUrl('https://meet.google.com/abc', true)).toBe(true);
 
     let startedWith: string | undefined;
@@ -337,5 +345,7 @@ describe('Branch Coverage: calendarHelpers edge & status branches', () => {
       'https://meet.google.com/abc'
     );
     expect(startedWith).toBe('Weekly Sync');
+    setTestGlobal('window', undefined);
+    await new Promise<void>((resolve) => setTimeout(resolve, 550));
   });
 });

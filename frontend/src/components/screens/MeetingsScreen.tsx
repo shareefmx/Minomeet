@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
@@ -189,9 +190,9 @@ export const MeetingsScreen: React.FC = () => {
         }
         setWeekEventMap(countMap);
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.warn('Failed to fetch calendar events:', e);
-      setFetchError(e.message || 'Failed to sync with calendar providers.');
+      setFetchError(getErrorMessage(e) || 'Failed to sync with calendar providers.');
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -455,7 +456,7 @@ export const MeetingsScreen: React.FC = () => {
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
               <span>
-                Couldn't reach calendar provider. Showing saved data {lastUpdated ? `from ${lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}.
+                Couldn&apos;t reach calendar provider. Showing saved data {lastUpdated ? `from ${lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}.
               </span>
             </div>
             <button

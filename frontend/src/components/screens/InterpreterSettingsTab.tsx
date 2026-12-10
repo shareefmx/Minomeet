@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useEffect, useState } from 'react';
 import {
   Languages,
@@ -125,8 +126,8 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
     try {
       await interpreterService.saveSettings(sanitizePersistedConfig(config));
       showToast('Saved', 'AI Interpreter defaults updated.', 'success');
-    } catch (e: any) {
-      showToast('Validation Error', e?.message || String(e), 'error');
+    } catch (e: unknown) {
+      showToast('Validation Error', getErrorMessage(e) || String(e), 'error');
     } finally {
       setIsSaving(false);
     }
@@ -149,13 +150,13 @@ export const InterpreterSettingsTab: React.FC<InterpreterSettingsTabProps> = () 
     try {
       const res = await fn();
       setTestResult(res);
-    } catch (e: any) {
+    } catch (e: unknown) {
       setTestResult({
         ok: false,
         deviceName: null,
         durationMs: 0,
         peakRms: 0,
-        message: e?.message || String(e),
+        message: getErrorMessage(e) || String(e),
       });
     } finally {
       setActiveTest(null);

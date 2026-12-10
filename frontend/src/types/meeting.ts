@@ -21,6 +21,7 @@ export interface ActionItem {
   due: string;
   notes: string;
   completed?: boolean;
+  status?: string;
 }
 
 export interface MomParticipant {
@@ -42,7 +43,7 @@ export interface MOMSummary {
   template: string;
   templateId?: string;
   templateName?: string;
-  sectionsData?: Record<string, any>;
+  sectionsData?: Record<string, unknown>;
   language: string;
   modelUsed: string;
   generatedAt: string;
@@ -62,13 +63,13 @@ export interface Meeting {
   summaryStatus?: 'not_generated' | 'generating' | 'completed' | 'error';
   templateId?: string;
   templateName?: string;
-  sectionsData?: Record<string, any>;
+  sectionsData?: Record<string, unknown>;
   audioPath?: string;
   tags?: string[];
   isPinned?: boolean;
 }
 
-export type AIConnectionStatus = 'not_configured' | 'testing' | 'loading' | 'connected' | 'invalid' | 'error';
+export type AIConnectionStatus = 'not_configured' | 'testing' | 'loading' | 'connected' | 'invalid' | 'error' | 'download_required';
 
 export interface ProviderCredential {
   apiKey?: string;
@@ -341,6 +342,8 @@ export interface MOMSampleAttendee {
 }
 
 export interface MOMSampleDocument {
+  /** Retains unmodeled fields found in older sample and imported document payloads. */
+  [key: string]: unknown;
   meetingTitle?: string;
   title?: string;
   subtitle?: string;
@@ -352,8 +355,8 @@ export interface MOMSampleDocument {
   aiModel?: string;
   attendees?: Array<MOMSampleAttendee | { name: string; role: string; attendance: string }>;
   agenda?: string[];
-  sectionsData?: Record<string, any>;
-  sections?: Record<string, any>;
+  sectionsData?: Record<string, unknown>;
+  sections?: Record<string, unknown>;
   metadata?: Record<string, string>;
   docId?: string;
   status?: string;
@@ -372,6 +375,7 @@ export interface MOMTemplate {
   accentColor?: string;
   sections: (MOMTemplateSection | string)[];
   tableColumns?: string[];
+  actionItemsColumns?: string[];
   promptInstructions: string;
   sampleDocument?: MOMSampleDocument | string;
   isBuiltIn?: boolean;

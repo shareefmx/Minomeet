@@ -123,7 +123,7 @@ const Sidebar: React.FC = () => {
       }
 
       try {
-        const data = await invoke('api_get_model_config') as any;
+        const data = await invoke<ModelConfig | null>('api_get_model_config');
         if (data && data.provider !== null) {
           // Fetch API key if not included and provider requires it
           if (data.provider !== 'ollama' && !data.apiKey) {
@@ -157,7 +157,7 @@ const Sidebar: React.FC = () => {
       }
 
       try {
-        const data = await invoke('api_get_transcript_config') as any;
+        const data = await invoke<TranscriptModelProps | null>('api_get_transcript_config');
         if (data && data.provider !== null) {
           setTranscriptModelConfig(data);
         }
@@ -470,18 +470,23 @@ const Sidebar: React.FC = () => {
 
   // Expose setShowModelSettings to window for Rust tray to call
   useEffect(() => {
-    (window as any).openSettings = () => {
+    const appWindow = window as Window & {
+      openSettings?: () => void;
+      openAskMeetingsAI?: () => void;
+    };
+
+    appWindow.openSettings = () => {
       setShowModelSettings(true);
     };
 
-    (window as any).openAskMeetingsAI = () => {
+    appWindow.openAskMeetingsAI = () => {
       setShowAskMeetingsAI(true);
     };
 
     // Cleanup on unmount
     return () => {
-      delete (window as any).openSettings;
-      delete (window as any).openAskMeetingsAI;
+      delete appWindow.openSettings;
+      delete appWindow.openAskMeetingsAI;
     };
   }, []);
 

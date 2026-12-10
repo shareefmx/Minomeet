@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect } from 'react';
 import { Download, X, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
 import {
@@ -69,8 +70,8 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
           setError('Update not available');
           return;
         }
-      } catch (err: any) {
-        setError('Failed to get update: ' + (err.message || 'Unknown error'));
+      } catch (err: unknown) {
+        setError('Failed to get update: ' + (getErrorMessage(err) || 'Unknown error'));
         return;
       }
     }
@@ -136,11 +137,11 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
 
       // Relaunch the app
       await relaunch();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Update failed:', err);
-      setError(err.message || 'Failed to download or install update');
+      setError(getErrorMessage(err) || 'Failed to download or install update');
       setIsDownloading(false);
-      toast.error('Update failed: ' + (err.message || 'Unknown error'));
+      toast.error('Update failed: ' + (getErrorMessage(err) || 'Unknown error'));
     }
   };
 

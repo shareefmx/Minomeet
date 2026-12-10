@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState } from 'react';
 import { Key, Eye, EyeOff, CheckCircle2, AlertCircle, Loader2, Sparkles, ShieldCheck, WifiOff, RefreshCw } from 'lucide-react';
 import { api } from '@/services/api';
@@ -104,9 +105,9 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
         setLatencyMs(null);
         onTestResult(false, res.message || 'Connection test failed');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setLatencyMs(null);
-      const msg = err?.message || String(err);
+      const msg = getErrorMessage(err) || String(err);
       if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('offline')) {
         setIsOffline(true);
       }
@@ -143,10 +144,10 @@ export const AIProviderConnector: React.FC<AIProviderConnectorProps> = ({
           setFetchError(modelsRes.error);
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn('[AIProviderConnector] Failed to fetch models:', err);
       setAvailableModels([selectedProviderMeta.defaultModel]);
-      setFetchError(err?.message || 'Could not fetch model list; using default model.');
+      setFetchError(getErrorMessage(err) || 'Could not fetch model list; using default model.');
     } finally {
       setIsLoadingModels(false);
     }

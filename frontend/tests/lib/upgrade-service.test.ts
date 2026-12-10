@@ -212,7 +212,9 @@ describe('Upgrade Backup/Restore Config & Meeting Data Preservation', () => {
 
       const restoredMeetings = JSON.parse(storageMock.getItem('minomeet_meetings_store') || '[]');
       expect(restoredMeetings[0].id).toBe('mtg-legacy-1');
-      expect(restoredMeetings[0].summary.actionItems).toContain('Publish upgrade guide');
+      expect(restoredMeetings[0].summary.actionItems).toContainEqual(
+        expect.objectContaining({ task: 'Publish upgrade guide' }),
+      );
     } finally {
       if (prevWindow === undefined) {
         Reflect.deleteProperty(globalThis, 'window');

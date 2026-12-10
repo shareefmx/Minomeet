@@ -18,11 +18,23 @@ interface ModelInfo {
   status: {
     type: 'not_downloaded' | 'downloading' | 'available' | 'corrupted' | 'error';
     progress?: number;
+    error?: string;
+    Error?: string;
   };
   size_mb: number;
   context_size: number;
   description: string;
   gguf_file: string;
+}
+
+interface BuiltInAiDownloadProgressEvent {
+  model: string;
+  progress: number;
+  downloaded_mb?: number;
+  total_mb?: number;
+  speed_mbps?: number;
+  status?: 'downloading' | 'completed' | 'cancelled' | 'error';
+  error?: string;
 }
 
 interface DownloadProgressInfo {
@@ -80,7 +92,7 @@ export function BuiltInModelManager({
     let unlisten: (() => void) | undefined;
 
     const setupListener = async () => {
-      unlisten = await listen('builtin-ai-download-progress', (event: any) => {
+      unlisten = await listen<BuiltInAiDownloadProgressEvent>('builtin-ai-download-progress', (event) => {
         const { model, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
 
         // Update percentage progress
@@ -179,7 +191,7 @@ export function BuiltInModelManager({
                     status: {
                       type: 'error',
                       progress: 0,
-                    } as any,
+                    },
                   }
                 : m
             )
@@ -441,8 +453,8 @@ export function BuiltInModelManager({
                 )}
                 {(isError || isCorrupted) && (
                   <p className="mb-1 text-xs text-red-600">
-                    {isError && typeof model.status === 'object' && 'Error' in model.status
-                      ? (model.status as any).Error
+                    {isError && (model.status.Error || model.status.error)
+                      ? model.status.Error || model.status.error
                       : isCorrupted
                       ? 'File is corrupted. Retry download or delete.'
                       : 'An error occurred'}

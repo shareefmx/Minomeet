@@ -321,10 +321,14 @@ describe('API service contracts across native and browser storage', () => {
     setReply('api_get_transcript_config', { model: 'whisper-medium' });
     setReply('api_get_live_timing_settings', { livePauseMs: 900, liveMaxSegmentMs: 7000, liveSpeakerChangeCut: false });
     setReply('get_recording_preferences', { default_audio_source: 'microphone', noise_suppression: false, echo_cancellation: true, auto_gain_control: false, system_audio_backend: 'native' });
-    setReply('api_get_storage_stats', { audioFilesCount: 4, audioFoldersCount: 3, audioStorageBytes: 1024, audioStorageFormatted: '1 KB', modelsCount: 1, modelsStorageBytes: 2048, dbSizeBytes: 50 });
+    setReply('api_get_storage_stats', {
+      audioFilesCount: 4, audioFoldersCount: 3, audioStorageBytes: 1024, audioStorageFormatted: '1 KB',
+      modelsCount: 1, modelsStorageBytes: 2048, modelsStorageFormatted: '2 KB', dbSizeBytes: 50, dbSizeFormatted: '50 B',
+      realUploadsPath: '/recordings', realModelsPath: '/models', realDataPath: '/meeting_minutes.sqlite',
+    });
 
     const { settings, storageStats } = await api.getSettings();
-    expect(settings).toMatchObject({ activeAIProvider: 'google', selectedModel: 'gemini-2.5-flash', transcriptionEngine: 'whisper-medium', livePauseMs: 900, defaultAudioSource: 'microphone', noiseSuppression: false });
+    expect(settings).toMatchObject({ activeAIProvider: 'google', selectedModel: 'gemini-2.5-flash', transcriptionEngine: 'whisper-medium', livePauseMs: 900, defaultAudioSource: 'mic', noiseSuppression: false });
     expect(settings.aiProviders?.google?.apiKey).toBe('••••-masked');
     expect(storageStats?.audioFilesCount).toBe(4);
 

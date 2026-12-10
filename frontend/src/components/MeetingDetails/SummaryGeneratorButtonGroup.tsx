@@ -200,8 +200,9 @@ export function SummaryGeneratorButtonGroup({
         size="sm"
         className="bg-[#eff6ff] hover:bg-[#dbeafe] border-[#bfdbfe] text-[#1d4ed8]"
         onClick={() => {
-          if (typeof window !== 'undefined' && (window as any).openAskMeetingsAI) {
-            (window as any).openAskMeetingsAI();
+          if (typeof window !== 'undefined') {
+            const openAskMeetingsAI = (window as Window & { openAskMeetingsAI?: () => void }).openAskMeetingsAI;
+            openAskMeetingsAI?.();
           }
         }}
         title="Ask questions about this meeting with AI"

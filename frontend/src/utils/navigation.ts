@@ -11,7 +11,7 @@ export interface NavigationOptions {
   /** Function to switch settings tab in MeetingContext SPA */
   setSettingsTab?: ((tab: SettingsTab) => void) | null;
   /** Function to close an active modal */
-  closeModal?: ((modal: any) => void) | null;
+  closeModal?: ((modal: 'import' | 'model' | 'about' | 'ask' | 'email' | 'delete' | 'rename' | 'nameMeeting' | 'connectCalendar' | 'calendarSignOut') => void) | null;
 }
 
 export const AI_MODEL_SETTINGS_TAB: SettingsTab = 'model';

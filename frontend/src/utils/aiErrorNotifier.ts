@@ -96,7 +96,19 @@ export function getShortReasonLabel(code: AiErrorCode): string {
   }
 }
 
-export function parseAiError(err: any): { code: AiErrorCode; message: string } {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseErrorPayload(value: unknown, fallbackMessage: string): { code: string; message: string } {
+  if (!isRecord(value)) return { code: '', message: fallbackMessage };
+  return {
+    code: typeof value.code === 'string' ? value.code : '',
+    message: typeof value.message === 'string' && value.message ? value.message : fallbackMessage,
+  };
+}
+
+export function parseAiError(err: unknown): { code: AiErrorCode; message: string } {
   let rawMsg = '';
   let rawCode = '';
 
@@ -104,23 +116,25 @@ export function parseAiError(err: any): { code: AiErrorCode; message: string } {
     const trimmed = err.trim();
     if (trimmed.startsWith('{')) {
       try {
-        const parsed = JSON.parse(trimmed);
-        rawCode = parsed?.code || '';
-        rawMsg = parsed?.message || trimmed;
+        const parsed: unknown = JSON.parse(trimmed);
+        const payload = parseErrorPayload(parsed, trimmed);
+        rawCode = payload.code;
+        rawMsg = payload.message;
       } catch {
         rawMsg = trimmed;
       }
     } else {
       rawMsg = trimmed;
     }
-  } else if (err && typeof err === 'object') {
-    rawCode = err.code || '';
+  } else if (isRecord(err)) {
+    rawCode = typeof err.code === 'string' ? err.code : '';
     const msgStr = typeof err.message === 'string' ? err.message.trim() : '';
     if (msgStr.startsWith('{')) {
       try {
-        const parsed = JSON.parse(msgStr);
-        rawCode = rawCode || parsed?.code || '';
-        rawMsg = parsed?.message || msgStr;
+        const parsed: unknown = JSON.parse(msgStr);
+        const payload = parseErrorPayload(parsed, msgStr);
+        rawCode = rawCode || payload.code;
+        rawMsg = payload.message;
       } catch {
         rawMsg = msgStr;
       }

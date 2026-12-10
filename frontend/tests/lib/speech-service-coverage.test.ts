@@ -256,8 +256,8 @@ describe('SpeechCaptureService browser fallback', () => {
     scheduledFrame?.(0);
     expect(levels).toEqual([94]);
 
-    const finalResult = Object.assign({ 0: { transcript: '  recognized sentence  ' } }, { isFinal: true });
-    const interimResult = Object.assign({ 0: { transcript: 'more words' } }, { isFinal: false });
+    const finalResult = Object.assign({ 0: { transcript: '  recognized sentence  ' } }, { isFinal: true, length: 1 });
+    const interimResult = Object.assign({ 0: { transcript: 'more words' } }, { isFinal: false, length: 1 });
     recognition!.onresult!({ resultIndex: 0, results: [finalResult, interimResult] });
     expect(lines[0].text).toBe('recognized sentence');
     expect(interim).toEqual(['more words']);

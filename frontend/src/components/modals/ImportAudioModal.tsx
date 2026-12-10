@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api, AudioFileInfo } from '../../services/api';
@@ -438,8 +439,8 @@ export const ImportAudioModal: React.FC = () => {
       if (info) {
         setSelectedFile(info);
       }
-    } catch (err: any) {
-      const msg = typeof err === 'string' ? err : (err?.message || 'File validation failed');
+    } catch (err: unknown) {
+      const msg = typeof err === 'string' ? err : (getErrorMessage(err) || 'File validation failed');
       setInlineError(msg);
       showToast('Validation Error', msg, 'error');
     }
@@ -454,13 +455,13 @@ export const ImportAudioModal: React.FC = () => {
     const files = e.dataTransfer.files;
     if (files && files[0]) {
       const file = files[0];
-      const filePath = (file as any).path;
+      const filePath = 'path' in file && typeof file.path === 'string' ? file.path : undefined;
       if (filePath) {
         try {
           const info = await api.validateAudioFile(filePath);
           setSelectedFile(info);
-        } catch (err: any) {
-          const msg = typeof err === 'string' ? err : (err?.message || 'Validation failed');
+        } catch (err: unknown) {
+          const msg = typeof err === 'string' ? err : (getErrorMessage(err) || 'Validation failed');
           setInlineError(msg);
           showToast('Validation Error', msg, 'error');
         }
@@ -518,10 +519,10 @@ export const ImportAudioModal: React.FC = () => {
       activeJobIdRef.current = jobId;
       setActiveJobId(jobId);
       importOp.bindJobId(jobId);
-    } catch (err: any) {
+    } catch (err: unknown) {
       importOp.markFailed('Failed to start import');
       setModalState('failed');
-      const msg = typeof err === 'string' ? err : (err?.message || 'Failed to start import');
+      const msg = typeof err === 'string' ? err : (getErrorMessage(err) || 'Failed to start import');
       setInlineError(msg);
       showToast('Import Error', msg, 'error');
     }

@@ -45,7 +45,7 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-2.5 font-medium text-[#92400e]">
             <AlertCircle className="w-4 h-4 text-[#d97706]" />
             <span className="font-bold">Unsaved recording draft found</span>
-            <span className="opacity-80">— Your last recording session wasn't saved properly.</span>
+            <span className="opacity-80">— Your last recording session wasn&apos;t saved properly.</span>
           </div>
           <div className="flex items-center gap-2 flex-none">
             <button

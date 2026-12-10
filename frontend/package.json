@@ -1,6 +1,6 @@
 {
     "name": "minomeet",
-    "version": "0.1.30",
+    "version": "0.1.31",
     "description": "Minomeet AI - Autonomous On-Device & Cloud Meeting Intelligence",
     "private": true,
     "main": "electron/main.js",

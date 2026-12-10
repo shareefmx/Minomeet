@@ -135,8 +135,8 @@ describe('STAGE 6: Settings > Meetings Tab Verification Suite', () => {
     const content = readFileSync(modalPath, 'utf8');
 
     expect(content).toContain('text-[10.5px]');
-    expect(content).toContain("Read-only access shows your primary calendar's events and meeting links.");
-    expect(content).toContain("Data stays on your device and isn't sent to Minomeet or cloud AI.");
+    expect(content).toContain('Read-only access shows your primary calendar&apos;s events and meeting links.');
+    expect(content).toContain('Data stays on your device and isn&apos;t sent to Minomeet or cloud AI.');
     expect(content).toContain('Disconnect in Settings &gt; Meetings; see our');
     expect(content).toContain('Privacy Policy');
     expect(content).toContain('https://minomeet.in/privacy/');

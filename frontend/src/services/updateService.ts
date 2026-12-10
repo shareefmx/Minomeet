@@ -203,7 +203,7 @@ export function classifyUpdateError(error: unknown): ClassifiedUpdateError {
 
 export function detectClientPlatform(): UpgradePlatform {
   if (typeof navigator === 'undefined') return 'unknown';
-  const ua = `${navigator.userAgent || ''} ${(navigator as any).platform || ''}`.toLowerCase();
+  const ua = `${navigator.userAgent || ''} ${navigator.platform || ''}`.toLowerCase();
   if (ua.includes('win')) return 'windows-x64';
   if (ua.includes('mac')) {
     return ua.includes('arm') || ua.includes('aarch64') ? 'macos-arm64' : 'macos-x64';
@@ -299,7 +299,7 @@ export class UpdateService {
     let total = 0;
 
     try {
-      await update.download((event: any) => {
+      await update.download((event) => {
         if (!event || !onProgress) return;
         if (event.event === 'Started') {
           total = Number(event.data?.contentLength) || 0;

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
@@ -67,9 +68,9 @@ export const TodayMeetingsSection: React.FC<TodayMeetingsSectionProps> = ({ head
         const { fromIso, toIso } = getCalendarDayBounds(new Date());
         const fetched = await api.fetchCalendarEvents(fromIso, toIso);
         setEvents(fetched);
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.warn('Failed to fetch today calendar events for Home:', err);
-        setFetchError(err?.message || 'Unable to load calendar events.');
+        setFetchError(getErrorMessage(err) || 'Unable to load calendar events.');
       } finally {
         setIsLoading(false);
         setIsRefreshing(false);

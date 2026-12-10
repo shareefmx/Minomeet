@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
@@ -229,7 +230,7 @@ export const FollowUpEmailModal: React.FC = () => {
           text: `${parsed.message} (Loaded concise fallback draft)`
         });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       const parsed = parseAiError(err);
       notifyAiError({
         feature: 'Follow-Up Email',
@@ -336,12 +337,12 @@ export const FollowUpEmailModal: React.FC = () => {
         } else {
           await invoke('open_url', { url });
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error(`[FollowUpEmailModal] Failed to launch ${serviceLabel}:`, err);
         setStatusMessage({
           type: 'error',
           text: `Could not open ${serviceLabel}.`,
-          details: err?.message || String(err),
+          details: getErrorMessage(err) || String(err),
           showCopy: true
         });
         setActiveService(null);

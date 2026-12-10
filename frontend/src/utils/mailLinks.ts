@@ -21,7 +21,7 @@ export function isAllowedWebmailUrl(urlStr: string): boolean {
   try {
     const parsed = new URL(urlStr);
     if (parsed.protocol !== 'https:') return false;
-    return ALLOWED_WEBMAIL_HOSTS.includes(parsed.hostname as any);
+    return ALLOWED_WEBMAIL_HOSTS.some(host => host === parsed.hostname);
   } catch {
     return false;
   }

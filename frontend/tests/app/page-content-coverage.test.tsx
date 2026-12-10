@@ -4,7 +4,8 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import type { MeetingSummary } from '../../src/types';
+import type { MeetingSummary, TranscriptSegmentData } from '../../src/types';
+import type { MeetingDetailsResponse } from '../../src/app/meeting-details/page';
 import type { ModelConfig } from '../../src/components/ModelSettingsModal';
 
 const events: Array<{ name: string; payload: unknown }> = [];
@@ -129,7 +130,10 @@ mock.module('@/contexts/ConfigContext', () => ({ useConfig: () => ({ modelConfig
 
 const { default: PageContent } = await import('../../src/app/meeting-details/page-content');
 let renderer: ReactTestRenderer | undefined;
-const meeting = { id: 'meeting-1', title: 'Planning', transcripts: [{ text: 'first transcript' }], folder_path: '/tmp/meeting-1' };
+const meeting: MeetingDetailsResponse = {
+  id: 'meeting-1', title: 'Planning', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z',
+  transcripts: [{ id: 'transcript-1', text: 'first transcript', timestamp: '00:00' }], folder_path: '/tmp/meeting-1',
+};
 
 async function mount(overrides: Partial<React.ComponentProps<typeof PageContent>> = {}) {
   await act(async () => {
@@ -163,7 +167,7 @@ describe('meeting details page content', () => {
   it('tracks the view, wires transcript and summary actions, and preserves manual tab selection', async () => {
     aiSummary = { markdown: 'Existing summary' } as MeetingSummary;
     await mount({
-      segments: [{ text: 'loaded segment' }], hasMore: true, isLoadingMore: false,
+      segments: [{ id: 'segment-1', timestamp: 0, text: 'loaded segment' } satisfies TranscriptSegmentData], hasMore: true, isLoadingMore: false,
       totalCount: 4, loadedCount: 2, onLoadMore: () => undefined,
     });
     expect(renderer!.root.findByType('main').props['data-active-tab']).toBe('summary');

@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { getDownloadTotalMb, getSummaryModelSizeMb } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import type { ModelAvailabilityInfo } from '@/types';
 
 const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
 
@@ -157,7 +158,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
       if (parakeetDownloaded || parakeetCancelled || parakeetStartedRef.current) return;
       parakeetStartedRef.current = true;
       try {
-        const models = await invoke<any[]>('parakeet_get_available_models').catch(() => []);
+        const models = await invoke<ModelAvailabilityInfo[]>('parakeet_get_available_models').catch(() => []);
         const current = models.find((m) => m.name === PARAKEET_MODEL);
         const statusStr = current?.status
           ? typeof current.status === 'object'
@@ -198,7 +199,7 @@ export function DownloadProgressStep({ onComplete }: { onComplete?: () => void }
       }
       summaryStartedRef.current = true;
       try {
-        const models = await invoke<any[]>('builtin_ai_list_models').catch(() => []);
+        const models = await invoke<ModelAvailabilityInfo[]>('builtin_ai_list_models').catch(() => []);
         const current = models.find((m) => m.name === targetSummaryModel);
         const statusStr = current?.status
           ? typeof current.status === 'object'

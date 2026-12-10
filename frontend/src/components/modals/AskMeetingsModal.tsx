@@ -135,7 +135,7 @@ export const AskMeetingsModal: React.FC = () => {
       };
 
       setMessages(prev => [...prev, assistantMessage]);
-    } catch (err: any) {
+    } catch (err: unknown) {
       const parsed = parseAiError(err);
       notifyAiError({
         feature: 'Ask AI',

@@ -60,6 +60,26 @@ interface SummaryPanelProps {
   onOpenModelSettings?: (openFn: () => void) => void;
 }
 
+function getSummaryTextForActionSync(summary: MeetingSummary | null): string {
+  if (!summary || typeof summary !== 'object') return '';
+
+  const actionItems = summary.action_items;
+  if (Array.isArray(actionItems)) {
+    return actionItems.map((item: unknown) => `- [ ] ${String(item)}`).join('\n');
+  }
+
+  const content = summary.content;
+  if (typeof content === 'string' && content) return content;
+
+  const legacySummary = summary.summary;
+  if (typeof legacySummary === 'string') return legacySummary;
+  if (typeof legacySummary === 'number' || typeof legacySummary === 'boolean') {
+    return String(legacySummary);
+  }
+
+  return '';
+}
+
 export function SummaryPanel({
   meeting,
   meetingTitle,
@@ -342,13 +362,7 @@ export function SummaryPanel({
         onOpenChange={setShowActionSyncModal}
         meetingId={meeting.id}
         meetingTitle={meetingTitle}
-        summaryText={
-          typeof aiSummary === 'object' && aiSummary !== null
-            ? (Array.isArray((aiSummary as any).action_items)
-                ? (aiSummary as any).action_items.map((a: string) => `- [ ] ${a}`).join('\n')
-                : (aiSummary as any).content || (aiSummary as any).summary || '')
-            : ''
-        }
+        summaryText={getSummaryTextForActionSync(aiSummary)}
       />
     </div>
   );
