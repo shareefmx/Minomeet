@@ -4881,7 +4881,9 @@ Actions: ${sum?.actionItems?.map(a => `${a.task} (@${a.owner}, due ${a.due})`).j
         console.warn('Failed to open external url via Tauri:', e);
       }
     }
-    window.open(validatedUrl, '_blank', 'noopener,noreferrer');
+    if (typeof window !== 'undefined') {
+      window.open(validatedUrl, '_blank', 'noopener,noreferrer');
+    }
   },
 
   async getFfmpegStatus(): Promise<FfmpegRuntimeStatus> {

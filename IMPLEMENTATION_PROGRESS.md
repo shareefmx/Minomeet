@@ -3,15 +3,15 @@
 
 # Minomeet v0.1.31 — Live Progress
 
-Updated: 10/12/2026 23:07:21 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracking file; its original start timestamp was not persisted, so total elapsed time from that earlier start is unknown. Elapsed figures below use the continuation tracking start and must not be read as the complete historical execution duration.
+Updated: 10/12/2026 23:19:55 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracking file; its original start timestamp was not persisted, so total elapsed time from that earlier start is unknown. Elapsed figures below use the continuation tracking start and must not be read as the complete historical execution duration.
 
 ## Current status
 
 | Measure | Progress |
 |---|---:|
-| Overall verified completion | 82% |
+| Overall verified completion | 83% |
 | Implementation | 95% |
-| Testing and verification | 94% |
+| Testing and verification | 96% |
 | Build and release | 55% |
 | Website and deployment | 80% |
 | Tasks completed | 19 / 25 |
@@ -20,15 +20,15 @@ Updated: 10/12/2026 23:07:21 IST. The initial tracking start is 10/12/2026 22:22
 | Tasks failed | 0 |
 
 **Tracking started:** 10/12/2026 22:22:47 IST (continuation; original execution start unavailable)
-**Current time:** 10/12/2026 23:07:21 IST
-**Elapsed under this tracker:** 00h 44m 34s
+**Current time:** 10/12/2026 23:19:55 IST
+**Elapsed under this tracker:** 00h 57m 08s
 **Estimated remaining:** 3–6 hours; uncertain because remaining type cleanup, CI queues, and cross-platform release builds are outstanding.
 **Estimated completion:** 11/12/2026 01:40–04:40 IST; uncertain for the same reasons.
-**Current task:** Commit the verified release changes with DCO, push the branch, and verify GitHub CI/Codecov.
-**Current task duration:** about 3 minutes
-**Last completed task:** Local app production build passes. Full frontend suite: 1,688 tests, 0 failures across 118 files; frontend LCOV 90.83%. Typecheck passes; ESLint has 0 errors across 241 files. Rust 745 passed/2 ignored, helper 2 passed, local Rust LCOV 74.59%. Docs, licensing, REUSE, Clippy, cargo audit/deny, gitleaks history (273 commits) and worktree source/tests (no findings), and pnpm audit pass.
-**Next task:** DCO commit and push to the release PR; verify Actions, Codecov combined coverage (>80%), and release packages.
-**Last successful verification:** `pnpm build` passes; `pnpm typecheck` passes; ESLint: 241 files, 0 errors/243 warnings; all frontend 1,688 tests pass (118 files), 90.83% frontend lines; Rust 745 passed/2 ignored plus 2 helper tests, 74.59% local Rust lines; Clippy, audit, deny, docs, licensing, REUSE, gitleaks, and pnpm audit pass. Combined local coverage is 79.20%; Codecov upload is pending. Main baseline was 80.01%; verify the release branch in CI.
+**Current task:** Sign and push the CI regression repair; verify GitHub CI and Codecov.
+**Current task duration:** about 13 minutes
+**Last completed task:** Fixed the delayed calendar URL opener’s access to a missing browser `window` and added a deterministic regression path. All 118 frontend test files pass; frontend LCOV is 90.84%. Full frontend typecheck, configured lint, and production build pass. The previous PR run passed Rust tests/security, CodeQL JS/Actions, audit, SAST, REUSE, DCO, and portability jobs; its frontend failure is fixed locally.
+**Next task:** Verify fresh Actions and Codecov combined coverage (>80%), merge the release PR, then publish v0.1.31 and deploy the website.
+**Last successful verification:** `pnpm build` passes; `pnpm typecheck` passes; configured `pnpm lint` exits 0 (warnings remain); all frontend tests pass across 118 files with 90.84% frontend lines; focused delayed-window regression test passes 10/10. Rust 745 passed/2 ignored plus 2 helper tests, local Rust LCOV 74.59%; CI Rust/security job passed. Docs, licensing, REUSE, Clippy, cargo audit/deny, gitleaks history (273 commits), and pnpm audit pass. Combined local coverage was 79.20%; fresh Codecov combined coverage is still pending.
 **Blockers:** None. The parallel edits are active work, not external blockers.
 **Status:** IN PROGRESS
 
@@ -50,16 +50,16 @@ Percentages below reflect verified work available in the resumed execution recor
 | 10 | P2 | Native security/trust cards use source verification links, accessible theme states, and sponsorship guidance. | 100% | Security page and original README badge destinations verified. |
 | 11 | P2 | Dynamic metrics use verified data, timestamps, cache/fallback behavior, and never fabricate passing values. | 100% | 13 metric records; prior build reported zero stale/unavailable records. Re-run website checks after release updates. |
 | 12 | P0/P1 | Release workflow produces supported packages, checksum manifest, signatures/attestations, SBOMs, and release notes with exact names. | 100% | Workflow and provenance naming tests passed; v0.1.30 baseline verified. Run v0.1.31 workflow after merge. |
-| 13 | P3 | Frontend tests cover current source and produce genuine frontend LCOV/JUnit reports. | 80% | Focused SpeechCaptureService suite passes 6/6 after fixing the mock to include the required ArrayLike `length`; full test/coverage rerun is active. All 118 frontend files passed before current lint remediations. Rerun `pnpm test:coverage` and inspect coverage. |
+| 13 | P3 | Frontend tests cover current source and produce genuine frontend LCOV/JUnit reports. | 100% | Current `pnpm test:coverage` passes all 118 frontend test files; frontend LCOV is 90.84%. The delayed calendar opener regression path passes with `window` removed before the timeout fires. |
 | 14 | P3 | Website installer, metrics, CTA, Linux, Windows PowerShell, responsive/static validations pass. | 100% | 678 static checks; npm metrics 10, CTA 4, macOS installer 26, Linux installer 16; Windows 5.1/7 tests and MSI dry run passed. |
 | 15 | P3 | Rust tests, clippy, audit, deny, fuzz boundary checks, docs, and licensing pass without weakened controls. | 100% | Current branch: 745 Rust tests passed, 2 ignored; helper 2 passed; clippy passed; cargo audit and deny pass with allowed advisory/yanked/deprecated dependency warnings; docs (113 files), licensing (610 source/994 workspace files), REUSE 3.3 (987/987) passed. |
-| 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 100% on merged baseline | PR/main commit `2faa68bf`: Codecov 80.01%; frontend 91.29%; backend 75.74%. Current worktree needs a fresh upload before final release. |
+| 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 75% | PR #58’s initial frontend and Rust coverage upload steps passed; new commit needs fresh Codecov confirmation. Local combined LCOV estimate is 79.20%; do not treat it as the Codecov result. Main baseline `2faa68bf`: Codecov 80.01%; frontend 91.29%; backend 75.74%. |
 | 17 | P3 | Current frontend TypeScript source passes type checking after lint remediation. | 100% | Full `pnpm typecheck` passes after fixing model and fixture types; no suppressions added. |
 | 18 | P3 | Frontend lint has zero errors with existing rules retained. | 100% | Full ESLint scan across 241 files: 0 errors and 243 warnings (unused variables / hook dependencies). No lint rules or exclusions were weakened. |
 | 19 | P3 | Merged app PR has passing required CI, coverage upload, security, compliance, and packaged build jobs. | 100% | PR #57 merged to main `2faa68bf`; post-merge Linux, Apple Silicon, Windows builds and main workflows passed. |
 | 20 | P3 | DCO-signed PR #57 is merged and main is the verified release base. | 100% | Commit `108d27c` signed; PR #57 merged to `2faa68bf`. |
-| 21 | P3 | Release branch passes full frontend/Rust/security/compliance/coverage/build validation after current changes. | 70% | Release `v0.1.31` parity/docs/license checks passed earlier; current lint/type edits need full revalidation. |
-| 22 | P3 | Commit release changes with `git commit -s`, push branch, pass CI/Codecov, and merge authorized PR. | 0% | Pending completion of task 21. |
+| 21 | P3 | Release branch passes full frontend/Rust/security/compliance/coverage/build validation after current changes. | 90% | Full local frontend suite/coverage/typecheck/lint/build pass; PR Rust and security suites pass. The first frontend CI failure was reproduced and fixed locally; a fresh remote run and Codecov result remain pending. |
+| 22 | P3 | Commit release changes with `git commit -s`, push branch, pass CI/Codecov, and merge authorized PR. | 25% | DCO-signed commit `dc17842` is pushed and PR #58 is open. The follow-up regression fix and tracker update are ready for signed commit and push. |
 | 23 | P3 | Publish GitHub release `v0.1.31` with all available verified packages, checksums, release notes, provenance, and SBOMs. | 0% | No v0.1.31 release or tag exists yet. |
 | 24 | P3 | Update website/README current version and live metrics, deploy to Vercel production, and verify deployment. | 0% | Existing website is live; version-specific update follows task 23. |
 | 25 | P3 | Verify final Actions, Codecov, release assets, public download links, installer endpoints, and production deployment. | 0% | Final end-to-end release verification is pending. |
@@ -70,7 +70,7 @@ Percentages below reflect verified work available in the resumed execution recor
 - Codecov on that main commit: combined 80.01% (60,112 / 75,123 lines), frontend 91.29%, backend 75.74%.
 - Website main commit: `23f53f27278e43dd1ff717b35a3487c7cbcc56b9`; PR #11 merged, website post-merge workflow passed, production installer scripts match main.
 - Release branch `release/v0.1.31` is based on verified main. Version parity, changelog, docs, licensing, and REUSE checks passed before current lint edits.
-- All changes in the release worktree remain uncommitted and unpushed. No credentials or tokens were read or added.
+- Commit `dc17842` is pushed to `release/v0.1.31` and PR #58 is open. The current browser-window guard, regression test, and progress update are pending the follow-up DCO-signed commit. No credentials or tokens were read or added in this iteration.
 
 ## Iteration log
 
@@ -88,11 +88,11 @@ Percentages below reflect verified work available in the resumed execution recor
 | 23 | Full frontend coverage/JUnit now passes (1,688 tests, 118 files; 90.83% line coverage); all Rust and compliance checks pass locally. Combined local LCOV is 79.20%; release Codecov upload is the remaining coverage gate. |
 
 | 24 | Local frontend production build and all local test/security/compliance gates pass; current release PR Codecov and platform package workflows remain pending. |
+| 25 | Retrieved the exact PR CI failure (`window is not defined` in the 500 ms calendar URL callback); guarded browser fallback, added a deterministic 550 ms regression case, and removed explicit `any` from the touched test file. Focused test passes 10/10; all 118 frontend files pass with 90.84% LCOV. Typecheck, configured lint, and production build pass. The prior PR Rust/security/CodeQL/audit/compliance jobs passed; fresh CI/Codecov awaits push. |
 
 ## Next actions
 
-1. Finish all frontend `no-explicit-any` findings using concrete domain types, safe `unknown`, and runtime validation; do not suppress or weaken lint.
-2. Resolve remaining unused-variable warnings where truly unused; review hook dependency warnings individually and avoid unsafe dependency changes.
-3. Run frontend lint and typecheck; then focused tests for changed behavior and the complete requested frontend coverage suite.
-4. Rerun Rust tests/security/compliance and release verification; confirm coverage >80% in Codecov on the release PR.
-5. DCO-commit/push/review/merge only after all gates pass; publish v0.1.31, update/deploy website, then verify public assets and endpoints.
+1. Create a DCO-signed commit with `git commit -s` for the browser fallback fix, regression test, and this progress update; push it to PR #58.
+2. Verify fresh frontend/Rust/security/compliance CI, Codecov receipt for both reports, and combined coverage greater than 80%.
+3. Merge the authorized release PR after all required checks pass; complete authorized dependency PR reviews and merges in order of passing checks.
+4. Publish v0.1.31; update current website version/metrics, deploy production, and verify public release assets and installer endpoints.
