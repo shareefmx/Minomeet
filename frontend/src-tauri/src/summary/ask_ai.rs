@@ -383,6 +383,8 @@ mod tests {
     use super::*;
     use crate::database::manager::DatabaseManager;
     use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
         let dir = tempfile::tempdir().unwrap();
@@ -405,6 +407,53 @@ mod tests {
             .await
             .unwrap();
         (dir, app)
+    }
+
+    async fn serve_chat_completion(content: &str) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let content = content.to_string();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+            }
+            let captured = String::from_utf8_lossy(&request).into_owned();
+            let body = serde_json::json!({
+                "choices": [{"message": {"content": content}}]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            captured
+        });
+        (format!("http://{address}/v1"), server)
     }
 
     #[tokio::test]
@@ -509,6 +558,83 @@ mod tests {
         .await
         .unwrap_err();
         assert!(scoped_error.contains("Failed to connect to Ollama at http://127.0.0.1:1"));
+    }
+
+    #[tokio::test]
+    async fn ask_meetings_ai_uses_custom_openai_with_scoped_context_and_recent_history() {
+        let _health_lock = crate::summary::ai_provider_store::AI_HEALTH_TEST_LOCK
+            .lock()
+            .await;
+        crate::summary::ai_provider_store::clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let state = app.state::<AppState>();
+        let pool = state.db_manager.pool().clone();
+        let (endpoint, server) = serve_chat_completion(
+            "The release review lasted 65 seconds and the team approved the staged release.",
+        )
+        .await;
+        sqlx::query("UPDATE settings SET provider = 'custom-openai', model = 'local-ask-model', ollamaEndpoint = ? WHERE id = '1'")
+            .bind(&endpoint)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO meetings (id, title, created_at, updated_at, duration, folder_path) \
+             VALUES ('ask-custom-coverage', 'Release review', '2026-12-09T10:00:00Z', \
+             '2026-12-09T10:00:00Z', 0, NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, \
+             audio_end_time, duration, speaker) VALUES ('ask-custom-segment', \
+             'ask-custom-coverage', 'We approved the staged release and Morgan will prepare metrics.', \
+             '00:00', 0, 65, 65, 'Morgan')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) \
+             VALUES ('ask-custom-coverage', 'completed', '2026-12-09T10:00:00Z', \
+             '2026-12-09T10:00:00Z', '{\"markdown\":\"The rollout uses a staged release.\"}')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let history = (0..8)
+            .map(|index| ChatTurn {
+                role: if index == 6 {
+                    "USER".into()
+                } else {
+                    "assistant".into()
+                },
+                content: format!("Conversation turn {index}"),
+            })
+            .collect();
+
+        let response = api_ask_meetings_ai(
+            app.handle().clone(),
+            state,
+            "How long was this review?".into(),
+            Some("ask-custom-coverage".into()),
+            Some(history),
+        )
+        .await
+        .unwrap();
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/chat/completions http/1.1"));
+        assert!(request.contains("local-ask-model"));
+        assert!(request.contains("total duration: 1 minutes and 5 seconds (01:05)"));
+        assert!(request.contains("conversation turn 2"));
+        assert!(request.contains("conversation turn 7"));
+        assert!(!request.contains("conversation turn 1"));
+        assert!(request.contains("user question: how long was this review?"));
+        assert_eq!(response.provider, "custom-openai");
+        assert_eq!(response.model, "local-ask-model");
+        assert!(response.answer.contains("65 seconds"));
+        crate::summary::ai_provider_store::clear_cached_health_state();
     }
 }
 

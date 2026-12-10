@@ -602,6 +602,28 @@ mod command_tests {
     }
 
     #[tokio::test]
+    async fn language_device_and_ai_status_commands_return_safe_capabilities() {
+        let languages = interpreter_get_supported_languages();
+        assert_eq!(languages.len(), 25);
+        assert!(languages.iter().any(|language| language.code == "en"));
+
+        let download = interpreter_get_parakeet_download_status();
+        assert!(!download.model_id.is_empty());
+
+        let speaker = interpreter_classify_output_device(Some("MacBook Pro Speakers".into()));
+        assert_eq!(speaker.kind, "speakers");
+        let unknown = interpreter_classify_output_device(Some("Unrecognized USB Output".into()));
+        assert_eq!(unknown.kind, "unknown");
+        assert!(!unknown.device_name.is_empty());
+
+        let (_dir, app) = test_app().await;
+        let ai_status = interpreter_get_default_ai_status(app.handle().clone()).await;
+        assert!(!ai_status.provider.is_empty());
+        assert!(!ai_status.model_display_name.is_empty());
+        assert!(!ai_status.local_tts_summary.is_empty());
+    }
+
+    #[tokio::test]
     async fn settings_commands_default_repair_validate_sanitize_and_reset() {
         let (_dir, app) = test_app().await;
         let defaults = interpreter_get_settings(app.state()).await.unwrap();

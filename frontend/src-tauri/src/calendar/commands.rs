@@ -1282,6 +1282,170 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn token_access_errors_update_account_state_without_expiring_unreadable_credentials() {
+        let _guard = COMMAND_TEST_LOCK.lock().await;
+        let _reset = ResetTokenStoreOnDrop;
+        let tokens = Arc::new(MappedTokenStore::default());
+        let expired_without_refresh = super::super::models::StoredTokens {
+            access_token: "expired-access".into(),
+            refresh_token: None,
+            expires_at: chrono::Utc::now().timestamp() - 1,
+        };
+        tokens.insert(
+            "microsoft",
+            "denied-valid",
+            Err(token_store::TokenStoreError::AccessDenied("locked".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "unreadable-valid",
+            Err(token_store::TokenStoreError::Io("disk unavailable".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "expired-without-refresh",
+            Ok(Some(expired_without_refresh.clone())),
+        );
+        tokens.insert(
+            "microsoft",
+            "denied-force",
+            Err(token_store::TokenStoreError::AccessDenied("locked".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "unreadable-force",
+            Err(token_store::TokenStoreError::Io("disk unavailable".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "empty-refresh-force",
+            Ok(Some(super::super::models::StoredTokens {
+                access_token: "still-valid".into(),
+                refresh_token: Some("  ".into()),
+                expires_at: chrono::Utc::now().timestamp() + 900,
+            })),
+        );
+        tokens.insert(
+            "provider-without-refresh-api",
+            "unsupported-provider",
+            Ok(Some(super::super::models::StoredTokens {
+                access_token: "still-valid".into(),
+                refresh_token: Some("refresh".into()),
+                expires_at: chrono::Utc::now().timestamp() + 900,
+            })),
+        );
+        token_store::set_custom_token_store_for_test(tokens);
+
+        let (_dir, app) = test_app().await;
+        app.manage(CalendarState::new());
+        let pool = app
+            .state::<crate::state::AppState>()
+            .db_manager
+            .pool()
+            .clone();
+        for id in [
+            "denied-valid",
+            "unreadable-valid",
+            "expired-without-refresh",
+            "denied-force",
+            "unreadable-force",
+            "empty-refresh-force",
+            "unsupported-provider",
+        ] {
+            insert_account(&pool, id, "microsoft", "active", None).await;
+        }
+        let state = app.state::<CalendarState>();
+
+        let denied = CalendarAccount {
+            id: "denied-valid".into(),
+            provider: "microsoft".into(),
+            email: "denied@example.test".into(),
+            display_name: "Denied".into(),
+            color: "#000000".into(),
+            connected_at: "2026-12-01T00:00:00Z".into(),
+            last_sync_at: None,
+            status: "active".into(),
+            status_reason: None,
+        };
+        assert_eq!(
+            get_valid_access_token(&denied, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Keychain access denied or locked"
+        );
+        let unreadable = CalendarAccount {
+            id: "unreadable-valid".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            get_valid_access_token(&unreadable, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Could not read saved sign-in"
+        );
+        let expired = CalendarAccount {
+            id: "expired-without-refresh".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            get_valid_access_token(&expired, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "No refresh token available. Reconnection required."
+        );
+
+        let force_denied = CalendarAccount {
+            id: "denied-force".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            force_refresh_access_token(&force_denied, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Keychain locked"
+        );
+        let force_unreadable = CalendarAccount {
+            id: "unreadable-force".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            force_refresh_access_token(&force_unreadable, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Could not read saved sign-in"
+        );
+        let force_empty_refresh = CalendarAccount {
+            id: "empty-refresh-force".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            force_refresh_access_token(&force_empty_refresh, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "No refresh token available."
+        );
+        let unsupported = CalendarAccount {
+            id: "unsupported-provider".into(),
+            provider: "provider-without-refresh-api".into(),
+            ..denied
+        };
+        assert_eq!(
+            force_refresh_access_token(&unsupported, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Unsupported provider: provider-without-refresh-api"
+        );
+
+        let status: String = sqlx::query_scalar(
+            "SELECT status FROM calendar_accounts WHERE id = 'unreadable-valid'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(status, "store_error");
+    }
+
+    #[tokio::test]
     async fn calendar_keychain_preference_round_trips_without_touching_os_keychain() {
         let _guard = COMMAND_TEST_LOCK.lock().await;
         assert!(!calendar_get_use_keychain().await.unwrap());

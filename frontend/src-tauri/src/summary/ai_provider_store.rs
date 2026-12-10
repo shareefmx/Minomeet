@@ -318,7 +318,11 @@ pub fn map_summary_error(err_str: &str) -> SummaryError {
         }
     } else {
         let clean_msg = if trimmed.len() > 200 {
-            format!("{}...", &trimmed[..197])
+            let mut end = 197;
+            while !trimmed.is_char_boundary(end) {
+                end -= 1;
+            }
+            format!("{}...", &trimmed[..end])
         } else {
             trimmed.to_string()
         };
@@ -1144,6 +1148,70 @@ pub async fn api_query_default_llm<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::manager::DatabaseManager;
+    use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        app.manage(AppState { db_manager: db });
+        (dir, app)
+    }
+
+    async fn serve_provider_status(status: u16) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let body = if status == 200 { "{}" } else { "unavailable" };
+            let reason = if status == 200 { "OK" } else { "Unavailable" };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request).into_owned()
+        });
+        (format!("http://{address}"), server)
+    }
+
+    async fn set_default_provider(pool: &SqlitePool, provider: &str, endpoint: Option<&str>) {
+        sqlx::query(
+            "INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', ?, 'test-model', 'whisper-base', ?) ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, ollamaEndpoint = excluded.ollamaEndpoint",
+        )
+        .bind(provider)
+        .bind(endpoint)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
 
     #[test]
     fn test_mask_api_key_openai_format() {
@@ -1469,6 +1537,16 @@ mod tests {
         assert!(mapped.message.ends_with("..."));
     }
 
+    #[test]
+    fn long_unicode_provider_error_is_truncated_at_a_utf8_boundary() {
+        let input = "é".repeat(120);
+        let error = map_summary_error(&input);
+        assert_eq!(error.code, "provider_error");
+        assert!(error.message.ends_with("..."));
+        assert!(error.message.is_char_boundary(error.message.len() - 3));
+        assert!(error.message.len() <= 200);
+    }
+
     #[tokio::test]
     async fn test_default_status_custom_endpoint_empty_values_and_health_override() {
         let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
@@ -1569,5 +1647,191 @@ mod tests {
         assert_eq!(mapped.code, "provider_error");
         assert_eq!(mapped.message, "Endpoint URL not set");
         clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn health_check_handles_local_providers_and_builtin_readiness() {
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+
+        let (ollama_endpoint, ollama_server) = serve_provider_status(200).await;
+        set_default_provider(&pool, "ollama", Some(&format!("{ollama_endpoint}/"))).await;
+        let healthy_ollama = run_ai_health_check_inner(app.handle(), &pool)
+            .await
+            .unwrap();
+        assert_eq!(healthy_ollama.last_ok, Some(true));
+        assert!(ollama_server
+            .await
+            .unwrap()
+            .starts_with("GET /api/tags HTTP/1.1"));
+
+        let (custom_endpoint, custom_server) = serve_provider_status(401).await;
+        set_default_provider(
+            &pool,
+            "custom-openai",
+            Some(&format!("{custom_endpoint}/v1/")),
+        )
+        .await;
+        let healthy_custom = run_ai_health_check_inner(app.handle(), &pool)
+            .await
+            .unwrap();
+        assert_eq!(healthy_custom.last_ok, Some(true));
+        assert!(custom_server
+            .await
+            .unwrap()
+            .starts_with("GET /v1/models HTTP/1.1"));
+
+        let (failed_endpoint, failed_server) = serve_provider_status(503).await;
+        set_default_provider(&pool, "ollama", Some(&failed_endpoint)).await;
+        let failed_ollama = run_ai_health_check_inner(app.handle(), &pool)
+            .await
+            .unwrap();
+        assert_eq!(failed_ollama.last_ok, Some(false));
+        assert!(failed_ollama
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("Ollama returned status 503")));
+        let _ = failed_server.await.unwrap();
+
+        set_default_provider(&pool, "builtin-ai", None).await;
+        let builtin_not_installed = run_ai_health_check_inner(app.handle(), &pool)
+            .await
+            .unwrap();
+        assert_eq!(builtin_not_installed.last_ok, Some(false));
+        assert_eq!(
+            builtin_not_installed.last_error.as_deref(),
+            Some("Built-in model not installed")
+        );
+
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn provider_commands_validate_and_persist_builtin_settings_without_keys() {
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let app_state = app.state::<AppState>();
+
+        let invalid = ai_provider_save(
+            app.handle().clone(),
+            app_state.clone(),
+            "builtin-ai".into(),
+            "gemini-2.5-flash".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(invalid.contains("belongs to Google Gemini"), "{invalid}");
+
+        let saved = ai_provider_save(
+            app.handle().clone(),
+            app_state.clone(),
+            "builtin-ai".into(),
+            "   ".into(),
+            None,
+            Some("••••••••".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved.provider, "builtin-ai");
+        assert_eq!(saved.model, "qwen3.5:4b");
+        assert!(!saved.has_key);
+        assert_eq!(saved.masked_key, None);
+
+        let loaded =
+            ai_provider_load_status(app.handle().clone(), app_state.clone(), "builtin-ai".into())
+                .await
+                .unwrap();
+        assert_eq!(loaded.model, "qwen3.5:4b");
+        assert!(!loaded.has_key);
+        assert_eq!(loaded.endpoint, None);
+
+        ai_provider_clear(app.handle().clone(), app_state.clone(), "builtin-ai".into())
+            .await
+            .unwrap();
+        let loaded_after_clear =
+            ai_provider_load_status(app.handle().clone(), app_state, "builtin-ai".into())
+                .await
+                .unwrap();
+        assert!(!loaded_after_clear.has_key);
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn provider_test_rejects_missing_keys_and_default_command_returns_saved_status() {
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let state = app.state::<AppState>();
+
+        // Use an unrecognized provider so the test cannot read an existing
+        // developer key or accidentally make an external network request.
+        let test_result = ai_provider_test(
+            app.handle().clone(),
+            state.clone(),
+            "coverage-provider-without-key".into(),
+            "model".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(test_result["success"], false);
+        assert_eq!(test_result["status"], "invalid");
+        assert_eq!(
+            test_result["message"],
+            "API Key is required for AI Provider. Please enter a valid key."
+        );
+
+        let builtin_result = ai_provider_test(
+            app.handle().clone(),
+            state.clone(),
+            "builtin-ai".into(),
+            "not-a-built-in-model".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(builtin_result["success"], false);
+        assert_eq!(builtin_result["status"], "invalid");
+        assert!(builtin_result["message"]
+            .as_str()
+            .unwrap()
+            .contains("not a recognized built-in neural model"));
+
+        let status = api_set_default_llm(
+            app.handle().clone(),
+            state,
+            "builtin-ai".into(),
+            "".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status.provider, "builtin-ai");
+        assert_eq!(status.model, "qwen3.5:4b");
+        assert!(!status.ready);
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn builtin_readiness_requires_a_present_nontrivial_gguf_file() {
+        let (_dir, app) = test_app().await;
+        assert!(!check_builtin_model_ready(app.handle(), "qwen3.5:4b").await);
+
+        let app_data = app.path().app_data_dir().unwrap();
+        let model_dir = app_data.join("models").join("summary");
+        std::fs::create_dir_all(&model_dir).unwrap();
+        let model_path = model_dir.join("qwen3.5-4b.gguf");
+        let model = std::fs::File::create(model_path).unwrap();
+        model.set_len(10_000_001).unwrap();
+
+        assert!(check_builtin_model_ready(app.handle(), "qwen3.5:4b").await);
     }
 }

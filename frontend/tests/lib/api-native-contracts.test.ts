@@ -115,7 +115,15 @@ describe('API service contracts across native and browser storage', () => {
     const updated = await api.updateTemplate(created.id, { name: 'Weekly Review' });
     expect(updated.name).toBe('Weekly Review');
     await expect(api.createTemplate({ name: '   ', sections: section })).rejects.toThrow('between 1 and 80');
+    await expect(api.createTemplate({ name: 'Weekly Review', sections: section })).rejects.toThrow('already exists');
+    await expect(api.createTemplate({ name: 'x'.repeat(81), sections: section })).rejects.toThrow('between 1 and 80');
+    await expect(api.createTemplate({ name: 'No sections', sections: [] })).rejects.toThrow('between 1 and 10');
+    await expect(api.createTemplate({ name: 'Too many sections', sections: Array.from({ length: 11 }, (_, index) => ({ id: `section-${index}`, title: `Section ${index}`, type: 'text' as const })) })).rejects.toThrow('between 1 and 10');
     await expect(api.updateTemplate(created.id, { name: '   ' })).rejects.toThrow('between 1 and 80');
+    const other = await api.createTemplate({ name: 'Weekly Other', sections: section });
+    await expect(api.updateTemplate(other.id, { name: 'Weekly Review' })).rejects.toThrow('already exists');
+    await expect(api.updateTemplate(other.id, { sections: [] })).rejects.toThrow('between 1 and 10');
+    await expect(api.updateTemplate(other.id, { sections: Array.from({ length: 11 }, (_, index) => ({ id: `update-${index}`, title: `Update ${index}`, type: 'text' as const })) })).rejects.toThrow('between 1 and 10');
     await expect(api.updateTemplate('missing-template', { name: 'Missing' })).rejects.toThrow('Template not found');
     await expect(api.updateTemplate('std-mom', { name: 'Changed' })).rejects.toThrow('read-only');
 
@@ -125,6 +133,88 @@ describe('API service contracts across native and browser storage', () => {
     expect(await api.deleteTemplate(created.id)).toBe(true);
     await expect(api.deleteTemplate(created.id)).rejects.toThrow('Template not found');
     await expect(api.deleteTemplate('std-mom')).rejects.toThrow('protected');
+
+    const fixedId = await api.createTemplate({ id: 'custom-fixed-id', name: 'Fixed ID', sections: section });
+    expect(fixedId.id).toBe('custom-fixed-id');
+    const duplicateId = await api.createTemplate({ id: 'custom-fixed-id', name: 'Second fixed ID', sections: section });
+    expect(duplicateId.id).not.toBe('custom-fixed-id');
+  });
+
+  test('enforces the custom template limit and recovers from unreadable template storage', async () => {
+    store.clear();
+    const sections = [{ id: 'summary', title: 'Summary', type: 'text' as const }];
+    for (let index = 0; index < 20; index += 1) {
+      await api.createTemplate({ name: `Custom ${index}`, sections });
+    }
+    await expect(api.createTemplate({ name: 'Twenty First', sections })).rejects.toThrow('Maximum limit of 20');
+
+    store.setItem('minomeet_templates_store', '{invalid json');
+    const templates = await api.getTemplates();
+    expect(templates.length).toBeGreaterThan(0);
+    expect(JSON.parse(store.getItem('minomeet_templates_store') || '[]')).toEqual(templates);
+  });
+
+  test('summarizes the installed transcription engine from native model and FFmpeg status', async () => {
+    setReply('whisper_get_available_models', [{ name: 'tiny', status: 'Available' }]);
+    setReply('parakeet_get_available_models', []);
+    setReply('get_ffmpeg_status', { ffmpegOk: false });
+    store.setItem('minomeet_active_transcription_model', 'whisper-tiny');
+
+    const status = await api.getTranscriptionEngineStatus();
+    expect(status).toMatchObject({
+      pythonInstalled: true,
+      whisperInstalled: true,
+      torchInstalled: true,
+      ffmpegInstalled: false,
+      activeModelId: 'whisper-tiny',
+      totalModelsDownloaded: 1,
+    });
+  });
+
+  test('supports meeting search, CRUD, and imports in a browser-only local cache', async () => {
+    installWindow(false);
+    store.setItem('minomeet_meetings_store', JSON.stringify([
+      meeting('browser-1', {
+        title: 'Design review',
+        tags: ['Design', 'Release'],
+        transcript: [{ id: 'line-1', speaker: 'Morgan', text: 'Confirm the launch date.' }],
+        summary: { summary: 'Approve the timeline.' },
+      }),
+      meeting('browser-2', { title: 'Customer interview', tags: ['Research'], transcript: [] }),
+    ]));
+
+    expect((await api.getMeetings('release')).map(({ id }) => id)).toEqual(['browser-1']);
+    expect((await api.getMeetings('approve')).map(({ id }) => id)).toEqual(['browser-1']);
+    expect((await api.getMeetings('morgan')).map(({ id }) => id)).toEqual(['browser-1']);
+    expect((await api.getMeeting('browser-2')).title).toBe('Customer interview');
+    await expect(api.getMeeting('missing')).rejects.toThrow('Meeting not found');
+
+    const created = await api.createMeeting({
+      id: 'browser-created', title: 'Imported follow-up', duration: '01:25',
+      transcript: [{ id: 'line-2', time: '00:04', speaker: 'Ari', text: 'Publish the notes.' }],
+    });
+    expect(created).toMatchObject({ id: 'browser-created', tags: ['General'], summaryStatus: 'not_generated' });
+    const updated = await api.updateMeeting('browser-created', { title: 'Follow-up review', isPinned: true });
+    expect(updated).toMatchObject({ title: 'Follow-up review', isPinned: true, duration: '01:25' });
+    await api.saveMeetingSummary('browser-created', {
+      title: 'Follow-up review', date: '2026-12-08', attendees: ['Ari'], summary: 'Publish the notes.',
+      keyDecisions: ['Share with the team'], actionItems: [], discussionHighlights: [], template: 'Standard',
+      language: 'English', modelUsed: 'local', generatedAt: '2026-12-08T10:00:00Z',
+    });
+    const cached = JSON.parse(store.getItem('minomeet_meetings_store') || '[]');
+    expect(cached.find((row: { id: string }) => row.id === 'browser-created').summary.markdown).toContain('Publish the notes.');
+    await api.deleteMeeting('browser-2');
+    expect((await api.getMeetings()).map(({ id }) => id)).not.toContain('browser-2');
+
+    expect(await api.importStart({ sourcePath: '/recordings/input.wav', title: 'Import' })).toMatch(/^mock-web-job-/);
+    await expect(api.startImportAudio({ sourcePath: '/recordings/input.wav', title: 'Import' })).resolves.toEqual({ message: 'Web import started' });
+    expect(await api.isImportInProgress()).toBe(false);
+    await api.importCancel();
+    await api.cancelImport();
+    const imported = await api.importAudio({ file: new File(['audio'], 'interview.wav'), duration: '00:46', autoSummarize: false });
+    expect(imported.title).toBe('interview');
+    expect(imported.transcript).toHaveLength(4);
+    expect(store.getItem('minomeet_meetings_store')).toContain('interview');
   });
 
   test('normalizes native meeting records, merges local cache rows, searches, and backfills', async () => {
@@ -160,6 +250,9 @@ describe('API service contracts across native and browser storage', () => {
     const detail = await api.getMeeting('native-1');
     expect(detail.duration).toBe('01:10');
     expect(detail.transcript[0]).toMatchObject({ time: '01:02', speaker: 'Pat', text: 'Decision approved', enhanced: true });
+
+    setReply('api_get_meeting', { id: 'native-duration', duration: 125, transcripts: [{ text: 'Timed line', time: '00:02' }] });
+    expect((await api.getMeeting('native-duration')).duration).toBe('02:05');
   });
 
   test('writes native meetings and summaries while keeping cache fields intact', async () => {
@@ -191,6 +284,9 @@ describe('API service contracts across native and browser storage', () => {
     expect(updated).toMatchObject({ title: 'Launch review', isPinned: true, transcript: expect.any(Array) });
     expect(calls.some((call) => call.command === 'api_save_meeting_title')).toBe(true);
     expect(await api.deleteMeeting('db-id')).toBe(true);
+    await api.updateMeeting('db-id', { summary: { summary: 'Updated notes' } as any });
+    expect(calls.some(call => call.command === 'api_save_meeting_summary')).toBe(true);
+    expect(await api.uploadAudio(new File(['audio'], 'meeting audio.wav'))).toMatchObject({ success: true, filePath: expect.stringContaining('meeting_audio.wav') });
   });
 
   test('handles import validation, job lifecycle, orphan folders, and bulk delete results', async () => {
@@ -419,6 +515,24 @@ describe('API service contracts across native and browser storage', () => {
       .toContain("don't have any meetings recorded");
   }, 15_000);
 
+  test('returns provider answers with source metadata and handles meetings without decisions or actions', async () => {
+    setReply('api_get_meetings', [{
+      ...meeting('m-rag', { title: 'Planning' }),
+      summary: { date: '2026-12-08', summary: 'The team discussed the next release.', attendees: ['Alex'], keyDecisions: [], actionItems: [] },
+    }]);
+    setReply('api_ask_meetings_ai', undefined);
+    setReply('api_query_default_llm', { content: 'The planned release follows the validation phase.' });
+    const providerAnswer = await api.askMeetings('When will the release happen?', 'm-rag');
+    expect(providerAnswer).toMatchObject({ answer: expect.stringContaining('validation phase'), sources: [{ meetingId: 'm-rag', meetingTitle: 'Planning', type: 'summary' }] });
+
+    failures.set('api_ask_meetings_ai', new Error('Use the local fallback'));
+    setReply('api_query_default_llm', undefined);
+    const decisions = await api.askMeetings('What decisions were approved?', 'm-rag');
+    expect(decisions.answer).toContain('No formal decisions were flagged');
+    const actions = await api.askMeetings('What action items are assigned?', 'm-rag');
+    expect(actions.answer).toContain('No open action items were recorded');
+  }, 10_000);
+
   test('normalizes native transcript enhancement and title responses and uses safe fallbacks', async () => {
     setReply('transcript_enhance', {
       meeting_id: 'm-5', total_segments: 2, changed_count: 1, kept_original_count: 1, partial_timeout: true,
@@ -517,6 +631,11 @@ describe('API service contracts across native and browser storage', () => {
     expect(await api.queryActiveLLM('What changed?', 'Summarize')).toBe('OpenAI reply');
     expect(requests.some((url) => url.includes('/chat/completions'))).toBe(true);
     expect(requests.some((url) => url.endsWith('/api/chat'))).toBe(true);
+
+    installWindow();
+    store.setItem('minomeet_settings_store', JSON.stringify({ activeAIProvider: 'builtin-ai', selectedModel: 'qwen3.5:4b' }));
+    setReply('api_query_default_llm', { content: ' Native local answer. ' });
+    expect(await api.queryActiveLLM('What changed?', 'Summarize')).toBe('Native local answer.');
   });
 
   test('discovers cloud provider model catalogs and classifies connection outcomes', async () => {
@@ -715,6 +834,119 @@ describe('API service contracts across native and browser storage', () => {
     const diagnosticFallback = await api.testTranscriptionEngine();
     expect(diagnosticFallback.healthy).toBe(true);
     expect(diagnosticFallback.isLoaded).toBe(false);
+  });
+
+  test('keeps browser meeting edits, deletion, and audio import fallbacks usable', async () => {
+    installWindow(false);
+    store.setItem('minomeet_meetings_store', JSON.stringify([
+      meeting('browser-edit', {
+        title: 'Original title',
+        duration: '03:10',
+        transcript: [{ id: 'segment-1', time: '00:12', speaker: 'Alex', text: 'Keep the transcript' }],
+        summary: { summary: 'Keep the summary' },
+        summaryStatus: 'completed',
+      }),
+      meeting('browser-delete'),
+    ]));
+
+    const updated = await api.updateMeeting('browser-edit', { title: 'Updated title' });
+    expect(updated.title).toBe('Updated title');
+    expect(updated.duration).toBe('03:10');
+    expect(updated.transcript[0].text).toBe('Keep the transcript');
+    expect(updated.summary?.summary).toBe('Keep the summary');
+
+    const missing = await api.updateMeeting('browser-missing', { tags: ['Imported'] });
+    expect(missing).toMatchObject({ id: 'browser-missing', title: 'Meeting', duration: '00:00', tags: ['Imported'] });
+    expect(await api.deleteMeeting('browser-delete')).toBe(true);
+    expect(await api.bulkDeleteMeetings([])).toEqual({ deletedIds: [], failed: [] });
+    expect(await api.bulkDeleteMeetings(['browser-edit'])).toEqual({ deletedIds: ['browser-edit'], failed: [] });
+    expect(JSON.parse(store.getItem('minomeet_meetings_store') || '[]')).toEqual([]);
+
+    expect(await api.scanOrphanFolders()).toEqual([]);
+    expect(await api.trashOrphanFolders(['old-recording'])).toEqual({ trashed: [], failed: [] });
+    await expect(api.importOrphanFolder('old-recording')).rejects.toThrow('only available in the desktop app');
+    expect(await api.validateAudioFile('/recordings/launch-review.mp3')).toMatchObject({
+      filename: 'launch-review.mp3', format: 'MP3', duration_seconds: 60,
+    });
+    expect(await api.selectAndValidateAudio()).toBeNull();
+    expect(await api.importStart({ sourcePath: '/recordings/launch-review.mp3', title: 'Launch review' })).toMatch(/^mock-web-job-/);
+    expect(await api.startImportAudio({ sourcePath: '/recordings/launch-review.mp3', title: 'Launch review' })).toEqual({ message: 'Web import started' });
+    expect(await api.importStatus('web-job')).toBeNull();
+    expect(await api.isImportInProgress()).toBe(false);
+    await api.importCancel('web-job');
+    await api.cancelImport('web-job');
+
+    const imported = await api.importAudio({ file: new File(['audio'], 'quarterly-review.wav'), autoSummarize: false });
+    expect(imported).toMatchObject({ title: 'quarterly-review', duration: '04:12', summaryStatus: 'not_generated' });
+    expect(imported.transcript).toHaveLength(4);
+  });
+
+  test('loads browser preferences, provider status, and storage statistics through each fallback', async () => {
+    installWindow(false);
+    const storageStats = {
+      audioFilesCount: 2,
+      audioFoldersCount: 1,
+      audioStorageBytes: 28_000_000,
+      audioStorageFormatted: '28 MB',
+      modelsCount: 0,
+      modelsStorageBytes: 0,
+      modelsStorageFormatted: '0 B',
+      dbSizeBytes: 0,
+      dbSizeFormatted: '0 B',
+      realUploadsPath: '/recordings',
+      realModelsPath: '/models',
+      realDataPath: '/data',
+    };
+    let statsMode: 'storage' | 'stats' | 'offline' = 'storage';
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: async (input: unknown) => {
+        const url = String(input);
+        if (statsMode === 'offline') throw new Error('web companion unavailable');
+        if (url.endsWith('/storage')) {
+          return statsMode === 'storage'
+            ? { ok: true, status: 200, json: async () => ({ storageStats }) }
+            : { ok: false, status: 503, json: async () => ({}) };
+        }
+        return { ok: true, status: 200, json: async () => ({ storageStats: { audioFilesCount: 7, audioStorageFormatted: '98 MB' } }) };
+      },
+    });
+    store.setItem('minomeet_settings_store', JSON.stringify({
+      activeAIProvider: 'openai',
+      selectedModel: 'gpt-4o-mini',
+      notifications: false,
+      aiProviders: { openai: { apiKey: 'browser-test-key', selectedModel: 'gpt-4o-mini', status: 'connected' } },
+    }));
+
+    const loaded = await api.getSettings();
+    expect(loaded.settings).toMatchObject({ activeAIProvider: 'openai', selectedModel: 'gpt-4o-mini', notifications: false });
+    expect(loaded.storageStats).toEqual(storageStats);
+    expect(await api.updateSettings({ notifications: true })).toMatchObject({ notifications: true });
+
+    statsMode = 'stats';
+    expect(await api.getStorageStats()).toMatchObject({ audioFilesCount: 7, audioStorageFormatted: '98 MB' });
+    statsMode = 'offline';
+    store.setItem('minomeet_meetings_store', JSON.stringify([meeting('storage-meeting', { audioPath: '/recordings/one.wav' })]));
+    const localStats = await api.getStorageStats();
+    expect(localStats).toMatchObject({ audioFilesCount: 1, audioStorageFormatted: '14 MB', modelsStorageFormatted: '0 B' });
+
+    expect(await api.aiProviderSave({ provider: 'custom', model: 'local-model', endpoint: 'http://localhost:8000/v1', apiKey: 'test-key' }))
+      .toMatchObject({ provider: 'custom', hasKey: true, maskedKey: '••••••••' });
+    expect(await api.aiProviderLoadStatus('custom')).toMatchObject({ provider: 'custom', hasKey: false, maskedKey: null });
+    await api.aiProviderClear('custom');
+    expect(await api.aiProviderTest({ provider: 'custom', model: 'local-model' })).toMatchObject({ success: true, status: 'connected' });
+    expect(await api.getDefaultLlm()).toMatchObject({ provider: 'openai', model: 'gpt-4o-mini', kind: 'cloud', keyPresent: true, ready: true });
+    expect(await api.setDefaultLlm({ provider: 'builtin-ai', model: 'qwen3.5:4b' })).toMatchObject({ ready: true, keyPresent: false });
+    expect(await api.saveAIModelSettings({ provider: 'openai', model: 'gpt-4o-mini' })).toBe(true);
+    expect(await api.getFfmpegStatus()).toMatchObject({ ffmpegOk: true, status: 'ready', source: 'sidecar' });
+    expect(await api.recheckFfmpegStatus()).toMatchObject({ ffmpegOk: true });
+    expect(await api.downloadFfmpegTool()).toMatchObject({ ffmpegOk: true });
+    await api.pauseFfmpegDownload();
+    await api.cancelFfmpegDownload();
+
+    expect(await api.resetApplication(true)).toMatchObject({ removedEntries: 0, clearedDatabase: true, deletedRecordings: true });
+    await api.relaunchApplication();
   });
 
   test('returns deterministic follow-up drafts and safely merges a valid backup', async () => {
@@ -980,5 +1212,137 @@ describe('API service contracts across native and browser storage', () => {
     });
     const fallback = await api.updateMeeting('not-cached', { title: 'Fallback title' });
     expect(fallback).toMatchObject({ title: 'Fallback title', duration: '00:00', transcript: [], tags: ['General'] });
+  });
+
+  test('creates autosummarized meetings safely when generation succeeds or fails', async () => {
+    const originalSummarize = api.summarize;
+    const generated = { title: 'Review', summary: 'Ship in stages', template: 'Standard' } as any;
+    api.summarize = async () => generated;
+    try {
+      setReply('api_save_transcript', { meeting_id: 'auto-summary' });
+      const created = await api.createMeeting({
+        id: 'client-auto', title: 'Review', duration: '02:45', autoSummarize: true,
+        transcript: [{ id: 't-1', time: '00:01', speaker: 'Alex', text: 'Ship in stages.' }],
+      });
+      expect(created).toMatchObject({ id: 'auto-summary', summary: generated, summaryStatus: 'completed' });
+      expect(calls.some(call => call.command === 'api_save_meeting_summary')).toBe(true);
+
+      api.summarize = async () => { throw new Error('Summary engine offline'); };
+      setReply('api_save_transcript', undefined);
+      const fallback = await api.createMeeting({ id: 'auto-fallback', duration: 'invalid', autoSummarize: true, transcript: [{ text: 'Keep the transcript.' }] as any });
+      expect(fallback).toMatchObject({ id: 'auto-fallback', duration: 'invalid', summary: undefined, summaryStatus: 'not_generated' });
+    } finally {
+      api.summarize = originalSummarize;
+    }
+  });
+
+  test('updates or safely skips the local meeting cache', async () => {
+    await api.updateLocalMeetingCache('meeting-cache', { title: 'No cache yet' });
+    const cached = meeting('meeting-cache', { title: 'Before', transcript: [{ text: 'Keep this' }] });
+    store.setItem('minomeet_meetings_store', JSON.stringify([cached]));
+    await api.updateLocalMeetingCache('meeting-cache', { title: 'After' });
+    expect(JSON.parse(store.getItem('minomeet_meetings_store') || '[]')[0]).toMatchObject({ title: 'After', transcript: cached.transcript });
+    await api.updateLocalMeetingCache('missing', { title: 'Unused' });
+    store.setItem('minomeet_meetings_store', '{malformed');
+    await api.updateLocalMeetingCache('meeting-cache', { title: 'Still safe' });
+  });
+
+  test('uses semantic title fallbacks for meeting topics and generic transcripts', async () => {
+    const originalQuery = api.queryActiveLLM;
+    api.queryActiveLLM = async () => null;
+    try {
+      expect(await api.suggestMeetingTitle('We reviewed the sprint backlog.')).toBe('Sprint Planning & Standup Sync');
+      expect(await api.suggestMeetingTitle('We reviewed the launch roadmap.')).toBe('Product Roadmap & Release Review');
+      expect(await api.suggestMeetingTitle('We reviewed the backend architecture.')).toBe('Technical Architecture & System Sync');
+      expect(await api.suggestMeetingTitle('We reviewed the quarterly budget.')).toBe('Quarterly Financial & Strategy Review');
+      expect(await api.suggestMeetingTitle('We reviewed the Figma design prototype.')).toBe('Design Review & UI/UX Alignment');
+      expect(await api.suggestMeetingTitle('We reviewed customer feedback.')).toBe('Client Strategy & Project Sync');
+      expect(await api.suggestMeetingTitle('We reviewed the hiring interview.')).toBe('Team Operations & Hiring Sync');
+      expect(await api.suggestMeetingTitle('We reviewed the security audit.')).toBe('Security & Compliance Review');
+      expect(await api.suggestMeetingTitle('We reviewed the marketing campaign.')).toBe('Marketing & Growth Campaign Review');
+      expect(await api.suggestMeetingTitle('Speaker 2: Please prepare the migration rollout', 'Fallback')).toBe('Please prepare the migration rollout');
+      expect(await api.suggestMeetingTitle('Short', 'Caller fallback')).toBe('Caller fallback');
+    } finally {
+      api.queryActiveLLM = originalQuery;
+    }
+  });
+
+  test('drafts follow-up emails from summary details and asks for a summary when needed', async () => {
+    installWindow(false);
+    expect(await api.generateFollowUpEmail('missing')).toMatchObject({
+      modelUsed: 'Not Generated', needsSummary: true,
+    });
+
+    store.setItem('minomeet_meetings_store', JSON.stringify([meeting('email-meeting', {
+      title: 'Release Review',
+      summary: {
+        summary: 'We agreed on a staged launch.', date: '2026-12-08', attendees: ['Alex', 'Morgan'],
+        keyDecisions: ['Start at 10%'], actionItems: [{ task: 'Prepare dashboards', owner: '', due: '' }],
+        nextSteps: ['Notify support'], modelUsed: 'Local Qwen',
+      },
+    })]));
+    const email = await api.generateFollowUpEmail('email-meeting', 'action-oriented', undefined, 1);
+    expect(email).toMatchObject({ subject: 'Next steps: Release Review', modelUsed: 'Local Qwen' });
+    expect(email.body).toContain('Hi Alex, Morgan');
+    expect(email.body).toContain('- Decision: Start at 10%');
+    expect(email.body).toContain('- Unassigned: Prepare dashboards (Due: TBD)');
+
+    store.setItem('minomeet_meetings_store', JSON.stringify([meeting('long-title', { title: 'A release review title that is intentionally long enough to require truncation and keep the subject within the email limit.' })]));
+    const transcriptDraft = await api.generateFollowUpEmail('long-title', 'concise', undefined, 1, true);
+    expect(transcriptDraft.subject).toStartWith('Outcomes:');
+    expect(transcriptDraft.subject.length).toBeLessThan(75);
+    expect(transcriptDraft.body).toContain('Aligned on project scope');
+  });
+
+  test('exports a backup without secrets and delegates native follow-up email generation', async () => {
+    setReply('api_get_meetings', []);
+    setReply('api_get_default_llm', null);
+    setReply('api_get_model_config', null);
+    setReply('api_get_transcript_config', null);
+    setReply('api_get_live_timing_settings', null);
+    setReply('get_recording_preferences', null);
+    setReply('api_get_storage_stats', { audioFilesCount: 0 });
+    const backup = JSON.parse(await api.exportBackup());
+    expect(backup).toMatchObject({ app: 'Minomeet AI Meeting Assistant', totalMeetings: 0, meetings: [] });
+    expect(JSON.stringify(backup.settings)).not.toContain('apiKey');
+
+    setReply('api_generate_followup_email', { subject: 'Follow-up', body: 'Thanks for meeting.', modelUsed: 'Built-in AI' });
+    expect(await api.generateFollowUpEmail('meeting-id', 'concise', 'followup', 3, true)).toEqual({
+      subject: 'Follow-up', body: 'Thanks for meeting.', modelUsed: 'Built-in AI',
+    });
+    expect(calls.find(call => call.command === 'api_generate_followup_email')?.args).toMatchObject({ meetingId: 'meeting-id', tone: 'concise', variantSeed: 3, allowTranscriptExcerpt: true });
+    expect((await api.restoreBackup('{invalid')).success).toBe(false);
+  });
+
+  test('routes model download, diagnosis, and folder fallback commands', async () => {
+    setReply('whisper_get_available_models', [{ name: 'base', status: 'Available' }]);
+    setReply('parakeet_get_available_models', []);
+    setReply('whisper_is_model_loaded', true);
+    setReply('whisper_validate_model_ready', 'base');
+    setReply('whisper_get_models_directory', '/tmp/models');
+    const downloaded = await api.downloadTranscriptionModel('whisper-base');
+    expect(downloaded).toMatchObject({ id: 'whisper-base', status: 'downloaded' });
+    expect(calls.some(call => call.command === 'whisper_download_model')).toBe(true);
+    const diagnostics = await api.testTranscriptionEngine();
+    expect(diagnostics).toMatchObject({ healthy: true, isLoaded: true, modelName: 'base', modelsDir: '/tmp/models' });
+
+    failures.set('open_models_folder', new Error('Primary folder command failed'));
+    expect(await api.openModelsFolder()).toBeUndefined();
+    expect(calls.some(call => call.command === 'open_parakeet_models_folder')).toBe(true);
+  });
+
+  test('opens requested folders and falls back cleanly if native folder opening fails', async () => {
+    expect(await api.openFolder('models')).toEqual({ success: true, path: 'models' });
+    expect(await api.openFolder('data')).toEqual({ success: true, path: 'data' });
+    expect(await api.openFolder()).toEqual({ success: true, path: 'recordings' });
+    failures.set('open_models_folder', new Error('Folder unavailable'));
+    expect(await api.openFolder('models')).toEqual({ success: true, path: 'models' });
+
+    installWindow(false);
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true, writable: true,
+      value: async () => ({ ok: true, json: async () => ({ path: '/tmp/recordings' }) }),
+    });
+    expect(await api.openFolder()).toEqual({ success: true, path: '/tmp/recordings' });
   });
 });

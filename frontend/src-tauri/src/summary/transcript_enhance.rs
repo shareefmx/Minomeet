@@ -1355,6 +1355,8 @@ mod tests {
     use crate::database::manager::DatabaseManager;
     use crate::summary::ai_provider_store::{clear_cached_health_state, AI_HEALTH_TEST_LOCK};
     use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
         let dir = tempfile::tempdir().unwrap();
@@ -1397,6 +1399,113 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn transcript_enhance_sends_dirty_segments_to_custom_provider_and_persists_safe_result() {
+        let _health_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        let response = r#"[{"id":"1","text":"We agreed to review the migration plan carefully."}]"#;
+        let (endpoint, server) = serve_custom_openai_completion(response).await;
+        sqlx::query(
+            "UPDATE settings SET provider = 'custom-openai', model = 'coverage-custom-model', ollamaEndpoint = ? WHERE id = '1'",
+        )
+        .bind(&endpoint)
+        .execute(&pool)
+        .await
+        .unwrap();
+        insert_meeting(&app, "enhance-custom-provider").await;
+        insert_segment(
+            &app,
+            "enhance-custom-provider",
+            "enhance-segment-1",
+            "we agreed to review the migration plan carefully",
+        )
+        .await;
+
+        let result = transcript_enhance(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "enhance-custom-provider".into(),
+            Some(EnhanceOptions { batch_size: Some(4) }),
+        )
+        .await
+        .unwrap();
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/chat/completions http/1.1"));
+        assert!(request.contains("coverage-custom-model"));
+        assert_eq!(result.total_segments, 1);
+        assert_eq!(result.changed_count, 1);
+        assert_eq!(
+            result.segments[0].enhanced_text,
+            "We agreed to review the migration plan carefully."
+        );
+
+        let row = sqlx::query_as::<_, Transcript>("SELECT * FROM transcripts WHERE id = ?")
+            .bind("enhance-segment-1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            row.original_text.as_deref(),
+            Some("we agreed to review the migration plan carefully")
+        );
+        assert_eq!(row.transcript, "We agreed to review the migration plan carefully.");
+        assert_eq!(row.enhanced, Some(1));
+        assert!(get_jobs_map()
+            .lock()
+            .unwrap()
+            .get("enhance-custom-provider")
+            .is_none());
+        clear_cached_health_state();
+    }
+
+    async fn serve_custom_openai_completion(
+        content: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let body_len = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + body_len {
+                        break;
+                    }
+                }
+            }
+            let captured = String::from_utf8_lossy(&request).into_owned();
+            let body = serde_json::json!({
+                "choices": [{"message": {"content": content}}]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            captured
+        });
+        (format!("http://{address}/v1"), server)
     }
 
     #[test]

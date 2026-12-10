@@ -183,6 +183,8 @@ afterEach(async () => {
     await act(async () => renderer?.unmount());
     renderer = undefined;
   }
+  (speechMock as any).startCapture = async () => ({ success: false, hasSystemAudio: false });
+  (speechMock as any).stopCapture = async () => null;
 });
 
 afterAll(() => {
@@ -262,6 +264,32 @@ describe('MeetingProvider state and navigation', () => {
     expect(current.hasSeenMeetingsNav).toBe(true);
     expect(storage.get('minomeet_has_seen_meetings')).toBe('true');
   });
+
+  test('recovers a valid draft into a meeting and discards malformed draft data', async () => {
+    const transcript = [{ id: 'draft-line', time: '00:01', speaker: 'Ari', text: 'Continue tomorrow.' }];
+    storage.set('minomeet_draft', JSON.stringify({
+      transcript,
+      timer: 65,
+      savedAt: '2026-12-03T10:00:00.000Z',
+    }));
+    await mount();
+    expect(current.hasDraftRecovery).toBe(true);
+    await act(async () => {
+      current.recoverDraft();
+      await flushPromises();
+    });
+    expect(current.activeMeeting?.title).toBe('Recovered Draft 2026-12-03');
+    expect(current.activeMeeting?.duration).toBe('01:05');
+    expect(current.currentScreen).toBe('notes');
+    expect(storage.has('minomeet_draft')).toBe(false);
+
+    await act(async () => renderer?.unmount());
+    renderer = undefined;
+    storage.set('minomeet_draft', '{invalid-json');
+    await mount();
+    expect(current.hasDraftRecovery).toBe(false);
+    expect(storage.has('minomeet_draft')).toBe(false);
+  });
 });
 
 describe('calendar account flows', () => {
@@ -276,6 +304,50 @@ describe('calendar account flows', () => {
     expect(current.calendarSignInState.status).toBe('error');
     expect(current.calendarSignInState.provider).toBe('google');
     expect(calls.some(({ name }) => name === 'startCalendarSignIn')).toBe(false);
+  });
+
+  test('notifies once for upcoming timed meetings and skips all-day or cancelled events', async () => {
+    const originalNotification = Object.getOwnPropertyDescriptor(globalThis, 'Notification');
+    const shown: Array<{ title: string; body: string }> = [];
+    class NotificationStub {
+      static permission = 'granted';
+      constructor(title: string, options: { body: string }) {
+        shown.push({ title, body: options.body });
+      }
+      static requestPermission = async () => 'granted';
+    }
+    Object.defineProperty(globalThis, 'Notification', { configurable: true, writable: true, value: NotificationStub as any });
+    Object.defineProperty(window, 'Notification', { configurable: true, writable: true, value: NotificationStub });
+    handlers.set('getSettings', () => ({
+      settings: {
+        ...defaultSettings,
+        notifications: true,
+        calendarPreferences: { remindersEnabled: true, reminderLeadTimeMinutes: 3 },
+      },
+      storageStats: defaultStorageStats,
+    }));
+    const soon = {
+      id: 'event-soon', title: 'Release review', start: new Date(Date.now() + 10_000).toISOString(),
+      isAllDay: false, status: 'confirmed',
+    };
+    handlers.set('fetchCalendarEvents', () => [
+      soon,
+      { ...soon },
+      { ...soon, id: 'event-all-day', title: 'All-day planning', isAllDay: true },
+      { ...soon, id: 'event-cancelled', title: 'Cancelled review', status: 'cancelled' },
+      { ...soon, id: 'event-later', title: 'Later review', start: new Date(Date.now() + 20 * 60_000).toISOString() },
+    ]);
+
+    try {
+      await mount([account]);
+      await act(async () => flushPromises());
+      expect(calls.some(({ name }) => name === 'fetchCalendarEvents')).toBe(true);
+      expect(shown).toEqual([{ title: 'Upcoming Meeting: Release review', body: 'Starts in less than a minute' }]);
+    } finally {
+      if (originalNotification) Object.defineProperty(globalThis, 'Notification', originalNotification);
+      else Reflect.deleteProperty(globalThis, 'Notification');
+      Reflect.deleteProperty(window, 'Notification');
+    }
   });
 
   test('connects a calendar account and selects the meetings screen on success', async () => {
@@ -456,6 +528,35 @@ describe('meeting CRUD and summary state', () => {
     expect(current.isGeneratingSummary).toBe(false);
     expect(current.toasts.some((toast: any) => toast.title === 'Generation failed')).toBe(true);
   });
+
+  test('persists active meeting and MOM edits, and keeps silent and error updates isolated', async () => {
+    const summary = momSummary({ summary: 'Original meeting notes' });
+    const meeting = { ...defaultMeeting('editable-meeting'), summary };
+    handlers.set('getMeetings', () => [meeting]);
+    await mount();
+
+    await act(async () => current.updateActiveMeeting({ title: 'Updated planning' }));
+    expect(current.activeMeeting?.title).toBe('Updated planning');
+    expect(current.meetings[0].title).toBe('Updated planning');
+    expect(current.toasts.some(toast => toast.title === 'Saved')).toBe(true);
+
+    await act(async () => current.updateActiveMeeting({ transcript: [{ text: 'Locally amended transcript' }] as any, duration: '01:30' }, true, meeting.id, true));
+    expect(calls.filter(call => call.name === 'updateMeeting')).toHaveLength(1);
+    expect(current.activeMeeting?.duration).toBe('01:30');
+
+    handlers.set('updateMeeting', () => { throw new Error('Meeting store read-only'); });
+    await act(async () => current.updateActiveMeeting({ title: 'Cannot save' }));
+    expect(current.toasts.some(toast => toast.title === 'Save failed' && toast.subtitle === 'Meeting store read-only')).toBe(true);
+    const toastCount = current.toasts.length;
+    await act(async () => current.updateActiveMeeting({ title: 'Silent retry' }, true));
+    expect(current.toasts).toHaveLength(toastCount);
+
+    await act(async () => current.updateActiveSummary({ summary: 'Edited notes' }));
+    expect(current.activeMeeting?.summary?.summary).toBe('Edited notes');
+    handlers.set('saveMeetingSummary', () => { throw new Error('Summary store unavailable'); });
+    await act(async () => current.updateActiveSummary({ summary: 'Retry notes' }));
+    expect(current.toasts.some(toast => toast.title === 'Save failed' && toast.subtitle === 'Summary store unavailable')).toBe(true);
+  });
 });
 
 describe('models, templates, and recording controls', () => {
@@ -527,6 +628,38 @@ describe('models, templates, and recording controls', () => {
     expect(calls.filter(({ name }) => name === 'deleteTranscriptionModel')).toHaveLength(1);
   });
 
+  test('reports native model download, control, selection, and package-install failures', async () => {
+    const model = { id: 'whisper-small', name: 'Whisper Small', status: 'not_downloaded' };
+    handlers.set('getTranscriptionModels', () => ({ models: [model], activeModel: model }));
+    await mount();
+
+    for (const command of [
+      'downloadTranscriptionModel', 'pauseTranscriptionModel', 'resumeTranscriptionModel',
+      'stopTranscriptionModel', 'deleteTranscriptionModel', 'selectTranscriptionModel',
+    ]) {
+      handlers.set(command, () => { throw new Error(`${command} unavailable`); });
+    }
+    await act(async () => {
+      await current.downloadTranscriptionModel(model.id);
+      await current.pauseTranscriptionModel(model.id);
+      await current.resumeTranscriptionModel(model.id);
+      await current.stopTranscriptionModel(model.id);
+      await current.deleteTranscriptionModel(model.id);
+      await current.selectTranscriptionModel(model.id);
+    });
+    expect(current.transcriptionModels[0]).toMatchObject({ status: 'error', errorMessage: 'downloadTranscriptionModel unavailable' });
+    for (const title of ['Download failed', 'Failed to pause download', 'Failed to resume download', 'Failed to stop download', 'Failed to delete model', 'Failed to select model']) {
+      expect(current.toasts.some((toast) => toast.title === title)).toBe(true);
+    }
+
+    handlers.set('installPythonPackages', () => ({ success: false, output: '' }));
+    await act(async () => current.installPythonPackages());
+    expect(current.toasts.some((toast) => toast.title === 'Installation Note' && toast.subtitle === 'Check terminal output')).toBe(true);
+    handlers.set('installPythonPackages', () => { throw new Error('installer unavailable'); });
+    await act(async () => current.installPythonPackages());
+    expect(current.toasts.some((toast) => toast.title === 'Installation error' && toast.subtitle === 'installer unavailable')).toBe(true);
+  });
+
   test('creates, updates, deletes, and selects a default template', async () => {
     await mount();
     const created = { id: 'custom-1', name: 'Sprint', sections: [] };
@@ -548,6 +681,70 @@ describe('models, templates, and recording controls', () => {
     expect(current.templates.every(({ isDefault }) => isDefault === (current.templates[0].id === 'standard'))).toBe(true);
   });
 
+  test('saves a blank meeting title using its suggested default and preserves the no-summary choice', async () => {
+    await mount();
+    await act(async () => current.openNameMeetingModal({
+      meetingId: 'named-meeting', defaultTitle: 'Planning follow-up', transcript: [], duration: '00:35', shouldAutoSummarize: true,
+    }));
+    await act(async () => current.confirmNameMeeting('   ', { autoSummarize: false }));
+    expect(current.currentScreen).toBe('notes');
+    expect(current.modals.nameMeeting).toBe(false);
+    expect(current.meetings[0].title).toBe('Planning follow-up');
+    expect(calls.find(({ name }) => name === 'updateMeeting')?.args).toEqual(['named-meeting', { title: 'Planning follow-up' }]);
+    expect(calls.some(({ name }) => name === 'summarize')).toBe(false);
+
+    await act(async () => current.openNameMeetingModal({
+      meetingId: 'another-meeting', defaultTitle: 'Suggested title', transcript: [], duration: '00:10', shouldAutoSummarize: false,
+    }));
+    await act(async () => current.skipNameMeeting());
+    expect(current.meetings.some(({ id, title }) => id === 'another-meeting' && title === 'Suggested title')).toBe(true);
+  });
+
+  test('shows recovery messages for failed title, meeting, template, settings, and storage operations', async () => {
+    const meeting = defaultMeeting('failure-target', 'Failure target');
+    handlers.set('getMeetings', () => [meeting]);
+    await mount();
+
+    handlers.set('updateMeeting', () => { throw new Error('title write failed'); });
+    await act(async () => current.openNameMeetingModal({
+      meetingId: meeting.id, defaultTitle: 'Failure target', transcript: [], duration: '00:10', shouldAutoSummarize: false,
+    }));
+    await act(async () => current.confirmNameMeeting('Updated target'));
+    expect(current.toasts.some(({ title, subtitle }) => title === 'Failed to save meeting title' && subtitle === 'title write failed')).toBe(true);
+
+    handlers.set('deleteMeeting', () => { throw new Error('delete blocked'); });
+    await act(async () => current.openDeleteModal(meeting));
+    await act(async () => current.confirmDeleteMeeting());
+    expect(current.toasts.some(({ title }) => title === 'Delete failed')).toBe(true);
+
+    handlers.set('createTemplate', () => { throw new Error('template create blocked'); });
+    handlers.set('updateTemplate', () => { throw new Error('template update blocked'); });
+    handlers.set('deleteTemplate', () => { throw new Error('template delete blocked'); });
+    handlers.set('setDefaultTemplate', () => { throw new Error('default template blocked'); });
+    await act(async () => {
+      await current.createTemplate({ name: 'Broken template' });
+      await current.updateTemplate('standard', { name: 'Changed' });
+      expect(await current.deleteTemplate('standard')).toBe(false);
+      await current.setDefaultTemplate('standard');
+    });
+    expect(current.toasts.some(({ title }) => title === 'Failed to create template')).toBe(true);
+    expect(current.toasts.some(({ title }) => title === 'Failed to update template')).toBe(true);
+    expect(current.toasts.some(({ title }) => title === 'Failed to delete template')).toBe(true);
+    expect(current.toasts.some(({ title }) => title === 'Failed to set default template')).toBe(true);
+
+    handlers.set('updateSettings', () => { throw new Error('settings unavailable'); });
+    handlers.set('openFolder', () => { throw new Error('folder unavailable'); });
+    handlers.set('purgeRecordings', () => { throw new Error('purge unavailable'); });
+    await act(async () => {
+      await current.updateSettings({ theme: 'dark' } as any);
+      await current.openStorageFolder();
+      await current.purgeOldRecordings(7);
+    });
+    expect(current.toasts.some(({ title }) => title === 'Failed to update settings')).toBe(true);
+    expect(current.toasts.some(({ title }) => title === 'Could not open folder')).toBe(true);
+    expect(current.toasts.some(({ title }) => title === 'Purge Failed')).toBe(true);
+  });
+
   test('rolls a failed recording start back to home and resets recording state', async () => {
     speechMock.startCapture = async () => { throw new Error('No microphone'); };
     await mount();
@@ -564,6 +761,133 @@ describe('models, templates, and recording controls', () => {
     expect(current.isRecording).toBe(false);
     expect(current.currentScreen).toBe('home');
     speechMock.startCapture = async () => ({ success: false, hasSystemAudio: false });
+  });
+
+  test('returns to home when capture starts without an audio device and cleans up timers', async () => {
+    speechMock.startCapture = async () => ({ success: false, hasSystemAudio: false });
+    await mount();
+    await act(async () => current.startRecording('system'));
+    expect(current.isRecording).toBe(false);
+    expect(current.currentScreen).toBe('home');
+    expect(current.toasts.some((toast) => toast.title === 'Failed to start recording')).toBe(false);
+    speechMock.startCapture = async () => ({ success: false, hasSystemAudio: false });
+  });
+
+  test('asks for a title after recording when the naming preference is enabled', async () => {
+    handlers.set('getSettings', () => ({
+      settings: { ...defaultSettings, askToNameMeetings: true, autoSummaryOnConclude: false },
+      storageStats: defaultStorageStats,
+    }));
+    (speechMock as any).startCapture = async () => ({ success: true, hasSystemAudio: false });
+    (speechMock as any).stopCapture = async () => null;
+    await mount();
+    await act(async () => {
+      await current.startRecording('mic', 'Weekly review');
+      await current.stopRecording();
+    });
+    expect(current.activeMeeting?.title).toBe('Weekly review');
+    expect(current.modals.nameMeeting).toBe(true);
+    expect(current.currentScreen).toBe('recording');
+    expect(current.toasts.some((toast) => toast.title === 'Transcription Complete')).toBe(true);
+    (speechMock as any).startCapture = async () => ({ success: false, hasSystemAudio: false });
+    (speechMock as any).stopCapture = async () => null;
+  });
+
+  test('records transcript callbacks, saves audio, and persists the finished meeting', async () => {
+    handlers.set('getSettings', () => ({
+      settings: {
+        ...defaultSettings,
+        saveAudio: true,
+        audioFormat: 'wav',
+        askToNameMeetings: false,
+      },
+      storageStats: defaultStorageStats,
+    }));
+
+    let finalSegment: ((line: any, meta?: any) => void) | undefined;
+    let partialSegment: ((text: string, meta?: any) => void) | undefined;
+    let uploadedName = '';
+    (speechMock as any).startCapture = async (
+      onFinal: (line: any, meta?: any) => void,
+      _source: unknown,
+      _device: unknown,
+      onPartial: (text: string, meta?: any) => void,
+    ) => {
+      finalSegment = onFinal;
+      partialSegment = onPartial;
+      return { success: true, hasSystemAudio: true };
+    };
+    (speechMock as any).stopCapture = async () => new Blob(['wave-data'], { type: 'audio/wav' });
+    handlers.set('uploadAudio', async (file: File) => {
+      uploadedName = file.name;
+      return { filePath: 'recordings/meeting.wav' };
+    });
+
+    await mount();
+    await act(async () => current.startRecording('mic', 'Sprint planning'));
+    expect(current.isRecording).toBe(true);
+    expect(current.currentScreen).toBe('recording');
+
+    await act(async () => {
+      finalSegment?.({
+        id: 'segment-final',
+        sequenceId: 1,
+        time: '00:01',
+        speaker: 'Ari',
+        text: 'Review the launch plan.',
+        startMs: 1000,
+        endMs: 2500,
+      });
+      partialSegment?.('Next item', { segmentId: 'segment-partial', sequenceId: 2, time: '00:03' });
+    });
+    expect(current.liveTranscript).toHaveLength(1);
+    expect(current.interimTranscript).toBe('Next item');
+
+    await act(async () => current.stopRecording());
+    expect(current.isRecording).toBe(false);
+    expect(current.interimTranscript).toBe('');
+    expect(current.activeMeeting?.title).toBe('Sprint planning');
+    expect(current.activeMeeting?.transcript[0].text).toBe('Review the launch plan.');
+    expect(uploadedName).toMatch(/\.wav$/);
+    expect(calls.find(({ name }) => name === 'createMeeting')?.args[0]).toMatchObject({
+      title: 'Sprint planning',
+      audioPath: 'recordings/meeting.wav',
+      autoSummarize: false,
+    });
+    expect(calls.some(({ name, args }) => name === 'updateMeeting' && (args[1] as any)?.summaryStatus === 'not_generated')).toBe(true);
+
+    (speechMock as any).startCapture = async () => ({ success: false, hasSystemAudio: false });
+    (speechMock as any).stopCapture = async () => null;
+  });
+
+  test('auto-generates notes after a successful recording stop when that preference is enabled', async () => {
+    handlers.set('getSettings', () => ({
+      settings: { ...defaultSettings, autoSummaryOnConclude: true },
+      storageStats: defaultStorageStats,
+    }));
+    (speechMock as any).startCapture = async () => ({ success: true, hasSystemAudio: false });
+    let created: Meeting | undefined;
+    handlers.set('createMeeting', (input) => {
+      created = { ...defaultMeeting('auto-summary-meeting'), ...(input as object) } as Meeting;
+      return created;
+    });
+    const generated = momSummary({ summary: 'The meeting notes are ready.' });
+    handlers.set('summarize', () => generated);
+    handlers.set('updateMeeting', (_id, updates) => ({ ...created, ...(updates as object) }));
+
+    await mount();
+    await act(async () => current.startRecording('system'));
+    await act(async () => current.stopRecording());
+
+    expect(calls.find(({ name }) => name === 'summarize')?.args[0]).toMatchObject({
+      title: created?.title,
+      agentId: 'mom_synthesis',
+      transcript: [{ text: 'Meeting discussion session concluded.' }],
+    });
+    expect(current.activeMeeting?.summary).toEqual(generated);
+    expect(current.activeMeeting?.summaryStatus).toBe('completed');
+    expect(current.isGeneratingSummary).toBe(false);
+    expect(current.toasts.some(({ title }) => title === 'Summary generated successfully!')).toBe(true);
   });
 
   test('cancels a recording without creating a meeting', async () => {
@@ -596,7 +920,7 @@ describe('interpreter session controls', () => {
   test('starts a session, applies a safe direction and toggles pause, mute and gains', async () => {
     await mount();
     const config = {
-      direction: 'incoming',
+      direction: 'incoming' as const,
       participantLanguage: 'es',
       myLanguage: 'en',
       enableIncomingVoice: true,
@@ -605,9 +929,38 @@ describe('interpreter session controls', () => {
       audioDucking: true,
     } as any;
     await act(async () => current.startInterpreter(config));
+    await flushPromises();
     expect(current.interpreterSessionId).toBe('session-1');
     expect(current.isInterpreterActive).toBe(true);
     expect(current.interpreterConfig?.enableOutgoingVoice).toBe(false);
+    const segment = {
+      segmentId: 'segment-1',
+      sessionId: 'session-1',
+      streamId: 'incoming',
+      direction: 'incoming' as const,
+      sequenceNumber: 1,
+      revision: 1,
+      configuredSourceLanguage: 'es',
+      targetLanguage: 'en',
+      originalText: 'Buenos días',
+      translatedText: 'Good morning',
+      startTimeMs: 100,
+      endTimeMs: 500,
+      translationStatus: 'failed',
+      isFinal: true,
+    };
+    await act(async () => {
+      eventListeners.get('interpreter-transcript')?.({ payload: { segment } });
+      eventListeners.get('interpreter-diagnostics')?.({
+        payload: { state: 'active', sessionId: 'session-1', micFramesReceived: 4 } as any,
+      });
+    });
+    expect(current.interpreterSegments).toEqual([segment]);
+    expect(current.interpreterDiagnostics).toMatchObject({ state: 'active', micFramesReceived: 4 });
+    await act(async () => eventListeners.get('interpreter-transcript')?.({
+      payload: { segment: { ...segment, segmentId: 'stale', sessionId: 'old-session' } },
+    }));
+    expect(current.interpreterSegments).toHaveLength(1);
     await act(async () => {
       await current.toggleInterpreterPause();
       await current.toggleIncomingMute();

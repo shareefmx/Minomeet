@@ -553,6 +553,8 @@ mod command_tests {
     use super::*;
     use crate::whisper_engine::ModelStatus;
 
+    static COMMANDS_TEST_MUTEX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[test]
     fn standalone_discovery_reports_missing_and_installed_catalog_models() {
         let dir = tempfile::tempdir().unwrap();
@@ -575,5 +577,117 @@ mod command_tests {
             .iter()
             .filter(|model| model.name != "tiny")
             .all(|model| { matches!(model.status, ModelStatus::Missing) }));
+    }
+
+    #[tokio::test]
+    async fn model_commands_cover_uninitialized_and_empty_engine_states() {
+        let _serial = COMMANDS_TEST_MUTEX.lock().await;
+        struct RestoreCommandGlobals {
+            engine: Option<Arc<WhisperEngine>>,
+            models_dir: Option<PathBuf>,
+        }
+        impl Drop for RestoreCommandGlobals {
+            fn drop(&mut self) {
+                *WHISPER_ENGINE.lock().unwrap() = self.engine.take();
+                *MODELS_DIR.lock().unwrap() = self.models_dir.take();
+            }
+        }
+
+        let previous_engine = WHISPER_ENGINE.lock().unwrap().take();
+        let previous_models_dir = MODELS_DIR.lock().unwrap().take();
+        let _restore = RestoreCommandGlobals {
+            engine: previous_engine,
+            models_dir: previous_models_dir,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let models_dir = root.path().join("models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        *MODELS_DIR.lock().unwrap() = Some(models_dir.clone());
+        assert_eq!(
+            whisper_get_current_model().await.unwrap_err(),
+            "Whisper engine not initialized"
+        );
+        assert_eq!(
+            whisper_is_model_loaded().await.unwrap_err(),
+            "Whisper engine not initialized"
+        );
+        assert!(!whisper_has_available_models().await.unwrap());
+        assert_eq!(
+            whisper_validate_model_ready().await.unwrap_err(),
+            "Whisper engine not initialized"
+        );
+        assert_eq!(
+            whisper_get_models_directory().await.unwrap_err(),
+            "Whisper engine not initialized"
+        );
+        assert_eq!(
+            whisper_transcribe_audio(vec![]).await.unwrap_err(),
+            "Whisper engine not initialized"
+        );
+        assert_eq!(
+            whisper_cancel_download("tiny".into()).await.unwrap_err(),
+            "Whisper engine not initialized"
+        );
+        assert_eq!(
+            whisper_delete_corrupted_model("tiny".into())
+                .await
+                .unwrap_err(),
+            "Whisper engine not initialized"
+        );
+
+        let fallback_models = whisper_get_available_models().await.unwrap();
+        assert_eq!(fallback_models.len(), WHISPER_MODEL_CATALOG.len());
+        assert!(fallback_models
+            .iter()
+            .all(|model| matches!(model.status, ModelStatus::Missing)));
+
+        let engine =
+            Arc::new(WhisperEngine::new_with_models_dir(Some(models_dir.clone())).unwrap());
+        *WHISPER_ENGINE.lock().unwrap() = Some(engine);
+        let models = whisper_get_available_models().await.unwrap();
+        assert_eq!(models.len(), WHISPER_MODEL_CATALOG.len());
+        assert!(models
+            .iter()
+            .all(|model| matches!(model.status, ModelStatus::Missing)));
+        assert_eq!(whisper_get_current_model().await.unwrap(), None);
+        assert!(!whisper_is_model_loaded().await.unwrap());
+        assert!(!whisper_has_available_models().await.unwrap());
+        assert_eq!(
+            whisper_get_models_directory().await.unwrap(),
+            models_dir.to_string_lossy()
+        );
+        assert!(whisper_validate_model_ready()
+            .await
+            .unwrap_err()
+            .contains("No Whisper models are available"));
+        let app_dir = tempfile::tempdir().unwrap();
+        let db_manager = crate::database::manager::DatabaseManager::new(
+            app_dir.path().join("app.sqlite").to_str().unwrap(),
+            app_dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(crate::state::AppState { db_manager });
+        assert!(whisper_validate_model_ready_with_config(app.handle())
+            .await
+            .unwrap_err()
+            .contains("No Whisper models are available"));
+        assert!(whisper_transcribe_audio(vec![])
+            .await
+            .unwrap_err()
+            .contains("Transcription failed"));
+        assert_eq!(
+            whisper_cancel_download("tiny".into()).await.unwrap(),
+            CancelDownloadOutcome::Cancelled
+        );
+        assert!(whisper_delete_corrupted_model("not-a-model".into())
+            .await
+            .unwrap_err()
+            .contains("Failed to delete model"));
     }
 }

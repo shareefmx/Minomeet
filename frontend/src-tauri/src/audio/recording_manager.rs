@@ -683,6 +683,74 @@ impl Drop for RecordingManager {
     }
 }
 
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn idle_manager_state_transitions_and_cleanup_are_safe() {
+        let mut manager = RecordingManager::new();
+        assert!(!manager.is_recording());
+        assert!(!manager.is_paused());
+        assert!(!manager.is_active());
+        assert_eq!(manager.active_stream_count(), 0);
+        assert_eq!(manager.get_recording_stats(), (0, 48_000));
+        assert_eq!(manager.get_recording_duration(), None);
+        assert_eq!(manager.get_active_recording_duration(), None);
+        assert_eq!(manager.get_current_pause_duration(), None);
+        assert_eq!(manager.get_total_pause_duration(), 0.0);
+        assert_eq!(manager.get_error_info().0, 0);
+        assert!(manager.get_error_info().1.is_none());
+        assert!(!manager.has_fatal_error());
+        assert!(manager.get_meeting_folder().is_none());
+        assert!(manager.take_mic_stream_for_swap().is_none());
+        assert!(manager.take_system_stream_for_swap().is_none());
+
+        manager.set_meeting_name(Some("Coverage review".into()));
+        assert_eq!(
+            manager.get_meeting_name().as_deref(),
+            Some("Coverage review")
+        );
+        manager.add_transcript_segment(super::super::recording_saver::TranscriptSegment {
+            id: "segment-1".into(),
+            text: "The build is ready.".into(),
+            audio_start_time: 1.0,
+            audio_end_time: 2.5,
+            duration: 1.5,
+            display_time: "[00:01]".into(),
+            confidence: 0.9,
+            sequence_id: 1,
+        });
+        manager.add_transcript_chunk("We will ship on Friday.".into());
+        let segments = manager.get_transcript_segments();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].id, "segment-1");
+        assert_eq!(segments[1].text, "We will ship on Friday.");
+
+        assert!(manager.pause_recording().is_err());
+        assert!(manager.resume_recording().is_err());
+        manager.state.start_recording().unwrap();
+        assert!(manager.is_recording());
+        assert!(manager.is_active());
+        assert!(manager.get_recording_duration().is_some());
+        assert!(manager.pause_recording().is_ok());
+        assert!(manager.is_paused());
+        assert!(!manager.is_active());
+        assert!(manager.get_current_pause_duration().is_some());
+        assert!(manager.resume_recording().is_ok());
+        assert!(!manager.is_paused());
+        assert!(manager.get_active_recording_duration().is_some());
+
+        assert!(manager.take_device_event_receiver().is_some());
+        assert!(manager.take_device_event_receiver().is_none());
+        manager.stop_streams_only().await.unwrap();
+        assert!(!manager.is_recording());
+        manager.cleanup_without_save().await;
+        assert!(!manager.is_recording());
+        manager.stop_streams_and_force_flush().await.unwrap();
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod wake_tests {
     use super::*;

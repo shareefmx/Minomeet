@@ -887,6 +887,115 @@ mod tests {
             .contains("Could not find 'ffprobe'"));
     }
 
+    #[test]
+    fn test_gzip_and_tar_xz_extractors_select_the_named_runtime_binary() {
+        let binary = b"verified ffmpeg payload";
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(binary).unwrap();
+        let gzip = encoder.finish().unwrap();
+        let gzip_spec = FfmpegTargetSpec {
+            url: String::new(),
+            archive_type: "gz".into(),
+            archive_sha256: String::new(),
+            binary_sha256: None,
+            sidecar_name: String::new(),
+            runtime_binary_name: "ffmpeg".into(),
+            version: "test".into(),
+            license: "LGPL-2.1".into(),
+        };
+        assert_eq!(extract_binary_from_archive(&gzip, &gzip_spec).unwrap(), binary);
+        assert!(extract_binary_from_archive(b"invalid gzip", &gzip_spec)
+            .unwrap_err()
+            .contains("Failed decompressing"));
+
+        let mut xz = xz2::write::XzEncoder::new(Vec::new(), 6);
+        {
+            let mut archive = tar::Builder::new(&mut xz);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(binary.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            archive
+                .append_data(&mut header, "bundle/bin/ffmpeg", &binary[..])
+                .unwrap();
+            archive.finish().unwrap();
+        }
+        let tar_xz = xz.finish().unwrap();
+        let tar_spec = FfmpegTargetSpec {
+            archive_type: "tar.xz".into(),
+            ..gzip_spec.clone()
+        };
+        assert_eq!(extract_binary_from_archive(&tar_xz, &tar_spec).unwrap(), binary);
+
+        let unsupported = FfmpegTargetSpec {
+            archive_type: "rar".into(),
+            ..gzip_spec
+        };
+        assert!(extract_binary_from_archive(&[], &unsupported)
+            .unwrap_err()
+            .contains("Unsupported archive type 'rar'"));
+    }
+
+    #[tokio::test]
+    async fn test_download_installs_only_the_archive_and_binary_that_match_their_checksums() {
+        let temp = TempDir::new().unwrap();
+        let binary = b"#!/bin/sh\necho 'ffmpeg version 8.1.2'\n";
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(binary).unwrap();
+        let archive = encoder.finish().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let response_archive = archive.clone();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 1024];
+            let _ = socket.read(&mut request).await.unwrap();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response_archive.len()
+            );
+            socket.write_all(header.as_bytes()).await.unwrap();
+            socket.write_all(&response_archive).await.unwrap();
+        });
+
+        let spec = FfmpegTargetSpec {
+            url: format!("http://{addr}/ffmpeg.gz"),
+            archive_type: "gz".into(),
+            archive_sha256: sha256_hex(&archive),
+            binary_sha256: Some(sha256_hex(binary)),
+            sidecar_name: runtime_binary_filename().into(),
+            runtime_binary_name: runtime_binary_filename().into(),
+            version: "8.1.2".into(),
+            license: "LGPL-2.1".into(),
+        };
+        let cancel = AtomicBool::new(false);
+        let pause = AtomicBool::new(false);
+        let progress = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let progress_sink = Arc::clone(&progress);
+        let outcome = download_and_install_ffmpeg_from_spec(
+            &spec,
+            temp.path(),
+            &cancel,
+            &pause,
+            move |downloaded, total| progress_sink.lock().unwrap().push((downloaded, total)),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        let installed = temp.path().join(runtime_binary_filename());
+        assert_eq!(outcome, FfmpegDownloadOutcome::Installed(installed.clone()));
+        assert_eq!(fs::read(&installed).unwrap(), binary);
+        assert!(verify_ffmpeg_executable(&installed).is_ok());
+        assert!(!temp
+            .path()
+            .join(format!("{}.part", runtime_binary_filename()))
+            .exists());
+        let progress = progress.lock().unwrap();
+        assert_eq!(progress.first(), Some(&(0, archive.len() as u64)));
+        assert_eq!(progress.last(), Some(&(archive.len() as u64, archive.len() as u64)));
+    }
+
     #[tokio::test]
     async fn test_download_rejects_bad_checksum() {
         let temp = TempDir::new().unwrap();

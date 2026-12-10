@@ -1096,7 +1096,10 @@ pub async fn open_url(url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri_plugin_store::StoreExt;
     use tempfile::tempdir;
+
+    static STORAGE_STATS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[test]
     fn test_format_bytes() {
@@ -1157,6 +1160,29 @@ mod tests {
 
         let scan_deep = storage_scan(temp.path(), Some(AUDIO_EXTENSIONS), 8);
         assert_eq!(scan_deep.file_count, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn storage_scan_ignores_symlinked_files_and_directories() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().unwrap();
+        let root = temp.path().join("scan");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(root.join("local.wav"), b"audio").unwrap();
+        fs::write(outside.join("external.wav"), b"external audio").unwrap();
+        symlink(outside.join("external.wav"), root.join("linked.wav")).unwrap();
+        symlink(&outside, root.join("linked-folder")).unwrap();
+
+        let scan = storage_scan(&root, Some(AUDIO_EXTENSIONS), 5);
+        assert_eq!(scan.file_count, 1);
+        assert_eq!(scan.total_bytes, 5);
+        assert_eq!(scan.sample_names, ["local.wav"]);
+        assert!(scan.last_modified.is_some());
+        assert!(scan.last_modified_timestamp.is_some());
     }
 
     #[test]
@@ -1233,6 +1259,160 @@ mod tests {
         assert_eq!(res.partial.len(), 1); // Reported in partial/damaged
         assert!(!res.issues.is_empty());
         assert!(res.issues[0].contains("Model file damaged"));
+    }
+
+    #[test]
+    fn storage_scan_models_classifies_catalog_names_partials_and_unknown_files() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        for name in [
+            "ggml-tiny.bin",
+            "ggml-small.bin",
+            "ggml-medium.bin",
+            "ggml-large-v3-turbo.bin",
+            "ggml-large-v3.bin",
+            "ggml-custom.bin",
+        ] {
+            fs::write(root.join(name), b"model").unwrap();
+        }
+        fs::write(root.join("Qwen3.5-2B-Q4.gguf"), b"summary").unwrap();
+        fs::write(root.join("gemma-3-1b.gguf"), b"summary").unwrap();
+        fs::write(root.join("other-model.gguf"), b"summary").unwrap();
+        fs::write(root.join("empty.gguf"), []).unwrap();
+        fs::write(root.join("partial.bin.part"), b"part").unwrap();
+        fs::write(root.join("partial.tmp"), b"temp").unwrap();
+        fs::write(root.join("partial.download"), b"download").unwrap();
+        fs::write(root.join("empty.bin"), []).unwrap();
+        fs::write(root.join("readme.txt"), b"notes").unwrap();
+
+        let result = storage_scan_models(root);
+        let model_names: Vec<_> = result.installed.iter().map(|model| model.name.as_str()).collect();
+        assert!(model_names.contains(&"Whisper Tiny"));
+        assert!(model_names.contains(&"Whisper Small"));
+        assert!(model_names.contains(&"Whisper Medium"));
+        assert!(model_names.contains(&"Whisper Large v3 Turbo"));
+        assert!(model_names.contains(&"Whisper Large v3"));
+        assert!(model_names.contains(&"Whisper (ggml-custom.bin)"));
+        assert!(model_names.contains(&"Qwen 3.5 2B (Summary)"));
+        assert!(model_names.contains(&"Gemma 3 1B (Summary)"));
+        assert!(model_names.contains(&"Local LLM (other-model.gguf)"));
+        assert_eq!(result.installed_count, result.installed.len());
+        assert_eq!(result.partial.len(), 5);
+        assert_eq!(result.other_files.len(), 1);
+        assert_eq!(result.other_files[0].name, "readme.txt");
+        assert!(result.total_bytes > 0);
+        assert!(result.last_modified.is_some());
+    }
+
+    #[test]
+    fn storage_scan_models_handles_missing_root_and_empty_required_parakeet_files() {
+        let temp = tempdir().unwrap();
+        let missing = storage_scan_models(&temp.path().join("missing"));
+        assert!(!missing.exists);
+        assert_eq!(missing.issues, ["Path not found"]);
+        assert!(missing.installed.is_empty());
+
+        let damaged = temp.path().join("parakeet-tdt-0.6b-v2-int8");
+        fs::create_dir_all(&damaged).unwrap();
+        fs::write(damaged.join("encoder-model.int8.onnx"), []).unwrap();
+        fs::write(damaged.join("decoder_joint-model.int8.onnx"), b"decoder").unwrap();
+        fs::write(damaged.join("nemo128.onnx"), b"nemo").unwrap();
+        fs::write(damaged.join("vocab.txt"), b"vocab").unwrap();
+
+        let result = storage_scan_models(temp.path());
+        assert_eq!(result.installed_count, 0);
+        assert_eq!(result.partial.len(), 1);
+        assert!(result.issues[0].contains("encoder-model.int8.onnx (empty)"));
+        assert!(result.partial[0].name.contains("damaged/incomplete"));
+        assert!(result.total_bytes > 0);
+    }
+
+    #[tokio::test]
+    async fn storage_scan_command_filters_audio_and_model_extensions() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("meeting.wav"), b"wav").unwrap();
+        fs::write(temp.path().join("recording.MP3"), b"mp3").unwrap();
+        fs::write(temp.path().join("model.gguf"), b"gguf").unwrap();
+        fs::write(temp.path().join("notes.txt"), b"text").unwrap();
+
+        let audio = api_scan_storage(
+            temp.path().to_string_lossy().into_owned(),
+            Some("audio".to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(audio.file_count, 2);
+        assert_eq!(audio.total_bytes, 6);
+
+        let models = api_scan_storage(
+            temp.path().to_string_lossy().into_owned(),
+            Some("models".to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(models.file_count, 1);
+        assert_eq!(models.sample_names, ["model.gguf"]);
+
+        let all = api_scan_storage(temp.path().to_string_lossy().into_owned(), None)
+            .await
+            .unwrap();
+        assert_eq!(all.file_count, 4);
+        assert_eq!(all.total_bytes, 14);
+    }
+
+    #[tokio::test]
+    async fn storage_stats_cache_returns_snapshot_until_invalidated() {
+        let _guard = STORAGE_STATS_TEST_LOCK.lock().await;
+        invalidate_storage_cache().await;
+
+        let dir = tempdir().unwrap();
+        let app_data = dir.path().join("app-data");
+        let recordings = dir.path().join("recordings");
+        let models = app_data.join("models");
+        fs::create_dir_all(&recordings).unwrap();
+        fs::create_dir_all(&models).unwrap();
+        fs::write(recordings.join("first.wav"), b"first").unwrap();
+        fs::write(models.join("ggml-tiny.bin"), b"tiny model").unwrap();
+
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(app_data.clone()),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let mut preferences = crate::audio::recording_preferences::RecordingPreferences::default();
+        preferences.save_folder = recordings.clone();
+        let store = app.store("recording_preferences.json").unwrap();
+        store.set("preferences", serde_json::to_value(preferences).unwrap());
+        store.save().unwrap();
+
+        let first = api_get_storage_stats(app.handle().clone(), Some(true))
+            .await
+            .unwrap();
+        assert_eq!(first.audio_files_count, 1);
+        assert_eq!(first.audio_storage_bytes, 5);
+        assert_eq!(first.models_count, 1);
+        assert!(first.real_uploads_path.contains("recordings"));
+        assert_eq!(first.real_models_path, models.to_string_lossy());
+        assert_eq!(first.database_details.as_ref().unwrap().integrity, "Database missing");
+
+        fs::write(recordings.join("second.mp3"), b"second").unwrap();
+        let cached = api_get_storage_stats(app.handle().clone(), Some(false))
+            .await
+            .unwrap();
+        assert_eq!(cached.audio_files_count, 1);
+        assert_eq!(cached.audio_storage_bytes, 5);
+
+        api_invalidate_storage_cache().await.unwrap();
+        let refreshed = api_get_storage_stats(app.handle().clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(refreshed.audio_files_count, 2);
+        assert_eq!(refreshed.audio_storage_bytes, 11);
+        assert_eq!(refreshed.models_count, 1);
+        invalidate_storage_cache().await;
     }
 
     #[tokio::test]

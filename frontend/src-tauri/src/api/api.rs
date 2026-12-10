@@ -292,8 +292,27 @@ async fn make_api_request<R: Runtime, T: for<'de> Deserialize<'de>>(
     additional_headers: Option<HashMap<String, String>>,
     auth_token: Option<String>,
 ) -> Result<T, String> {
-    let client = reqwest::Client::new();
     let server_url = get_server_address(app).await?;
+    make_api_request_to_server(
+        &server_url,
+        endpoint,
+        method,
+        body,
+        additional_headers,
+        auth_token,
+    )
+    .await
+}
+
+async fn make_api_request_to_server<T: for<'de> Deserialize<'de>>(
+    server_url: &str,
+    endpoint: &str,
+    method: &str,
+    body: Option<&str>,
+    additional_headers: Option<HashMap<String, String>>,
+    auth_token: Option<String>,
+) -> Result<T, String> {
+    let client = reqwest::Client::new();
     let url = format!("{}{}", server_url, endpoint);
     let origin = url_origin_for_log(&url);
     log_info!(
@@ -1975,7 +1994,141 @@ pub async fn api_test_ai_connection<R: Runtime>(
 mod external_url_tests {
     use super::*;
     use crate::database::manager::DatabaseManager;
+    use std::sync::{Arc, Mutex as StdMutex};
     use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    static FIXED_APP_API_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    async fn serve_custom_openai_response(
+        status: &str,
+        body: &str,
+    ) -> (String, tokio::task::JoinHandle<Option<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let status = status.to_string();
+        let body = body.to_string();
+        let authorization = Arc::new(StdMutex::new(None));
+        let captured_authorization = authorization.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 8192];
+            let read = stream.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..read]);
+            let header = request
+                .lines()
+                .find(|line| line.to_ascii_lowercase().starts_with("authorization:"))
+                .map(str::to_owned);
+            *captured_authorization.lock().unwrap() = header;
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            authorization.lock().unwrap().clone()
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    async fn serve_api_response(
+        status: &str,
+        body: &str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let status = status.to_string();
+        let body = body.to_string();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+            }
+            let captured = String::from_utf8_lossy(&request).into_owned();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            captured
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    async fn serve_ollama_responses(
+        responses: &[(&str, &str)],
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let responses = responses
+            .iter()
+            .map(|(status, body)| (status.to_string(), body.to_string()))
+            .collect::<Vec<_>>();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if let Some(header_end) =
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= header_end + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                let captured = String::from_utf8_lossy(&request).into_owned();
+                requests.push(captured.lines().next().unwrap_or_default().to_string());
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        (format!("http://{address}"), server)
+    }
 
     async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
         let dir = tempfile::tempdir().unwrap();
@@ -1985,12 +2138,131 @@ mod external_url_tests {
         )
         .await
         .unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
         let app = tauri::test::mock_builder()
             .plugin(tauri_plugin_store::Builder::default().build())
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .build(context)
             .unwrap();
         app.manage(AppState { db_manager: db });
         (dir, app)
+    }
+
+    #[tokio::test]
+    async fn profile_commands_send_expected_payloads_to_the_configured_api_origin() {
+        let _guard = FIXED_APP_API_TEST_LOCK.lock().await;
+        // The production API origin is intentionally fixed to localhost:5167.
+        // Bind that origin so this test exercises the actual command wrappers
+        // and HTTP transport without reaching an external service.
+        let listener = TcpListener::bind("127.0.0.1:5167").await.unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            let responses = [
+                r#"{"id":"profile-1","name":"Ada Lovelace","email":"ada@example.test","license_key":"MINO-TEST","company":"Analytical Engines","position":"Engineer","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-02T00:00:00Z","is_licensed":true}"#,
+                r#"{"saved":true}"#,
+                r#"{"updated":true}"#,
+            ];
+
+            for response_body in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if let Some(header_end) = request
+                        .windows(4)
+                        .position(|window| window == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= header_end + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&request).into_owned());
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    response_body.len(),
+                    response_body
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+
+        let (_dir, app) = test_app().await;
+        let profile = api_get_profile(
+            app.handle().clone(),
+            "ada@example.test".into(),
+            "MINO-TEST".into(),
+            Some("test-session-token".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(profile.id, "profile-1");
+        assert_eq!(profile.email, "ada@example.test");
+        assert!(profile.is_licensed);
+
+        let saved = api_save_profile(
+            app.handle().clone(),
+            "profile-1".into(),
+            "ada@example.test".into(),
+            Some("test-session-token".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved["saved"], true);
+
+        let updated = api_update_profile(
+            app.handle().clone(),
+            "ada@example.test".into(),
+            "MINO-TEST".into(),
+            "Analytical Engines".into(),
+            "Engineer".into(),
+            Some("test-session-token".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated["updated"], true);
+
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        for (request, route) in requests.iter().zip([
+            "POST /get-profile HTTP/1.1",
+            "POST /save-profile HTTP/1.1",
+            "POST /update-profile HTTP/1.1",
+        ]) {
+            assert!(request.starts_with(route), "unexpected request: {request}");
+            assert!(request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-session-token"));
+        }
+
+        let body = |request: &str| {
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            serde_json::from_str::<serde_json::Value>(body).unwrap()
+        };
+        assert_eq!(body(&requests[0])["email"], "ada@example.test");
+        assert_eq!(body(&requests[0])["license_key"], "MINO-TEST");
+        assert_eq!(body(&requests[1])["id"], "profile-1");
+        assert_eq!(body(&requests[1])["email"], "ada@example.test");
+        assert_eq!(body(&requests[2])["company"], "Analytical Engines");
+        assert_eq!(body(&requests[2])["position"], "Engineer");
     }
 
     async fn insert_meeting(pool: &sqlx::SqlitePool, id: &str, title: &str, duration: Option<f64>) {
@@ -2068,6 +2340,195 @@ mod external_url_tests {
         assert!(validate_custom_endpoint_url("http://169.254.169.254/latest/meta-data").is_err());
         assert!(validate_custom_endpoint_url("http://metadata.google.internal/").is_err());
         assert!(validate_custom_endpoint_url("file:///etc/passwd").is_err());
+    }
+
+    #[tokio::test]
+    async fn api_transport_handles_supported_methods_headers_and_response_errors() {
+        let (server_url, server) = serve_api_response("200 OK", r#"{"ok":true}"#).await;
+        let mut headers = HashMap::new();
+        headers.insert("x-test-request".to_string(), "coverage".to_string());
+        let get_response = make_api_request_to_server::<serde_json::Value>(
+            &server_url,
+            "/profile?include=team",
+            "GET",
+            None,
+            Some(headers),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(get_response["ok"], true);
+        let get_request = server.await.unwrap().to_ascii_lowercase();
+        assert!(get_request.starts_with("get /v1/profile?include=team http/1.1"));
+        assert!(get_request.contains("x-test-request: coverage"));
+        assert!(get_request.contains("content-type: application/json"));
+        assert!(!get_request.contains("authorization:"));
+
+        for method in ["POST", "PUT", "DELETE"] {
+            let (server_url, server) = serve_api_response("200 OK", r#"{"saved":true}"#).await;
+            let response = make_api_request_to_server::<serde_json::Value>(
+                &server_url,
+                "/resource",
+                method,
+                Some(r#"{"name":"test"}"#),
+                None,
+                Some("coverage-auth".to_string()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response["saved"], true);
+            let request = server.await.unwrap().to_ascii_lowercase();
+            assert!(request
+                .starts_with(&format!("{method} /v1/resource http/1.1").to_ascii_lowercase()));
+            assert!(request.contains("authorization: bearer coverage-auth"));
+            assert!(request.contains("content-type: application/json"));
+            assert!(request.contains(r#"{"name":"test"}"#));
+        }
+
+        let unsupported = make_api_request_to_server::<serde_json::Value>(
+            "http://127.0.0.1:1",
+            "/resource",
+            "PATCH",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unsupported, "Unsupported HTTP method: PATCH");
+
+        let (server_url, server) = serve_api_response("403 Forbidden", "denied").await;
+        let forbidden = make_api_request_to_server::<serde_json::Value>(
+            &server_url,
+            "/resource",
+            "GET",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(forbidden.contains("HTTP 403 Forbidden: denied"));
+        let _ = server.await.unwrap();
+
+        let (server_url, server) = serve_api_response("200 OK", "not-json").await;
+        let invalid_json = make_api_request_to_server::<serde_json::Value>(
+            &server_url,
+            "/resource",
+            "GET",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(invalid_json.contains("Failed to parse JSON"));
+        let _ = server.await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let connection_error = make_api_request_to_server::<serde_json::Value>(
+            &format!("http://{address}"),
+            "/resource",
+            "GET",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(connection_error.contains("Request failed"));
+    }
+
+    #[tokio::test]
+    async fn auth_token_is_loaded_only_when_store_value_is_a_string() {
+        let (_dir, app) = test_app().await;
+        let unsupported = make_api_request::<_, serde_json::Value>(
+            &app.handle().clone(),
+            "/profile",
+            "PATCH",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unsupported, "Unsupported HTTP method: PATCH");
+
+        assert_eq!(get_auth_token(&app.handle().clone()).await, None);
+
+        let store = app.store("store.json").unwrap();
+        store.set("authToken", serde_json::json!(42));
+        store.save().unwrap();
+        assert_eq!(get_auth_token(&app.handle().clone()).await, None);
+
+        store.set("authToken", serde_json::json!("test-access-token"));
+        store.save().unwrap();
+        assert_eq!(
+            get_auth_token(&app.handle().clone()).await.as_deref(),
+            Some("test-access-token")
+        );
+    }
+
+    #[tokio::test]
+    async fn reqwest_error_class_distinguishes_connection_timeout_status_decode_and_request_errors() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let connect_error = reqwest::Client::new()
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&connect_error), "connect");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (_socket, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        });
+        let timeout_error = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(10))
+            .build()
+            .unwrap()
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&timeout_error), "timeout");
+        server.await.unwrap();
+
+        let (server_url, server) = serve_api_response("503 Service Unavailable", "down").await;
+        let status_error = reqwest::Client::new()
+            .get(server_url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&status_error), "status");
+        let _ = server.await.unwrap();
+
+        let (server_url, server) = serve_api_response("200 OK", "not-json").await;
+        let decode_error = reqwest::Client::new()
+            .get(server_url)
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&decode_error), "decode");
+        let _ = server.await.unwrap();
+
+        let request_error = reqwest::Client::new()
+            .get("not a URL")
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&request_error), "request");
     }
 
     #[tokio::test]
@@ -2390,6 +2851,264 @@ mod external_url_tests {
         assert_eq!(loaded.temperature, Some(0.7));
         assert_eq!(loaded.top_p, Some(0.9));
         assert!(loaded.api_key.is_none());
+    }
+
+    #[tokio::test]
+    async fn custom_openai_connection_validates_response_and_reports_local_http_failures() {
+        let app = tauri::test::mock_app();
+        let (endpoint, server) = serve_custom_openai_response(
+            "200 OK",
+            r#"{"choices":[{"message":{"content":"ready"}}]}"#,
+        )
+        .await;
+        let success = api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            Some("test-only-key".into()),
+            "local-model".into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(success["status"], "success");
+        assert_eq!(success["http_status"], 200);
+        assert!(server
+            .await
+            .unwrap()
+            .unwrap()
+            .to_ascii_lowercase()
+            .starts_with("authorization: bearer test-only-key"));
+
+        let (endpoint, server) = serve_custom_openai_response(
+            "200 OK",
+            r#"{"choices":[{"message":{"reasoning_content":"ready"}}]}"#,
+        )
+        .await;
+        assert!(api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            None,
+            "local-model".into(),
+        )
+        .await
+        .is_ok());
+        assert_eq!(server.await.unwrap(), None);
+
+        let (endpoint, server) = serve_custom_openai_response("200 OK", "not-json").await;
+        let invalid_json = api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            None,
+            "local-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(invalid_json.contains("returned invalid JSON"));
+        let _ = server.await.unwrap();
+
+        let (endpoint, server) =
+            serve_custom_openai_response("200 OK", r#"{"object":"models"}"#).await;
+        let incompatible = api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            None,
+            "local-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(incompatible.contains("doesn't appear to be OpenAI-compatible"));
+        let _ = server.await.unwrap();
+
+        let (endpoint, server) = serve_custom_openai_response("401 Unauthorized", "denied").await;
+        let rejected = api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            None,
+            "local-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(rejected.contains("status 401"));
+        let _ = server.await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let unreachable = api_test_custom_openai_connection(
+            app.handle().clone(),
+            format!("http://{address}/v1"),
+            None,
+            "local-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(unreachable.contains("Could not connect to endpoint"));
+    }
+
+    #[tokio::test]
+    async fn ollama_connection_check_handles_installed_and_missing_models() {
+        let (_dir, app) = test_app().await;
+        let (endpoint, server) = serve_ollama_responses(&[
+            ("200 OK", r#"{"models":[{"model":"local-model:latest"}]}"#),
+            ("200 OK", r#"{"message":{"content":"OK"}}"#),
+        ])
+        .await;
+
+        let connected = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "ollama".into(),
+            "local-model".into(),
+            None,
+            Some(endpoint.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(connected["success"], true);
+        assert_eq!(connected["status"], "connected");
+        assert_eq!(connected["fetchedModels"][0], "local-model:latest");
+        assert_eq!(
+            server.await.unwrap(),
+            ["GET /api/tags HTTP/1.1", "POST /api/chat HTTP/1.1"]
+        );
+
+        let (endpoint, server) = serve_ollama_responses(&[(
+            "200 OK",
+            r#"{"models":[{"name":"another-model:latest"}]}"#,
+        )])
+        .await;
+        let missing = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "ollama".into(),
+            "local-model".into(),
+            None,
+            Some(endpoint),
+        )
+        .await
+        .unwrap();
+        assert_eq!(missing["success"], false);
+        assert_eq!(missing["status"], "invalid");
+        assert_eq!(missing["fetchedModels"][0], "another-model:latest");
+        assert_eq!(server.await.unwrap(), ["GET /api/tags HTTP/1.1"]);
+    }
+
+    #[tokio::test]
+    async fn unified_ai_connection_checks_custom_endpoints_and_maps_provider_errors() {
+        let (_dir, app) = test_app().await;
+
+        let (endpoint, success_server) =
+            serve_api_response("200 OK", r#"{"choices":[{"message":{"content":"OK"}}]}"#).await;
+        let success = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "custom-openai".into(),
+            "local-model".into(),
+            None,
+            Some(endpoint),
+        )
+        .await
+        .unwrap();
+        assert_eq!(success["success"], true);
+        assert_eq!(success["status"], "connected");
+        let request = success_server.await.unwrap().to_ascii_lowercase();
+        assert!(
+            request.starts_with("post /v1/chat/completions http/1.1"),
+            "unexpected request line: {}",
+            request.lines().next().unwrap_or_default()
+        );
+        assert!(request.contains("local-model"));
+
+        for (status, body, expected_status, expected_message) in [
+            (
+                "401 Unauthorized",
+                r#"{"error":{"message":"invalid api key"}}"#,
+                "invalid",
+                "Invalid API key",
+            ),
+            (
+                "404 Not Found",
+                r#"{"error":{"message":"model not found"}}"#,
+                "error",
+                "not found",
+            ),
+            (
+                "429 Too Many Requests",
+                r#"{"error":{"message":"rate limit exceeded"}}"#,
+                "error",
+                "Rate limit or quota",
+            ),
+            (
+                "503 Service Unavailable",
+                "provider unavailable",
+                "error",
+                "temporarily unavailable",
+            ),
+        ] {
+            let (endpoint, server) = serve_api_response(status, body).await;
+            let result = api_test_ai_connection(
+                app.handle().clone(),
+                app.state(),
+                "custom-openai".into(),
+                "local-model".into(),
+                None,
+                Some(endpoint),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result["success"], false, "{status}");
+            assert_eq!(result["status"], expected_status, "{status}");
+            assert!(
+                result["message"]
+                    .as_str()
+                    .unwrap()
+                    .to_ascii_lowercase()
+                    .contains(&expected_message.to_ascii_lowercase()),
+                "{status}: {}",
+                result["message"]
+            );
+            let request = server.await.unwrap().to_ascii_lowercase();
+            assert!(request.starts_with("post /v1/chat/completions http/1.1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn builtin_connection_check_reports_unknown_and_not_downloaded_models() {
+        let (_dir, app) = test_app().await;
+
+        let unknown = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "builtin-ai".into(),
+            "not-a-model".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(unknown["success"], false);
+        assert_eq!(unknown["status"], "invalid");
+        assert!(unknown["message"]
+            .as_str()
+            .unwrap()
+            .contains("not a recognized"));
+
+        let not_downloaded = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "builtin-ai".into(),
+            "qwen3.5:4b".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(not_downloaded["success"], false);
+        assert_eq!(not_downloaded["status"], "download_required");
+        assert!(not_downloaded["message"]
+            .as_str()
+            .unwrap()
+            .contains("Download required"));
+        assert!(not_downloaded["latencyMs"].as_u64().unwrap() == 0);
     }
 
     #[tokio::test]

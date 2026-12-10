@@ -28,20 +28,29 @@ mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingSta
 const notify = mock(() => {});
 mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));
 const trackCompletion = mock(async (..._args: Parameters<typeof originalAnalytics.default.trackSummaryGenerationCompleted>) => {});
+const trackCustomPrompt = mock(async (_length: number) => {});
 mock.module('../../src/lib/analytics', () => ({ default: {
-  trackBackendConnection() {}, trackSummaryGenerationStarted: async () => {},
+  trackBackendConnection() {}, trackSummaryGenerationStarted: async () => {}, trackCustomPromptUsed: trackCustomPrompt,
   trackSummaryGenerationCompleted: trackCompletion,
 } }));
 let startProcess: () => Promise<{ process_id: string }>;
 let getSummary: (meetingId: string) => Promise<SummaryProcessResponse>;
+let transcriptPage: { transcripts: Array<{ text: string; timestamp: string }>; total_count: number };
+let ollamaModels: unknown[];
+let builtinModelReady: boolean;
+let commandFailures: Map<string, Error>;
+let cancelResult: { cancelled: boolean } = { cancelled: true };
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
+  const failure = commandFailures.get(command);
+  if (failure) throw failure;
   if (command === 'api_get_meetings') return [];
   if (command === 'doodle_sync') return null;
   if (command === 'api_get_summary') return getSummary(args!.meetingId as string);
-  if (command === 'api_get_meeting_transcripts') return { transcripts: [{ text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1 };
-  if (command === 'get_ollama_models') return [{ name: 'test' }];
+  if (command === 'api_get_meeting_transcripts') return transcriptPage;
+  if (command === 'get_ollama_models') return ollamaModels;
+  if (command === 'builtin_ai_is_model_ready') return builtinModelReady;
   if (command === 'api_process_transcript') return startProcess();
-  if (command === 'api_cancel_summary') return { cancelled: true };
+  if (command === 'api_cancel_summary') return cancelResult;
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
@@ -58,6 +67,10 @@ const response = (overrides: Partial<SummaryProcessResponse> = {}): SummaryProce
   data: null, error: null, meetingName: 'Meeting A', ...overrides,
 });
 let configuredModel = 'test';
+let configuredProvider: 'ollama' | 'builtin-ai' = 'ollama';
+let modelConfigLoading = false;
+const openModelSettings = mock(() => {});
+const updateMeeting = mock(async () => {});
 let state: ReturnType<typeof useSummaryGeneration>;
 function Status({ initialSummary, meetingId = 'meeting-a' }: {
   initialSummary: SummaryProcessResponse; meetingId?: string;
@@ -66,9 +79,10 @@ function Status({ initialSummary, meetingId = 'meeting-a' }: {
   const [title, updateMeetingTitle] = useState('Original title');
   state = useSummaryGeneration({
     meeting: { id: meetingId, created_at: '2026-09-01T00:00:00Z' },
-    transcripts: [], modelConfig: { provider: 'ollama', model: configuredModel, whisperModel: 'base' },
-    isModelConfigLoading: false, selectedTemplate: 'daily_standup',
+    transcripts: [], modelConfig: { provider: configuredProvider, model: configuredModel, whisperModel: 'base' },
+    isModelConfigLoading: modelConfigLoading, selectedTemplate: 'daily_standup',
     setAiSummary, updateMeetingTitle, initialSummary,
+    onOpenModelSettings: openModelSettings, onMeetingUpdated: updateMeeting,
   });
   return <output>{state.summaryStatus}:{state.summaryError}:{title}:{JSON.stringify(summary)}</output>;
 }
@@ -85,7 +99,11 @@ beforeEach(() => {
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   });
   renderer = undefined as unknown as ReactTestRenderer;
-  configuredModel = 'test';
+  configuredModel = 'test'; configuredProvider = 'ollama'; modelConfigLoading = false;
+  transcriptPage = { transcripts: [{ text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1 };
+  ollamaModels = [{ name: 'test' }]; builtinModelReady = true; commandFailures = new Map();
+  cancelResult = { cancelled: true };
+  openModelSettings.mockClear(); updateMeeting.mockClear(); trackCustomPrompt.mockClear();
   timers.clear(); notify.mockClear(); trackCompletion.mockClear(); invoke.mockClear();
   getSummary = async () => response();
   startProcess = async () => ({ process_id: 'attempt-a' });
@@ -234,6 +252,65 @@ describe('summary state restored when returning to a meeting', () => {
     expect(timers.size).toBe(0);
   });
 
+  test('exposes readable status labels and handles a stop request while no process is active', async () => {
+    await show(response({ status: 'idle', start: null }));
+    expect([
+      state.getSummaryStatusMessage('processing'),
+      state.getSummaryStatusMessage('summarizing'),
+      state.getSummaryStatusMessage('regenerating'),
+      state.getSummaryStatusMessage('completed'),
+      state.getSummaryStatusMessage('error'),
+      state.getSummaryStatusMessage('idle'),
+    ]).toEqual([
+      'Processing transcript...', 'Generating summary...', 'Regenerating summary...',
+      'Summary completed', 'Error generating summary', '',
+    ]);
+    await act(async () => state.handleStopGeneration());
+    expect(state.summaryStatus).toBe('idle');
+    expect(notify).toHaveBeenCalledWith('Summary generation stopped', expect.any(Object));
+    expect(invoke).not.toHaveBeenCalledWith('api_cancel_summary', expect.anything());
+  });
+
+  test('keeps a live process polling when stop is rejected or reports that it is finishing', async () => {
+    await show(response());
+    cancelResult = { cancelled: false };
+    await act(async () => state.handleStopGeneration());
+    expect(state.summaryStatus).toBe('processing');
+    expect(notify).toHaveBeenCalledWith('Summary is already finishing', expect.any(Object));
+    expect(timers.size).toBe(1);
+
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      commandFailures.set('api_cancel_summary', new Error('cancel command failed'));
+      await act(async () => state.handleStopGeneration());
+      expect(notify).toHaveBeenCalledWith('Failed to stop summary generation', expect.any(Object));
+      expect(timers.size).toBe(1);
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  test('marks completed responses with no usable notes as a retryable failure', async () => {
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    getSummary = async () => response({ status: 'completed', data: { markdown: '   ' } });
+    await tick();
+    expect(state.summaryStatus).toBe('error');
+    expect(state.summaryError).toBe('Summary generation completed without visible content. Please retry.');
+    expect(trackCompletion.mock.calls[0]?.[4]).toBe('empty_result');
+    expect(timers.size).toBe(0);
+  });
+
+  test('rejects regeneration when the meeting has no saved transcript lines', async () => {
+    transcriptPage = { transcripts: [], total_count: 0 };
+    await show(response({ status: 'completed', data: { markdown: 'Existing notes' } }));
+    await act(async () => state.handleRegenerateSummary());
+    expect(notify).toHaveBeenCalledWith('No transcripts available for summary regeneration');
+    expect(invoke).not.toHaveBeenCalledWith('api_process_transcript', expect.anything());
+    expect(text()).toContain('Existing notes');
+  });
+
   test('a late completion from meeting A cannot change meeting B', async () => {
     let resolve!: (value: SummaryProcessResponse) => void;
     getSummary = () => new Promise(done => { resolve = done; });
@@ -286,5 +363,77 @@ describe('summary state restored when returning to a meeting', () => {
     await tick();
     expect(state.summaryStatus).toBe('completed');
     expect(text()).toContain('Finished summary');
+  });
+
+  test('preflight handles loading configuration, empty transcripts, and transcript read failures', async () => {
+    modelConfigLoading = true;
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    expect(notify).toHaveBeenCalledWith('Loading model configuration, please wait...');
+    expect(invoke).not.toHaveBeenCalledWith('api_get_meeting_transcripts', expect.anything());
+
+    modelConfigLoading = false;
+    transcriptPage = { transcripts: [], total_count: 0 };
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    expect(state.summaryError).toBe('No transcripts available for summary');
+
+    commandFailures.set('api_get_meeting_transcripts', new Error('Database unavailable'));
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    expect(state.summaryError).toBe('No transcripts available for summary');
+    expect(notify).toHaveBeenCalledWith('Failed to fetch transcripts for summary generation');
+  });
+
+  test('preflight rejects unavailable Ollama and built-in model configurations', async () => {
+    ollamaModels = [];
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    expect(state.summaryError).toBe('No Ollama models found. Please download gemma3:1b from Model Settings.');
+
+    configuredProvider = 'builtin-ai';
+    configuredModel = '';
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    expect(state.summaryError).toBe('No built-in AI model selected. Please select a model in settings.');
+    expect(openModelSettings).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalledWith('builtin_ai_is_model_ready', expect.anything());
+
+    configuredModel = 'qwen3.5:4b';
+    builtinModelReady = false;
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    expect(state.summaryError).toBe('Built-in AI model is not ready. Please check model settings.');
+    expect(openModelSettings).toHaveBeenCalledTimes(2);
+  });
+
+  test('generation failures retain a useful message and finish prompt analytics once', async () => {
+    await show(response({ status: 'idle', start: null }));
+    startProcess = async () => { throw new Error('Provider rejected the prompt'); };
+    await act(async () => state.handleGenerateSummary('  Focus on decisions  '));
+
+    expect(state.summaryStatus).toBe('error');
+    expect(state.summaryError).toBe('Provider rejected the prompt');
+    expect(trackCustomPrompt).toHaveBeenCalledWith('Focus on decisions'.length);
+    expect(trackCompletion.mock.calls[0]?.slice(0, 3)).toEqual(['ollama', 'test', false]);
+    expect(trackCompletion.mock.calls[0]?.[4]).toBe('generation_error');
+  });
+
+  test('completed polling updates the title, refreshes the meeting and tracks fallback output', async () => {
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    getSummary = async () => response({
+      status: 'completed',
+      data: { markdown: 'Generated notes', MeetingName: 'Renamed meeting', normalization_fallback: true },
+    });
+    await tick();
+
+    expect(state.summaryStatus).toBe('completed');
+    expect(text()).toContain('Generated notes');
+    expect(text()).toContain('Renamed meeting');
+    expect(updateMeeting).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith('Summary generated with fallback', expect.any(Object));
+    expect(trackCompletion.mock.calls[0]?.slice(0, 3)).toEqual(['ollama', 'test', true]);
+    expect(trackCompletion.mock.calls[0]?.[4]).toBe('fallback');
   });
 });

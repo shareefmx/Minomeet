@@ -642,6 +642,229 @@ async fn normalize_markdown_to_english(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn serve_completions(
+        contents: Vec<&'static str>,
+    ) -> (String, tokio::task::JoinHandle<Vec<serde_json::Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::with_capacity(contents.len());
+            for content in contents {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if let Some(header_end) = request
+                        .windows(4)
+                        .position(|window| window == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= header_end + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                let header_end = request
+                    .windows(4)
+                    .position(|window| window == b"\r\n\r\n")
+                    .expect("HTTP request headers");
+                let headers = String::from_utf8_lossy(&request[..header_end]);
+                let content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                let body = &request[header_end + 4..header_end + 4 + content_length];
+                requests.push(serde_json::from_slice(body).unwrap());
+
+                let response_body = serde_json::json!({
+                    "choices": [{"message": {"content": content}}]
+                })
+                .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                    response_body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    fn test_template() -> Template {
+        crate::summary::templates::get_template("standard_meeting").unwrap()
+    }
+
+    async fn generate_test_summary(
+        endpoint: &str,
+        text: &str,
+        token_threshold: usize,
+        summary_language: Option<&str>,
+        detected_transcript_language: Option<&str>,
+        cached_english: Option<&str>,
+        cancellation_token: Option<&CancellationToken>,
+    ) -> Result<GeneratedMeetingSummary, String> {
+        generate_meeting_summary(
+            &Client::new(),
+            &LLMProvider::CustomOpenAI,
+            "coverage-test-model",
+            "",
+            text,
+            "",
+            "standard_meeting",
+            &test_template(),
+            token_threshold,
+            None,
+            Some(endpoint),
+            None,
+            None,
+            None,
+            None,
+            cancellation_token,
+            summary_language,
+            detected_transcript_language,
+            cached_english,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn short_english_summary_runs_final_report_once() {
+        let (endpoint, server) = serve_completions(vec!["# Planning\n\n**Summary**\nAgree on scope."]).await;
+        let result = generate_test_summary(
+            &endpoint,
+            "We agreed on the project scope.",
+            4096,
+            Some("en"),
+            Some("en"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let requests = server.await.unwrap();
+
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0]["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("<transcript_chunks>"));
+        assert_eq!(result.final_markdown, "# Planning\n\n**Summary**\nAgree on scope.");
+        assert_eq!(result.successful_chunk_count, 1);
+        assert!(!result.normalization_fallback);
+    }
+
+    #[tokio::test]
+    async fn long_summary_chunks_combines_and_normalizes_transcript() {
+        let (endpoint, server) = serve_completions(vec![
+            "First chunk decisions.",
+            "Second chunk actions.",
+            "Combined decisions and actions.",
+            "# Project Review\n\n**Summary**\nThe team agreed on the release plan.",
+            "# Project Review\n\n**Summary**\nThe team agreed on the release plan.",
+        ])
+        .await;
+        let transcript = "Project release discussion. ".repeat(100);
+        let result = generate_test_summary(
+            &endpoint,
+            &transcript,
+            900,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let requests = server.await.unwrap();
+
+        assert_eq!(requests.len(), 5);
+        assert!(requests[0]["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("<transcript_chunk>"));
+        assert!(requests[2]["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("<summaries>"));
+        assert!(requests[3]["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("<transcript_chunks>"));
+        assert!(requests[4]["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Convert the following Markdown document into English"));
+        assert_eq!(result.successful_chunk_count, 2);
+        assert_eq!(result.english_markdown, result.final_markdown);
+        assert!(!result.normalization_fallback);
+    }
+
+    #[tokio::test]
+    async fn cached_english_summary_only_calls_translation_provider() {
+        let (endpoint, server) = serve_completions(vec!["# Reunion\n\n**Summary**\nLe projet est prêt."]).await;
+        let result = generate_test_summary(
+            &endpoint,
+            "The project is ready.",
+            4096,
+            Some("fr"),
+            Some("en"),
+            Some("# Project\n\n**Summary**\nThe project is ready."),
+            None,
+        )
+        .await
+        .unwrap();
+        let requests = server.await.unwrap();
+
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Translate the provided Markdown document into French"));
+        assert_eq!(result.successful_chunk_count, 1);
+        assert_eq!(result.english_markdown, "# Project\n\n**Summary**\nThe project is ready.");
+        assert!(result.final_markdown.contains("Le projet est prêt."));
+    }
+
+    #[tokio::test]
+    async fn cancelled_summary_does_not_contact_provider() {
+        let token = CancellationToken::new();
+        token.cancel();
+        let result = generate_test_summary(
+            "http://127.0.0.1:1/v1",
+            "Transcript.",
+            4096,
+            None,
+            None,
+            None,
+            Some(&token),
+        )
+        .await;
+
+        assert_eq!(result, Err("Summary generation was cancelled".to_string()));
+    }
 
     #[test]
     fn chunk_text_preserves_content_after_early_sentence_boundary() {

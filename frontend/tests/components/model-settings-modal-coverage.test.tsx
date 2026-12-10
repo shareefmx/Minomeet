@@ -263,4 +263,137 @@ describe('ModelSettingsModal provider configuration', () => {
     expect(calls.map(call => call.command)).toContain('open_external_url');
     act(() => missing.renderer.unmount());
   });
+
+  it('loads built-in models on demand, selects an available model, and surfaces loader failure', async () => {
+    results.set('builtin_ai_list_models', [{ name: 'qwen3.5:4b', status: { type: 'available' } }]);
+    const state = await mount({ provider: 'openai', model: 'gpt-4o', whisperModel: 'base' });
+    await act(async () => state.renderer.root.findByProps({ role: 'provider-select' }).props.onValueChange('builtin-ai'));
+    await act(async () => { await Promise.resolve(); });
+    expect(calls.map(call => call.command)).toContain('builtin_ai_list_models');
+    act(() => state.renderer.root.findByProps({ title: 'select-built-in' }).props.onClick());
+    await act(async () => click(state.renderer, 'Save'));
+    expect(state.saved.at(-1)).toMatchObject({ provider: 'builtin-ai', model: 'qwen3.5:4b' });
+    act(() => state.renderer.unmount());
+
+    failures.set('builtin_ai_list_models', new Error('local model service unavailable'));
+    const unavailable = await mount({ provider: 'openai', model: 'gpt-4o', whisperModel: 'base' });
+    await act(async () => unavailable.renderer.root.findByProps({ role: 'provider-select' }).props.onValueChange('builtin-ai'));
+    await act(async () => { await Promise.resolve(); });
+    expect(toasts).toContainEqual({ kind: 'error', message: 'Failed to load Built-in AI models', options: undefined });
+    act(() => unavailable.renderer.unmount());
+  });
+
+  it('falls back to configured model choices when cloud model discovery fails', async () => {
+    failures.set('get_openai_models', new Error('provider model catalog unavailable'));
+    const state = await mount({ provider: 'openai', model: 'gpt-4o', apiKey: 'test-provider-key', whisperModel: 'base' });
+    await act(async () => { await Promise.resolve(); });
+    expect(calls.map(call => call.command)).toContain('get_openai_models');
+    expect(text(state.renderer.root)).toContain('gpt-4o');
+    act(() => state.renderer.unmount());
+  });
+
+  it('shows, unlocks, edits, and re-locks a saved provider API key', async () => {
+    const state = await mount({ provider: 'openai', model: 'gpt-4o', apiKey: 'saved-key', whisperModel: 'base' });
+    const keyInput = () => state.renderer.root.findAllByType('input').find(input => input.props.placeholder === 'Enter your API key')!;
+    expect(keyInput().props.type).toBe('password');
+    expect(keyInput().props.disabled).toBe(true);
+
+    const overlay = state.renderer.root.findAllByType('div').find(node => node.props.className?.includes('cursor-not-allowed'))!;
+    act(() => overlay.props.onClick());
+    const unlock = state.renderer.root.findByProps({ title: 'Unlock to edit' });
+    expect(unlock.props.className).toContain('animate-vibrate');
+
+    act(() => unlock.props.onClick());
+    expect(keyInput().props.disabled).toBe(false);
+    changeInputBy(state.renderer, input => input.props.placeholder === 'Enter your API key', 'replacement-key');
+    const visibility = state.renderer.root.findAllByType('button').find(button => button.props.size === 'icon' && !button.props.title)!;
+    act(() => visibility.props.onClick());
+    expect(keyInput().props.type).toBe('text');
+    act(() => visibility.props.onClick());
+    expect(keyInput().props.type).toBe('password');
+
+    await act(async () => click(state.renderer, 'Save'));
+    expect(state.saved[0]?.apiKey).toBe('replacement-key');
+    expect(state.renderer.root.findByProps({ title: 'Lock to prevent editing' })).toBeTruthy();
+    act(() => state.renderer.unmount());
+  });
+
+  it('loads cloud provider models with keys and keeps fallback choices when a catalog fails', async () => {
+    const state = await mount({ provider: 'claude', model: '', apiKey: 'claude-test-key', whisperModel: 'base' });
+    await act(async () => { await Promise.resolve(); });
+    expect(calls.find(call => call.command === 'get_anthropic_models')?.args).toEqual({ apiKey: 'claude-test-key' });
+    expect(state.renderer.root.findByProps({ 'data-model': 'claude-sonnet-4-5' })).toBeTruthy();
+
+    act(() => state.renderer.root.findByProps({ role: 'provider-select' }).props.onValueChange('groq'));
+    await act(async () => { await Promise.resolve(); });
+    expect(calls.find(call => call.command === 'get_groq_models')?.args).toEqual({ apiKey: 'claude-test-key' });
+    expect(state.renderer.root.findByProps({ 'data-model': 'llama-3.3-70b-versatile' })).toBeTruthy();
+    act(() => state.renderer.root.findByProps({ role: 'provider-select' }).props.onValueChange('openai'));
+    await act(async () => { await Promise.resolve(); });
+    expect(state.renderer.root.findByProps({ 'data-model': 'gpt-4o' })).toBeTruthy();
+    act(() => state.renderer.unmount());
+
+    failures.set('get_anthropic_models', new Error('Anthropic catalog unavailable'));
+    const fallback = await mount({ provider: 'claude', model: 'claude-sonnet-4-5-20250929', apiKey: 'claude-test-key', whisperModel: 'base' });
+    await act(async () => { await Promise.resolve(); });
+    expect(text(fallback.renderer.root)).toContain('claude-sonnet-4-5-20250929');
+    act(() => fallback.renderer.unmount());
+  });
+
+  it('downloads a recommended Ollama model, reports duplicate downloads, and renders in-progress model state', async () => {
+    results.set('get_ollama_models', []);
+    const state = await mount({ provider: 'ollama', model: '', whisperModel: 'base' });
+    await act(async () => click(state.renderer, 'Download gemma3:1b (Recommended, ~800MB)'));
+    expect(calls.find(call => call.command === 'pull_ollama_model')?.args).toEqual({ modelName: 'gemma3:1b', endpoint: null });
+    expect(calls.filter(call => call.command === 'get_ollama_models')).toHaveLength(2);
+    expect(state.saved).toHaveLength(0);
+    act(() => state.renderer.unmount());
+
+    downloadActive = true;
+    downloadProgress = 42.4;
+    results.set('get_ollama_models', [{ id: 'gemma', name: 'gemma3:1b', size: '800 MB', modified: 'today' }]);
+    const downloading = await mount({ provider: 'ollama', model: 'qwen3:latest', whisperModel: 'base' });
+    expect(text(downloading.renderer.root)).toContain('Downloading...');
+    expect(text(downloading.renderer.root)).toContain('42%');
+    const modelRow = downloading.renderer.root.findAllByType('div').find(node =>
+      node.props.className?.includes('bg-card') && text(node).includes('gemma3:1b')
+    )!;
+    act(() => modelRow.props.onClick());
+    expect(text(downloading.renderer.root)).toContain('qwen3:latest');
+    act(() => downloading.renderer.unmount());
+  });
+
+  it('shows Ollama installation guidance when the recommended model cannot be downloaded', async () => {
+    results.set('get_ollama_models', []);
+    failures.set('pull_ollama_model', new Error('Ollama is not installed'));
+    const state = await mount({ provider: 'ollama', model: '', whisperModel: 'base' });
+    await act(async () => click(state.renderer, 'Download gemma3:1b (Recommended, ~800MB)'));
+    expect(toasts.some(item => item.kind === 'error' && item.message === 'Ollama is not installed')).toBe(true);
+    expect(text(state.renderer.root)).toContain('Ollama is not installed or not running');
+    await act(async () => click(state.renderer, 'Download Ollama'));
+    expect(calls.some(call => call.command === 'open_external_url')).toBe(true);
+    act(() => state.renderer.unmount());
+  });
+
+  it('loads persisted custom OpenAI configuration and preserves the current screen on fetch errors', async () => {
+    results.set('api_get_model_config', { provider: 'custom-openai', model: '', whisperModel: 'base' });
+    results.set('api_get_custom_openai_config', {
+      endpoint: 'http://127.0.0.1:8000/v1', model: 'local-chat', apiKey: 'local-secret',
+      maxTokens: 1024, temperature: 0.2, topP: 0.7,
+    });
+    const state = await mount({ provider: 'ollama', model: '', whisperModel: 'base' }, false);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(state.renderer.root.findByProps({ id: 'custom-endpoint' }).props.value).toBe('http://127.0.0.1:8000/v1');
+    expect(state.renderer.root.findByProps({ id: 'custom-model' }).props.value).toBe('local-chat');
+    await act(async () => click(state.renderer, 'Save'));
+    expect(state.saved[0]).toMatchObject({ customOpenAIModel: 'local-chat', maxTokens: 1024, temperature: 0.2, topP: 0.7 });
+    act(() => state.renderer.unmount());
+
+    failures.set('api_get_model_config', new Error('Model config store unavailable'));
+    failures.set('api_get_auto_generate_setting', new Error('Settings store unavailable'));
+    const fallback = await mount({ provider: 'openai', model: 'gpt-4o', whisperModel: 'base' }, false);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(text(fallback.renderer.root)).toContain('Model Settings');
+    act(() => fallback.renderer.unmount());
+  });
 });

@@ -1085,6 +1085,112 @@ fn merge_chunk_extractions(chunks: &[(usize, ChunkMapExtraction)]) -> ChunkMapEx
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn serve_chat_completion(content: &str) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let content = content.to_string();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+            }
+            let captured = String::from_utf8_lossy(&request).into_owned();
+            let body = serde_json::json!({
+                "choices": [{"message": {"content": content}}]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            captured
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    async fn serve_map_reduce_completions(
+        map_content: &'static str,
+        reduce_content: &'static str,
+        request_count: usize,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::with_capacity(request_count);
+            for _ in 0..request_count {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let body_len = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= header_end + 4 + body_len {
+                            break;
+                        }
+                    }
+                }
+                let captured = String::from_utf8_lossy(&request).into_owned();
+                let response_content = if captured.contains("Extract structured facts from this transcript chunk") {
+                    map_content
+                } else {
+                    reduce_content
+                };
+                let body = serde_json::json!({
+                    "choices": [{"message": {"content": response_content}}]
+                })
+                .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+                requests.push(captured);
+            }
+            requests
+        });
+        (format!("http://{address}/v1"), server)
+    }
 
     async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
         let dir = tempfile::tempdir().unwrap();
@@ -1555,5 +1661,162 @@ mod tests {
             .lock()
             .unwrap()
             .contains_key("mom-unconfigured-coverage"));
+    }
+
+    #[tokio::test]
+    async fn generate_command_uses_custom_openai_response_and_keeps_grounded_fields() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        let model_content = serde_json::json!({
+            "title": "Migration Review",
+            "attendees": ["Alex", "Morgan"],
+            "summary": "The team approved a database migration and reviewed query latency.",
+            "keyDecisions": ["D-01: Approved the database migration"],
+            "actionItems": [{
+                "owner": "Morgan",
+                "task": "Run backup validation",
+                "due": "Tomorrow",
+                "notes": "Before deployment"
+            }],
+            "discussionHighlights": ["Reviewed query latency"],
+            "nextSteps": ["Notify support"],
+            "sectionsData": {
+                "key-decisions": ["raw decision"],
+                "action-items": []
+            }
+        })
+        .to_string();
+        let (endpoint, server) = serve_chat_completion(&model_content).await;
+        sqlx::query(
+            "INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) \
+             VALUES ('1', 'custom-openai', 'local-coverage-model', 'large-v3', ?) \
+             ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, ollamaEndpoint = excluded.ollamaEndpoint",
+        )
+        .bind(&endpoint)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let result = api_generate_structured_mom(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            Some("mom-custom-openai-coverage".into()),
+            vec![
+                TranscriptInputSegment {
+                    time: Some("00:01".into()),
+                    speaker: Some("Alex".into()),
+                    text: "We approved the database migration after reviewing query latency.".into(),
+                },
+                TranscriptInputSegment {
+                    time: Some("00:12".into()),
+                    speaker: Some("Morgan".into()),
+                    text: "I will run backup validation tomorrow before deployment and notify support.".into(),
+                },
+            ],
+            Some("Weekly Review".into()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("English".into()),
+            None,
+        )
+        .await
+        .unwrap();
+
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/chat/completions http/1.1"));
+        assert!(request.contains("local-coverage-model"));
+        assert_eq!(result.title, "Migration Review");
+        assert_eq!(result.attendees, vec!["Alex", "Morgan"]);
+        assert!(!result.used_fallback);
+        assert_eq!(
+            result.key_decisions,
+            vec!["D-01: Approved the database migration"]
+        );
+        assert_eq!(result.action_items.len(), 1);
+        assert_eq!(result.action_items[0].owner, "Morgan");
+        assert_eq!(result.action_items[0].due, "Tomorrow");
+        assert_eq!(result.discussion_highlights, vec!["Reviewed query latency"]);
+        assert_eq!(result.next_steps, vec!["Notify support"]);
+        assert_eq!(
+            result.sections_data["key-decisions"][0],
+            result.key_decisions[0]
+        );
+        assert_eq!(
+            result.sections_data["action-items"][0]["task"],
+            "Run backup validation"
+        );
+        assert!(result.ai_error.is_none());
+        assert!(!get_mom_jobs()
+            .lock()
+            .unwrap()
+            .contains_key("mom-custom-openai-coverage"));
+    }
+
+    #[tokio::test]
+    async fn generate_command_map_reduces_long_transcripts_before_writing_grounded_mom() {
+        let _health_guard = crate::summary::ai_provider_store::AI_HEALTH_TEST_LOCK.lock().await;
+        crate::summary::ai_provider_store::clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        let transcript_text = "We agreed to migrate database clusters by December 12 and archive legacy buckets.";
+        let transcript: Vec<_> = (0..250)
+            .map(|_| TranscriptInputSegment {
+                time: Some("00:05".into()),
+                speaker: Some("Alice".into()),
+                text: transcript_text.into(),
+            })
+            .collect();
+        let full_text = format_transcript_for_mom(&transcript);
+        let expected_map_requests = chunk_text(&full_text, 2500, 150).len();
+        assert!(rough_token_count(&full_text) > 3500);
+        let map_content = r#"{"participants":["Alice"],"topics":["Database migration"],"decisions":["Approve database migration by December 12"],"actions":[],"highlights":["Archive legacy buckets"],"nextSteps":["Complete migration"]}"#;
+        let reduce_content = r#"{"title":"Database Migration Review","attendees":["Alice"],"summary":"The team agreed to migrate database clusters by December 12 and archive legacy buckets.","keyDecisions":["D-01: Approve the database migration by December 12"],"actionItems":[],"discussionHighlights":["The legacy buckets will be archived."],"nextSteps":["Complete the migration."],"sectionsData":{"exec-summary":"The team agreed to migrate database clusters by December 12.","key-decisions":["D-01: Approve the database migration by December 12"]}}"#;
+        let (endpoint, server) = serve_map_reduce_completions(
+            map_content,
+            reduce_content,
+            expected_map_requests + 1,
+        )
+        .await;
+        sqlx::query(
+            "INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) \
+             VALUES ('1', 'custom-openai', 'coverage-map-reduce-model', 'large-v3', ?) \
+             ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, ollamaEndpoint = excluded.ollamaEndpoint",
+        )
+        .bind(&endpoint)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let result = api_generate_structured_mom(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            Some("mom-map-reduce-coverage".into()),
+            transcript,
+            Some("Quarterly Migration".into()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("English".into()),
+            None,
+        )
+        .await
+        .unwrap();
+        let requests = server.await.unwrap();
+        let map_requests = requests
+            .iter()
+            .filter(|request| request.contains("Extract structured facts from this transcript chunk"))
+            .count();
+        assert_eq!(map_requests, expected_map_requests);
+        assert_eq!(requests.len(), expected_map_requests + 1);
+        assert_eq!(result.title, "Database Migration Review");
+        assert!(!result.used_fallback);
+        assert!(result.key_decisions.iter().any(|d| d.contains("December 12")));
+        assert!(!result.attendees.is_empty());
+        crate::summary::ai_provider_store::clear_cached_health_state();
     }
 }

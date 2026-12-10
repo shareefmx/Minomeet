@@ -1890,7 +1890,11 @@ pub async fn is_import_in_progress_command() -> bool {
 mod tests {
     use super::*;
     use std::io::Write;
+    use tauri::{Listener, Manager};
+    use tauri_plugin_store::StoreExt;
     use tempfile::tempdir;
+
+    static IMPORT_JOB_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn test_active_job(job_id: &str, last_payload: Option<ImportProgressPayload>, file: Option<PathBuf>) -> Arc<ActiveJobHandle> {
         Arc::new(ActiveJobHandle {
@@ -2054,6 +2058,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn configured_import_model_resolves_matching_provider_and_safe_defaults() {
+        let dir = tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+
+        assert_eq!(
+            get_configured_model(app.handle(), "parakeet").await.unwrap(),
+            DEFAULT_PARAKEET_MODEL
+        );
+        assert_eq!(
+            get_configured_model(app.handle(), "whisper").await.unwrap(),
+            DEFAULT_WHISPER_MODEL
+        );
+
+        let app_state = app.state::<AppState>();
+        let pool = app_state.db_manager.pool();
+        crate::database::repositories::setting::SettingsRepository::save_transcript_config(
+            pool, "parakeet", "parakeet-custom",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            get_configured_model(app.handle(), "parakeet").await.unwrap(),
+            "parakeet-custom"
+        );
+
+        crate::database::repositories::setting::SettingsRepository::save_transcript_config(
+            pool, "localWhisper", "whisper-small",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            get_configured_model(app.handle(), "whisper").await.unwrap(),
+            "whisper-small"
+        );
+        assert_eq!(
+            get_configured_model(app.handle(), "parakeet").await.unwrap(),
+            DEFAULT_PARAKEET_MODEL
+        );
+    }
+
+    #[tokio::test]
     async fn test_await_cancellable_returns_results_errors_and_observes_late_cancellation() {
         let token = Arc::new(AtomicBool::new(false));
         assert_eq!(
@@ -2092,6 +2144,240 @@ mod tests {
                 .to_string()
                 .contains("Import cancelled")
         );
+    }
+
+    #[tokio::test]
+    async fn import_pipeline_stops_for_missing_source_and_pre_cancelled_jobs() {
+        let app = tauri::test::mock_app();
+        let missing = test_active_job("missing-source", None, None);
+        let error = run_import_pipeline(
+            app.handle().clone(),
+            missing,
+            "/definitely/missing/minomeet-import.wav".into(),
+            "Missing source".into(),
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("Source file not found"));
+
+        let dir = tempdir().unwrap();
+        let wav = dir.path().join("cancel-before-workspace.wav");
+        write_test_wav(&wav, 16_000, 160);
+        let cancelled = test_active_job("pre-cancelled", None, None);
+        cancelled.cancellation_token.store(true, Ordering::SeqCst);
+        let error = run_import_pipeline(
+            app.handle().clone(),
+            cancelled.clone(),
+            wav.to_string_lossy().into_owned(),
+            "Cancelled source".into(),
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("Import cancelled"));
+        assert!(cancelled.meeting_folder.lock().unwrap().is_none());
+        assert_eq!(
+            cancelled
+                .last_payload
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .stage,
+            "preparing"
+        );
+    }
+
+    #[tokio::test]
+    async fn silent_audio_import_copies_media_persists_meeting_and_emits_progress() {
+        let dir = tempdir().unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        app.manage(crate::state::AppState { db_manager: db });
+
+        let recordings = dir.path().join("recordings");
+        let mut preferences = crate::audio::recording_preferences::RecordingPreferences::default();
+        preferences.save_folder = recordings.clone();
+        let store = app.store("recording_preferences.json").unwrap();
+        store.set("preferences", serde_json::to_value(preferences).unwrap());
+        store.save().unwrap();
+
+        let source = dir.path().join("silent-source.wav");
+        write_test_wav(&source, 16_000, 32_000);
+        let progress = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let progress_sink = Arc::clone(&progress);
+        app.handle().listen("import-progress", move |event| {
+            if let Ok(payload) = serde_json::from_str::<ImportProgressPayload>(event.payload()) {
+                progress_sink.lock().unwrap().push(payload.overall_percent);
+            }
+        });
+        let saved = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let saved_sink = Arc::clone(&saved);
+        app.handle().listen("import-saved", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                saved_sink.lock().unwrap().push(payload);
+            }
+        });
+
+        let job = test_active_job("silent-import", None, None);
+        let result = run_import_pipeline(
+            app.handle().clone(),
+            job.clone(),
+            source.to_string_lossy().into_owned(),
+            "Silent product review".into(),
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.title, "Silent product review");
+        assert_eq!(result.segments_count, 0);
+        assert_eq!(result.summary_status, "skipped");
+        assert_eq!(result.warning, None);
+        assert_eq!(result.duration_seconds, 2.0);
+        let meeting_folder = job.meeting_folder.lock().unwrap().clone().unwrap();
+        assert!(meeting_folder.starts_with(&recordings));
+        assert_eq!(
+            std::fs::read(meeting_folder.join("audio.wav")).unwrap(),
+            std::fs::read(&source).unwrap()
+        );
+        assert!(meeting_folder.join("transcripts.json").exists());
+        assert!(meeting_folder.join("metadata.json").exists());
+        let meeting_id = job.meeting_id.lock().unwrap().clone().unwrap();
+        assert_eq!(meeting_id, result.meeting_id);
+
+        let app_state = app.state::<crate::state::AppState>();
+        let pool = app_state.db_manager.pool();
+        let title: String = sqlx::query_scalar("SELECT title FROM meetings WHERE id = ?")
+            .bind(&meeting_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(title, "Silent product review");
+        let transcript_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+                .bind(&meeting_id)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            transcript_count, 1,
+            "silent import keeps its placeholder transcript row"
+        );
+
+        let progress = progress.lock().unwrap();
+        assert!(!progress.is_empty());
+        assert!(progress.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(progress.iter().all(|percent| *percent < 100));
+        let saved = saved.lock().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["meetingId"], meeting_id);
+        assert_eq!(saved[0]["segmentCount"], 0);
+        assert_eq!(saved[0]["hasSpeech"], false);
+    }
+
+    #[tokio::test]
+    async fn silent_video_import_extracts_audio_and_persists_the_meeting() {
+        let dir = tempdir().unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        app.manage(crate::state::AppState { db_manager: db });
+
+        let recordings = dir.path().join("recordings");
+        let mut preferences = crate::audio::recording_preferences::RecordingPreferences::default();
+        preferences.save_folder = recordings.clone();
+        let store = app.store("recording_preferences.json").unwrap();
+        store.set("preferences", serde_json::to_value(preferences).unwrap());
+        store.save().unwrap();
+
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/import/video_silent_2s.mp4");
+        let stages = Arc::new(Mutex::new(Vec::<String>::new()));
+        let stage_sink = Arc::clone(&stages);
+        app.handle().listen("import-progress", move |event| {
+            if let Ok(payload) = serde_json::from_str::<ImportProgressPayload>(event.payload()) {
+                stage_sink.lock().unwrap().push(payload.stage);
+            }
+        });
+
+        let job = test_active_job("silent-video-import", None, None);
+        let result = run_import_pipeline(
+            app.handle().clone(),
+            job.clone(),
+            source.to_string_lossy().into_owned(),
+            "Silent video review".into(),
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.title, "Silent video review");
+        assert_eq!(result.segments_count, 0);
+        assert_eq!(result.summary_status, "skipped");
+        assert!((1.9..=2.1).contains(&result.duration_seconds));
+        assert!(stages
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|stage| stage == "extracting_audio"));
+
+        let meeting_folder = job.meeting_folder.lock().unwrap().clone().unwrap();
+        let extracted_audio = std::fs::read(meeting_folder.join("audio.wav")).unwrap();
+        assert!(extracted_audio.starts_with(b"RIFF"));
+        assert!(extracted_audio.len() > 1_000);
+        assert!(meeting_folder.join("transcripts.json").exists());
+        assert!(meeting_folder.join("metadata.json").exists());
     }
 
     #[test]
@@ -3097,6 +3383,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_import_job_status_targeted_and_global_cancellation_clean_temp_files() {
+        let _guard = IMPORT_JOB_TEST_LOCK.lock().await;
         let dir = tempdir().unwrap();
         let first_file = dir.path().join("first.part");
         let second_file = dir.path().join("second.part");
@@ -3136,6 +3423,155 @@ mod tests {
         let mut jobs = ACTIVE_IMPORT_JOBS.lock().unwrap();
         jobs.remove("job-active");
         jobs.remove("job-other");
+    }
+
+    #[tokio::test]
+    async fn import_start_reports_pipeline_errors_and_removes_finished_jobs() {
+        let _guard = IMPORT_JOB_TEST_LOCK.lock().await;
+        let app = tauri::test::mock_app();
+        let reported_error = Arc::new(Mutex::new(None::<serde_json::Value>));
+        let captured_error = Arc::clone(&reported_error);
+        let listener_id = app.handle().listen("import-error", move |event| {
+            if let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                *captured_error.lock().unwrap() = Some(payload);
+            }
+        });
+
+        let job_id = import_start(
+            app.handle().clone(),
+            "/definitely/missing/minomeet-import-start.wav".into(),
+            "Missing source".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        for _ in 0..200 {
+            if reported_error.lock().unwrap().is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let payload = reported_error.lock().unwrap().clone().expect("import error event");
+        assert_eq!(payload["jobId"], job_id);
+        assert!(payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("Source file not found"));
+        assert!(import_status(job_id.clone()).await.unwrap().is_none());
+        assert!(!is_import_in_progress());
+        app.handle().unlisten(listener_id);
+    }
+
+    #[tokio::test]
+    async fn silent_wav_import_runs_pipeline_and_persists_completion_without_loading_stt() {
+        let _guard = IMPORT_JOB_TEST_LOCK.lock().await;
+        let dir = tempdir().unwrap();
+        let source = dir.path().join("silent-two-seconds.wav");
+        write_test_wav(&source, 16_000, 32_000);
+
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        app.manage(crate::state::AppState { db_manager: db });
+
+        let mut preferences = crate::audio::recording_preferences::RecordingPreferences::default();
+        preferences.save_folder = dir.path().join("recordings");
+        let store = app.store("recording_preferences.json").unwrap();
+        store.set("preferences", serde_json::to_value(preferences).unwrap());
+        store.save().unwrap();
+
+        let completed = Arc::new(Mutex::new(None::<serde_json::Value>));
+        let completed_sink = Arc::clone(&completed);
+        let complete_listener = app.handle().listen("import-complete", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                *completed_sink.lock().unwrap() = Some(payload);
+            }
+        });
+        let failed = Arc::new(Mutex::new(None::<serde_json::Value>));
+        let failed_sink = Arc::clone(&failed);
+        let error_listener = app.handle().listen("import-error", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                *failed_sink.lock().unwrap() = Some(payload);
+            }
+        });
+
+        let job_id = import_start(
+            app.handle().clone(),
+            source.to_string_lossy().into_owned(),
+            "Silent import coverage".into(),
+            None,
+            Some("parakeet-tdt-0.6b-v3-int8".into()),
+            Some("parakeet".into()),
+            Some(false),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        for _ in 0..500 {
+            if completed.lock().unwrap().is_some() || failed.lock().unwrap().is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let result = completed.lock().unwrap().clone().unwrap_or_else(|| {
+            panic!("silent audio import did not complete: {:?}", failed.lock().unwrap())
+        });
+        assert_eq!(result["jobId"], job_id);
+        assert_eq!(result["segmentsCount"], 0);
+        assert_eq!(result["summaryStatus"], "skipped");
+        let meeting_id = result["meetingId"].as_str().unwrap();
+        let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
+        let meeting: (String, Option<f64>, Option<String>) = sqlx::query_as(
+            "SELECT title, duration, folder_path FROM meetings WHERE id = ?",
+        )
+        .bind(meeting_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(meeting.0, "Silent import coverage");
+        assert_eq!(meeting.1, Some(0.0));
+        let folder = dir.path().join("recordings").join(meeting.2.unwrap());
+        assert!(folder.join("audio.wav").is_file());
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(folder.join("metadata.json")).unwrap()).unwrap();
+        assert_eq!(metadata["duration_seconds"], 2.0);
+        assert_eq!(metadata["source"], "import");
+
+        let transcript: (String, f64, f64, f64) = sqlx::query_as(
+            "SELECT transcript, audio_start_time, audio_end_time, duration FROM transcripts WHERE meeting_id = ?",
+        )
+        .bind(meeting_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(transcript.0, "[No speech detected in audio recording]");
+        assert_eq!((transcript.1, transcript.2, transcript.3), (0.0, 0.0, 0.0));
+        assert!(import_status(job_id).await.unwrap().is_none());
+        app.handle().unlisten(complete_listener);
+        app.handle().unlisten(error_listener);
     }
 
     #[test]

@@ -541,6 +541,22 @@ async fn save_file_to_downloads(
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
         .ok_or_else(|| "Could not determine system Downloads folder".to_string())?;
 
+    let target_path = write_export_file_to_dir(
+        &download_dir,
+        &safe_name,
+        content.as_deref(),
+        bytes.as_deref(),
+    )?;
+    log_info!("File saved to Downloads successfully: {:?}", target_path);
+    Ok(target_path.to_string_lossy().to_string())
+}
+
+fn write_export_file_to_dir(
+    download_dir: &Path,
+    safe_name: &str,
+    content: Option<&str>,
+    bytes: Option<&[u8]>,
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&download_dir)
         .map_err(|e| format!("Failed to create Downloads directory: {}", e))?;
 
@@ -566,10 +582,10 @@ async fn save_file_to_downloads(
         counter += 1;
     }
 
-    if let Some(b) = &bytes {
+    if let Some(b) = bytes {
         std::fs::write(&target_path, b)
             .map_err(|e| format!("Failed to write file to Downloads: {}", e))?;
-    } else if let Some(c) = &content {
+    } else if let Some(c) = content {
         std::fs::write(&target_path, c.as_bytes())
             .map_err(|e| format!("Failed to write file to Downloads: {}", e))?;
     } else {
@@ -599,8 +615,7 @@ async fn save_file_to_downloads(
         }
     }
 
-    log_info!("File saved to Downloads successfully: {:?}", target_path);
-    Ok(target_path.to_string_lossy().to_string())
+    Ok(target_path)
 }
 
 // Audio level monitoring commands
@@ -1357,8 +1372,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        acquire_startup_logger, startup_log_directory, validate_media_read_path,
-        validate_transcript_save_path, StartupLogDestination,
+        acquire_startup_logger, minomeet_log_builder, read_audio_file, save_file_to_downloads, save_transcript,
+        split_startup_logger,
+        startup_log_directory, validate_media_read_path, validate_transcript_save_path,
+        StartupLogDestination,
     };
     use std::cell::RefCell;
 
@@ -1417,6 +1434,33 @@ mod tests {
     }
 
     #[test]
+    fn logging_builder_supports_both_verbosity_modes_and_split_startup() {
+        let _verbose_builder = minomeet_log_builder(Vec::new(), true);
+        let _quiet_builder = minomeet_log_builder(Vec::new(), false);
+
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_app();
+        let (logger, persistent) = split_startup_logger(
+            app.handle(),
+            Some(dir.path().join("app-data")),
+            true,
+        )
+        .unwrap();
+        assert!(persistent);
+        assert_eq!(logger.0, log::LevelFilter::Debug);
+
+        let quiet_app = tauri::test::mock_app();
+        let (quiet_logger, persistent) = split_startup_logger(
+            quiet_app.handle(),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(!persistent);
+        assert_eq!(quiet_logger.0, log::LevelFilter::Info);
+    }
+
+    #[test]
     fn validate_media_and_transcript_paths_enforce_constraints() {
         let dir = tempfile::tempdir().unwrap();
         let valid_audio = dir.path().join("meeting.mp4");
@@ -1433,5 +1477,103 @@ mod tests {
         assert!(validate_transcript_save_path(valid_tx.to_str().unwrap()).is_ok());
         assert!(validate_transcript_save_path("/tmp/../evil.md").is_err());
         assert!(validate_transcript_save_path(dir.path().join("script.sh").to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn reads_audio_files_only_after_validating_extension_and_file_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = dir.path().join("meeting.WAV");
+        std::fs::write(&audio, b"audio payload").unwrap();
+
+        assert_eq!(
+            read_audio_file(audio.to_string_lossy().into_owned()).unwrap(),
+            b"audio payload"
+        );
+        assert!(read_audio_file(
+            dir.path()
+                .join("missing.wav")
+                .to_string_lossy()
+                .into_owned()
+        )
+        .is_err());
+        assert!(
+            read_audio_file(dir.path().join("notes.txt").to_string_lossy().into_owned()).is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn saves_transcripts_and_creates_parent_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested/meeting.srt");
+        save_transcript(
+            path.to_string_lossy().into_owned(),
+            "1\n00:00 --> 00:01\nHello".into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            "1\n00:00 --> 00:01\nHello"
+        );
+        assert!(save_transcript(
+            dir.path()
+                .join("meeting.exe")
+                .to_string_lossy()
+                .into_owned(),
+            "no".into(),
+        )
+        .await
+        .is_err());
+    }
+
+    #[test]
+    fn writes_export_files_without_overwriting_and_validates_pdf_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let safe_name = super::sanitize_download_filename("meeting-notes.txt").unwrap();
+        let first =
+            super::write_export_file_to_dir(dir.path(), &safe_name, Some("first export"), None)
+                .unwrap();
+        let second =
+            super::write_export_file_to_dir(dir.path(), &safe_name, Some("second export"), None)
+                .unwrap();
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "first export");
+        assert_eq!(second.file_name().unwrap(), "meeting-notes (1).txt");
+        assert_eq!(std::fs::read_to_string(second).unwrap(), "second export");
+
+        let mut valid_pdf = b"%PDF-".to_vec();
+        valid_pdf.resize(1_100, b' ');
+        let pdf =
+            super::write_export_file_to_dir(dir.path(), "summary.pdf", None, Some(&valid_pdf))
+                .unwrap();
+        assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF-"));
+        assert!(
+            super::write_export_file_to_dir(dir.path(), "empty.txt", Some(""), None,)
+                .unwrap_err()
+                .contains("empty")
+        );
+        let mut invalid_pdf = vec![b'x'; 1_100];
+        invalid_pdf[..5].copy_from_slice(b"NO-PD");
+        assert!(super::write_export_file_to_dir(
+            dir.path(),
+            "invalid.pdf",
+            None,
+            Some(&invalid_pdf),
+        )
+        .unwrap_err()
+        .contains("magic bytes"));
+    }
+
+    #[tokio::test]
+    async fn download_export_rejects_missing_content_and_unsafe_names_before_io() {
+        assert!(
+            save_file_to_downloads("../escape.txt".into(), Some("x".into()), None)
+                .await
+                .unwrap_err()
+                .contains("Invalid download filename")
+        );
+        assert!(save_file_to_downloads("empty.txt".into(), None, None)
+            .await
+            .unwrap_err()
+            .contains("No content provided"));
     }
 }

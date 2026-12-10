@@ -530,8 +530,117 @@ pub fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
         .and_then(|s| s.parse::<u64>().ok())
 }
 
+fn normalize_event_item(
+    item: GoogleEventItem,
+    account_id: &str,
+    time_min: &str,
+    time_max: &str,
+) -> CalendarEvent {
+    let is_all_day = item.start.as_ref().and_then(|s| s.date.as_ref()).is_some();
+    let start_iso = match &item.start {
+        Some(s) => {
+            if let Some(ref dt) = s.date_time {
+                dt.clone()
+            } else if let Some(ref d) = s.date {
+                format!("{}T00:00:00Z", d)
+            } else {
+                time_min.to_string()
+            }
+        }
+        None => time_min.to_string(),
+    };
+    let end_iso = match &item.end {
+        Some(e) => {
+            if let Some(ref dt) = e.date_time {
+                dt.clone()
+            } else if let Some(ref d) = e.date {
+                format!("{}T23:59:59Z", d)
+            } else {
+                time_max.to_string()
+            }
+        }
+        None => time_max.to_string(),
+    };
+
+    let mut detected_join = None;
+    if let Some(ref conf) = item.conference_data {
+        if let Some(ref eps) = conf.entry_points {
+            for ep in eps {
+                if let Some(ref uri) = ep.uri {
+                    if let Some(sanitized) = sanitize_join_url(uri) {
+                        detected_join = Some(sanitized);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if detected_join.is_none() {
+        if let Some(ref hl) = item.hangout_link {
+            if let Some(sanitized) = sanitize_join_url(hl) {
+                detected_join = Some(sanitized);
+            }
+        }
+    }
+    if detected_join.is_none() {
+        let search_blob = format!(
+            "{} {}",
+            item.location.as_deref().unwrap_or(""),
+            item.description.as_deref().unwrap_or("")
+        );
+        detected_join = extract_join_url_from_text(&search_blob);
+    }
+    let (join_url, join_provider) = match detected_join {
+        Some((url, provider)) => (Some(url), Some(provider)),
+        None => (None, None),
+    };
+    let status = match item.status.as_deref() {
+        Some("cancelled") => "cancelled",
+        Some("tentative") => "tentative",
+        _ => "confirmed",
+    };
+    let attendees_count = item.attendees.map(|attendees| attendees.len() as i64).unwrap_or(0);
+    let organizer = item.organizer.and_then(|organizer| organizer.display_name.or(organizer.email));
+
+    CalendarEvent {
+        id: format!("{}_{}", account_id, item.id),
+        account_id: account_id.to_string(),
+        provider: "google".to_string(),
+        title: item.summary.unwrap_or_else(|| "Untitled Meeting".to_string()),
+        start: start_iso,
+        end: end_iso,
+        is_all_day,
+        location: item.location,
+        organizer,
+        attendees_count,
+        join_url,
+        join_provider,
+        status: status.to_string(),
+        web_link: item.html_link,
+    }
+}
+
 pub async fn fetch_events(
     client: &Client,
+    access_token: &str,
+    account_id: &str,
+    time_min: &str,
+    time_max: &str,
+) -> Result<Vec<CalendarEvent>, String> {
+    fetch_events_from_endpoint(
+        client,
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        access_token,
+        account_id,
+        time_min,
+        time_max,
+    )
+    .await
+}
+
+async fn fetch_events_from_endpoint(
+    client: &Client,
+    endpoint: &str,
     access_token: &str,
     account_id: &str,
     time_min: &str,
@@ -542,7 +651,7 @@ pub async fn fetch_events(
 
     loop {
         let mut req = client
-            .get("https://www.googleapis.com/calendar/v3/calendars/primary/events")
+            .get(endpoint)
             .bearer_auth(access_token)
             .query(&[
                 ("timeMin", time_min),
@@ -576,90 +685,7 @@ pub async fn fetch_events(
 
         if let Some(items) = data.items {
             for item in items {
-                let is_all_day = item.start.as_ref().and_then(|s| s.date.as_ref()).is_some();
-                let start_iso = match &item.start {
-                    Some(s) => {
-                        if let Some(ref dt) = s.date_time {
-                            dt.clone()
-                        } else if let Some(ref d) = s.date {
-                            format!("{}T00:00:00Z", d)
-                        } else {
-                            time_min.to_string()
-                        }
-                    }
-                    None => time_min.to_string(),
-                };
-
-                let end_iso = match &item.end {
-                    Some(e) => {
-                        if let Some(ref dt) = e.date_time {
-                            dt.clone()
-                        } else if let Some(ref d) = e.date {
-                            format!("{}T23:59:59Z", d)
-                        } else {
-                            time_max.to_string()
-                        }
-                    }
-                    None => time_max.to_string(),
-                };
-
-                let mut detected_join = None;
-                if let Some(ref conf) = item.conference_data {
-                    if let Some(ref eps) = conf.entry_points {
-                        for ep in eps {
-                            if let Some(ref uri) = ep.uri {
-                                if let Some(sanitized) = sanitize_join_url(uri) {
-                                    detected_join = Some(sanitized);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if detected_join.is_none() {
-                    if let Some(ref hl) = item.hangout_link {
-                        if let Some(sanitized) = sanitize_join_url(hl) {
-                            detected_join = Some(sanitized);
-                        }
-                    }
-                }
-
-                if detected_join.is_none() {
-                    let search_blob = format!("{} {}", item.location.as_deref().unwrap_or(""), item.description.as_deref().unwrap_or(""));
-                    detected_join = extract_join_url_from_text(&search_blob);
-                }
-
-                let (join_url, join_provider) = match detected_join {
-                    Some((url, prov)) => (Some(url), Some(prov)),
-                    None => (None, None),
-                };
-
-                let status = match item.status.as_deref() {
-                    Some("cancelled") => "cancelled",
-                    Some("tentative") => "tentative",
-                    _ => "confirmed",
-                };
-
-                let attendees_count = item.attendees.map(|a| a.len() as i64).unwrap_or(0);
-                let organizer = item.organizer.and_then(|o| o.display_name.or(o.email));
-
-                events.push(CalendarEvent {
-                    id: format!("{}_{}", account_id, item.id),
-                    account_id: account_id.to_string(),
-                    provider: "google".to_string(),
-                    title: item.summary.unwrap_or_else(|| "Untitled Meeting".to_string()),
-                    start: start_iso,
-                    end: end_iso,
-                    is_all_day,
-                    location: item.location,
-                    organizer,
-                    attendees_count,
-                    join_url,
-                    join_provider,
-                    status: status.to_string(),
-                    web_link: item.html_link,
-                });
+                events.push(normalize_event_item(item, account_id, time_min, time_max));
             }
         }
 
@@ -677,6 +703,39 @@ pub async fn fetch_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn event_response_server(
+        responses: Vec<(u16, &'static str, &'static str, &'static str)>,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/events", listener.local_addr().unwrap());
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = std::sync::Arc::clone(&requests);
+        let task = tokio::spawn(async move {
+            for (status, reason, headers, body) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0_u8; 8192];
+                let read = socket.read(&mut buffer).await.unwrap();
+                captured
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buffer[..read]).to_string());
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        (endpoint, requests, task)
+    }
 
     #[test]
     fn google_desktop_token_requests_include_pkce_and_client_secret_when_present() {
@@ -818,6 +877,52 @@ mod tests {
         // Third item is cancelled
         let ev3 = &items[2];
         assert_eq!(ev3.status, Some("cancelled".to_string()));
+
+        let normalized: Vec<_> = serde_json::from_str::<GoogleEventsListResponse>(mock_json)
+            .unwrap()
+            .items
+            .unwrap()
+            .into_iter()
+            .map(|item| normalize_event_item(
+                item,
+                "google-account",
+                "2026-11-01T00:00:00Z",
+                "2026-12-01T00:00:00Z",
+            ))
+            .collect();
+        assert_eq!(normalized[0].id, "google-account_event_all_day_1");
+        assert!(normalized[0].is_all_day);
+        assert_eq!(normalized[0].start, "2026-12-25T00:00:00Z");
+        assert_eq!(normalized[0].end, "2026-12-26T23:59:59Z");
+        assert_eq!(normalized[0].status, "confirmed");
+        assert_eq!(normalized[0].attendees_count, 0);
+        assert_eq!(normalized[1].start, "2026-11-22T14:00:00Z");
+        assert_eq!(normalized[1].end, "2026-11-22T14:30:00Z");
+        assert_eq!(normalized[1].status, "tentative");
+        assert_eq!(normalized[1].attendees_count, 2);
+        assert!(normalized[1].join_url.as_deref().unwrap().contains("meet.google.com"));
+        assert_eq!(normalized[2].status, "cancelled");
+
+        let fallback: GoogleEventItem = serde_json::from_str(
+            r#"{
+                "id": "fallback",
+                "location": "Join via https://teams.microsoft.com/l/meetup-join/fallback",
+                "organizer": { "email": "organizer@example.test" },
+                "hangoutLink": "javascript:alert(1)"
+            }"#,
+        )
+        .unwrap();
+        let fallback = normalize_event_item(
+            fallback,
+            "google-account",
+            "from-start",
+            "through-end",
+        );
+        assert_eq!(fallback.start, "from-start");
+        assert_eq!(fallback.end, "through-end");
+        assert_eq!(fallback.title, "Untitled Meeting");
+        assert_eq!(fallback.organizer.as_deref(), Some("organizer@example.test"));
+        assert_eq!(fallback.join_provider.as_deref(), Some("teams"));
     }
 
     #[test]
@@ -842,6 +947,72 @@ mod tests {
         let parsed: GoogleEventsListResponse = serde_json::from_str(page1_json).unwrap();
         assert_eq!(parsed.next_page_token, Some("token_page_2".to_string()));
         assert_eq!(parsed.items.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn event_fetch_sends_auth_paginates_and_normalizes_empty_pages() {
+        let (endpoint, requests, server) = event_response_server(vec![
+            (
+                200,
+                "OK",
+                "Content-Type: application/json\r\n",
+                r#"{"items":[{"id":"first"}],"nextPageToken":"page2"}"#,
+            ),
+            (
+                200,
+                "OK",
+                "Content-Type: application/json\r\n",
+                r#"{"items":[{"id":"second","summary":"Second"}]}"#,
+            ),
+        ])
+        .await;
+        let events = fetch_events_from_endpoint(
+            &Client::new(),
+            &endpoint,
+            "calendar-access-token",
+            "account-1",
+            "2026-12-01T00:00:00Z",
+            "2026-12-31T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].id, "account-1_first");
+        assert_eq!(events[0].start, "2026-12-01T00:00:00Z");
+        assert_eq!(events[1].title, "Second");
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("authorization: Bearer calendar-access-token"));
+        assert!(requests[0].contains("timeMin=2026-12-01T00%3A00%3A00Z"));
+        assert!(requests[1].contains("pageToken=page2"));
+    }
+
+    #[tokio::test]
+    async fn event_fetch_maps_auth_rate_limit_server_and_json_errors() {
+        let cases = [
+            (401, "Unauthorized", "", "{}", "UNAUTHORIZED_401"),
+            (429, "Too Many Requests", "", "busy", "RATE_LIMITED_429: Retry after 5 seconds"),
+            (429, "Too Many Requests", "Retry-After: 13\r\n", "busy", "RATE_LIMITED_429: Retry after 13 seconds"),
+            (503, "Service Unavailable", "", "busy", "Google Calendar API error"),
+            (200, "OK", "Content-Type: application/json\r\n", "{", "Failed to parse Google events"),
+        ];
+        for (status, reason, headers, body, expected) in cases {
+            let (endpoint, _, server) = event_response_server(vec![(status, reason, headers, body)]).await;
+            let error = fetch_events_from_endpoint(
+                &Client::new(),
+                &endpoint,
+                "token",
+                "account",
+                "from",
+                "to",
+            )
+            .await
+            .unwrap_err();
+            server.await.unwrap();
+            assert!(error.contains(expected), "unexpected error: {error}");
+        }
     }
 
     #[test]

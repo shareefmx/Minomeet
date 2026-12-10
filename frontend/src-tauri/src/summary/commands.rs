@@ -739,7 +739,11 @@ fn clean_suggested_title(raw: &str) -> String {
     }
     let result = words.join(" ");
     if result.len() > 120 {
-        result[..120].to_string()
+        let mut end = 120;
+        while !result.is_char_boundary(end) {
+            end -= 1;
+        }
+        result[..end].to_string()
     } else {
         result
     }
@@ -783,6 +787,8 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
         let dir = tempfile::tempdir().unwrap();
@@ -795,6 +801,53 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(AppState { db_manager: db });
         (dir, app)
+    }
+
+    async fn serve_title_completion(content: &str) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let content = content.to_string();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+            }
+            let captured = String::from_utf8_lossy(&request).into_owned();
+            let body = serde_json::json!({
+                "choices": [{"message": {"content": content}}]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            captured
+        });
+        (format!("http://{address}/v1"), server)
     }
 
     #[test]
@@ -859,6 +912,9 @@ mod tests {
         assert_eq!(clean_suggested_title("Subject: Release Review."), "Release Review");
         assert_eq!(clean_suggested_title(" "), "");
         assert_eq!(clean_suggested_title(&"x".repeat(140)).len(), 120);
+        let unicode_title = clean_suggested_title(&"会議計画 ".repeat(40));
+        assert!(unicode_title.len() <= 120);
+        assert!(unicode_title.is_char_boundary(unicode_title.len()));
 
         for (transcript, expected) in [
             ("backlog grooming", "Sprint Planning & Standup Sync"),
@@ -1016,5 +1072,56 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(missing, "Meeting not found: missing-language-meeting");
+    }
+
+    #[tokio::test]
+    async fn suggested_title_command_uses_ai_output_and_semantic_fallback() {
+        let _health_lock = crate::summary::ai_provider_store::AI_HEALTH_TEST_LOCK
+            .lock()
+            .await;
+        crate::summary::ai_provider_store::clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+
+        let (endpoint, server) = serve_title_completion("**Title: Release Readiness.**").await;
+        sqlx::query("INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', 'custom-openai', 'local-title-model', 'large-v3', ?) ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, whisperModel = excluded.whisperModel, ollamaEndpoint = excluded.ollamaEndpoint")
+            .bind(&endpoint)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let title = api_suggest_meeting_title(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "The release team reviewed the rollout checklist.".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/chat/completions http/1.1"));
+        assert!(request.contains("local-title-model"));
+        assert!(request.contains("rollout checklist"));
+        assert_eq!(title, "Release Readiness");
+
+        let (endpoint, server) = serve_title_completion("   ").await;
+        sqlx::query("UPDATE settings SET ollamaEndpoint = ? WHERE id = '1'")
+            .bind(&endpoint)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let fallback = api_suggest_meeting_title(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "The release launch plan needs a final owner.".into(),
+            Some("Custom fallback".into()),
+        )
+        .await
+        .unwrap();
+        assert!(server
+            .await
+            .unwrap()
+            .starts_with("POST /v1/chat/completions HTTP/1.1"));
+        assert_eq!(fallback, "Product Roadmap & Release Review");
+        crate::summary::ai_provider_store::clear_cached_health_state();
     }
 }

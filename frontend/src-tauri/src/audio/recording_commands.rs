@@ -1058,6 +1058,24 @@ async fn stop_recording_for_session<R: Runtime>(
         }
     };
 
+    // Capture device and duration metadata while the recording state still
+    // owns its devices. stop_streams_and_force_flush clears those references.
+    let analytics_data = manager_for_cleanup.as_ref().map(|manager| {
+        let state = manager.get_state();
+        let stats = state.get_stats();
+
+        (
+            manager.get_recording_duration(),
+            manager.get_active_recording_duration().unwrap_or(0.0),
+            manager.get_total_pause_duration(),
+            manager.get_transcript_segments().len() as u64,
+            state.has_fatal_error(),
+            state.get_microphone_device().map(|d| d.name.clone()),
+            state.get_system_device().map(|d| d.name.clone()),
+            stats.chunks_processed,
+        )
+    });
+
     // Emit shutdown progress to frontend
     let _ = app.emit(
         "recording-shutdown-progress",
@@ -1271,26 +1289,8 @@ async fn stop_recording_for_session<R: Runtime>(
         }
     }
 
-    // Step 3.5: Track meeting ended analytics with privacy-safe metadata
-    // Extract all data from manager BEFORE any async operations to avoid Send issues
-    let analytics_data = if let Some(ref manager) = manager_for_cleanup {
-        let state = manager.get_state();
-        let stats = state.get_stats();
-
-        Some((
-            manager.get_recording_duration(),
-            manager.get_active_recording_duration().unwrap_or(0.0),
-            manager.get_total_pause_duration(),
-            manager.get_transcript_segments().len() as u64,
-            state.has_fatal_error(),
-            state.get_microphone_device().map(|d| d.name.clone()),
-            state.get_system_device().map(|d| d.name.clone()),
-            stats.chunks_processed,
-        ))
-    } else {
-        None
-    };
-
+    // Step 3.5: Track meeting ended analytics with privacy-safe metadata.
+    // The snapshot was taken before stream teardown cleared device references.
     // Now perform async analytics tracking without holding manager reference
     if let Some((total_duration, active_duration, pause_duration, transcript_segments_count, had_fatal_error, mic_device_name, sys_device_name, chunks_processed)) = analytics_data {
         info!("📊 Collecting analytics for meeting end");
@@ -2761,6 +2761,78 @@ mod idle_command_tests {
     }
 
     #[tokio::test]
+    async fn recording_start_paths_report_unsupported_transcription_provider() {
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
+        struct Reset(Option<RecordingManager>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                *RECORDING_MANAGER.lock().unwrap() = self.0.take();
+                IS_RECORDING.store(false, Ordering::SeqCst);
+                IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
+            }
+        }
+        let previous_manager = RECORDING_MANAGER.lock().unwrap().take();
+        let _reset = Reset(previous_manager);
+        IS_RECORDING.store(false, Ordering::SeqCst);
+        IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
+
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_store(&dir);
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        crate::database::repositories::setting::SettingsRepository::save_transcript_config(
+            db.pool(), "deepgram", "nova-3",
+        )
+        .await
+        .unwrap();
+        app.manage(crate::state::AppState { db_manager: db });
+
+        let errors = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let captured_errors = Arc::clone(&errors);
+        let listener_id = app.handle().listen("transcription-error", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                captured_errors.lock().unwrap().push(payload);
+            }
+        });
+
+        for result in [
+            start_recording_with_meeting_name(
+                app.handle().clone(),
+                Some("Unsupported provider".into()),
+                Some("mic".into()),
+            )
+            .await,
+            start_recording_with_devices_and_meeting(
+                app.handle().clone(),
+                None,
+                None,
+                Some("Unsupported provider".into()),
+                Some("mic".into()),
+            )
+            .await,
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains("Provider 'deepgram' is not supported"));
+        }
+
+        let emitted = errors.lock().unwrap();
+        assert_eq!(emitted.len(), 2);
+        assert!(emitted.iter().all(|event| {
+            event["phase"] == "startup"
+                && event["actionable"] == false
+                && event["userMessage"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Recording cannot start")
+        }));
+        app.handle().unlisten(listener_id);
+    }
+
+    #[tokio::test]
     async fn recording_commands_cover_idle_and_active_state_transitions() {
         let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
         struct Reset(Option<RecordingManager>);
@@ -2912,6 +2984,47 @@ mod idle_command_tests {
         assert!(active_status.auto_gain_control);
         assert_eq!(active_status.mic_device.as_deref(), Some("test-microphone"));
 
+        let source_changes = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let source_change_sink = Arc::clone(&source_changes);
+        app.handle().listen("audio-source-changed", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                source_change_sink.lock().unwrap().push(payload);
+            }
+        });
+        assert_eq!(
+            switch_audio_source(app.handle().clone(), "mic".into())
+                .await
+                .unwrap(),
+            "mic"
+        );
+        assert!(source_changes.lock().unwrap().is_empty());
+
+        session.set_capture_mode(AudioCaptureMode::Mixed);
+        session.set_system_device(Arc::new(super::super::AudioDevice::new(
+            "test-system-output".into(),
+            DeviceType::Output,
+        )));
+        assert_eq!(
+            switch_audio_source(app.handle().clone(), "system".into())
+                .await
+                .unwrap(),
+            "system"
+        );
+        assert_eq!(session.get_capture_mode(), AudioCaptureMode::System);
+        assert!(session.get_microphone_device().is_none());
+        assert_eq!(source_changes.lock().unwrap().len(), 1);
+
+        set_recording_filters(app.handle().clone(), Some(true), Some(true), Some(false))
+            .await
+            .unwrap();
+        let updated_status = get_recording_engine_status(app.handle().clone())
+            .await
+            .unwrap();
+        assert!(updated_status.noise_suppression);
+        assert!(updated_status.echo_cancellation);
+        assert!(!updated_status.auto_gain_control);
+        assert!(!updated_status.filters_applicable);
+
         pause_recording(app.handle().clone()).await.unwrap();
         assert!(is_recording_paused().await);
         assert!(!get_recording_state().await["is_active"].as_bool().unwrap());
@@ -2919,6 +3032,59 @@ mod idle_command_tests {
         assert!(!is_recording_paused().await);
         assert!(get_recording_state().await["is_active"].as_bool().unwrap());
         assert!(is_recording_active());
+    }
+
+    #[tokio::test]
+    async fn recording_start_commands_reject_active_and_stopping_sessions() {
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
+        struct Reset {
+            recording: bool,
+            stopping: bool,
+        }
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                IS_RECORDING.store(self.recording, Ordering::SeqCst);
+                IS_RECORDING_STOPPING.store(self.stopping, Ordering::SeqCst);
+            }
+        }
+        let _reset = Reset {
+            recording: IS_RECORDING.swap(false, Ordering::SeqCst),
+            stopping: IS_RECORDING_STOPPING.swap(false, Ordering::SeqCst),
+        };
+        let app = tauri::test::mock_app();
+
+        IS_RECORDING.store(true, Ordering::SeqCst);
+        assert_eq!(
+            start_recording(app.handle().clone()).await.unwrap_err(),
+            "Recording already in progress"
+        );
+        assert_eq!(
+            start_recording_with_devices(app.handle().clone(), None, None)
+                .await
+                .unwrap_err(),
+            "Recording already in progress"
+        );
+        assert_eq!(
+            start_recording_with_devices_and_meeting(
+                app.handle().clone(),
+                None,
+                None,
+                Some("Coverage guard".into()),
+                Some("mic".into()),
+            )
+            .await
+            .unwrap_err(),
+            "Recording already in progress"
+        );
+
+        IS_RECORDING.store(false, Ordering::SeqCst);
+        IS_RECORDING_STOPPING.store(true, Ordering::SeqCst);
+        assert_eq!(
+            start_recording_with_meeting_name(app.handle().clone(), None, None)
+                .await
+                .unwrap_err(),
+            "Recording already in progress"
+        );
     }
 
     #[tokio::test]
@@ -2990,6 +3156,74 @@ mod idle_command_tests {
     }
 
     #[tokio::test]
+    async fn recording_start_rejects_cloud_transcription_and_emits_actionable_error() {
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
+        struct Reset {
+            recording: bool,
+            stopping: bool,
+        }
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                IS_RECORDING.store(self.recording, Ordering::SeqCst);
+                IS_RECORDING_STOPPING.store(self.stopping, Ordering::SeqCst);
+            }
+        }
+        let _reset = Reset {
+            recording: IS_RECORDING.swap(false, Ordering::SeqCst),
+            stopping: IS_RECORDING_STOPPING.swap(false, Ordering::SeqCst),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        crate::database::repositories::setting::SettingsRepository::save_transcript_config(
+            db.pool(),
+            "openai",
+            "whisper-compatible-model",
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(crate::state::AppState { db_manager: db });
+        let errors = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let error_sink = Arc::clone(&errors);
+        app.handle().listen("transcription-error", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                error_sink.lock().unwrap().push(payload);
+            }
+        });
+
+        let first_error = start_recording_with_meeting_name(
+            app.handle().clone(),
+            Some("Unsupported cloud provider".into()),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(first_error.contains("Provider 'openai' is not supported"));
+        let second_error = start_recording_with_devices_and_meeting(
+            app.handle().clone(),
+            None,
+            None,
+            Some("Unsupported cloud provider".into()),
+            Some("mic".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(second_error.contains("Provider 'openai' is not supported"));
+
+        let events = errors.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["phase"], "startup");
+        assert_eq!(events[0]["actionable"], false);
+        assert_eq!(events[0]["error"], first_error);
+        assert!(!IS_RECORDING.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
     async fn stop_command_admission_handles_idle_missing_manager_and_stale_sessions() {
         let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
         struct Reset {
@@ -3041,6 +3275,123 @@ mod idle_command_tests {
             Arc::ptr_eq(manager.get_state(), &current_session)
         }));
         current_session.stop_recording();
+    }
+
+    #[tokio::test]
+    async fn stop_command_drains_idle_stream_manager_and_emits_completion_events() {
+        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
+        struct Reset {
+            manager: Option<RecordingManager>,
+            generation: u64,
+            task: Option<tokio::task::JoinHandle<()>>,
+        }
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                *RECORDING_MANAGER.lock().unwrap() = self.manager.take();
+                *TRANSCRIPTION_TASK.lock().unwrap() = self.task.take();
+                START_GENERATION.store(self.generation, Ordering::SeqCst);
+                IS_RECORDING.store(false, Ordering::SeqCst);
+                IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
+            }
+        }
+
+        let previous_manager = RECORDING_MANAGER.lock().unwrap().take();
+        let previous_generation = START_GENERATION.load(Ordering::SeqCst);
+        let previous_task = TRANSCRIPTION_TASK.lock().unwrap().take();
+        let _reset = Reset {
+            manager: previous_manager,
+            generation: previous_generation,
+            task: previous_task,
+        };
+        IS_RECORDING.store(false, Ordering::SeqCst);
+        IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(crate::state::AppState { db_manager: db });
+
+        crate::database::repositories::setting::SettingsRepository::save_transcript_config(
+            app.state::<crate::state::AppState>().db_manager.pool(),
+            "parakeet",
+            "coverage-model",
+        )
+        .await
+        .unwrap();
+
+        let mut manager = RecordingManager::new();
+        manager.get_state().start_recording().unwrap();
+        manager.set_meeting_name(Some("Coverage stop".into()));
+        manager.get_state().set_microphone_device(Arc::new(
+            crate::audio::AudioDevice::new(
+                "AirPods Bluetooth".into(),
+                crate::audio::DeviceType::Input,
+            ),
+        ));
+        manager.get_state().set_system_device(Arc::new(
+            crate::audio::AudioDevice::new(
+                "Built-in Output".into(),
+                crate::audio::DeviceType::Output,
+            ),
+        ));
+        assert_eq!(manager.get_meeting_name().as_deref(), Some("Coverage stop"));
+        *RECORDING_MANAGER.lock().unwrap() = Some(manager);
+        IS_RECORDING.store(true, Ordering::SeqCst);
+        *TRANSCRIPTION_TASK.lock().unwrap() = Some(tokio::spawn(async {}));
+        register_transcript_update_listener(&app.handle().clone());
+
+        let progress = Arc::new(Mutex::new(Vec::<String>::new()));
+        let progress_sink = Arc::clone(&progress);
+        app.handle()
+            .listen("recording-shutdown-progress", move |event| {
+                if let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                    if let Some(stage) = payload.get("stage").and_then(|value| value.as_str()) {
+                        progress_sink.lock().unwrap().push(stage.to_string());
+                    }
+                }
+            });
+        let stopped = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let stopped_sink = Arc::clone(&stopped);
+        app.handle().listen("recording-stopped", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                stopped_sink.lock().unwrap().push(payload);
+            }
+        });
+
+        let outcome = stop_recording(
+            app.handle().clone(),
+            RecordingArgs {
+                save_path: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, StopOutcome::Stopped);
+        assert!(!IS_RECORDING.load(Ordering::SeqCst));
+        assert!(!IS_RECORDING_STOPPING.load(Ordering::SeqCst));
+        assert!(TRANSCRIPT_LISTENER_ID.lock().unwrap().is_none());
+        assert_eq!(
+            *progress.lock().unwrap(),
+            [
+                "stopping_audio",
+                "processing_transcripts",
+                "unloading_model",
+                "finalizing",
+                "complete"
+            ]
+        );
+        let stopped = stopped.lock().unwrap();
+        assert_eq!(stopped.len(), 1);
+        // The idle manager has a name but no audio chunks, so the saver never
+        // initializes a meeting folder. The stop event only emits meeting
+        // metadata when both folder and name are available.
+        assert!(stopped[0]["meeting_name"].is_null());
+        assert!(stopped[0]["folder_path"].is_null());
     }
 }
 

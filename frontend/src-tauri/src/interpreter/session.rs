@@ -1053,6 +1053,74 @@ mod tests {
         assert_eq!(current_session_state(), InterpreterSessionState::Idle);
     }
 
+    #[test]
+    fn active_session_controls_update_state_mutes_gains_and_routing() {
+        let _guard = SESSION_HELPER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let config = InterpreterConfig::default();
+        let handle = Arc::new(LivePipelineHandle {
+            session_id: "session-controls".into(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            paused: Arc::new(AtomicBool::new(false)),
+            mute_incoming: Arc::new(AtomicBool::new(false)),
+            mute_outgoing: Arc::new(AtomicBool::new(false)),
+            config: Arc::new(Mutex::new(config)),
+            diagnostics: Arc::new(Mutex::new(InterpreterDiagnostics::default())),
+            incoming_queue: Arc::new(Mutex::new(None)),
+            outgoing_queue: Arc::new(Mutex::new(None)),
+            local_mix_stream: Arc::new(Mutex::new(None)),
+            virtual_mix_stream: Arc::new(Mutex::new(None)),
+        });
+        *ACTIVE_SESSION.lock().unwrap() = Some(Arc::clone(&handle));
+        *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Interpreting;
+        *ACTIVE_CONFIG.lock().unwrap() = Some(InterpreterConfig::default());
+        INTERPRETER_ACTIVE.store(true, Ordering::SeqCst);
+
+        set_interpreter_paused(true).unwrap();
+        assert!(handle.paused.load(Ordering::SeqCst));
+        assert_eq!(current_session_state(), InterpreterSessionState::TranslationPaused);
+        assert_eq!(get_interpreter_diagnostics().state, InterpreterSessionState::TranslationPaused);
+        set_interpreter_paused(false).unwrap();
+        assert!(!handle.paused.load(Ordering::SeqCst));
+        assert_eq!(current_session_state(), InterpreterSessionState::Interpreting);
+
+        set_interpreter_mute(Some(true), None).unwrap();
+        assert!(handle.mute_incoming.load(Ordering::SeqCst));
+        assert!(!handle.mute_outgoing.load(Ordering::SeqCst));
+        set_interpreter_mute(None, Some(true)).unwrap();
+        assert!(handle.mute_outgoing.load(Ordering::SeqCst));
+        set_interpreter_mute(Some(false), Some(false)).unwrap();
+        assert!(!handle.mute_incoming.load(Ordering::SeqCst));
+        assert!(!handle.mute_outgoing.load(Ordering::SeqCst));
+
+        update_interpreter_gains(-1.0, 3.0, 4.0, true, Some(-0.5), Some(2.5)).unwrap();
+        {
+            let cfg = handle.config.lock().unwrap();
+            assert_eq!(cfg.incoming_original_volume, 0.0);
+            assert_eq!(cfg.incoming_translated_volume, 2.0);
+            assert_eq!(cfg.master_volume, 2.0);
+            assert_eq!(cfg.outgoing_original_volume, 0.0);
+            assert_eq!(cfg.outgoing_translated_volume, 2.0);
+            assert!(cfg.audio_ducking);
+        }
+
+        set_interpreter_direction(TranslationDirection::SubtitlesOnly).unwrap();
+        {
+            let cfg = handle.config.lock().unwrap();
+            assert_eq!(cfg.direction, TranslationDirection::SubtitlesOnly);
+            assert!(!cfg.enable_incoming_voice);
+            assert!(!cfg.enable_outgoing_voice);
+        }
+        let active = ACTIVE_CONFIG.lock().unwrap().clone().unwrap();
+        assert_eq!(active.direction, TranslationDirection::SubtitlesOnly);
+        assert!(!active.enable_incoming_voice);
+        assert!(!active.enable_outgoing_voice);
+
+        *ACTIVE_SESSION.lock().unwrap() = None;
+        *ACTIVE_CONFIG.lock().unwrap() = None;
+        *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Idle;
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+    }
+
     #[tokio::test]
     async fn default_ai_status_falls_back_when_database_state_is_not_ready() {
         let app = tauri::test::mock_builder()
@@ -1095,5 +1163,66 @@ mod tests {
         assert!(!INTERPRETER_ACTIVE.load(Ordering::SeqCst));
 
         *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Idle;
+    }
+
+    #[tokio::test]
+    async fn cloud_interpreter_validation_requires_consent_and_accepts_explicit_session_consent() {
+        let _guard = SESSION_HELPER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let pool = db.pool().clone();
+        sqlx::query("INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', 'custom-openai', 'local-test-model', 'whisper-base', 'http://localhost:8000/v1') ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, ollamaEndpoint = excluded.ollamaEndpoint")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+
+        let mut config = InterpreterConfig::default();
+        config.my_language = "en".into();
+        config.participant_language = "es".into();
+        config.output_device_id = Some("Built-in Speakers".into());
+        config.enable_incoming_voice = true;
+        config.enable_outgoing_voice = true;
+
+        let cloud_requires_consent = validate_interpreter_config(app.handle(), &config).await;
+        assert!(cloud_requires_consent.needs_cloud_confirmation);
+        assert_eq!(
+            cloud_requires_consent.cloud_provider_name.as_deref(),
+            Some("Custom OpenAI-Compatible Server")
+        );
+        assert!(cloud_requires_consent
+            .errors
+            .iter()
+            .any(|error| error.contains("cloud service")));
+        assert_eq!(cloud_requires_consent.output_device_kind, "speakers");
+
+        config.allow_cloud_this_session = true;
+        let allowed_for_session = validate_interpreter_config(app.handle(), &config).await;
+        assert!(!allowed_for_session.needs_cloud_confirmation);
+        assert_eq!(
+            allowed_for_session.cloud_provider_name.as_deref(),
+            Some("Custom OpenAI-Compatible Server")
+        );
+        assert!(!allowed_for_session
+            .errors
+            .iter()
+            .any(|error| error.contains("API key")));
+
+        config.allow_cloud_this_session = false;
+        config.use_builtin_local_this_session = true;
+        let missing_builtin = validate_interpreter_config(app.handle(), &config).await;
+        assert!(!missing_builtin.needs_cloud_confirmation);
+        assert!(missing_builtin
+            .errors
+            .iter()
+            .any(|error| error.contains("Built-in Local AI model is not installed")));
     }
 }
