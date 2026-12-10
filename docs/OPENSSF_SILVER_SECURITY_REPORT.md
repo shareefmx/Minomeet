@@ -1,5 +1,7 @@
 # OpenSSF Best Practices Silver — Security Criteria Compliance Report (Minomeet AI)
 
+> **Historical release-evidence snapshot:** The controls below record the earlier Silver audit. The current `v0.1.30` release has a SHA-256 manifest and Tauri updater signatures, but no attached Sigstore manifest bundle, SBOMs, or build provenance. See [`RELEASE_VERIFICATION.md`](RELEASE_VERIFICATION.md) before relying on any release asset.
+
 **Project:** Minomeet AI (`shareefmx/Minomeet`)  
 **OpenSSF Entry:** https://www.bestpractices.dev/projects/17654  
 **Website:** https://www.minomeet.in/  

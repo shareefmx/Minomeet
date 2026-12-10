@@ -2,6 +2,8 @@
 
 Updated: 2026-12-02
 
+> Historical release-readiness report. The quarantine-removal step below was an experiment on a test copy and is not current user guidance. Follow [current installation](INSTALLATION.md) and [troubleshooting](TROUBLESHOOTING.md): verify the official checksum, use Apple's supported approval flow when appropriate, and stop/report a damaged or integrity warning. Do not run `xattr` to bypass Gatekeeper.
+
 ## 1. Executive Summary
 
 Minomeet **v0.1.27** is published and verified across Apple Silicon macOS (`aarch64`), Intel macOS (`x64`), and Windows (`x64`) without any paid Apple Developer account, Team ID, Developer ID certificate, or Apple notarization dependency.
@@ -128,7 +130,7 @@ User data at `~/Library/Application Support/ai.minomeet.desktop` and backup `~/m
 - **Intel (`x86_64`) macOS runtime launch**: Built cleanly on GitHub Actions (`macos-15-intel`), mounted and verified (`otool`, `check-dylibs.sh --arch x86_64`, `codesign --verify --deep --strict`, `hdiutil verify`) locally; not executed interactively on Intel hardware.
 - **Windows (`x64`) installer runtime execution**: Built cleanly on GitHub Actions (`windows-latest`), downloaded, SHA-256 verified, and inspected via `file`; not executed on a Windows machine (`xwin`/`makensis` not present on this macOS host).
 - **Live Chrome DevTools DOM check of `https://www.minomeet.in/download/` after `ec391bc`**: Browser DevTools connection failed (`DevToolsActivePort` absent because Chrome remote debugging was not enabled); verified via live HTTP fetches (`curl`), GitHub Releases API check, and website test suite (`400 passed, 0 failed`).
-- **Gatekeeper acceptance without manual user approval**: Intentional limitation of zero-cost ad-hoc distribution; users install via the documented `Open Anyway` or `xattr -dr com.apple.quarantine /Applications/Minomeet.app` instructions after verifying `SHA256SUMS.txt`.
+- **Gatekeeper acceptance without manual user approval**: Intentional limitation of ad-hoc, unnotarized distribution. User instructions require `SHA256SUMS.txt` verification, document Apple's supported **Open Anyway** flow, and tell users to stop/report a “damaged” warning. Historical quarantine-removal experiments in this report are not end-user instructions.
 
 ---
 

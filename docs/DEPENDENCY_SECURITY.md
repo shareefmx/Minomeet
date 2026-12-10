@@ -1,6 +1,6 @@
 # Dependency Inventory, SBOMs & Vulnerability Monitoring
 
-> **Current branch update (2026-12-08):** The scan below records the earlier December 7 state. On `quality/2026-12-08`, `pnpm audit`, `cargo audit`, and OSV-Scanner report no vulnerable dependencies; Cargo and OSV still report four unmaintained Rust crates. SQLx 0.9.1 updates SQLite to `libsqlite3-sys 0.40.0` and removes the unreachable `rsa` lock entry. See [`QUALITY_REPORT.md`](QUALITY_REPORT.md) for measured branch results and limits. Main's published Scorecard remains on the pre-merge revision.
+> **Current main status (checked 2026-12-10):** The merged `main` snapshot reports no known vulnerable packages in the latest dependency scan. Cargo still reports four unmaintained Rust crates with no patched versions listed. The older December 7 advisory inventory below is historical and must not be used as the current dependency count. See [`QUALITY_REPORT.md`](QUALITY_REPORT.md) for current Codecov coverage and source timestamps. Main's published Scorecard reports `7.1/10` for commit `cf9e0a6`.
 
 Minomeet AI tracks all Rust, npm, vendored, Git-pinned, and bundled native binary dependencies using lockfiles (`Cargo.lock`, `frontend/pnpm-lock.yaml`), pinned integrity hashes, automated security scanners, and machine-readable SBOMs.
 
@@ -8,7 +8,7 @@ Minomeet AI tracks all Rust, npm, vendored, Git-pinned, and bundled native binar
 
 ## 1. Machine-Readable SBOM Generation (`external_dependencies`)
 
-- **Release CI SBOMs (`.github/workflows/release.yml`):** Every tagged release automatically publishes **SPDX JSON** (`minomeet-sbom.spdx.json`) and **CycloneDX JSON** (`minomeet-sbom.cdx.json`) via `anchore/sbom-action`.
+- **Release CI SBOMs (`.github/workflows/release.yml`):** The release workflow generates **SPDX JSON** (`minomeet-sbom.spdx.json`) and **CycloneDX JSON** (`minomeet-sbom.cdx.json`) via `anchore/sbom-action`. The `v0.1.30` release does not have either SBOM attached; inspect the current release asset list before using an SBOM.
 - **Local / Developer SBOM Generator ([`scripts/generate-sbom.mjs`](../scripts/generate-sbom.mjs)):** Generates both CycloneDX 1.5 and SPDX 2.3 JSON manifests offline covering Cargo, npm, and manually staged external binaries:
   ```bash
   node scripts/generate-sbom.mjs --out-dir /tmp/minomeet-sbom
@@ -35,7 +35,9 @@ Minomeet AI tracks all Rust, npm, vendored, Git-pinned, and bundled native binar
 
 Monitoring runs continuously via [`.github/dependabot.yml`](../.github/dependabot.yml) (weekly `npm`, `cargo`, `github-actions` updates) and [`.github/workflows/security.yml`](../.github/workflows/security.yml) (daily schedule + push/PR runs of `cargo audit`, `pnpm audit`, pinned **OSV-Scanner `v2.7.1`**, Semgrep CE, and Gitleaks).
 
-### Latest Verified Scan Findings & Disposition (December 7, 2026)
+### Historical scan findings & disposition (December 7, 2026)
+
+The detailed advisories and package versions in the following list describe the December 7 scan, not the current lockfiles. For a current audit, run the `Security Scanning (Semgrep, Secrets & Dependencies)` workflow on `main` and inspect its `cargo audit`, `pnpm audit`, and OSV-Scanner job output.
 
 1. **Cargo (`cargo audit`):**
    - **Remediated during Silver Quality pass:** Updated `anyhow` (`1.0.102 → 1.0.105`, clearing `RUSTSEC-2026-0190`) and `serde_json` (`1.0.149 → 1.0.157`, clearing `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650`), reducing total advisories from `24` → `22` (plus `18` allowed unmaintained/yanked notices).

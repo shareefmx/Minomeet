@@ -1,6 +1,6 @@
 # Upgrade Guide — Minomeet AI
 
-**Latest Stable Release:** `0.1.30`  
+**Latest Stable Release (verified 2026-12-10):** `0.1.30`
 **Related Policies:** [Version Support Policy](VERSION_SUPPORT.md) · [Changelog](../CHANGELOG.md) · [Security Policy](../SECURITY.md)
 
 Minomeet AI is designed so you can upgrade between releases **without losing local meetings, transcripts, summaries, action items, audio recordings, downloaded AI/speech models, preferences, calendar connections, or API credentials**.
@@ -39,7 +39,7 @@ Minomeet AI is designed so you can upgrade between releases **without losing loc
 
 ## 4. Platform-Specific Manual Upgrade Procedures
 
-All official release installers publish `SHA256SUMS.txt` and GitHub Artifact Attestations. Download from [minomeet.in/download](https://www.minomeet.in/download/) or [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/latest).
+Download from [minomeet.in/download](https://minomeet.in/download/) or [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/latest). Check the [security page](https://minomeet.in/security/) for the verification files attached to that exact release. The current `v0.1.30` release includes `SHA256SUMS.txt`; its Sigstore manifest bundle, SBOMs, and build provenance are not attached.
 
 ### macOS (Apple Silicon `aarch64` & Intel `x64`)
 1. Quit Minomeet completely (`Cmd+Q`).
@@ -48,10 +48,7 @@ All official release installers publish `SHA256SUMS.txt` and GitHub Artifact Att
    shasum -a 256 Minomeet_<version>_aarch64.dmg   # or x64.dmg
    ```
 3. Open the DMG and replace **Minomeet.app** inside `/Applications`. *(Do not delete your `~/Library/Application Support/ai.minomeet.desktop/` or recordings folders.)*
-4. **Ad-hoc signature note:** Because macOS builds are currently ad-hoc signed (`-`) rather than Apple-notarized, if Gatekeeper prompts on first launch after upgrading, approve in **System Settings → Privacy & Security → Open Anyway**, or run:
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/Minomeet.app
-   ```
+4. **Ad-hoc signature note:** macOS builds are ad-hoc signed and not notarized. After checking the source and checksum, follow **System Settings → Privacy & Security → Open Anyway** if macOS blocks the first launch ([Apple instructions](https://support.apple.com/en-us/102445)). If macOS says the app is damaged or the checksum does not match, stop. Do not remove quarantine or bypass Gatekeeper; download again from the official release and report the problem if it continues.
 
 ### Windows (`x64`)
 1. Quit Minomeet cleanly from the system tray and task bar.

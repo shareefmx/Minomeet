@@ -152,11 +152,43 @@ jobs:
               body: [
                 releaseNotes,
                 '',
+                '## Quick install commands',
+                '',
+                'These platform commands fetch the official installer, select the latest stable release, and verify the exact package against `SHA256SUMS.txt`. Review each installer source before running it.',
+                '',
+                'Manual downloads, supported architectures, checksums, and attached release evidence: https://minomeet.in/download/ and https://github.com/shareefmx/Minomeet/releases/latest. Read the installation guide at https://minomeet.in/download/ and current verification details at https://minomeet.in/security/. Report problems at https://github.com/shareefmx/Minomeet/issues/new/choose.',
+                '',
+                'Minomeet is independently developed and open source. macOS releases are not Apple Developer ID signed or notarized because the project does not currently have a paid Apple Developer Program membership. Windows releases do not have publicly trusted publisher signing through Microsoft Azure Artifact Signing or another trusted certificate. Operating systems may request additional approval; download from official sources and verify integrity. Stop and report malware, invalid-signature, or damaged-file warnings. Do not remove macOS quarantine or disable Windows SmartScreen.',
+                '',
+                'Checksums, Sigstore/Cosign, build attestations, SBOMs, and OpenSSF badges do not replace platform signing or notarization. Lack of signing alone does not establish safety or danger. Sponsorship can fund signing and maintenance: https://github.com/sponsors/shareefmx.',
+                '',
+                '### macOS (Apple Silicon, Intel, and Rosetta)',
+                '',
+                '```sh',
+                '(d=$(mktemp -d) && trap \'rm -rf "$d"\' EXIT && curl -fsSL https://minomeet.in/install.sh -o "$d/install.sh" && bash "$d/install.sh")',
+                '```',
+                '',
+                '### Linux x86_64',
+                '',
+                '```sh',
+                '(d=$(mktemp -d) && trap \'rm -rf "$d"\' EXIT && curl -fsSL https://minomeet.in/install-linux.sh -o "$d/install-linux.sh" && bash "$d/install-linux.sh")',
+                '```',
+                '',
+                'The default Linux AppImage install is per-user and does not use `sudo`. Add `--format deb` after the script path for Debian/Ubuntu; the script asks before using `sudo apt-get`.',
+                '',
+                '### Windows x64 (PowerShell 5.1 or later)',
+                '',
+                '```powershell',
+                "& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://minomeet.in/install.ps1').Content))",
+                '```',
+                '',
+                'The Windows installer uses the standard MSI/UAC flow. It does not change execution policy or disable SmartScreen. Stop and report a malware or damaged-file warning.',
+                '',
                 '## macOS',
                 '',
                 'Choose the DMG for your Mac: Apple Silicon (`aarch64`) or Intel (`x64`). These builds use free ad-hoc code signing and are **not notarized by Apple**. macOS may ask you to approve Minomeet for this device.',
                 '',
-                'Verify the downloaded DMG against `SHA256SUMS.txt`, open it, and drag Minomeet to Applications. If macOS says it cannot verify the app, open System Settings → Privacy & Security, find the Minomeet block notice, choose **Open Anyway**, and confirm. If macOS shows the damaged warning instead, open Terminal and run `xattr -dr com.apple.quarantine /Applications/Minomeet.app`; then Control-click Minomeet in Applications, choose Open, and confirm Open. Use these steps only for the checksum-verified download from this release.',
+                'Verify the downloaded DMG against `SHA256SUMS.txt`, open it, and drag Minomeet to Applications. If macOS says it cannot verify the app, open System Settings → Privacy & Security, find the Minomeet block notice, choose **Open Anyway**, and confirm. If macOS reports that the app is damaged or the checksum does not match, stop. Do not remove quarantine or bypass Gatekeeper. Delete the file, download it again from the official release, verify the checksum, and report the problem if the warning remains.',
                 '',
                 '## Windows',
                 '',
@@ -389,12 +421,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -n "${{ steps.attest.outputs.bundle-path }}" ] && [ -f "${{ steps.attest.outputs.bundle-path }}" ]; then
-            cp "${{ steps.attest.outputs.bundle-path }}" "release-assets/minomeet-v${VERSION}-provenance.intoto.jsonl"
-            gh release upload "v$VERSION" "release-assets/minomeet-v${VERSION}-provenance.intoto.jsonl" --clobber
+          provenance_bundle="${{ steps.attest.outputs.bundle-path }}"
+          if [ -z "$provenance_bundle" ] || [ ! -s "$provenance_bundle" ]; then
+            echo "GitHub build provenance bundle is missing; refusing to publish an incomplete release." >&2
+            exit 1
           fi
+          cp "$provenance_bundle" "release-assets/minomeet-v${VERSION}-provenance.sigstore.json"
+          gh release upload "v$VERSION" "release-assets/minomeet-v${VERSION}-provenance.sigstore.json" --clobber
           gh release upload "v$VERSION" release-assets/minomeet-sbom.spdx.json --clobber
           gh release upload "v$VERSION" release-assets/minomeet-sbom.cdx.json --clobber
+          for required_asset in \
+            release-assets/SHA256SUMS.txt \
+            release-assets/SHA256SUMS.txt.sigstore.json \
+            release-assets/minomeet-sbom.spdx.json \
+            release-assets/minomeet-sbom.cdx.json \
+            "release-assets/minomeet-v${VERSION}-provenance.sigstore.json"; do
+            if [ ! -s "$required_asset" ]; then
+              echo "Required release evidence is missing: $required_asset" >&2
+              exit 1
+            fi
+          done
           gh release edit "v$VERSION" --draft=false --latest
 
       - name: Summarize published downloads

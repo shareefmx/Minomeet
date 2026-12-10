@@ -5,6 +5,8 @@ SPDX-License-Identifier: MIT
 
 # Minomeet AI — OpenSSF Best Practices Gold Final Compliance Report
 
+> **Historical audit snapshot (2026-12-07):** This report preserves the Gold-readiness review from before the official badge changed. OpenSSF Project 17654 now reports **Gold** (updated 2026-12-08). Statements below describing the live badge as Silver or listing then-open criteria are historical; see the current [`SECURITY_AND_TRUST.md`](SECURITY_AND_TRUST.md) and the official [Project 17654 status](https://www.bestpractices.dev/projects/17654).
+
 **Project:** Minomeet AI ([`shareefmx/Minomeet`](https://github.com/shareefmx/Minomeet))  
 **Website:** [https://www.minomeet.in/](https://www.minomeet.in/)  
 **OpenSSF Assessment:** [https://www.bestpractices.dev/projects/17654](https://www.bestpractices.dev/projects/17654)  

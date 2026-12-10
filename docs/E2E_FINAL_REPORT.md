@@ -5,6 +5,8 @@ SPDX-License-Identifier: MIT
 
 # Minomeet AI — Final End-to-End Release QA Report
 
+> Historical test record. References below to quarantine-removal commands and the website FAQ describe behavior at the time of that test; they are not current user instructions. Follow [current installation guidance](INSTALLATION.md) and [troubleshooting](TROUBLESHOOTING.md): verify the official checksum, use Apple's supported approval flow when appropriate, and stop/report a damaged or integrity warning. Do not run `xattr` to bypass Gatekeeper.
+
 ## 1. Test Environment & Baseline
 
 - **Host OS & Hardware:** macOS `27.0.1` (`Build 26A434`), Apple `M5` (`arm64`), `16 GB` unified memory (`14 GiB` free disk out of `460 GiB`)

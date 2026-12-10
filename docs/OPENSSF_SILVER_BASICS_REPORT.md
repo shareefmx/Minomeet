@@ -1,5 +1,7 @@
 # OpenSSF Best Practices Silver Basics Compliance Report — Minomeet AI
 
+> **Historical tier report:** The criteria and evidence below record the Silver Basics audit. Project 17654 now reports the higher **Gold** tier (updated 2026-12-08). See the current [`SECURITY_AND_TRUST.md`](SECURITY_AND_TRUST.md) for dated status; this report is not a current badge statement.
+
 **Project:** Minomeet AI (`0.1.30`)  
 **Repository:** https://github.com/shareefmx/Minomeet  
 **Companion Website:** https://www.minomeet.in/  
