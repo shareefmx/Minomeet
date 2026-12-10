@@ -533,3 +533,53 @@ pub fn default_source_name() -> Result<Option<String>> {
 pub fn default_sink_name() -> Result<Option<String>> {
     request_default_name(Request::DefaultSinkName)
 }
+
+#[cfg(test)]
+mod request_error_tests {
+    use super::*;
+
+    #[test]
+    fn connection_errors_are_returned_for_every_request_kind() {
+        let (reply, result) = mpsc::channel();
+        send_error(Request::ListSinks(reply), anyhow!("connection failed"));
+        assert!(result.recv().unwrap().is_err());
+
+        let (reply, result) = mpsc::channel();
+        send_error(Request::ListSources(reply), anyhow!("connection failed"));
+        assert!(result.recv().unwrap().is_err());
+
+        let (reply, result) = mpsc::channel();
+        send_error(Request::DefaultSourceName(reply), anyhow!("connection failed"));
+        assert!(result.recv().unwrap().is_err());
+
+        let (reply, result) = mpsc::channel();
+        send_error(Request::DefaultSinkName(reply), anyhow!("connection failed"));
+        assert!(result.recv().unwrap().is_err());
+    }
+}
+
+#[cfg(test)]
+mod live_server_tests {
+    use super::*;
+
+    #[test]
+    fn enumerator_lists_devices_and_defaults_from_the_configured_test_server() {
+        if std::env::var_os("MINOMEET_PULSE_TEST_SERVER").is_none() {
+            eprintln!("Skipping live PulseAudio assertions; MINOMEET_PULSE_TEST_SERVER is not set");
+            return;
+        }
+
+        let sinks = list_sinks().expect("enumerator should list PulseAudio sinks");
+        assert!(sinks.iter().any(|sink| {
+            sink.name == "minomeet_test_a" && sink.monitor_source_name == "minomeet_test_a.monitor"
+        }));
+        assert!(sinks.iter().any(|sink| sink.name == "minomeet_test_b"));
+
+        let sources = list_sources().expect("enumerator should list PulseAudio sources");
+        assert!(sources.iter().any(|source| source.source_name == "minomeet_test_source"));
+        assert!(sources.iter().all(|source| !source.source_name.ends_with(".monitor")));
+
+        assert_eq!(default_sink_name().unwrap().as_deref(), Some("minomeet_test_b"));
+        assert_eq!(default_source_name().unwrap().as_deref(), Some("minomeet_test_source"));
+    }
+}

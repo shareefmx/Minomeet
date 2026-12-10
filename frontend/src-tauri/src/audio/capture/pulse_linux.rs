@@ -303,6 +303,15 @@ mod tests {
     use super::*;
     use libpulse_binding::mainloop::api::Mainloop as _;
 
+    fn pulse_test_server_enabled() -> bool {
+        if std::env::var_os("MINOMEET_PULSE_TEST_SERVER").is_some() {
+            true
+        } else {
+            eprintln!("Skipping live PulseAudio assertions; MINOMEET_PULSE_TEST_SERVER is not set");
+            false
+        }
+    }
+
     #[test]
     fn pump_drains_pending_dispatches_before_returning() {
         let mut mainloop = Mainloop::new().unwrap();
@@ -364,8 +373,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // Creates and removes its own silent virtual sink on a live server.
     fn graceful_closeout_on_an_isolated_virtual_sink() {
+        if !pulse_test_server_enabled() {
+            return;
+        }
         let name = format!("minomeet_closeout_test_{}", std::process::id());
         let output = std::process::Command::new("pactl").args([
             "load-module", "module-null-sink", &format!("sink_name={name}")]).output().unwrap();
@@ -405,35 +416,36 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // Requires a running PulseAudio/PipeWire server; run manually.
     fn test_list_sinks() {
+        if !pulse_test_server_enabled() {
+            return;
+        }
         let sinks = list_sinks().expect("Failed to list sinks");
         for sink in &sinks {
             println!("sink: {} -> monitor {}", sink.description, sink.monitor_source_name);
         }
-        assert!(!sinks.is_empty(), "Expected at least one sink on a machine with audio output");
+        assert!(sinks.iter().any(|sink| sink.name == "minomeet_test_a"));
+        assert!(sinks.iter().any(|sink| sink.name == "minomeet_test_b"));
     }
 
     #[test]
-    #[ignore] // Requires a running PulseAudio/PipeWire server; run manually.
     fn test_list_sources() {
+        if !pulse_test_server_enabled() {
+            return;
+        }
         let sources = list_sources().expect("Failed to list sources");
         for source in &sources {
             println!("source: {} -> {}", source.description, source.source_name);
         }
-        assert!(!sources.is_empty(), "Expected at least one real input source on a machine with audio input");
+        assert!(sources.iter().any(|source| source.source_name == "minomeet_test_source"));
     }
 
     #[test]
-    #[ignore] // Requires real audio playback during the test; run manually.
     fn test_capture_reads_nonzero_samples() {
-        let sinks = list_sinks().expect("Failed to list sinks");
-        let sink = sinks
-            .into_iter()
-            .find(|s| s.monitor_source_name.to_lowercase().contains("bluez")
-                || s.monitor_source_name.to_lowercase().contains("running"))
-            .or_else(|| list_sinks().unwrap().into_iter().next())
-            .expect("No sink available");
+        if !pulse_test_server_enabled() {
+            return;
+        }
+        let sink = find_sink_by_name("minomeet_test_a").expect("test sink must be available");
 
         println!("Capturing from: {} ({})", sink.description, sink.monitor_source_name);
         let capture = PulseCapture::new_system(&sink.monitor_source_name).expect("Failed to open capture");
@@ -448,7 +460,7 @@ mod tests {
                 if received_clone.load(std::sync::atomic::Ordering::Relaxed) > 48000 * 2 {
                     stop_clone.store(true, std::sync::atomic::Ordering::Release);
                 }
-            });
+            }).unwrap();
         });
 
         std::thread::sleep(std::time::Duration::from_secs(3));
@@ -507,8 +519,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // Needs two null sinks "minomeet_test_a"/"minomeet_test_b" with the same description, b being the default.
     fn test_exact_ids_with_duplicate_descriptions() {
+        if !pulse_test_server_enabled() {
+            return;
+        }
         use crate::audio::devices::{configuration::DeviceType, default_output_device, default_input_device};
 
         let default = default_output_device().expect("default output");
@@ -534,5 +548,21 @@ mod tests {
         let mic = default_input_device().expect("default input");
         println!("default input id: {:?}", mic);
         assert!(find_source_by_name(&mic.name).is_ok());
+    }
+
+    #[test]
+    fn default_device_helpers_use_server_defaults_and_exact_names() {
+        if !pulse_test_server_enabled() {
+            return;
+        }
+
+        assert_eq!(default_sink_name().unwrap().as_deref(), Some("minomeet_test_b"));
+        assert_eq!(default_source_name().unwrap().as_deref(), Some("minomeet_test_source"));
+
+        let default = default_sink().unwrap().expect("default test sink");
+        assert_eq!(default.name, "minomeet_test_b");
+        assert_eq!(default.monitor_source_name, "minomeet_test_b.monitor");
+        assert_eq!(find_source_by_name("minomeet_test_source").unwrap().source_name, "minomeet_test_source");
+        assert!(find_source_by_name("missing-test-source").is_err());
     }
 }
