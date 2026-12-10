@@ -403,10 +403,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let icon = dir.path().join(ICON_FILE);
         tokio::fs::write(&icon, png(1, 1)).await.unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let origin = Url::parse(&format!("http://{addr}/doodle?app=oss")).unwrap();
-        drop(listener);
+        // Port zero is never a listening port, so parallel test servers cannot claim it.
+        let origin = Url::parse("http://127.0.0.1:0/doodle?app=oss").unwrap();
         assert_eq!(sync(&client(&origin), origin.as_str(), dir.path(), today()).await.unwrap(), None);
         assert!(!tokio::fs::try_exists(icon).await.unwrap());
         assert!(!tokio::fs::try_exists(dir.path().join(LAST_CHECK_FILE)).await.unwrap());
