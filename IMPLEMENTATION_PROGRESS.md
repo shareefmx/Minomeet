@@ -3,7 +3,7 @@
 
 # Minomeet v0.1.31 — Live Progress
 
-Updated: 11/12/2026 01:40:45 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
+Updated: 11/12/2026 03:35:58 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
 
 ## Current status
 
@@ -11,8 +11,8 @@ Updated: 11/12/2026 01:40:45 IST. The initial tracking start is 10/12/2026 22:22
 |---|---:|
 | Overall verified completion | 89% |
 | Implementation | 100% |
-| Testing and verification | 100% |
-| Build and release | 60% |
+| Testing and verification | 97% |
+| Build and release | 62% |
 | Website and deployment | 80% |
 | Tasks completed | 22 / 25 |
 | Tasks in progress | 1 |
@@ -20,16 +20,16 @@ Updated: 11/12/2026 01:40:45 IST. The initial tracking start is 10/12/2026 22:22
 | Tasks failed | 0 |
 
 **Tracking started:** 10/12/2026 22:22:47 IST (continuation; original execution start unavailable)
-**Current time:** 11/12/2026 01:40:45 IST
-**Elapsed under this tracker:** 03h 18m 00s
-**Estimated remaining:** 2–4 hours; uncertain because Intel macOS still needs a successful build, followed by release publication, website deployment, and final verification.
-**Estimated completion:** 11/12/2026 03:40–05:40 IST; uncertain while release and deployment workflows are active.
-**Current task:** Increase the reusable Intel build timeout, merge the fix, recreate the unpublished v0.1.31 draft, and rerun release validation before updating the website.
-**Current task duration:** about 1h 38m
-**Last completed task:** All post-merge main workflows and Linux, Windows, and Apple Silicon package tests passed on `45b65e0`; Codecov is 80.05%. Three platform asset sets built successfully, but both Intel release attempts were cancelled at the 45-minute job timeout during Tauri compilation, with no compiler error.
-**Next task:** Merge the timeout fix, remove and recreate the unpublished release draft/tag, run v0.1.31 with the extended timeout, validate all release evidence, publish, then deploy and verify the website.
-**Last successful verification:** All 17 PR #58 checks and all post-merge main workflows/build tests passed. Main Codecov is 80.05% (60,605/75,700). Release secret and migration checks passed; Windows, Linux, and Apple Silicon installers built. Intel macOS was cancelled twice at the 45-minute job limit while compiling Tauri; no compiler failure was reported. The reusable timeout fix is being added to PR #59.
-**Blockers:** None requiring user input. The Intel release timeout is being addressed in code and the draft will be recreated for a full workflow run.
+**Current time:** 11/12/2026 03:35:58 IST
+**Elapsed under this tracker:** 05h 11m 02s
+**Estimated remaining:** 2–4 hours after the updater signing secret matches the public key embedded in the app; this depends on rebuilding and publishing v0.1.31, website deployment, and final verification.
+**Estimated completion:** 11/12/2026 05:35–07:35 IST after secret repair; uncertain while release and deployment workflows are active.
+**Current task:** Complete PR #60 early updater-key preflight and await restoration of the updater signing key pair that matches the embedded public key; then rebuild and validate v0.1.31.
+**Current task duration:** about 1h 53m since the previous tracker update.
+**Last completed task:** Added and pushed the DCO-signed release-key preflight (`f72eae4`, PR #60). Local workflow, Python lint, app test, frontend, coverage, and compliance checks passed. 10 of 14 required PR checks have passed; frontend, Rust CI, audit, and Rust CodeQL checks are still running; the optional aggregate CodeQL check was skipped.
+**Next task:** Finish PR #60 checks and merge; once the original matching updater key pair is restored, recreate the unpublished draft/tag and run v0.1.31 across all platforms, validate release evidence, publish, then deploy and verify the website.
+**Last successful verification:** PR #59 and all post-merge main workflows/build tests passed. Main Codecov is 80.05% (60,605/75,700). Release run `48639865397` built all four platform package jobs and attached 14 assets, but validation stopped before manifests, SBOMs, provenance, and publication: the configured signing secret derives key ID `852B5932C6DD5802`, while the updater public key embedded in `tauri.conf.json` is `6F107EE53ED893FE`. The secret metadata still shows its Dec 9 update time. PR #60 adds a fast preflight to catch this mismatch before platform builds.
+**Blockers:** v0.1.31 cannot be published while `TAURI_SIGNING_PRIVATE_KEY` and its password do not match the existing embedded updater public key. Preserve the embedded public key so installed clients continue to verify updates; restore its matching private key pair in GitHub Actions secrets.
 **Status:** IN PROGRESS
 
 ## Acceptance checklist
@@ -46,22 +46,22 @@ Percentages below reflect verified work available in the resumed execution recor
 | 6 | P1 | Homepage has platform-aware primary installation CTAs, accessible copy command, and existing theme/responsive behavior. | 100% | Website PR checks and production route verification passed. |
 | 7 | P1 | Download page lists only actual platform assets, integrity information, FAQs, and visible signing notice. | 100% | Website code/tests and release asset mapping verified. |
 | 8 | P1 | README preserves requested visible and collapsed badges, accurate links, install guidance, security notice, demos, and supplied GIFs. | 100% | README review; five walkthrough GIFs byte-match supplied assets; no unsupported Go Report badge. |
-| 9 | P1 | Installation, troubleshooting, release verification, security, contribution, and release notes are consistent and REUSE-compliant. | 100% | Documentation checks passed; REUSE passed 984/984 before current edits. Re-run before release. |
+| 9 | P1 | Installation, troubleshooting, release verification, security, contribution, and release notes are consistent and REUSE-compliant. | 100% | Documentation checks passed (113 Markdown files); REUSE 3.3 passes 990/990 files on PR #60. |
 | 10 | P2 | Native security/trust cards use source verification links, accessible theme states, and sponsorship guidance. | 100% | Security page and original README badge destinations verified. |
 | 11 | P2 | Dynamic metrics use verified data, timestamps, cache/fallback behavior, and never fabricate passing values. | 100% | 13 metric records; prior build reported zero stale/unavailable records. Re-run website checks after release updates. |
 | 12 | P0/P1 | Release workflow produces supported packages, checksum manifest, signatures/attestations, SBOMs, and release notes with exact names. | 100% | Workflow and provenance naming tests passed; v0.1.30 baseline verified. Run v0.1.31 workflow after merge. |
-| 13 | P3 | Frontend tests cover current source and produce genuine frontend LCOV/JUnit reports. | 100% | Current full suite passes 805 tests across 120 frontend files; frontend LCOV is 91.08%, with no failures/errors/skips. The delayed calendar opener regression path passes with `window` removed before the timeout fires. |
+| 13 | P3 | Frontend tests cover current source and produce genuine frontend LCOV/JUnit reports. | 100% | Current full suite passes 1,696 JUnit cases across 120 frontend files; frontend LCOV is 91.08%, with no failures/errors/skips. |
 | 14 | P3 | Website installer, metrics, CTA, Linux, Windows PowerShell, responsive/static validations pass. | 100% | 678 static checks; npm metrics 10, CTA 4, macOS installer 26, Linux installer 16; Windows 5.1/7 tests and MSI dry run passed. |
-| 15 | P3 | Rust tests, clippy, audit, deny, fuzz boundary checks, docs, and licensing pass without weakened controls. | 100% | Current branch: 745 Rust tests passed, 2 ignored; helper 2 passed; clippy passed; cargo audit and deny pass with allowed advisory/yanked/deprecated dependency warnings; docs (113 files), licensing (610 source/994 workspace files), REUSE 3.3 (987/987) passed. |
+| 15 | P3 | Rust tests, clippy, audit, deny, fuzz boundary checks, docs, and licensing pass without weakened controls. | 100% | Current PR branch: 728 Rust unit tests and 17 integration tests passed; llama-helper passed 2/2; Clippy passed with existing warnings. Docs (113 files), licensing (612 source/997 workspace files), and REUSE 3.3 (990/990) passed. Prior cargo audit/deny checks remain green; PR #60 CI is rechecking audit and security scans. |
 | 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 100% | Codecov API on merged main SHA `45b65e0`: overall 80.05% (60,605/75,700), frontend 91.08% (19,325/21,217), backend 75.76% (41,280/54,483). Frontend and Rust uploads both succeeded. |
 | 17 | P3 | Current frontend TypeScript source passes type checking after lint remediation. | 100% | Full `pnpm typecheck` passes after fixing model and fixture types; no suppressions added. |
 | 18 | P3 | Frontend lint has zero errors with existing rules retained. | 100% | Full ESLint scan across 241 files: 0 errors and 243 warnings (unused variables / hook dependencies). No lint rules or exclusions were weakened. |
 | 19 | P3 | Merged app PR has passing required CI, coverage upload, security, compliance, and packaged build jobs. | 100% | PR #58 and all post-merge workflows passed. `Build Test` succeeded on Linux, Windows, and Apple Silicon for main SHA `45b65e0`. |
 | 20 | P3 | DCO-signed PR #57 is merged and main is the verified release base. | 100% | Commit `108d27c` signed; PR #57 merged to `2faa68bf`. |
-| 21 | P3 | Release branch passes full frontend/Rust/security/compliance/coverage/build validation after current changes. | 100% | Local frontend suite/typecheck/lint/build pass. All 17 PR #58 checks passed, including current Rust tests, CodeQL, continuous LibFuzzer, security, compliance, and Codecov at 80.03%. Post-merge main CI is running. |
+| 21 | P3 | Release branch passes full frontend/Rust/security/compliance/coverage/build validation after current changes. | 95% | Local frontend suite/typecheck/lint and Rust Clippy/tests/coverage pass. PR #58 checks passed; PR #60 adds the early release-key preflight and its hosted security, Rust, and frontend checks are still pending. |
 | 22 | P3 | Commit release changes with `git commit -s`, push branch, pass CI/Codecov, and merge authorized PR. | 100% | DCO-signed commits `dc17842`, `c3607db`, and `7d93538` are pushed. PR #58 merged as `45b65e0` after all 17 checks passed; PR Codecov was 80.03%. |
-| 23 | P3 | Publish GitHub release `v0.1.31` with all available verified packages, checksums, release notes, provenance, and SBOMs. | 35% | Release workflow `48617446792`: secret and migration checks passed; Windows, Linux, and Apple Silicon asset sets built. Intel macOS hit the 45-minute Tauri build timeout twice without a compiler error. Increase `build.yml` timeout to 75 minutes, recreate the unpublished draft/tag, and rerun the release matrix before publishing. |
-| 24 | P3 | Update website/README current version and live metrics, deploy to Vercel production, and verify deployment. | 0% | Existing website is live; version-specific update follows task 23. |
+| 23 | P3 | Publish GitHub release `v0.1.31` with all available verified packages, checksums, release notes, provenance, and SBOMs. | 55% | Release run `48639865397` built all four package jobs and attached 14 assets. Validation found the configured minisign key does not match the updater public key embedded in `tauri.conf.json`; manifests, signatures, SBOMs, provenance, and publication were not completed. PR #60 adds a 10-minute preflight; restore the existing matching private key pair, then recreate and rerun the draft release. |
+| 24 | P3 | Update website/README current version and live metrics, deploy to Vercel production, and verify deployment. | 80% | Existing website worktree contains the metrics refresh and v0.1.31 fallback change, but do not deploy until v0.1.31 is published. Website checks and production verification remain. |
 | 25 | P3 | Verify final Actions, Codecov, release assets, public download links, installer endpoints, and production deployment. | 0% | Final end-to-end release verification is pending. |
 
 ## Verified release baseline
@@ -71,6 +71,7 @@ Percentages below reflect verified work available in the resumed execution recor
 - Website main commit: `23f53f27278e43dd1ff717b35a3487c7cbcc56b9`; PR #11 merged, website post-merge workflow passed, production installer scripts match main.
 - Release branch `release/v0.1.31` is based on verified main. Version parity, changelog, docs, licensing, and REUSE checks passed before current lint edits.
 - DCO-signed commits `dc17842`, `c3607db`, and `7d93538` are merged to `main` via PR #58 (`45b65e0`). Gitleaks passed with no credentials in history. Main Codecov and release verification remain in progress.
+- Release preflight PR #60 is at DCO-signed commit `f72eae4136b7be9cd3c8f38c23e40f8d77519e5b`. Local coverage run passed 728 Rust unit tests and 17 integration tests (73.93% backend LCOV on macOS); frontend passed 1,696 JUnit cases across 120 files at 91.08%. The original GitHub Actions updater secrets still show Dec 9 metadata timestamps.
 
 ## Iteration log
 
@@ -93,11 +94,12 @@ Percentages below reflect verified work available in the resumed execution recor
 | 27 | Merged PR #58 to `main` as `45b65e0` after all 17 PR checks passed. PR Codecov was 80.03% (60,587/75,700); initial main snapshot was 79.92% while Rust upload was pending. |
 | 28 | Verified the final main Codecov total at 80.05% with frontend/backend reports, and confirmed all post-merge workflows and Linux/Windows/Apple Silicon package tests passed. Release secret/migration checks passed; Windows and Apple Silicon v0.1.31 packages are in the draft release, with Linux and Intel builds still running. |
 | 29 | The v0.1.31 release secret and migration checks passed, and Windows/Linux/Apple Silicon assets built. Both Intel macOS attempts were cancelled at the 45-minute Tauri build timeout without a compiler error; extending the reusable timeout before recreating the draft and rerunning the release. |
+| 30 | Increased the reusable timeout in PR #59; fresh v0.1.31 run `48639865397` built all four package jobs and attached 14 assets, then failed validation on an updater-key ID mismatch. Added `scripts/check-updater-signing-key.py` and an early release job in PR #60; matching, mismatching, encrypted-key, and wrong-password harness cases passed without emitting key material. Local actionlint/Ruff/docs/licensing/REUSE, frontend typecheck/lint/1,696 tests/91.08% coverage, Rust Clippy, 728 unit + 17 integration tests, and LCOV generation passed. PR #60 has 10/14 required checks passing and four pending. Release publication waits for the existing matching key pair to be restored in GitHub Actions secrets. |
 
 ## Next actions
 
-1. Raise the reusable build timeout to 75 minutes in a DCO-signed PR and verify its checks.
-2. Merge the timeout fix; delete the unpublished draft release and tag, then dispatch a fresh v0.1.31 workflow on updated main.
-3. Validate Intel macOS plus the other platform builds, checksums, updater signatures, Sigstore, SBOMs, and provenance; publish only after all pass.
+1. Finish PR #60 checks and merge the early updater-key preflight.
+2. Restore the private key and password that match the existing embedded updater key; confirm only that the secret metadata changes without exposing the values.
+3. Remove and recreate the unpublished draft/tag, then run v0.1.31 and validate checksums, updater signatures, Sigstore, SBOMs, and provenance before publishing.
 4. Refresh website release/coverage/workflow metrics, update the latest-version fallback, run website checks, deploy production, and verify public URLs.
 5. Update this tracker to final verified status, merge its DCO-signed PR, and verify resulting main workflows and Codecov remain green.
