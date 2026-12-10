@@ -178,7 +178,16 @@ pub async fn prepare_audio_chunks(
     chunk_duration_ms: Option<f64>,
 ) -> Result<Vec<AudioChunk>, String> {
     let duration_ms = chunk_duration_ms.unwrap_or(30000.0); // 30 seconds default
+    if sample_rate == 0 {
+        return Err("Sample rate must be greater than zero".to_string());
+    }
+    if !duration_ms.is_finite() || duration_ms <= 0.0 {
+        return Err("Chunk duration must be a finite positive number".to_string());
+    }
     let samples_per_chunk = ((sample_rate as f64 * duration_ms) / 1000.0) as usize;
+    if samples_per_chunk == 0 {
+        return Err("Chunk duration is too short for the selected sample rate".to_string());
+    }
 
     let mut chunks = Vec::new();
     let mut chunk_id = 0;
@@ -263,4 +272,106 @@ pub async fn test_parallel_processing_setup(
     }
 
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::Manager;
+
+    #[tokio::test]
+    async fn audio_chunk_preparation_preserves_timing_and_rejects_invalid_sizes() {
+        let chunks = prepare_audio_chunks(
+            (0..10).map(|sample| sample as f32).collect(),
+            1000,
+            Some(4.0),
+        )
+        .await
+        .unwrap();
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0].data, vec![0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(chunks[1].start_time_ms, 4.0);
+        assert_eq!(chunks[1].duration_ms, 4.0);
+        assert_eq!(chunks[2].data, vec![8.0, 9.0]);
+        assert_eq!(chunks[2].start_time_ms, 8.0);
+        assert_eq!(chunks[2].duration_ms, 2.0);
+
+        let default_duration = prepare_audio_chunks(vec![1.0], 1000, None)
+            .await
+            .unwrap();
+        assert_eq!(default_duration.len(), 1);
+        assert_eq!(default_duration[0].duration_ms, 1.0);
+        assert!(prepare_audio_chunks(Vec::new(), 1000, None)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            prepare_audio_chunks(vec![1.0], 0, Some(1.0)).await.unwrap_err(),
+            "Sample rate must be greater than zero"
+        );
+        assert_eq!(
+            prepare_audio_chunks(vec![1.0], 1000, Some(0.0)).await.unwrap_err(),
+            "Chunk duration must be a finite positive number"
+        );
+        assert!(prepare_audio_chunks(vec![1.0], 1000, Some(f64::NAN))
+            .await
+            .unwrap_err()
+            .contains("finite positive"));
+        assert!(prepare_audio_chunks(vec![1.0], 1000, Some(0.0001))
+            .await
+            .unwrap_err()
+            .contains("too short"));
+    }
+
+    #[tokio::test]
+    async fn processor_commands_report_uninitialized_and_invalid_requests() {
+        let app = tauri::test::mock_app();
+        app.manage(ParallelProcessorState::new());
+        let state = app.state::<ParallelProcessorState>();
+        let expected = "Parallel processor not initialized";
+
+        assert_eq!(
+            start_parallel_processing(
+                state.clone(),
+                vec![serde_json::json!({ "id": 1 })],
+                "whisper-base".to_string()
+            )
+            .await
+            .unwrap_err()
+            .split(':')
+            .next()
+            .unwrap(),
+            "Failed to parse audio chunks"
+        );
+        assert_eq!(
+            start_parallel_processing(
+                state.clone(),
+                vec![serde_json::json!({
+                    "id": 1,
+                    "data": [0.1, 0.2],
+                    "sample_rate": 16000,
+                    "start_time_ms": 0.0,
+                    "duration_ms": 0.125
+                })],
+                "whisper-base".to_string()
+            )
+            .await
+            .unwrap_err(),
+            expected
+        );
+        assert_eq!(pause_parallel_processing(state.clone()).await.unwrap_err(), expected);
+        assert_eq!(resume_parallel_processing(state.clone()).await.unwrap_err(), expected);
+        assert_eq!(stop_parallel_processing(state.clone()).await.unwrap_err(), expected);
+        assert_eq!(get_parallel_processing_status(state.clone()).await.unwrap_err(), expected);
+
+        let resources = get_system_resources(state.clone()).await.unwrap();
+        assert!(resources.get("cpu_cores").and_then(|value| value.as_u64()).unwrap_or(0) > 0);
+        let constraints = check_resource_constraints(state.clone()).await.unwrap();
+        assert!(constraints.get("can_proceed").and_then(|value| value.as_bool()).is_some());
+        let workers = calculate_optimal_workers(state.clone()).await.unwrap();
+        assert!((1..=4).contains(&workers));
+        let report = test_parallel_processing_setup(state).await.unwrap();
+        assert!(report.contains("Safe worker count:"));
+        assert!(report.contains("Parallel processor: Can be initialized"));
+    }
 }

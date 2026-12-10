@@ -3,7 +3,7 @@
 
 use log::{info, warn};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::google;
 use super::microsoft;
@@ -31,9 +31,9 @@ pub async fn update_account_status(
     Ok(())
 }
 
-pub async fn get_valid_access_token(
+pub async fn get_valid_access_token<R: Runtime>(
     account: &CalendarAccount,
-    app: &AppHandle,
+    app: &AppHandle<R>,
     state: &CalendarState,
 ) -> Result<String, String> {
     let now = chrono::Utc::now().timestamp();
@@ -195,9 +195,9 @@ pub async fn calendar_get_providers_config() -> Result<CalendarProvidersConfig, 
 }
 
 #[tauri::command]
-pub async fn calendar_start_sign_in(
+pub async fn calendar_start_sign_in<R: Runtime>(
     provider: String,
-    app: AppHandle,
+    app: AppHandle<R>,
     state: State<'_, CalendarState>,
 ) -> Result<CalendarSignInResult, String> {
     let prov = provider.to_lowercase();
@@ -406,7 +406,7 @@ pub async fn calendar_cancel_sign_in(state: State<'_, CalendarState>) -> Result<
 }
 
 #[tauri::command]
-pub async fn calendar_list_accounts(app: AppHandle) -> Result<Vec<CalendarAccount>, String> {
+pub async fn calendar_list_accounts<R: Runtime>(app: AppHandle<R>) -> Result<Vec<CalendarAccount>, String> {
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
     let mut accounts = sqlx::query_as::<_, CalendarAccount>(
@@ -457,10 +457,10 @@ pub async fn calendar_list_accounts(app: AppHandle) -> Result<Vec<CalendarAccoun
 }
 
 #[tauri::command]
-pub async fn calendar_retry_keychain_access(
+pub async fn calendar_retry_keychain_access<R: Runtime>(
     provider: String,
     account_id: String,
-    app: AppHandle,
+    app: AppHandle<R>,
 ) -> Result<CalendarAccount, String> {
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
@@ -497,9 +497,9 @@ pub async fn calendar_set_use_keychain(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn calendar_sign_out(
+pub async fn calendar_sign_out<R: Runtime>(
     account_id: String,
-    app: AppHandle,
+    app: AppHandle<R>,
     state: State<'_, CalendarState>,
 ) -> Result<bool, String> {
     let app_state = app.state::<AppState>();
@@ -535,7 +535,7 @@ pub async fn calendar_sign_out(
 }
 
 #[tauri::command]
-pub async fn calendar_clear_cached_events(app: AppHandle) -> Result<u64, String> {
+pub async fn calendar_clear_cached_events<R: Runtime>(app: AppHandle<R>) -> Result<u64, String> {
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
     let res = sqlx::query("DELETE FROM calendar_events_cache")
@@ -547,8 +547,8 @@ pub async fn calendar_clear_cached_events(app: AppHandle) -> Result<u64, String>
 }
 
 #[tauri::command]
-pub async fn calendar_sign_out_all(
-    app: AppHandle,
+pub async fn calendar_sign_out_all<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, CalendarState>,
 ) -> Result<bool, String> {
     let app_state = app.state::<AppState>();
@@ -575,9 +575,9 @@ pub async fn calendar_sign_out_all(
 }
 
 #[tauri::command]
-pub async fn calendar_reauthenticate(
+pub async fn calendar_reauthenticate<R: Runtime>(
     account_id: String,
-    app: AppHandle,
+    app: AppHandle<R>,
     state: State<'_, CalendarState>,
 ) -> Result<CalendarSignInResult, String> {
     let app_state = app.state::<AppState>();
@@ -595,9 +595,9 @@ pub async fn calendar_reauthenticate(
     calendar_start_sign_in(account.provider, app, state).await
 }
 
-pub async fn force_refresh_access_token(
+pub async fn force_refresh_access_token<R: Runtime>(
     account: &CalendarAccount,
-    app: &AppHandle,
+    app: &AppHandle<R>,
     state: &CalendarState,
 ) -> Result<String, String> {
     let account_lock = {
@@ -669,15 +669,15 @@ pub async fn force_refresh_access_token(
 }
 
 #[tauri::command]
-pub async fn calendar_proactive_refresh(
-    app: AppHandle,
+pub async fn calendar_proactive_refresh<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, CalendarState>,
 ) -> Result<(), String> {
     proactive_refresh_accounts(&app, &state).await;
     Ok(())
 }
 
-pub async fn proactive_refresh_accounts(app: &AppHandle, state: &CalendarState) {
+pub async fn proactive_refresh_accounts<R: Runtime>(app: &AppHandle<R>, state: &CalendarState) {
     if let Some(app_state) = app.try_state::<AppState>() {
         let pool = app_state.db_manager.pool();
         let accounts = sqlx::query_as::<_, CalendarAccount>(
@@ -700,11 +700,11 @@ pub async fn proactive_refresh_accounts(app: &AppHandle, state: &CalendarState) 
 }
 
 #[tauri::command]
-pub async fn calendar_fetch_events(
+pub async fn calendar_fetch_events<R: Runtime>(
     date_from: String,
     date_to: String,
     account_ids: Option<Vec<String>>,
-    app: AppHandle,
+    app: AppHandle<R>,
     state: State<'_, CalendarState>,
 ) -> Result<Vec<CalendarEvent>, String> {
     let app_state = app.state::<AppState>();
@@ -852,4 +852,738 @@ pub async fn calendar_fetch_events(
 
     let deduped = super::normalization::deduplicate_and_sort_events(merged_events);
     Ok(deduped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::manager::DatabaseManager;
+    use sqlx::{Row, SqlitePool};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex as StdMutex};
+    use tauri::Manager;
+
+    static COMMAND_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    struct MissingTokenStore;
+
+    impl token_store::TokenStore for MissingTokenStore {
+        fn get_tokens(
+            &self,
+            _provider: &str,
+            _account_id: &str,
+        ) -> Result<Option<super::super::models::StoredTokens>, token_store::TokenStoreError>
+        {
+            Ok(None)
+        }
+
+        fn save_tokens(
+            &self,
+            _provider: &str,
+            _account_id: &str,
+            _tokens: &super::super::models::StoredTokens,
+        ) -> Result<(), token_store::TokenStoreError> {
+            Ok(())
+        }
+
+        fn delete_tokens(
+            &self,
+            _provider: &str,
+            _account_id: &str,
+        ) -> Result<(), token_store::TokenStoreError> {
+            Ok(())
+        }
+
+        fn delete_all_tokens(&self) -> Result<(), token_store::TokenStoreError> {
+            Ok(())
+        }
+    }
+
+    type TokenStoreKey = (String, String);
+    type TokenStoreLookup =
+        Result<Option<super::super::models::StoredTokens>, token_store::TokenStoreError>;
+
+    #[derive(Default)]
+    struct MappedTokenStore {
+        entries: StdMutex<HashMap<TokenStoreKey, TokenStoreLookup>>,
+    }
+
+    impl MappedTokenStore {
+        fn insert(
+            &self,
+            provider: &str,
+            account_id: &str,
+            result: TokenStoreLookup,
+        ) {
+            self.entries
+                .lock()
+                .unwrap()
+                .insert((provider.into(), account_id.into()), result);
+        }
+    }
+
+    impl token_store::TokenStore for MappedTokenStore {
+        fn get_tokens(
+            &self,
+            provider: &str,
+            account_id: &str,
+        ) -> Result<Option<super::super::models::StoredTokens>, token_store::TokenStoreError>
+        {
+            self.entries
+                .lock()
+                .unwrap()
+                .get(&(provider.into(), account_id.into()))
+                .cloned()
+                .unwrap_or(Ok(None))
+        }
+
+        fn save_tokens(
+            &self,
+            provider: &str,
+            account_id: &str,
+            tokens: &super::super::models::StoredTokens,
+        ) -> Result<(), token_store::TokenStoreError> {
+            self.insert(provider, account_id, Ok(Some(tokens.clone())));
+            Ok(())
+        }
+
+        fn delete_tokens(
+            &self,
+            provider: &str,
+            account_id: &str,
+        ) -> Result<(), token_store::TokenStoreError> {
+            self.entries
+                .lock()
+                .unwrap()
+                .remove(&(provider.into(), account_id.into()));
+            Ok(())
+        }
+
+        fn delete_all_tokens(&self) -> Result<(), token_store::TokenStoreError> {
+            self.entries.lock().unwrap().clear();
+            Ok(())
+        }
+    }
+
+    struct ResetTokenStoreOnDrop;
+
+    impl Drop for ResetTokenStoreOnDrop {
+        fn drop(&mut self) {
+            token_store::reset_token_store_for_test();
+        }
+    }
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(crate::state::AppState { db_manager: db });
+        (dir, app)
+    }
+
+    async fn insert_account(
+        pool: &sqlx::SqlitePool,
+        id: &str,
+        provider: &str,
+        status: &str,
+        reason: Option<&str>,
+    ) {
+        sqlx::query(
+            "INSERT INTO calendar_accounts (id, provider, email, display_name, color, connected_at, status, status_reason) VALUES (?, ?, ?, ?, '#4285f4', '2026-12-01T00:00:00Z', ?, ?)",
+        )
+        .bind(id)
+        .bind(provider)
+        .bind(format!("{id}@example.test"))
+        .bind(id)
+        .bind(status)
+        .bind(reason)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn insert_cached_event(pool: &sqlx::SqlitePool, id: &str, account_id: &str) {
+        sqlx::query(
+            "INSERT INTO calendar_events_cache (id, account_id, provider, event_id, title, start_time, end_time, is_all_day, attendees_count, status, fetched_at) VALUES (?, ?, 'microsoft', ?, 'Planning', '2026-12-10T10:00:00Z', '2026-12-10T10:30:00Z', 0, 2, 'confirmed', '2026-12-09T00:00:00Z')",
+        )
+        .bind(id)
+        .bind(account_id)
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn account_status_update_persists_and_clears_reason() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE calendar_accounts (id TEXT PRIMARY KEY, status TEXT, status_reason TEXT)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO calendar_accounts (id, status, status_reason) VALUES ('account-1', 'active', NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        update_account_status(
+            &pool,
+            "account-1",
+            "reconnect_needed",
+            Some("Refresh token expired"),
+        )
+        .await
+        .unwrap();
+        let row = sqlx::query(
+            "SELECT status, status_reason FROM calendar_accounts WHERE id = 'account-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row.get::<String, _>("status"), "reconnect_needed");
+        assert_eq!(
+            row.get::<String, _>("status_reason"),
+            "Refresh token expired"
+        );
+
+        update_account_status(&pool, "account-1", "active", None)
+            .await
+            .unwrap();
+        let row = sqlx::query(
+            "SELECT status, status_reason FROM calendar_accounts WHERE id = 'account-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row.get::<String, _>("status"), "active");
+        assert!(row.get::<Option<String>, _>("status_reason").is_none());
+
+        // Updating a deleted account is an idempotent no-op.
+        update_account_status(&pool, "missing-account", "active", None)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn calendar_sign_in_cancellation_reports_idle_and_signals_active_listener() {
+        let app = tauri::test::mock_app();
+        app.manage(CalendarState::new());
+        let state = app.state::<CalendarState>();
+
+        assert!(!calendar_cancel_sign_in(state.clone()).await.unwrap());
+
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        *state.active_signin.lock().await = Some(sender);
+        assert!(calendar_cancel_sign_in(state.clone()).await.unwrap());
+        receiver.await.unwrap();
+        assert!(!calendar_cancel_sign_in(state).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn calendar_fetch_uses_cached_events_and_account_cleanup_commands_are_consistent() {
+        let _guard = COMMAND_TEST_LOCK.lock().await;
+        let _reset = ResetTokenStoreOnDrop;
+        token_store::set_custom_token_store_for_test(Arc::new(MissingTokenStore));
+        let (_dir, app) = test_app().await;
+        app.manage(CalendarState::new());
+        let pool = app
+            .state::<crate::state::AppState>()
+            .db_manager
+            .pool()
+            .clone();
+        insert_account(&pool, "calendar-a", "microsoft", "active", None).await;
+        insert_account(&pool, "calendar-deleted", "microsoft", "deleted", None).await;
+        insert_cached_event(&pool, "event-a", "calendar-a").await;
+        insert_cached_event(&pool, "event-deleted", "calendar-deleted").await;
+
+        let state = app.state::<CalendarState>();
+        let cached = calendar_fetch_events(
+            "2026-12-01T00:00:00Z".into(),
+            "2026-12-31T23:59:59Z".into(),
+            Some(vec!["calendar-a".into()]),
+            app.handle().clone(),
+            state.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].id, "event-a");
+        assert_eq!(cached[0].account_id, "calendar-a");
+        assert_eq!(cached[0].title, "Planning");
+        assert_eq!(cached[0].attendees_count, 2);
+
+        let all_non_deleted = calendar_fetch_events(
+            "2026-12-01T00:00:00Z".into(),
+            "2026-12-31T23:59:59Z".into(),
+            Some(Vec::new()),
+            app.handle().clone(),
+            state.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(all_non_deleted.len(), 1);
+        let deleted_only = calendar_fetch_events(
+            "2026-12-01T00:00:00Z".into(),
+            "2026-12-31T23:59:59Z".into(),
+            Some(vec!["calendar-deleted".into()]),
+            app.handle().clone(),
+            state.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(deleted_only.is_empty());
+
+        let account = calendar_retry_keychain_access(
+            "microsoft".into(),
+            "calendar-a".into(),
+            app.handle().clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(account.status, "reconnect_needed");
+        assert_eq!(
+            account.status_reason.as_deref(),
+            Some("No saved sign-in found. Reconnection required.")
+        );
+        assert!(calendar_retry_keychain_access(
+            "microsoft".into(),
+            "missing".into(),
+            app.handle().clone(),
+        )
+        .await
+        .unwrap_err()
+        .starts_with("Failed to load updated account:"));
+
+        assert_eq!(
+            calendar_clear_cached_events(app.handle().clone())
+                .await
+                .unwrap(),
+            2
+        );
+        insert_cached_event(&pool, "event-again", "calendar-a").await;
+        assert!(
+            calendar_sign_out("calendar-a".into(), app.handle().clone(), state.clone())
+                .await
+                .unwrap()
+        );
+        assert!(
+            calendar_sign_out("missing".into(), app.handle().clone(), state.clone())
+                .await
+                .unwrap()
+        );
+
+        insert_account(&pool, "calendar-google", "google", "active", None).await;
+        insert_cached_event(&pool, "event-google", "calendar-google").await;
+        assert!(calendar_sign_out_all(app.handle().clone(), state)
+            .await
+            .unwrap());
+        let account_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM calendar_accounts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let event_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM calendar_events_cache")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(account_count, 0);
+        assert_eq!(event_count, 0);
+    }
+
+    #[tokio::test]
+    async fn calendar_missing_credentials_and_invalid_provider_fail_without_network_calls() {
+        let _guard = COMMAND_TEST_LOCK.lock().await;
+        let _reset = ResetTokenStoreOnDrop;
+        token_store::set_custom_token_store_for_test(Arc::new(MissingTokenStore));
+        let (_dir, app) = test_app().await;
+        app.manage(CalendarState::new());
+        let pool = app
+            .state::<crate::state::AppState>()
+            .db_manager
+            .pool()
+            .clone();
+        insert_account(
+            &pool,
+            "calendar-invalid",
+            "invalid-provider",
+            "active",
+            None,
+        )
+        .await;
+
+        let state = app.state::<CalendarState>();
+        let unsupported = calendar_start_sign_in(
+            "invalid-provider".into(),
+            app.handle().clone(),
+            state.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unsupported, "Unsupported provider: invalid-provider");
+
+        assert_eq!(
+            calendar_reauthenticate("missing".into(), app.handle().clone(), state.clone())
+                .await
+                .unwrap_err(),
+            "Account not found"
+        );
+        assert_eq!(
+            calendar_reauthenticate(
+                "calendar-invalid".into(),
+                app.handle().clone(),
+                state.clone(),
+            )
+            .await
+            .unwrap_err(),
+            "Unsupported provider: invalid-provider"
+        );
+
+        let account = super::super::models::CalendarAccount {
+            id: "calendar-invalid".into(),
+            provider: "invalid-provider".into(),
+            email: "calendar@example.test".into(),
+            display_name: "Calendar".into(),
+            color: "#4285f4".into(),
+            connected_at: "2026-12-01T00:00:00Z".into(),
+            last_sync_at: None,
+            status: "active".into(),
+            status_reason: None,
+        };
+        assert_eq!(
+            get_valid_access_token(&account, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "No saved sign-in found. Reconnection required."
+        );
+        assert_eq!(
+            force_refresh_access_token(&account, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Account tokens missing from store."
+        );
+        let status: String = sqlx::query_scalar(
+            "SELECT status FROM calendar_accounts WHERE id = 'calendar-invalid'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(status, "reconnect_needed");
+
+        proactive_refresh_accounts(app.handle(), &state).await;
+        calendar_proactive_refresh(app.handle().clone(), state)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn token_access_errors_update_account_state_without_expiring_unreadable_credentials() {
+        let _guard = COMMAND_TEST_LOCK.lock().await;
+        let _reset = ResetTokenStoreOnDrop;
+        let tokens = Arc::new(MappedTokenStore::default());
+        let expired_without_refresh = super::super::models::StoredTokens {
+            access_token: "expired-access".into(),
+            refresh_token: None,
+            expires_at: chrono::Utc::now().timestamp() - 1,
+        };
+        tokens.insert(
+            "microsoft",
+            "denied-valid",
+            Err(token_store::TokenStoreError::AccessDenied("locked".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "unreadable-valid",
+            Err(token_store::TokenStoreError::Io("disk unavailable".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "expired-without-refresh",
+            Ok(Some(expired_without_refresh.clone())),
+        );
+        tokens.insert(
+            "microsoft",
+            "denied-force",
+            Err(token_store::TokenStoreError::AccessDenied("locked".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "unreadable-force",
+            Err(token_store::TokenStoreError::Io("disk unavailable".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "empty-refresh-force",
+            Ok(Some(super::super::models::StoredTokens {
+                access_token: "still-valid".into(),
+                refresh_token: Some("  ".into()),
+                expires_at: chrono::Utc::now().timestamp() + 900,
+            })),
+        );
+        tokens.insert(
+            "provider-without-refresh-api",
+            "unsupported-provider",
+            Ok(Some(super::super::models::StoredTokens {
+                access_token: "still-valid".into(),
+                refresh_token: Some("refresh".into()),
+                expires_at: chrono::Utc::now().timestamp() + 900,
+            })),
+        );
+        token_store::set_custom_token_store_for_test(tokens);
+
+        let (_dir, app) = test_app().await;
+        app.manage(CalendarState::new());
+        let pool = app
+            .state::<crate::state::AppState>()
+            .db_manager
+            .pool()
+            .clone();
+        for id in [
+            "denied-valid",
+            "unreadable-valid",
+            "expired-without-refresh",
+            "denied-force",
+            "unreadable-force",
+            "empty-refresh-force",
+            "unsupported-provider",
+        ] {
+            insert_account(&pool, id, "microsoft", "active", None).await;
+        }
+        let state = app.state::<CalendarState>();
+
+        let denied = CalendarAccount {
+            id: "denied-valid".into(),
+            provider: "microsoft".into(),
+            email: "denied@example.test".into(),
+            display_name: "Denied".into(),
+            color: "#000000".into(),
+            connected_at: "2026-12-01T00:00:00Z".into(),
+            last_sync_at: None,
+            status: "active".into(),
+            status_reason: None,
+        };
+        assert_eq!(
+            get_valid_access_token(&denied, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Keychain access denied or locked"
+        );
+        let unreadable = CalendarAccount {
+            id: "unreadable-valid".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            get_valid_access_token(&unreadable, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Could not read saved sign-in"
+        );
+        let expired = CalendarAccount {
+            id: "expired-without-refresh".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            get_valid_access_token(&expired, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "No refresh token available. Reconnection required."
+        );
+
+        let force_denied = CalendarAccount {
+            id: "denied-force".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            force_refresh_access_token(&force_denied, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Keychain locked"
+        );
+        let force_unreadable = CalendarAccount {
+            id: "unreadable-force".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            force_refresh_access_token(&force_unreadable, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Could not read saved sign-in"
+        );
+        let force_empty_refresh = CalendarAccount {
+            id: "empty-refresh-force".into(),
+            ..denied.clone()
+        };
+        assert_eq!(
+            force_refresh_access_token(&force_empty_refresh, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "No refresh token available."
+        );
+        let unsupported = CalendarAccount {
+            id: "unsupported-provider".into(),
+            provider: "provider-without-refresh-api".into(),
+            ..denied
+        };
+        assert_eq!(
+            force_refresh_access_token(&unsupported, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "Unsupported provider: provider-without-refresh-api"
+        );
+
+        let status: String = sqlx::query_scalar(
+            "SELECT status FROM calendar_accounts WHERE id = 'unreadable-valid'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(status, "store_error");
+    }
+
+    #[tokio::test]
+    async fn calendar_keychain_preference_round_trips_without_touching_os_keychain() {
+        let _guard = COMMAND_TEST_LOCK.lock().await;
+        assert!(!calendar_get_use_keychain().await.unwrap());
+        assert!(calendar_set_use_keychain(true).await.unwrap());
+        assert!(calendar_get_use_keychain().await.unwrap());
+        assert!(!calendar_set_use_keychain(false).await.unwrap());
+        assert!(!calendar_get_use_keychain().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn account_list_and_refresh_reconcile_saved_token_states_without_network_access() {
+        let _guard = COMMAND_TEST_LOCK.lock().await;
+        let _reset = ResetTokenStoreOnDrop;
+        let tokens = Arc::new(MappedTokenStore::default());
+        let fresh_token = super::super::models::StoredTokens {
+            access_token: "test-access".into(),
+            refresh_token: None,
+            expires_at: chrono::Utc::now().timestamp() + 900,
+        };
+        for id in [
+            "stored-error",
+            "keychain-locked",
+            "saved-sign-in",
+            "account-tokens-missing",
+            "fresh-access",
+        ] {
+            tokens.insert("microsoft", id, Ok(Some(fresh_token.clone())));
+        }
+        tokens.insert(
+            "microsoft",
+            "expired-access",
+            Ok(Some(super::super::models::StoredTokens {
+                access_token: "expired-test-access".into(),
+                refresh_token: None,
+                expires_at: chrono::Utc::now().timestamp() - 10,
+            })),
+        );
+        tokens.insert(
+            "microsoft",
+            "denied-access",
+            Err(token_store::TokenStoreError::AccessDenied("locked".into())),
+        );
+        tokens.insert(
+            "microsoft",
+            "unreadable-access",
+            Err(token_store::TokenStoreError::Io("unreadable".into())),
+        );
+        token_store::set_custom_token_store_for_test(tokens);
+
+        let (_dir, app) = test_app().await;
+        app.manage(CalendarState::new());
+        let pool = app
+            .state::<crate::state::AppState>()
+            .db_manager
+            .pool()
+            .clone();
+        insert_account(
+            &pool,
+            "stored-error",
+            "microsoft",
+            "store_error",
+            Some("old error"),
+        )
+        .await;
+        insert_account(
+            &pool,
+            "keychain-locked",
+            "microsoft",
+            "keychain_locked",
+            Some("old lock"),
+        )
+        .await;
+        insert_account(
+            &pool,
+            "saved-sign-in",
+            "microsoft",
+            "reconnect_needed",
+            Some("No saved sign-in found"),
+        )
+        .await;
+        insert_account(
+            &pool,
+            "account-tokens-missing",
+            "microsoft",
+            "reconnect_needed",
+            Some("Account tokens missing from store"),
+        )
+        .await;
+        insert_account(&pool, "fresh-access", "microsoft", "active", None).await;
+        insert_account(&pool, "expired-access", "microsoft", "active", None).await;
+        insert_account(&pool, "denied-access", "microsoft", "active", None).await;
+        insert_account(&pool, "unreadable-access", "microsoft", "active", None).await;
+
+        let accounts = calendar_list_accounts(app.handle().clone()).await.unwrap();
+        let status_by_id: HashMap<_, _> = accounts
+            .iter()
+            .map(|account| (account.id.as_str(), account.status.as_str()))
+            .collect();
+        for id in [
+            "stored-error",
+            "keychain-locked",
+            "saved-sign-in",
+            "account-tokens-missing",
+            "fresh-access",
+            "expired-access",
+        ] {
+            assert_eq!(status_by_id.get(id), Some(&"active"));
+        }
+        assert_eq!(status_by_id.get("denied-access"), Some(&"keychain_locked"));
+        assert_eq!(status_by_id.get("unreadable-access"), Some(&"store_error"));
+
+        let state = app.state::<CalendarState>();
+        let fresh_account = accounts
+            .iter()
+            .find(|account| account.id == "fresh-access")
+            .unwrap();
+        assert_eq!(
+            get_valid_access_token(fresh_account, app.handle(), &state)
+                .await
+                .unwrap(),
+            "test-access"
+        );
+
+        let expired_account = accounts
+            .iter()
+            .find(|account| account.id == "expired-access")
+            .unwrap();
+        assert_eq!(
+            get_valid_access_token(expired_account, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "No refresh token available. Reconnection required."
+        );
+        assert_eq!(
+            force_refresh_access_token(expired_account, app.handle(), &state)
+                .await
+                .unwrap_err(),
+            "No refresh token available."
+        );
+    }
 }

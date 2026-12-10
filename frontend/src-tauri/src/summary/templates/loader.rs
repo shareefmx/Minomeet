@@ -271,9 +271,14 @@ pub fn list_templates() -> Vec<(String, String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::sync::Mutex;
+
+    static TEMPLATE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn test_get_builtin_template() {
+        let _guard = TEMPLATE_TEST_LOCK.lock().unwrap();
         let template = get_template("daily_standup");
         assert!(template.is_ok());
 
@@ -284,12 +289,14 @@ mod tests {
 
     #[test]
     fn test_get_nonexistent_template() {
+        let _guard = TEMPLATE_TEST_LOCK.lock().unwrap();
         let result = get_template("nonexistent_template");
         assert!(result.is_err());
     }
 
     #[test]
     fn test_list_template_ids() {
+        let _guard = TEMPLATE_TEST_LOCK.lock().unwrap();
         let ids = list_template_ids();
         assert!(ids.contains(&"daily_standup".to_string()));
         assert!(ids.contains(&"standard_meeting".to_string()));
@@ -297,7 +304,44 @@ mod tests {
 
     #[test]
     fn test_validate_invalid_json() {
+        let _guard = TEMPLATE_TEST_LOCK.lock().unwrap();
         let result = validate_and_parse_template("invalid json");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn normalizes_template_names_and_discovers_valid_bundled_resources() {
+        let _guard = TEMPLATE_TEST_LOCK.lock().unwrap();
+        assert_eq!(normalize_template_id("  MOM template "), "standard_meeting");
+        assert_eq!(normalize_template_id("daily standup"), "daily_standup");
+        assert_eq!(normalize_template_id("project/sync"), "project_sync");
+        assert_eq!(normalize_template_id("retrospective"), "retrospective");
+        assert_eq!(normalize_template_id("client sales"), "sales_marketing_client_ca");
+        assert_eq!(normalize_template_id("one on one"), "1-on-1");
+        assert_eq!(normalize_template_id("***"), "standard_meeting");
+        assert_eq!(normalize_template_id("  Team & Launch  "), "team___launch");
+
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join("coverage_template.json"),
+            r#"{"name":"Coverage Template","description":"A bundled test template","sections":[{"title":"Summary","instruction":"Summarize the discussion","format":"paragraph"}]}"#,
+        )
+        .unwrap();
+        fs::write(directory.path().join("broken.json"), "not json").unwrap();
+        fs::write(directory.path().join("ignored.txt"), "not a template").unwrap();
+        set_bundled_templates_dir(directory.path().to_path_buf());
+
+        let bundled = get_template("coverage_template").unwrap();
+        assert_eq!(bundled.name, "Coverage Template");
+        let ids = list_template_ids();
+        assert!(ids.contains(&"coverage_template".to_string()));
+        assert!(ids.contains(&"broken".to_string()));
+        assert!(!ids.contains(&"ignored".to_string()));
+        assert!(get_template("broken").unwrap_err().contains("Failed to parse template JSON"));
+        assert!(get_template("../outside").is_err());
+
+        let templates = list_templates();
+        assert!(templates.iter().any(|(id, name, _)| id == "coverage_template" && name == "Coverage Template"));
+        assert!(!templates.iter().any(|(id, _, _)| id == "broken"));
     }
 }

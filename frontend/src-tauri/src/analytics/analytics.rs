@@ -203,3 +203,80 @@ impl AnalyticsClient {
 pub async fn create_analytics_client(config: AnalyticsConfig) -> AnalyticsClient {
     AnalyticsClient::new(config).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{create_analytics_client, AnalyticsClient, AnalyticsConfig, UserSession};
+    use std::collections::HashMap;
+
+    #[tokio::test]
+    async fn disabled_client_keeps_session_and_tracking_operations_local() {
+        let config = AnalyticsConfig::default();
+        assert!(config.api_key.is_empty());
+        assert!(config.host.is_none());
+        assert!(!config.enabled);
+
+        let client = create_analytics_client(config).await;
+        assert!(!client.is_enabled());
+        assert!(!client.is_session_active().await);
+        assert!(client.get_current_session().await.is_none());
+
+        client.identify("local-user".into(), None).await.unwrap();
+        client
+            .set_user_properties(HashMap::from([("tier".into(), "free".into())]))
+            .await
+            .unwrap();
+        client.track_event("opened", None).await.unwrap();
+        client.track_app_started("1.0.0").await.unwrap();
+        client.track_meeting_started("meeting-1").await.unwrap();
+        client.track_recording_started("meeting-1").await.unwrap();
+        client.track_recording_stopped("meeting-1", Some(12)).await.unwrap();
+        client.track_meeting_deleted("meeting-1").await.unwrap();
+        client.track_settings_changed("theme", "dark").await.unwrap();
+        client.track_feature_used("summary").await.unwrap();
+        client
+            .track_summary_generation_started("local", "model", 80)
+            .await
+            .unwrap();
+        client
+            .track_summary_generation_completed("local", "model", true, Some(2), None)
+            .await
+            .unwrap();
+        client.track_summary_regenerated("local", "model").await.unwrap();
+        client
+            .track_model_changed("local", "old", "local", "new")
+            .await
+            .unwrap();
+        client.track_custom_prompt_used(20).await.unwrap();
+        client
+            .track_meeting_ended("whisper", "tiny", "local", "model", Some(10.0), 8.0, 2.0, "built-in", "none", 1, 2, false)
+            .await
+            .unwrap();
+        client.track_analytics_enabled().await.unwrap();
+        client.track_analytics_disabled().await.unwrap();
+        client.track_analytics_transparency_viewed().await.unwrap();
+        client.track_daily_active_user().await.unwrap();
+        client.track_user_first_launch().await.unwrap();
+
+        let session_id = client.start_session("local-user".into()).await.unwrap();
+        assert!(!session_id.is_empty());
+        assert!(client.is_session_active().await);
+        let session = client.get_current_session().await.unwrap();
+        assert_eq!(session.user_id, "local-user");
+        assert!(session.is_active);
+        assert!(session.duration_seconds() >= 0);
+        assert!(!UserSession::new("second-user".into()).session_id.is_empty());
+
+        client.end_session().await.unwrap();
+        assert!(!client.is_session_active().await);
+        assert!(client.get_current_session().await.is_none());
+
+        let enabled_client = AnalyticsClient::new(AnalyticsConfig {
+            api_key: "test-only".into(),
+            host: Some("https://analytics.invalid".into()),
+            enabled: true,
+        })
+        .await;
+        assert!(enabled_client.is_enabled());
+    }
+}

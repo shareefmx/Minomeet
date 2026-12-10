@@ -393,3 +393,65 @@ pub async fn get_or_init_whisper<R: Runtime>(
 
     Ok(engine)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::transcription::provider::{TranscriptionError, TranscriptResult};
+
+    struct TestProvider;
+
+    #[async_trait::async_trait]
+    impl TranscriptionProvider for TestProvider {
+        async fn transcribe(
+            &self,
+            _audio: Vec<f32>,
+            _language: Option<String>,
+        ) -> Result<TranscriptResult, TranscriptionError> {
+            Ok(TranscriptResult {
+                text: "test transcript".to_string(),
+                confidence: Some(0.9),
+                is_partial: false,
+            })
+        }
+
+        async fn is_model_loaded(&self) -> bool {
+            true
+        }
+
+        async fn get_current_model(&self) -> Option<String> {
+            Some("test-model".to_string())
+        }
+
+        fn provider_name(&self) -> &'static str {
+            "test-provider"
+        }
+    }
+
+    #[tokio::test]
+    async fn engine_variants_expose_model_state_and_provider_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let whisper = Arc::new(
+            crate::whisper_engine::WhisperEngine::new_with_models_dir(Some(temp.path().into()))
+                .unwrap(),
+        );
+        let whisper = TranscriptionEngine::Whisper(whisper);
+        assert_eq!(whisper.provider_name(), "Whisper (direct)");
+        assert!(!whisper.is_model_loaded().await);
+        assert_eq!(whisper.get_current_model().await, None);
+
+        let parakeet = Arc::new(
+            crate::parakeet_engine::ParakeetEngine::new_with_models_dir(Some(temp.path().into()))
+                .unwrap(),
+        );
+        let parakeet = TranscriptionEngine::Parakeet(parakeet);
+        assert_eq!(parakeet.provider_name(), "Parakeet (direct)");
+        assert!(!parakeet.is_model_loaded().await);
+        assert_eq!(parakeet.get_current_model().await, None);
+
+        let provider = TranscriptionEngine::Provider(Arc::new(TestProvider));
+        assert_eq!(provider.provider_name(), "test-provider");
+        assert!(provider.is_model_loaded().await);
+        assert_eq!(provider.get_current_model().await.as_deref(), Some("test-model"));
+    }
+}

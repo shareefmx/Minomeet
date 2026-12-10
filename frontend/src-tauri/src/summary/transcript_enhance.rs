@@ -1352,6 +1352,161 @@ pub async fn cancel_transcript_enhance(meeting_id: String) -> Result<bool, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::manager::DatabaseManager;
+    use crate::summary::ai_provider_store::{clear_cached_health_state, AI_HEALTH_TEST_LOCK};
+    use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(crate::state::AppState { db_manager: db });
+        let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
+        sqlx::query("INSERT OR REPLACE INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', 'ollama', 'llama3', 'base', 'http://127.0.0.1:11434')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        (dir, app)
+    }
+
+    async fn insert_meeting(app: &tauri::App<tauri::test::MockRuntime>, meeting_id: &str) {
+        let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, 'Coverage test', '2026-12-09T00:00:00Z', '2026-12-09T00:00:00Z')")
+            .bind(meeting_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    async fn insert_segment(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        meeting_id: &str,
+        segment_id: &str,
+        text: &str,
+    ) {
+        let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp) VALUES (?, ?, ?, '00:00')")
+            .bind(segment_id)
+            .bind(meeting_id)
+            .bind(text)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn transcript_enhance_sends_dirty_segments_to_custom_provider_and_persists_safe_result() {
+        let _health_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        let response = r#"[{"id":"1","text":"We agreed to review the migration plan carefully."}]"#;
+        let (endpoint, server) = serve_custom_openai_completion(response).await;
+        sqlx::query(
+            "UPDATE settings SET provider = 'custom-openai', model = 'coverage-custom-model', ollamaEndpoint = ? WHERE id = '1'",
+        )
+        .bind(&endpoint)
+        .execute(&pool)
+        .await
+        .unwrap();
+        insert_meeting(&app, "enhance-custom-provider").await;
+        insert_segment(
+            &app,
+            "enhance-custom-provider",
+            "enhance-segment-1",
+            "we agreed to review the migration plan carefully",
+        )
+        .await;
+
+        let result = transcript_enhance(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "enhance-custom-provider".into(),
+            Some(EnhanceOptions { batch_size: Some(4) }),
+        )
+        .await
+        .unwrap();
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/chat/completions http/1.1"));
+        assert!(request.contains("coverage-custom-model"));
+        assert_eq!(result.total_segments, 1);
+        assert_eq!(result.changed_count, 1);
+        assert_eq!(
+            result.segments[0].enhanced_text,
+            "We agreed to review the migration plan carefully."
+        );
+
+        let row = sqlx::query_as::<_, Transcript>("SELECT * FROM transcripts WHERE id = ?")
+            .bind("enhance-segment-1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            row.original_text.as_deref(),
+            Some("we agreed to review the migration plan carefully")
+        );
+        assert_eq!(row.transcript, "We agreed to review the migration plan carefully.");
+        assert_eq!(row.enhanced, Some(1));
+        assert!(get_jobs_map()
+            .lock()
+            .unwrap()
+            .get("enhance-custom-provider")
+            .is_none());
+        clear_cached_health_state();
+    }
+
+    async fn serve_custom_openai_completion(
+        content: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let body_len = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + body_len {
+                        break;
+                    }
+                }
+            }
+            let captured = String::from_utf8_lossy(&request).into_owned();
+            let body = serde_json::json!({
+                "choices": [{"message": {"content": content}}]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            captured
+        });
+        (format!("http://{address}/v1"), server)
+    }
 
     #[test]
     fn test_local_cleanup_prepass_normalizes_spaces_stutters_and_caps() {
@@ -1663,5 +1818,287 @@ mod tests {
         let orig = "Wednesdays build is ready for the client.";
         let enh = "Wednesday's build is ready for the client.";
         assert!(check_safety(orig, enh).is_ok());
+    }
+
+    #[test]
+    fn test_local_prepass_handles_empty_input_stutters_and_sentence_boundaries() {
+        assert_eq!(local_cleanup_prepass(" \t\n "), "");
+        assert_eq!(
+            local_cleanup_prepass("  i i think we we should wait... next step is ready! i will send it? yes.  "),
+            "I think we should wait... Next step is ready! I will send it? Yes."
+        );
+        assert_eq!(
+            local_cleanup_prepass("i'm ready, i'll send notes and i've checked the build"),
+            "I'm ready, I'll send notes and I've checked the build"
+        );
+    }
+
+    #[test]
+    fn test_error_classifier_maps_auth_quota_connectivity_timeout_and_unknown_errors() {
+        let cases = [
+            ("request cancelled by user", "cancelled"),
+            ("HTTP 401 Unauthorized", "invalid_key"),
+            ("HTTP 403 forbidden", "invalid_key"),
+            ("missing API key", "invalid_key"),
+            ("429 too many requests", "quota"),
+            ("provider quota exhausted", "quota"),
+            ("rate limit reached", "quota"),
+            ("service offline", "offline"),
+            ("network is unreachable", "offline"),
+            ("connection refused", "offline"),
+            ("request timed out", "timeout"),
+            ("timeout while waiting", "timeout"),
+            ("unexpected response", "model_error"),
+        ];
+        for (message, expected_code) in cases {
+            let error = classify_llm_error(message);
+            assert_eq!(error.code, expected_code, "message: {message}");
+            assert_eq!(error.message, message);
+        }
+    }
+
+    #[test]
+    fn test_cache_key_is_stable_model_scoped_and_does_not_expose_transcript_text() {
+        let first = cache_key("fast-model", "Confidential meeting notes");
+        assert_eq!(first, cache_key("fast-model", "Confidential meeting notes"));
+        assert_ne!(first, cache_key("other-model", "Confidential meeting notes"));
+        assert_ne!(first, cache_key("fast-model", "Different meeting notes"));
+        assert!(!first.contains("Confidential"));
+        assert_eq!(first.len(), 64);
+    }
+
+    #[test]
+    fn test_tolerant_parser_reports_malformed_unmatched_and_empty_chunks() {
+        let chunk = vec![EnhanceSegmentItem { id: "seg-1".into(), text: "Original line".into() }];
+        assert!(parse_batch_json_tolerant("plain response", &chunk).unwrap_err().contains("No JSON array"));
+        assert!(parse_batch_json_tolerant("[{broken}]", &chunk).unwrap_err().contains("Failed to parse JSON items"));
+        assert!(parse_batch_json_tolerant("{broken}", &chunk).unwrap_err().contains("Failed to parse JSON object"));
+        assert!(parse_batch_json_tolerant("[{\"id\":\"other\",\"text\":\"Ignored\"}]", &chunk)
+            .unwrap_err().contains("zero matching segment IDs"));
+        assert!(parse_batch_json_tolerant("[]", &[]).unwrap().is_empty());
+
+        let keyed = parse_batch_json_tolerant(
+            "prefix {\"seg-1\":\"Edited line\"} suffix",
+            &chunk,
+        )
+        .unwrap();
+        assert_eq!(keyed.get("seg-1").unwrap(), "Edited line");
+    }
+
+    #[tokio::test]
+    async fn test_chunk_runner_reports_worker_errors_timeouts_and_pre_cancelled_jobs() {
+        let item = EnhanceSegmentItem { id: "one".into(), text: "spoken words".into() };
+        let (partial, timeout_error) = run_chunks_with_concurrency(
+            vec![(0, vec![item.clone()])],
+            1,
+            Duration::from_millis(5),
+            Duration::from_secs(1),
+            CancellationToken::new(),
+            |_, _| async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                Ok(HashMap::new())
+            },
+            |_| {},
+        )
+        .await;
+        assert!(!partial);
+        assert_eq!(timeout_error.unwrap().code, "timeout");
+
+        let fatal_token = CancellationToken::new();
+        let (_, fatal_error) = run_chunks_with_concurrency(
+            vec![(0, vec![item.clone()])],
+            1,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            fatal_token.clone(),
+            |_, _| async move {
+                Err(EnhanceError { code: "invalid_key".into(), message: "bad credential".into() })
+            },
+            |_| {},
+        )
+        .await;
+        assert_eq!(fatal_error.unwrap().code, "invalid_key");
+        assert!(fatal_token.is_cancelled());
+
+        let cancelled_token = CancellationToken::new();
+        cancelled_token.cancel();
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let called_by_worker = Arc::clone(&called);
+        let (_, cancelled_error) = run_chunks_with_concurrency(
+            vec![(0, vec![item])],
+            1,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            cancelled_token,
+            move |_, _| {
+                let called = Arc::clone(&called_by_worker);
+                async move {
+                    called.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(HashMap::new())
+                }
+            },
+            |_| {},
+        )
+        .await;
+        assert_eq!(cancelled_error.unwrap().code, "cancelled");
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn commands_enhance_cached_and_local_text_then_revert_changes_safely() {
+        let _health_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        get_enhance_cache().clear();
+        let (_dir, app) = test_app().await;
+        let meeting_id = "coverage-enhance-cache";
+        insert_meeting(&app, meeting_id).await;
+        insert_segment(&app, meeting_id, "local", "okay.  ").await;
+        insert_segment(&app, meeting_id, "cached", "we agreed to ship next week").await;
+        insert_segment(&app, meeting_id, "unsafe", "We have 500 users.").await;
+        insert_segment(&app, meeting_id, "unchanged", "Thanks.").await;
+
+        let fast_model = resolve_fast_enhance_model("ollama", "llama3");
+        get_enhance_cache().insert(
+            cache_key(&fast_model, &local_cleanup_prepass("we agreed to ship next week")),
+            "We agreed to ship next week.".to_string(),
+        );
+        get_enhance_cache().insert(
+            cache_key(&fast_model, &local_cleanup_prepass("We have 500 users.")),
+            "We have many users.".to_string(),
+        );
+
+        let result = transcript_enhance(
+            app.handle().clone(),
+            app.state::<crate::state::AppState>(),
+            meeting_id.to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.total_segments, 4);
+        assert_eq!(result.changed_count, 2);
+        assert_eq!(result.kept_original_count, 1);
+        assert!(!result.partial_timeout);
+        let results: HashMap<_, _> = result.segments.iter().map(|segment| (segment.id.as_str(), segment)).collect();
+        assert_eq!(results["local"].enhanced_text, "Okay.");
+        assert_eq!(results["cached"].enhanced_text, "We agreed to ship next week.");
+        assert!(results["unsafe"].reason_kept.as_deref().unwrap().contains("Missing number '500'"));
+        assert_eq!(results["unchanged"].enhanced_text, "Thanks.");
+
+        let app_state = app.state::<crate::state::AppState>();
+        let pool = app_state.db_manager.pool();
+        let local_row: (String, Option<String>, i64) = sqlx::query_as(
+            "SELECT transcript, original_text, enhanced FROM transcripts WHERE id = 'local'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(local_row, ("Okay.".into(), Some("okay.  ".into()), 1));
+
+        assert!(transcript_segment_revert(
+            app.handle().clone(),
+            app.state::<crate::state::AppState>(),
+            meeting_id.to_string(),
+            "local".to_string(),
+        )
+        .await
+        .unwrap());
+        assert!(!transcript_segment_revert(
+            app.handle().clone(),
+            app.state::<crate::state::AppState>(),
+            meeting_id.to_string(),
+            "local".to_string(),
+        )
+        .await
+        .unwrap());
+        let reverted = meeting_transcript_revert(
+            app.handle().clone(),
+            app.state::<crate::state::AppState>(),
+            meeting_id.to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reverted.reverted_count, 1);
+        assert_eq!(reverted.meeting_id, meeting_id);
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn enhance_commands_report_missing_setup_and_transcript_storage_errors() {
+        let _health_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
+
+        sqlx::query("UPDATE settings SET provider = 'custom-openai', model = 'custom-model', ollamaEndpoint = NULL WHERE id = '1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let not_ready = transcript_enhance(
+            app.handle().clone(),
+            app.state::<crate::state::AppState>(),
+            "not-ready".to_string(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(not_ready.code, "not_ready");
+        assert_eq!(not_ready.message, "Endpoint URL not set");
+
+        sqlx::query("UPDATE settings SET provider = 'ollama', model = 'llama3', ollamaEndpoint = 'http://127.0.0.1:11434' WHERE id = '1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let empty_meeting = "coverage-empty-transcript";
+        insert_meeting(&app, empty_meeting).await;
+        let empty = transcript_enhance(
+            app.handle().clone(),
+            app.state::<crate::state::AppState>(),
+            empty_meeting.to_string(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(empty.code, "empty_transcript");
+
+        let duplicate_meeting = "coverage-duplicate-job";
+        let running_token = CancellationToken::new();
+        get_jobs_map().lock().unwrap().insert(duplicate_meeting.to_string(), running_token);
+        let duplicate = transcript_enhance(
+            app.handle().clone(),
+            app.state::<crate::state::AppState>(),
+            duplicate_meeting.to_string(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(duplicate.code, "job_running");
+        get_jobs_map().lock().unwrap().remove(duplicate_meeting);
+
+        let meeting_id = "coverage-missing-transcripts-table";
+        insert_meeting(&app, meeting_id).await;
+        sqlx::query("DROP TABLE transcripts").execute(&pool).await.unwrap();
+        let db_error = transcript_enhance(
+            app.handle().clone(),
+            app.state::<crate::state::AppState>(),
+            meeting_id.to_string(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(db_error.code, "db_error");
+        assert!(db_error.message.contains("Failed to load transcripts"));
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn cancellation_reports_idle_and_active_jobs() {
+        let meeting_id = "coverage-active-job";
+        assert!(!cancel_transcript_enhance(meeting_id.to_string()).await.unwrap());
+        let token = CancellationToken::new();
+        get_jobs_map().lock().unwrap().insert(meeting_id.to_string(), token.clone());
+        assert!(cancel_transcript_enhance(meeting_id.to_string()).await.unwrap());
+        assert!(token.is_cancelled());
+        get_jobs_map().lock().unwrap().remove(meeting_id);
     }
 }

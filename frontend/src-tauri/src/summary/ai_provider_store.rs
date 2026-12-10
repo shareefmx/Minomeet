@@ -27,6 +27,10 @@ static AI_HEALTH_STATE: Lazy<RwLock<AiHealthState>> =
 static REPAIR_NOTICE_ONCE: Lazy<RwLock<Option<String>>> =
     Lazy::new(|| RwLock::new(None));
 
+#[cfg(test)]
+pub(crate) static AI_HEALTH_TEST_LOCK: Lazy<tokio::sync::Mutex<()>> =
+    Lazy::new(|| tokio::sync::Mutex::new(()));
+
 pub fn get_cached_health_state() -> AiHealthState {
     AI_HEALTH_STATE
         .read()
@@ -314,7 +318,11 @@ pub fn map_summary_error(err_str: &str) -> SummaryError {
         }
     } else {
         let clean_msg = if trimmed.len() > 200 {
-            format!("{}...", &trimmed[..197])
+            let mut end = 197;
+            while !trimmed.is_char_boundary(end) {
+                end -= 1;
+            }
+            format!("{}...", &trimmed[..end])
         } else {
             trimmed.to_string()
         };
@@ -1140,11 +1148,70 @@ pub async fn api_query_default_llm<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::manager::DatabaseManager;
+    use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
-    // These status tests share the process-wide AI health cache. Serialize them so
-    // parallel test execution cannot clear or replace another test's cache state.
-    static HEALTH_STATE_TEST_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
-        once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        app.manage(AppState { db_manager: db });
+        (dir, app)
+    }
+
+    async fn serve_provider_status(status: u16) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let body = if status == 200 { "{}" } else { "unavailable" };
+            let reason = if status == 200 { "OK" } else { "Unavailable" };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request).into_owned()
+        });
+        (format!("http://{address}"), server)
+    }
+
+    async fn set_default_provider(pool: &SqlitePool, provider: &str, endpoint: Option<&str>) {
+        sqlx::query(
+            "INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', ?, 'test-model', 'whisper-base', ?) ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, ollamaEndpoint = excluded.ollamaEndpoint",
+        )
+        .bind(provider)
+        .bind(endpoint)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
 
     #[test]
     fn test_mask_api_key_openai_format() {
@@ -1243,7 +1310,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_default_llm_status_truthful_readiness() {
-        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
         clear_cached_health_state();
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
@@ -1264,12 +1331,12 @@ mod tests {
             .await
             .unwrap();
         let status = get_default_llm_status_from_pool(&pool, false).await.unwrap();
-        assert_eq!(status.ready, false);
+        assert!(!status.ready);
         assert_eq!(status.provider_name, "Built-in Neural AI (Local)");
         assert_eq!(status.reason, Some("Built-in model not installed".to_string()));
 
         let status_ready = get_default_llm_status_from_pool(&pool, true).await.unwrap();
-        assert_eq!(status_ready.ready, true);
+        assert!(status_ready.ready);
         assert_eq!(status_ready.reason, None);
 
         sqlx::query("UPDATE settings SET provider = 'openai', model = 'gpt-4o' WHERE id = '1'")
@@ -1277,7 +1344,7 @@ mod tests {
             .await
             .unwrap();
         let status_api = get_default_llm_status_from_pool(&pool, false).await.unwrap();
-        assert_eq!(status_api.ready, false);
+        assert!(!status_api.ready);
         assert_eq!(status_api.provider_name, "OpenAI");
         assert_eq!(status_api.kind, "cloud");
         assert_eq!(status_api.model_display_name, "GPT-4o");
@@ -1308,7 +1375,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_builtin_model_ready_clears_stale_not_installed_health_cache() {
-        let _health_state_guard = HEALTH_STATE_TEST_LOCK.lock().await;
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
             "CREATE TABLE settings (
@@ -1333,11 +1400,438 @@ mod tests {
 
         // Once disk check reports the model is ready, status must become ready and heal the stale cache
         let status = get_default_llm_status_from_pool(&pool, true).await.unwrap();
-        assert_eq!(status.ready, true);
+        assert!(status.ready);
         assert_eq!(status.reason, None);
         assert_eq!(status.last_ok, Some(true));
         assert_eq!(status.last_error, None);
 
         clear_cached_health_state();
+    }
+
+    #[test]
+    fn test_provider_aliases_model_ownership_kinds_and_defaults() {
+        let cases = [
+            (
+                "builtin",
+                "Built-in Neural AI (Local)",
+                "builtin-ai",
+                "local",
+            ),
+            ("ollama", "Ollama (Local)", "ollama", "local"),
+            ("openai", "OpenAI", "openai", "cloud"),
+            ("anthropic", "Anthropic Claude", "anthropic", "cloud"),
+            ("google", "Google Gemini", "google", "cloud"),
+            ("groq", "Groq", "groq", "cloud"),
+            ("openrouter", "OpenRouter", "openrouter", "cloud"),
+            (
+                "custom",
+                "Custom OpenAI-Compatible Server",
+                "custom",
+                "cloud",
+            ),
+            ("unknown-provider", "AI Provider", "builtin-ai", "cloud"),
+        ];
+        for (provider, display, frontend, kind) in cases {
+            assert_eq!(provider_display_name(provider), display, "{provider}");
+            assert_eq!(frontend_provider_id(provider), frontend, "{provider}");
+            assert_eq!(provider_kind(provider), kind, "{provider}");
+        }
+
+        for (model, provider) in [
+            ("  gemini-2.5-flash  ", "gemini"),
+            ("models/gemini-2.5-pro", "openrouter"),
+            ("claude-3-5-haiku-latest", "claude"),
+            ("gpt-4o", "openai"),
+            ("gpt-3.5-turbo", "openai"),
+            ("o1", "openai"),
+            ("o1-preview", "openai"),
+            ("o3", "openai"),
+            ("o3-mini", "openai"),
+            ("o4-mini", "openai"),
+            ("anthropic/claude-3.5-sonnet", "openrouter"),
+        ] {
+            assert_eq!(infer_provider_from_model(model), Some(provider), "{model}");
+        }
+        assert_eq!(infer_provider_from_model(" "), None);
+        assert_eq!(infer_provider_from_model("qwen3.5:4b"), None);
+
+        assert!(validate_provider_model_match("openai", " ").is_ok());
+        assert!(validate_provider_model_match("custom-openai", "any/model").is_ok());
+        assert!(validate_provider_model_match("openrouter", "any/model").is_ok());
+        assert!(validate_provider_model_match("openai", "google/gemini-2.5-flash").is_ok());
+        assert!(validate_provider_model_match("openai", "gemini-2.5-flash").is_err());
+        assert!(validate_provider_model_match("claude", "qwen3.5:4b").is_err());
+        assert!(validate_provider_model_match("groq", "gemma3:4b").is_err());
+
+        assert_eq!(
+            get_default_endpoint_for_provider("ollama"),
+            Some("http://127.0.0.1:11434")
+        );
+        assert_eq!(
+            get_default_endpoint_for_provider("custom"),
+            Some("http://localhost:8000/v1")
+        );
+        assert_eq!(get_default_endpoint_for_provider("openai"), None);
+        assert_eq!(
+            get_default_model_for_provider("groq"),
+            "llama-3.3-70b-versatile"
+        );
+        assert_eq!(
+            get_default_model_for_provider("openrouter"),
+            "anthropic/claude-3.5-sonnet"
+        );
+        assert_eq!(get_default_model_for_provider("ollama"), "llama3.2");
+        assert_eq!(get_default_model_for_provider("custom"), "custom-model");
+        assert_eq!(get_default_model_for_provider("unknown"), "gpt-4o");
+    }
+
+    #[test]
+    fn test_model_display_names_and_summary_error_synonyms_and_length_limit() {
+        for (model, expected) in [
+            ("", "Not selected"),
+            ("  qwen3.5:4b  ", "Qwen 3.5 4B"),
+            ("gemma3:4b", "Gemma 3 4B"),
+            ("gemini-2.5-flash", "Gemini 2.5 Flash"),
+            ("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
+            ("gemini-2.5-pro", "Gemini 2.5 Pro"),
+            ("gpt-4o", "GPT-4o"),
+            ("gpt-4o-mini", "GPT-4o mini"),
+            ("claude-3-5-haiku-latest", "Claude 3.5 Haiku"),
+            ("claude-3-7-sonnet-latest", "Claude 3.7 Sonnet"),
+            ("  provider/custom-model  ", "provider/custom-model"),
+        ] {
+            assert_eq!(format_model_display_name(model), expected, "{model}");
+        }
+
+        let categories = [
+            ("incorrect api key", "invalid_key"),
+            ("api key not valid", "invalid_key"),
+            ("api_key_invalid", "invalid_key"),
+            ("authentication failed", "invalid_key"),
+            ("api key is required", "invalid_key"),
+            ("insufficient_quota", "quota"),
+            ("too many requests", "quota"),
+            ("resource has been exhausted", "quota"),
+            ("dns lookup failed", "offline"),
+            ("cannot connect to host", "offline"),
+            ("failed to connect", "offline"),
+            ("no route to host", "offline"),
+            ("connection reset", "offline"),
+            ("error sending request", "offline"),
+            ("deadline has elapsed", "timeout"),
+            ("model not found", "model_not_loaded"),
+            ("model not installed", "model_not_loaded"),
+            ("failed to load model", "model_not_loaded"),
+            ("cannot find model", "model_not_loaded"),
+            ("token limit exceeded", "context_too_long"),
+            ("prompt too long", "context_too_long"),
+            ("context too long", "context_too_long"),
+        ];
+        for (message, expected_code) in categories {
+            assert_eq!(map_summary_error(message).code, expected_code, "{message}");
+        }
+        let long = "x".repeat(250);
+        let mapped = map_summary_error(&long);
+        assert_eq!(mapped.code, "provider_error");
+        assert_eq!(mapped.message.len(), 200);
+        assert!(mapped.message.ends_with("..."));
+    }
+
+    #[test]
+    fn long_unicode_provider_error_is_truncated_at_a_utf8_boundary() {
+        let input = "é".repeat(120);
+        let error = map_summary_error(&input);
+        assert_eq!(error.code, "provider_error");
+        assert!(error.message.ends_with("..."));
+        assert!(error.message.is_char_boundary(error.message.len() - 3));
+        assert!(error.message.len() <= 200);
+    }
+
+    #[tokio::test]
+    async fn test_default_status_custom_endpoint_empty_values_and_health_override() {
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE settings (id TEXT PRIMARY KEY, provider TEXT, model TEXT, whisperModel TEXT, ollamaEndpoint TEXT)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO settings (id, provider, model, ollamaEndpoint) VALUES ('1', 'custom-openai', 'custom-model', NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let missing_endpoint = get_default_llm_status_from_pool(&pool, false)
+            .await
+            .unwrap();
+        assert!(!missing_endpoint.ready);
+        assert_eq!(
+            missing_endpoint.reason.as_deref(),
+            Some("Endpoint URL not set")
+        );
+        assert_eq!(missing_endpoint.frontend_provider, "custom");
+
+        sqlx::query("UPDATE settings SET provider = '', model = '' WHERE id = '1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let fallback = get_default_llm_status_from_pool(&pool, false)
+            .await
+            .unwrap();
+        assert_eq!(fallback.provider, "builtin-ai");
+        assert_eq!(fallback.model, "qwen3.5:4b");
+        assert!(!fallback.ready);
+
+        sqlx::query("UPDATE settings SET provider = 'ollama', model = '', ollamaEndpoint = 'http://127.0.0.1:11434' WHERE id = '1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut ollama = get_default_llm_status_from_pool(&pool, false)
+            .await
+            .unwrap();
+        assert_eq!(ollama.model, "llama3.2");
+        assert_eq!(ollama.kind, "local");
+        assert!(ollama.ready);
+
+        set_cached_health_state(false, Some("Provider health check failed".into()));
+        ollama = get_default_llm_status_from_pool(&pool, false)
+            .await
+            .unwrap();
+        assert!(!ollama.ready);
+        assert_eq!(
+            ollama.reason.as_deref(),
+            Some("Provider health check failed")
+        );
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn test_default_llm_commands_return_status_and_normalized_not_ready_error() {
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let pool = db.pool();
+        sqlx::query("INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', 'custom-openai', 'custom-model', 'whisper-base', NULL)")
+            .execute(pool)
+            .await
+            .unwrap();
+
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+        let app_state = app.state::<AppState>();
+        let status = api_get_default_llm(app.handle().clone(), app_state.clone())
+            .await
+            .unwrap();
+        assert!(!status.ready);
+        assert_eq!(status.reason.as_deref(), Some("Endpoint URL not set"));
+
+        let error = api_query_default_llm(
+            app.handle().clone(),
+            app_state,
+            "system prompt".into(),
+            "user prompt".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        let mapped: SummaryError = serde_json::from_str(&error).unwrap();
+        assert_eq!(mapped.code, "provider_error");
+        assert_eq!(mapped.message, "Endpoint URL not set");
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn health_check_handles_local_providers_and_builtin_readiness() {
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+
+        let (ollama_endpoint, ollama_server) = serve_provider_status(200).await;
+        set_default_provider(&pool, "ollama", Some(&format!("{ollama_endpoint}/"))).await;
+        let healthy_ollama = run_ai_health_check_inner(app.handle(), &pool)
+            .await
+            .unwrap();
+        assert_eq!(healthy_ollama.last_ok, Some(true));
+        assert!(ollama_server
+            .await
+            .unwrap()
+            .starts_with("GET /api/tags HTTP/1.1"));
+
+        let (custom_endpoint, custom_server) = serve_provider_status(401).await;
+        set_default_provider(
+            &pool,
+            "custom-openai",
+            Some(&format!("{custom_endpoint}/v1/")),
+        )
+        .await;
+        let healthy_custom = run_ai_health_check_inner(app.handle(), &pool)
+            .await
+            .unwrap();
+        assert_eq!(healthy_custom.last_ok, Some(true));
+        assert!(custom_server
+            .await
+            .unwrap()
+            .starts_with("GET /v1/models HTTP/1.1"));
+
+        let (failed_endpoint, failed_server) = serve_provider_status(503).await;
+        set_default_provider(&pool, "ollama", Some(&failed_endpoint)).await;
+        let failed_ollama = run_ai_health_check_inner(app.handle(), &pool)
+            .await
+            .unwrap();
+        assert_eq!(failed_ollama.last_ok, Some(false));
+        assert!(failed_ollama
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("Ollama returned status 503")));
+        let _ = failed_server.await.unwrap();
+
+        set_default_provider(&pool, "builtin-ai", None).await;
+        let builtin_not_installed = run_ai_health_check_inner(app.handle(), &pool)
+            .await
+            .unwrap();
+        assert_eq!(builtin_not_installed.last_ok, Some(false));
+        assert_eq!(
+            builtin_not_installed.last_error.as_deref(),
+            Some("Built-in model not installed")
+        );
+
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn provider_commands_validate_and_persist_builtin_settings_without_keys() {
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let app_state = app.state::<AppState>();
+
+        let invalid = ai_provider_save(
+            app.handle().clone(),
+            app_state.clone(),
+            "builtin-ai".into(),
+            "gemini-2.5-flash".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(invalid.contains("belongs to Google Gemini"), "{invalid}");
+
+        let saved = ai_provider_save(
+            app.handle().clone(),
+            app_state.clone(),
+            "builtin-ai".into(),
+            "   ".into(),
+            None,
+            Some("••••••••".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved.provider, "builtin-ai");
+        assert_eq!(saved.model, "qwen3.5:4b");
+        assert!(!saved.has_key);
+        assert_eq!(saved.masked_key, None);
+
+        let loaded =
+            ai_provider_load_status(app.handle().clone(), app_state.clone(), "builtin-ai".into())
+                .await
+                .unwrap();
+        assert_eq!(loaded.model, "qwen3.5:4b");
+        assert!(!loaded.has_key);
+        assert_eq!(loaded.endpoint, None);
+
+        ai_provider_clear(app.handle().clone(), app_state.clone(), "builtin-ai".into())
+            .await
+            .unwrap();
+        let loaded_after_clear =
+            ai_provider_load_status(app.handle().clone(), app_state, "builtin-ai".into())
+                .await
+                .unwrap();
+        assert!(!loaded_after_clear.has_key);
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn provider_test_rejects_missing_keys_and_default_command_returns_saved_status() {
+        let _health_state_guard = AI_HEALTH_TEST_LOCK.lock().await;
+        clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let state = app.state::<AppState>();
+
+        // Use an unrecognized provider so the test cannot read an existing
+        // developer key or accidentally make an external network request.
+        let test_result = ai_provider_test(
+            app.handle().clone(),
+            state.clone(),
+            "coverage-provider-without-key".into(),
+            "model".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(test_result["success"], false);
+        assert_eq!(test_result["status"], "invalid");
+        assert_eq!(
+            test_result["message"],
+            "API Key is required for AI Provider. Please enter a valid key."
+        );
+
+        let builtin_result = ai_provider_test(
+            app.handle().clone(),
+            state.clone(),
+            "builtin-ai".into(),
+            "not-a-built-in-model".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(builtin_result["success"], false);
+        assert_eq!(builtin_result["status"], "invalid");
+        assert!(builtin_result["message"]
+            .as_str()
+            .unwrap()
+            .contains("not a recognized built-in neural model"));
+
+        let status = api_set_default_llm(
+            app.handle().clone(),
+            state,
+            "builtin-ai".into(),
+            "".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status.provider, "builtin-ai");
+        assert_eq!(status.model, "qwen3.5:4b");
+        assert!(!status.ready);
+        clear_cached_health_state();
+    }
+
+    #[tokio::test]
+    async fn builtin_readiness_requires_a_present_nontrivial_gguf_file() {
+        let (_dir, app) = test_app().await;
+        assert!(!check_builtin_model_ready(app.handle(), "qwen3.5:4b").await);
+
+        let app_data = app.path().app_data_dir().unwrap();
+        let model_dir = app_data.join("models").join("summary");
+        std::fs::create_dir_all(&model_dir).unwrap();
+        let model_path = model_dir.join("qwen3.5-4b.gguf");
+        let model = std::fs::File::create(model_path).unwrap();
+        model.set_len(10_000_001).unwrap();
+
+        assert!(check_builtin_model_ready(app.handle(), "qwen3.5:4b").await);
     }
 }

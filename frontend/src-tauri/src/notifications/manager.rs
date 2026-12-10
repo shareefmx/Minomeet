@@ -350,3 +350,136 @@ pub struct NotificationStats {
     pub recording_notifications_enabled: bool,
     pub meeting_reminders_enabled: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notifications::types::{NotificationPriority, NotificationTimeout};
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+
+    fn manager_with_settings(
+        settings: NotificationSettings,
+        initialized: bool,
+    ) -> (tempfile::TempDir, NotificationManager<tauri::test::MockRuntime>) {
+        let directory = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_app();
+        let app_handle = app.handle().clone();
+        let manager = NotificationManager {
+            app_handle: app_handle.clone(),
+            system_handler: Arc::new(SystemNotificationHandler::new(app_handle.clone())),
+            consent_manager: Arc::new(ConsentManager::with_settings_path(
+                app_handle,
+                directory.path().join("notifications.json"),
+            )),
+            settings: Arc::new(RwLock::new(settings)),
+            initialized: Arc::new(RwLock::new(initialized)),
+        };
+        (directory, manager)
+    }
+
+    #[tokio::test]
+    async fn notification_lifecycle_respects_consent_preferences_and_dnd() {
+        let settings = NotificationSettings::default();
+        let (_directory, manager) = manager_with_settings(settings.clone(), false);
+        assert!(!manager.is_ready().await);
+
+        // Initialization requests permission through Tauri and keeps the UI consent gate closed.
+        manager
+            .show_notification(Notification::test_notification())
+            .await
+            .unwrap();
+        assert!(manager.is_ready().await);
+        assert!(!manager.get_settings().await.consent_given);
+        assert!(manager.request_permission().await.unwrap());
+        manager.set_consent(true).await.unwrap();
+        assert!(manager.get_settings().await.system_permission_granted);
+        assert!(manager.get_settings().await.consent_given);
+
+        let mut enabled = settings.clone();
+        enabled.consent_given = true;
+        enabled.system_permission_granted = true;
+        enabled.notification_preferences.show_recording_started = true;
+        enabled.notification_preferences.show_recording_stopped = true;
+        enabled.notification_preferences.show_recording_paused = true;
+        enabled.notification_preferences.show_recording_resumed = true;
+        enabled.notification_preferences.show_transcription_complete = true;
+        enabled.notification_preferences.show_meeting_reminders = true;
+        enabled.notification_preferences.show_system_errors = true;
+        enabled.notification_preferences.meeting_reminder_minutes = vec![5, 15];
+        manager.update_settings(enabled.clone()).await.unwrap();
+        assert!(manager
+            .should_show_notification(&Notification::recording_started(Some("Planning".into())))
+            .await);
+        assert!(manager.should_show_notification(&Notification::recording_stopped()).await);
+        assert!(manager.should_show_notification(&Notification::recording_paused()).await);
+        assert!(manager.should_show_notification(&Notification::recording_resumed()).await);
+        assert!(manager
+            .should_show_notification(&Notification::transcription_complete(None))
+            .await);
+        assert!(manager
+            .should_show_notification(&Notification::meeting_reminder(5, None))
+            .await);
+        assert!(manager
+            .should_show_notification(&Notification::system_error("disk full"))
+            .await);
+        assert!(manager
+            .should_show_notification(&Notification::test_notification())
+            .await);
+        assert!(manager
+            .should_show_notification(&Notification::meeting_reminder(30, None))
+            .await);
+        // The user preference may enable this notification type while its exact reminder time is disabled.
+        manager.show_meeting_reminder(30, None).await.unwrap();
+
+        manager.set_manual_dnd(true).await.unwrap();
+        assert!(manager.is_dnd_active().await);
+        assert!(!manager
+            .should_show_notification(&Notification::recording_started(None))
+            .await);
+        let critical_error = Notification::new(
+            "Critical",
+            "Must surface during DND",
+            NotificationType::SystemError("critical".into()),
+        )
+        .with_priority(NotificationPriority::Critical)
+        .with_timeout(NotificationTimeout::Never);
+        assert!(manager.should_show_notification(&critical_error).await);
+        manager.set_manual_dnd(false).await.unwrap();
+        assert!(!manager.is_dnd_active().await);
+
+        let stats = manager.get_stats().await;
+        assert!(stats.consent_given);
+        assert!(stats.system_permission_granted);
+        assert!(!stats.manual_dnd_active);
+        assert!(!stats.system_dnd_active);
+        assert!(stats.recording_notifications_enabled);
+        assert!(stats.meeting_reminders_enabled);
+        assert!(!manager.get_system_dnd_status().await);
+        manager.clear_notifications().await.unwrap();
+
+        enabled.consent_given = false;
+        manager.update_settings(enabled.clone()).await.unwrap();
+        manager.show_meeting_reminder(30, None).await.unwrap();
+
+        let mut invalid = enabled;
+        invalid.notification_preferences.meeting_reminder_minutes = vec![1441];
+        assert!(manager.update_settings(invalid).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn disabled_notification_preferences_short_circuit_without_os_notifications() {
+        let settings = NotificationSettings::default();
+        let (_directory, manager) = manager_with_settings(settings, true);
+        manager.show_recording_started(None).await.unwrap();
+        manager.show_recording_stopped().await.unwrap();
+        manager.show_recording_paused().await.unwrap();
+        manager.show_recording_resumed().await.unwrap();
+        manager.show_transcription_complete(None).await.unwrap();
+        manager.show_meeting_reminder(15, None).await.unwrap();
+        manager.show_system_error("ignored by preferences".into()).await.unwrap();
+        assert!(!manager
+            .should_show_notification(&Notification::test_notification())
+            .await);
+    }
+}

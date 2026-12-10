@@ -482,3 +482,93 @@ pub struct ProcessingStatus {
     pub is_paused: bool,
     pub is_stopped: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(id: u32) -> AudioChunk {
+        AudioChunk {
+            id,
+            data: vec![0.0; 16],
+            sample_rate: 16_000,
+            start_time_ms: id as f64 * 10.0,
+            duration_ms: 1.0,
+        }
+    }
+
+    #[tokio::test]
+    async fn processor_caps_workers_and_reports_queue_and_lifecycle_state() {
+        let monitor = Arc::new(SystemMonitor::new());
+        let config = ParallelConfig {
+            max_workers: 8,
+            ..ParallelConfig::default()
+        };
+        let (mut processor, mut events) = ParallelProcessor::new(config, monitor).unwrap();
+        assert_eq!(processor.config.max_workers, 4);
+
+        {
+            let mut queue = processor.chunk_queue.write().await;
+            queue.pending.push(chunk(1));
+            queue.processing.insert(2, chunk(2));
+            queue.completed.insert(
+                3,
+                TranscriptionResult {
+                    chunk_id: 3,
+                    text: "done".into(),
+                    processing_time_ms: 1,
+                    model_used: "test-model".into(),
+                    start_time_ms: 30.0,
+                    confidence_score: Some(0.9),
+                },
+            );
+            queue.failed.insert(
+                4,
+                ProcessingError {
+                    chunk_id: 4,
+                    error_message: "failed".into(),
+                    retry_count: 3,
+                    is_recoverable: false,
+                },
+            );
+            queue.retry_queue.push((chunk(5), 1));
+        }
+
+        let status = processor.get_processing_status().await;
+        assert_eq!(status.total_chunks, 4);
+        assert_eq!(status.pending_chunks, 1);
+        assert_eq!(status.processing_chunks, 1);
+        assert_eq!(status.completed_chunks, 1);
+        assert_eq!(status.failed_chunks, 1);
+        assert_eq!(status.retry_queue_size, 1);
+        assert!(!status.is_paused);
+        assert!(!status.is_stopped);
+
+        processor.pause_processing().await;
+        assert!(processor.get_processing_status().await.is_paused);
+        assert!(matches!(events.recv().await, Some(ProcessingEvent::ProcessingPaused)));
+
+        processor.resume_processing().await;
+        assert!(!processor.get_processing_status().await.is_paused);
+        assert!(matches!(events.recv().await, Some(ProcessingEvent::ProcessingResumed)));
+
+        processor.stop_processing().await;
+        let stopped = processor.get_processing_status().await;
+        assert!(stopped.is_stopped);
+        assert!(processor.workers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn chunk_processing_reports_an_uninitialized_worker_engine() {
+        let engine = Arc::new(RwLock::new(None));
+        let error = ParallelProcessor::process_chunk_safely(
+            &engine,
+            chunk(12),
+            "whisper-base",
+            3,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("WhisperEngine not loaded for worker 3"));
+    }
+}

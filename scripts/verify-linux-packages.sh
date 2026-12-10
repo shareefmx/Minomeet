@@ -86,13 +86,15 @@ check_elf_ldd() {
   local label="$2"
   local elf_count=0
   while IFS= read -r -d '' bin_file; do
-    if file "$bin_file" | grep -qE 'ELF (64-bit|32-bit)'; then
+    local file_desc
+    file_desc="$(file "$bin_file")"
+    if grep -qE 'ELF (64-bit|32-bit)' <<<"$file_desc"; then
       elf_count=$((elf_count + 1))
       echo "  [ELF] ${bin_file#"$root_dir/"}"
       if command -v ldd >/dev/null 2>&1; then
         local ldd_out
         ldd_out="$(ldd "$bin_file" 2>&1 || true)"
-        if echo "$ldd_out" | grep -q 'not found'; then
+        if grep -q 'not found' <<<"$ldd_out"; then
           echo "ERROR: Unresolved shared library dependency in ${bin_file#"$root_dir/"}:" >&2
           echo "$ldd_out" | grep 'not found' >&2
           exit 1
@@ -118,14 +120,14 @@ if [[ -n "$DEB_PATH" ]]; then
   echo "$DEB_INFO"
 
   for dep in libvulkan1 libpulse0 libasound2; do
-    if ! echo "$DEB_INFO" | grep -q "$dep"; then
+    if ! grep -q "$dep" <<<"$DEB_INFO"; then
       echo "ERROR: Expected dependency '$dep' missing from .deb metadata" >&2
       exit 1
     fi
   done
 
   DEB_CONTENTS="$(dpkg-deb --contents "$DEB_PATH")"
-  if ! echo "$DEB_CONTENTS" | grep -q '\.desktop$'; then
+  if ! grep -q '\.desktop$' <<<"$DEB_CONTENTS"; then
     echo "ERROR: No .desktop entry found inside .deb contents" >&2
     exit 1
   fi

@@ -889,6 +889,9 @@ pub fn get_interpreter_diagnostics() -> InterpreterDiagnostics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interpreter::types::AudioSource;
+
+    static SESSION_HELPER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn state_machine_allows_valid_start_states_only() {
@@ -905,5 +908,321 @@ mod tests {
         assert_eq!(classify_output_device(Some("External Headphones")).kind, "headphones");
         assert_eq!(classify_output_device(Some("AirPods Pro")).kind, "headphones");
         assert_eq!(classify_output_device(Some("BlackHole 2ch")).kind, "virtual");
+        assert_eq!(classify_output_device(Some("Unrecognized USB Output")).kind, "unknown");
+        assert!(!classify_output_device(Some("  ")).device_name.is_empty());
+    }
+
+    #[test]
+    fn session_overrides_language_and_audio_routing_follow_the_active_config() {
+        let _guard = SESSION_HELPER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+        *ACTIVE_CONFIG.lock().unwrap() = Some(InterpreterConfig::default());
+        *ACTIVE_STT_OVERRIDE.lock().unwrap() = Some(("whisper".into(), "small".into()));
+        *ACTIVE_MIC_OVERRIDE.lock().unwrap() = Some("USB Microphone".into());
+        assert_eq!(stt_engine_override(), None);
+        assert_eq!(mic_device_override(), None);
+        assert_eq!(stt_language_for_source(AudioSource::PhysicalMicrophone), None);
+        assert!(!should_mute_tapped_system_output());
+
+        INTERPRETER_ACTIVE.store(true, Ordering::SeqCst);
+        assert_eq!(stt_engine_override(), Some(("whisper".into(), "small".into())));
+        assert_eq!(mic_device_override().as_deref(), Some("USB Microphone"));
+        assert_eq!(stt_language_for_source(AudioSource::PhysicalMicrophone).as_deref(), Some("en"));
+        assert_eq!(stt_language_for_source(AudioSource::RemoteSystemAudio).as_deref(), Some("es"));
+        assert_eq!(stt_language_for_source(AudioSource::IncomingTranslatedTts), None);
+
+        let mut config = InterpreterConfig::default();
+        config.output_device_id = Some("BlackHole 2ch".into());
+        *ACTIVE_CONFIG.lock().unwrap() = Some(config.clone());
+        assert!(should_mute_tapped_system_output());
+        assert!(is_controlled_audio_routing(" Multi Output Device "));
+        assert!(is_controlled_audio_routing("Minomeet Virtual Output"));
+        assert!(!is_controlled_audio_routing(" "));
+
+        config.auto_detect_source_language = true;
+        config.direction = TranslationDirection::Outgoing;
+        *ACTIVE_CONFIG.lock().unwrap() = Some(config);
+        assert_eq!(stt_language_for_source(AudioSource::PhysicalMicrophone).as_deref(), Some("auto"));
+        assert!(!should_mute_tapped_system_output());
+
+        *ACTIVE_CONFIG.lock().unwrap() = None;
+        *ACTIVE_STT_OVERRIDE.lock().unwrap() = None;
+        *ACTIVE_MIC_OVERRIDE.lock().unwrap() = None;
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn aec_reference_feed_resamples_counts_frames_and_resets_on_detach() {
+        let _guard = SESSION_HELPER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+        detach_aec_state();
+        PLAYBACK_AEC_FRAMES_FED.store(0, Ordering::SeqCst);
+        let state = RecordingState::new();
+        attach_aec_state(Arc::clone(&state));
+        set_playback_aec_reference_active(true);
+        assert!(!is_playback_aec_reference_active());
+        feed_playback_aec_reference(&[0.25, -0.25], 48_000);
+        assert_eq!(playback_aec_reference_frames_fed(), 0);
+
+        INTERPRETER_ACTIVE.store(true, Ordering::SeqCst);
+        assert!(is_playback_aec_reference_active());
+        feed_playback_aec_reference(&[], 48_000);
+        assert_eq!(playback_aec_reference_frames_fed(), 0);
+        feed_playback_aec_reference(&[0.25, -0.25], 48_000);
+        assert_eq!(state.drain_aec_reference(2), vec![0.25, -0.25]);
+        assert_eq!(playback_aec_reference_frames_fed(), 2);
+        let resample_input = vec![0.5; 1_000];
+        feed_playback_aec_reference(&resample_input, 24_000);
+        let resampled_count = playback_aec_reference_frames_fed();
+        assert!(resampled_count > 5);
+        assert_eq!(state.drain_aec_reference(resampled_count as usize - 2).len(), resampled_count as usize - 2);
+
+        detach_aec_state();
+        assert!(!is_playback_aec_reference_active());
+        feed_playback_aec_reference(&[1.0], 48_000);
+        assert_eq!(playback_aec_reference_frames_fed(), resampled_count);
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn transcript_hooks_only_forward_live_microphone_and_remote_audio() {
+        let _guard = SESSION_HELPER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        *INTERPRETER_SEGMENT_TX.lock().unwrap() = Some(tx);
+        let hook = |source| InterpreterSegmentHook {
+            segment_id: "segment-1".into(),
+            sequence_number: 1,
+            source,
+            stream_id: "stream-1".into(),
+            text: "hello".into(),
+            detected_language: Some("en".into()),
+            start_ms: 10,
+            end_ms: 20,
+            is_partial: false,
+            stt_latency_ms: 4,
+        };
+        forward_transcript_hook(hook(AudioSource::PhysicalMicrophone));
+        assert!(rx.try_recv().is_err());
+        INTERPRETER_ACTIVE.store(true, Ordering::SeqCst);
+        forward_transcript_hook(hook(AudioSource::IncomingTranslatedTts));
+        assert!(rx.try_recv().is_err());
+        forward_transcript_hook(hook(AudioSource::RemoteSystemAudio));
+        assert_eq!(rx.try_recv().unwrap().source, AudioSource::RemoteSystemAudio);
+        *INTERPRETER_SEGMENT_TX.lock().unwrap() = None;
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn audio_forwarders_ignore_inactive_empty_and_sessionless_audio() {
+        let _guard = SESSION_HELPER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *ACTIVE_SESSION.lock().unwrap() = None;
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+
+        forward_incoming_original_audio(&[0.25], 48_000);
+        forward_outgoing_original_audio(&[0.25], 48_000);
+        INTERPRETER_ACTIVE.store(true, Ordering::SeqCst);
+        forward_incoming_original_audio(&[], 48_000);
+        forward_outgoing_original_audio(&[], 48_000);
+        forward_incoming_original_audio(&[0.25], 48_000);
+        forward_outgoing_original_audio(&[0.25], 48_000);
+
+        assert!(INTERPRETER_ACTIVE.load(Ordering::SeqCst));
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+    }
+
+    #[tokio::test]
+    async fn idle_session_commands_return_safe_errors_and_diagnostics() {
+        let _guard = SESSION_HELPER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *ACTIVE_SESSION.lock().unwrap() = None;
+        *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Idle;
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+
+        assert_eq!(set_interpreter_paused(true).unwrap_err(), "No active interpreter session");
+        assert_eq!(set_interpreter_mute(Some(true), Some(false)).unwrap_err(), "No active interpreter session");
+        assert_eq!(
+            update_interpreter_gains(1.0, 1.0, 1.0, false, None, None).unwrap_err(),
+            "No active interpreter session"
+        );
+        assert_eq!(get_interpreter_diagnostics().state, InterpreterSessionState::Idle);
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        stop_interpreter_session(app.handle()).await.unwrap();
+        assert_eq!(current_session_state(), InterpreterSessionState::Idle);
+    }
+
+    #[test]
+    fn active_session_controls_update_state_mutes_gains_and_routing() {
+        let _guard = SESSION_HELPER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let config = InterpreterConfig::default();
+        let handle = Arc::new(LivePipelineHandle {
+            session_id: "session-controls".into(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            paused: Arc::new(AtomicBool::new(false)),
+            mute_incoming: Arc::new(AtomicBool::new(false)),
+            mute_outgoing: Arc::new(AtomicBool::new(false)),
+            config: Arc::new(Mutex::new(config)),
+            diagnostics: Arc::new(Mutex::new(InterpreterDiagnostics::default())),
+            incoming_queue: Arc::new(Mutex::new(None)),
+            outgoing_queue: Arc::new(Mutex::new(None)),
+            local_mix_stream: Arc::new(Mutex::new(None)),
+            virtual_mix_stream: Arc::new(Mutex::new(None)),
+        });
+        *ACTIVE_SESSION.lock().unwrap() = Some(Arc::clone(&handle));
+        *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Interpreting;
+        *ACTIVE_CONFIG.lock().unwrap() = Some(InterpreterConfig::default());
+        INTERPRETER_ACTIVE.store(true, Ordering::SeqCst);
+
+        set_interpreter_paused(true).unwrap();
+        assert!(handle.paused.load(Ordering::SeqCst));
+        assert_eq!(current_session_state(), InterpreterSessionState::TranslationPaused);
+        assert_eq!(get_interpreter_diagnostics().state, InterpreterSessionState::TranslationPaused);
+        set_interpreter_paused(false).unwrap();
+        assert!(!handle.paused.load(Ordering::SeqCst));
+        assert_eq!(current_session_state(), InterpreterSessionState::Interpreting);
+
+        set_interpreter_mute(Some(true), None).unwrap();
+        assert!(handle.mute_incoming.load(Ordering::SeqCst));
+        assert!(!handle.mute_outgoing.load(Ordering::SeqCst));
+        set_interpreter_mute(None, Some(true)).unwrap();
+        assert!(handle.mute_outgoing.load(Ordering::SeqCst));
+        set_interpreter_mute(Some(false), Some(false)).unwrap();
+        assert!(!handle.mute_incoming.load(Ordering::SeqCst));
+        assert!(!handle.mute_outgoing.load(Ordering::SeqCst));
+
+        update_interpreter_gains(-1.0, 3.0, 4.0, true, Some(-0.5), Some(2.5)).unwrap();
+        {
+            let cfg = handle.config.lock().unwrap();
+            assert_eq!(cfg.incoming_original_volume, 0.0);
+            assert_eq!(cfg.incoming_translated_volume, 2.0);
+            assert_eq!(cfg.master_volume, 2.0);
+            assert_eq!(cfg.outgoing_original_volume, 0.0);
+            assert_eq!(cfg.outgoing_translated_volume, 2.0);
+            assert!(cfg.audio_ducking);
+        }
+
+        set_interpreter_direction(TranslationDirection::SubtitlesOnly).unwrap();
+        {
+            let cfg = handle.config.lock().unwrap();
+            assert_eq!(cfg.direction, TranslationDirection::SubtitlesOnly);
+            assert!(!cfg.enable_incoming_voice);
+            assert!(!cfg.enable_outgoing_voice);
+        }
+        let active = ACTIVE_CONFIG.lock().unwrap().clone().unwrap();
+        assert_eq!(active.direction, TranslationDirection::SubtitlesOnly);
+        assert!(!active.enable_incoming_voice);
+        assert!(!active.enable_outgoing_voice);
+
+        *ACTIVE_SESSION.lock().unwrap() = None;
+        *ACTIVE_CONFIG.lock().unwrap() = None;
+        *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Idle;
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+    }
+
+    #[tokio::test]
+    async fn default_ai_status_falls_back_when_database_state_is_not_ready() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+
+        let status = get_interpreter_default_ai_status(app.handle()).await;
+        assert_eq!(status.provider, "builtin-ai");
+        assert!(matches!(status.model.as_str(), "qwen3.5:4b" | "qwen3.5:2b"));
+        assert!(status.is_local);
+        assert_eq!(status.ready, status.builtin_local_installed);
+        assert_eq!(status.model, status.builtin_local_model);
+        if !status.builtin_local_installed {
+            assert_eq!(status.reason.as_deref(), Some("Built-in Local AI model (Qwen 3.5) is not downloaded yet."));
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_languages_are_reported_before_starting_an_interpreter_session() {
+        let _guard = SESSION_HELPER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *ACTIVE_SESSION.lock().unwrap() = None;
+        *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Idle;
+        INTERPRETER_ACTIVE.store(false, Ordering::SeqCst);
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let mut config = InterpreterConfig::default();
+        config.my_language = "Klingon".into();
+        config.participant_language = "Klingon".into();
+
+        let validation = validate_interpreter_config(app.handle(), &config).await;
+        assert!(!validation.valid);
+        assert_eq!(validation.stt_engine, FIXED_STT_PROVIDER);
+        assert!(validation.errors.iter().any(|error| error.contains("Unsupported 'My Language'")));
+        assert!(validation.errors.iter().any(|error| error.contains("Unsupported 'Participant Language'")));
+
+        let error = start_interpreter_session(app.handle(), None, config).await.unwrap_err();
+        assert!(error.contains("Unsupported 'My Language'"));
+        assert_eq!(current_session_state(), InterpreterSessionState::Failed);
+        assert!(!INTERPRETER_ACTIVE.load(Ordering::SeqCst));
+
+        *SESSION_STATE.lock().unwrap() = InterpreterSessionState::Idle;
+    }
+
+    #[tokio::test]
+    async fn cloud_interpreter_validation_requires_consent_and_accepts_explicit_session_consent() {
+        let _guard = SESSION_HELPER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let pool = db.pool().clone();
+        sqlx::query("INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', 'custom-openai', 'local-test-model', 'whisper-base', 'http://localhost:8000/v1') ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, ollamaEndpoint = excluded.ollamaEndpoint")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+
+        let mut config = InterpreterConfig::default();
+        config.my_language = "en".into();
+        config.participant_language = "es".into();
+        config.output_device_id = Some("Built-in Speakers".into());
+        config.enable_incoming_voice = true;
+        config.enable_outgoing_voice = true;
+
+        let cloud_requires_consent = validate_interpreter_config(app.handle(), &config).await;
+        assert!(cloud_requires_consent.needs_cloud_confirmation);
+        assert_eq!(
+            cloud_requires_consent.cloud_provider_name.as_deref(),
+            Some("Custom OpenAI-Compatible Server")
+        );
+        assert!(cloud_requires_consent
+            .errors
+            .iter()
+            .any(|error| error.contains("cloud service")));
+        assert_eq!(cloud_requires_consent.output_device_kind, "speakers");
+
+        config.allow_cloud_this_session = true;
+        let allowed_for_session = validate_interpreter_config(app.handle(), &config).await;
+        assert!(!allowed_for_session.needs_cloud_confirmation);
+        assert_eq!(
+            allowed_for_session.cloud_provider_name.as_deref(),
+            Some("Custom OpenAI-Compatible Server")
+        );
+        assert!(!allowed_for_session
+            .errors
+            .iter()
+            .any(|error| error.contains("API key")));
+
+        config.allow_cloud_this_session = false;
+        config.use_builtin_local_this_session = true;
+        let missing_builtin = validate_interpreter_config(app.handle(), &config).await;
+        assert!(!missing_builtin.needs_cloud_confirmation);
+        assert!(missing_builtin
+            .errors
+            .iter()
+            .any(|error| error.contains("Built-in Local AI model is not installed")));
     }
 }

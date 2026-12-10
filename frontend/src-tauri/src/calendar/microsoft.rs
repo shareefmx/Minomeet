@@ -388,6 +388,80 @@ pub fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
         .and_then(|s| s.parse::<u64>().ok())
 }
 
+fn normalize_event_item(
+    item: MicrosoftEventItem,
+    account_id: &str,
+    time_min: &str,
+    time_max: &str,
+) -> CalendarEvent {
+    let is_all_day = item.is_all_day.unwrap_or(false);
+    let start = item
+        .start
+        .as_ref()
+        .and_then(|value| value.date_time.as_ref())
+        .cloned()
+        .unwrap_or_else(|| time_min.to_string());
+    let end = item
+        .end
+        .as_ref()
+        .and_then(|value| value.date_time.as_ref())
+        .cloned()
+        .unwrap_or_else(|| time_max.to_string());
+
+    let mut detected_join = item
+        .online_meeting
+        .as_ref()
+        .and_then(|meeting| meeting.join_url.as_deref())
+        .and_then(sanitize_join_url);
+    if detected_join.is_none() {
+        detected_join = item
+            .online_meeting_url
+            .as_deref()
+            .and_then(sanitize_join_url);
+    }
+    if detected_join.is_none() {
+        let location = item
+            .location
+            .as_ref()
+            .and_then(|value| value.display_name.as_deref())
+            .unwrap_or("");
+        let body = item.body_preview.as_deref().unwrap_or("");
+        detected_join = extract_join_url_from_text(&format!("{} {}", location, body));
+    }
+    let (join_url, join_provider) = match detected_join {
+        Some((url, provider)) => (Some(url), Some(provider)),
+        None => (None, None),
+    };
+    let status = if item.is_cancelled == Some(true) {
+        "cancelled"
+    } else {
+        "confirmed"
+    };
+    let location = item.location.and_then(|value| value.display_name);
+    let organizer = item
+        .organizer
+        .and_then(|value| value.email_address)
+        .map(|email| email.name.or(email.address).unwrap_or_default());
+    let attendees_count = item.attendees.map(|attendees| attendees.len() as i64).unwrap_or(0);
+
+    CalendarEvent {
+        id: format!("{}_{}", account_id, item.id),
+        account_id: account_id.to_string(),
+        provider: "microsoft".to_string(),
+        title: item.subject.unwrap_or_else(|| "Untitled Meeting".to_string()),
+        start,
+        end,
+        is_all_day,
+        location,
+        organizer,
+        attendees_count,
+        join_url,
+        join_provider,
+        status: status.to_string(),
+        web_link: item.web_link,
+    }
+}
+
 pub async fn fetch_events(
     client: &Client,
     access_token: &str,
@@ -395,9 +469,29 @@ pub async fn fetch_events(
     time_min: &str,
     time_max: &str,
 ) -> Result<Vec<CalendarEvent>, String> {
+    fetch_events_from_endpoint(
+        client,
+        "https://graph.microsoft.com/v1.0/me/calendarView",
+        access_token,
+        account_id,
+        time_min,
+        time_max,
+    )
+    .await
+}
+
+async fn fetch_events_from_endpoint(
+    client: &Client,
+    endpoint: &str,
+    access_token: &str,
+    account_id: &str,
+    time_min: &str,
+    time_max: &str,
+) -> Result<Vec<CalendarEvent>, String> {
     let mut events = Vec::new();
     let mut next_link = Some(format!(
-        "https://graph.microsoft.com/v1.0/me/calendarView?startDateTime={}&endDateTime={}&$select=id,subject,start,end,isAllDay,isCancelled,location,onlineMeeting,onlineMeetingUrl,organizer,attendees,webLink,bodyPreview",
+        "{}?startDateTime={}&endDateTime={}&$select=id,subject,start,end,isAllDay,isCancelled,location,onlineMeeting,onlineMeetingUrl,organizer,attendees,webLink,bodyPreview",
+        endpoint,
         url::form_urlencoded::byte_serialize(time_min.as_bytes()).collect::<String>(),
         url::form_urlencoded::byte_serialize(time_max.as_bytes()).collect::<String>()
     ));
@@ -429,76 +523,7 @@ pub async fn fetch_events(
 
         if let Some(items) = data.value {
             for item in items {
-                let is_all_day = item.is_all_day.unwrap_or(false);
-                let start_iso = item
-                    .start
-                    .as_ref()
-                    .and_then(|s| s.date_time.as_ref())
-                    .cloned()
-                    .unwrap_or_else(|| time_min.to_string());
-
-                let end_iso = item
-                    .end
-                    .as_ref()
-                    .and_then(|e| e.date_time.as_ref())
-                    .cloned()
-                    .unwrap_or_else(|| time_max.to_string());
-
-                let mut detected_join = None;
-                if let Some(ref om) = item.online_meeting {
-                    if let Some(ref jurl) = om.join_url {
-                        if let Some(sanitized) = sanitize_join_url(jurl) {
-                            detected_join = Some(sanitized);
-                        }
-                    }
-                }
-
-                if detected_join.is_none() {
-                    if let Some(ref om_url) = item.online_meeting_url {
-                        if let Some(sanitized) = sanitize_join_url(om_url) {
-                            detected_join = Some(sanitized);
-                        }
-                    }
-                }
-
-                if detected_join.is_none() {
-                    let loc_str = item.location.as_ref().and_then(|l| l.display_name.as_deref()).unwrap_or("");
-                    let body_str = item.body_preview.as_deref().unwrap_or("");
-                    let search_blob = format!("{} {}", loc_str, body_str);
-                    detected_join = extract_join_url_from_text(&search_blob);
-                }
-
-                let (join_url, join_provider) = match detected_join {
-                    Some((url, prov)) => (Some(url), Some(prov)),
-                    None => (None, None),
-                };
-
-                let status = if item.is_cancelled == Some(true) {
-                    "cancelled"
-                } else {
-                    "confirmed"
-                };
-
-                let location = item.location.and_then(|l| l.display_name);
-                let organizer = item.organizer.and_then(|o| o.email_address).map(|e| e.name.or(e.address).unwrap_or_default());
-                let attendees_count = item.attendees.map(|a| a.len() as i64).unwrap_or(0);
-
-                events.push(CalendarEvent {
-                    id: format!("{}_{}", account_id, item.id),
-                    account_id: account_id.to_string(),
-                    provider: "microsoft".to_string(),
-                    title: item.subject.unwrap_or_else(|| "Untitled Meeting".to_string()),
-                    start: start_iso,
-                    end: end_iso,
-                    is_all_day,
-                    location,
-                    organizer,
-                    attendees_count,
-                    join_url,
-                    join_provider,
-                    status: status.to_string(),
-                    web_link: item.web_link,
-                });
+                events.push(normalize_event_item(item, account_id, time_min, time_max));
             }
         }
 
@@ -518,6 +543,99 @@ mod tests {
     use std::sync::Mutex;
 
     static TEST_ENV_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+    async fn event_response_server(
+        responses: Vec<(u16, &'static str, &'static str, &'static str)>,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/calendarView", listener.local_addr().unwrap());
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = std::sync::Arc::clone(&requests);
+        let task = tokio::spawn(async move {
+            for (status, reason, headers, body) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0_u8; 8192];
+                let read = socket.read(&mut buffer).await.unwrap();
+                captured
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buffer[..read]).to_string());
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        (endpoint, requests, task)
+    }
+
+    #[tokio::test]
+    async fn event_fetch_sends_utc_auth_and_normalizes_graph_response() {
+        let (endpoint, requests, server) = event_response_server(vec![(
+            200,
+            "OK",
+            "Content-Type: application/json\r\n",
+            r#"{"value":[{"id":"event-1","subject":"Planning","start":{"dateTime":"2026-12-10T10:00:00"},"end":{"dateTime":"2026-12-10T10:30:00"},"onlineMeeting":{"joinUrl":"https://teams.microsoft.com/l/meetup-join/abc"},"attendees":[{},{}]}]}"#,
+        )])
+        .await;
+        let events = fetch_events_from_endpoint(
+            &Client::new(),
+            &endpoint,
+            "calendar-access-token",
+            "account-1",
+            "2026-12-01T00:00:00Z",
+            "2026-12-31T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "account-1_event-1");
+        assert_eq!(events[0].title, "Planning");
+        assert_eq!(events[0].attendees_count, 2);
+        assert_eq!(events[0].status, "confirmed");
+        assert!(events[0].join_url.as_deref().unwrap().contains("teams.microsoft.com"));
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].contains("authorization: Bearer calendar-access-token"));
+        assert!(requests[0].contains("prefer: outlook.timezone=\"UTC\""));
+        assert!(requests[0].contains("startDateTime=2026-12-01T00%3A00%3A00Z"));
+    }
+
+    #[tokio::test]
+    async fn event_fetch_maps_auth_rate_limit_server_parse_and_unsafe_next_link_errors() {
+        let cases = [
+            (401, "Unauthorized", "", "{}", "UNAUTHORIZED_401"),
+            (429, "Too Many Requests", "Retry-After: 7\r\n", "busy", "RATE_LIMITED_429: Retry after 7 seconds"),
+            (503, "Service Unavailable", "", "busy", "Microsoft Graph API error"),
+            (200, "OK", "Content-Type: application/json\r\n", "{", "Failed to parse Microsoft events"),
+            (200, "OK", "Content-Type: application/json\r\n", r#"{"value":[],"@odata.nextLink":"https://evil.example/path"}"#, "Refusing Microsoft Graph pagination URL outside https://graph.microsoft.com"),
+        ];
+        for (status, reason, headers, body, expected) in cases {
+            let (endpoint, _, server) = event_response_server(vec![(status, reason, headers, body)]).await;
+            let error = fetch_events_from_endpoint(
+                &Client::new(),
+                &endpoint,
+                "token",
+                "account",
+                "from",
+                "to",
+            )
+            .await
+            .unwrap_err();
+            server.await.unwrap();
+            assert!(error.contains(expected), "unexpected error: {error}");
+        }
+    }
 
     #[test]
     fn test_microsoft_auth_url_building() {
@@ -671,6 +789,46 @@ mod tests {
 
         let ev3 = &items[2];
         assert_eq!(ev3.is_cancelled, Some(true));
+
+        let normalized: Vec<_> = serde_json::from_str::<MicrosoftEventsListResponse>(mock_json)
+            .unwrap()
+            .value
+            .unwrap()
+            .into_iter()
+            .map(|item| normalize_event_item(
+                item,
+                "microsoft-account",
+                "from-start",
+                "through-end",
+            ))
+            .collect();
+        assert_eq!(normalized[0].id, "microsoft-account_ms_event_all_day_1");
+        assert_eq!(normalized[0].title, "Company Offsite");
+        assert!(normalized[0].is_all_day);
+        assert_eq!(normalized[0].attendees_count, 0);
+        assert_eq!(normalized[1].start, "2026-11-22T15:00:00");
+        assert_eq!(normalized[1].status, "confirmed");
+        assert_eq!(normalized[1].attendees_count, 1);
+        assert!(normalized[1].join_url.as_deref().unwrap().contains("teams.microsoft.com"));
+        assert_eq!(normalized[2].status, "cancelled");
+
+        let fallback: MicrosoftEventItem = serde_json::from_str(
+            r#"{
+                "id": "fallback",
+                "onlineMeetingUrl": "javascript:alert(1)",
+                "bodyPreview": "Join at https://teams.microsoft.com/l/meetup-join/fallback",
+                "organizer": { "emailAddress": { "address": "organizer@example.test" } },
+                "location": { "displayName": "Conference room" }
+            }"#,
+        )
+        .unwrap();
+        let fallback = normalize_event_item(fallback, "microsoft-account", "from-start", "through-end");
+        assert_eq!(fallback.start, "from-start");
+        assert_eq!(fallback.end, "through-end");
+        assert_eq!(fallback.title, "Untitled Meeting");
+        assert_eq!(fallback.organizer.as_deref(), Some("organizer@example.test"));
+        assert_eq!(fallback.location.as_deref(), Some("Conference room"));
+        assert_eq!(fallback.join_provider.as_deref(), Some("teams"));
     }
 
     #[test]

@@ -716,6 +716,119 @@ impl SummaryService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::manager::DatabaseManager;
+    use crate::database::repositories::{setting::SettingsRepository, summary::SummaryProcessesRepository};
+    use crate::summary::CustomOpenAIConfig;
+    use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .build(context)
+            .unwrap();
+        app.manage(crate::state::AppState { db_manager: db });
+        (dir, app)
+    }
+
+    async fn serve_completion(
+        status: &'static str,
+        content: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) = request
+                    .windows(4)
+                    .position(|window| window == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+            }
+            let body = if status.starts_with("200") {
+                serde_json::json!({
+                    "choices": [{"message": {"content": content}}]
+                })
+                .to_string()
+            } else {
+                "provider unavailable".to_string()
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request).into_owned()
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    async fn seed_meeting_and_process(
+        pool: &SqlitePool,
+        meeting_id: &str,
+        started_at: DateTime<Utc>,
+    ) {
+        sqlx::query(
+            "INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, 'Meeting', ?, ?)",
+        )
+        .bind(meeting_id)
+        .bind(started_at)
+        .bind(started_at)
+        .execute(pool)
+        .await
+        .unwrap();
+        SummaryProcessesRepository::create_or_reset_process(pool, meeting_id, started_at)
+            .await
+            .unwrap();
+    }
+
+    async fn set_custom_provider(pool: &SqlitePool, endpoint: &str) {
+        SettingsRepository::save_custom_openai_config(
+            pool,
+            &CustomOpenAIConfig {
+                endpoint: endpoint.to_string(),
+                api_key: None,
+                model: "coverage-model".to_string(),
+                max_tokens: Some(128),
+                temperature: Some(0.2),
+                top_p: Some(0.8),
+            },
+        )
+        .await
+        .unwrap();
+    }
 
     #[test]
     fn stale_cleanup_keeps_the_replacement_cancellation_token() {
@@ -730,6 +843,124 @@ mod tests {
         assert!(SummaryService::cancel_summary(&meeting_id, second_started_at));
         assert!(second.is_cancelled());
         SummaryService::cleanup_cancellation_token(&meeting_id, second_started_at);
+    }
+
+    #[tokio::test]
+    async fn background_service_generates_and_persists_summary_and_cache() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
+        let meeting_id = format!("summary-service-{}", uuid::Uuid::new_v4());
+        let started_at = Utc::now();
+        seed_meeting_and_process(&pool, &meeting_id, started_at).await;
+        let (endpoint, server) =
+            serve_completion("200 OK", "# Launch Plan\n\n**Summary**\nThe team agreed on next steps.").await;
+        set_custom_provider(&pool, &endpoint).await;
+
+        SummaryService::process_transcript_background(
+            app.handle().clone(),
+            pool.clone(),
+            meeting_id.clone(),
+            started_at,
+            CancellationToken::new(),
+            "The team agreed on next steps for the project release.".to_string(),
+            "custom-openai".to_string(),
+            "coverage-model".to_string(),
+            "".to_string(),
+            "standard_meeting".to_string(),
+            Some("en".to_string()),
+        )
+        .await;
+
+        let request = server.await.unwrap();
+        assert!(request.starts_with("POST /v1/chat/completions HTTP/1.1"));
+        let process = SummaryProcessesRepository::get_summary_data(&pool, &meeting_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(process.status.to_lowercase(), "completed");
+        assert_eq!(process.chunk_count, 1);
+        let result: serde_json::Value = serde_json::from_str(process.result.as_deref().unwrap()).unwrap();
+        assert_eq!(result["markdown"], "**Summary**\nThe team agreed on next steps.");
+        assert_eq!(result["english_cache"]["output_language"], "English");
+        let title: String = sqlx::query_scalar("SELECT title FROM meetings WHERE id = ?")
+            .bind(&meeting_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(title, "Launch Plan");
+        assert!(!SummaryService::cancel_summary(&meeting_id, started_at));
+    }
+
+    #[tokio::test]
+    async fn background_service_fails_unknown_provider_and_restores_previous_result() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
+        let meeting_id = format!("summary-service-invalid-{}", uuid::Uuid::new_v4());
+        let started_at = Utc::now();
+        seed_meeting_and_process(&pool, &meeting_id, started_at).await;
+        sqlx::query("UPDATE summary_processes SET result = '{\"in_progress\":true}', result_backup = '{\"previous\":true}' WHERE meeting_id = ?")
+            .bind(&meeting_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        SummaryService::process_transcript_background(
+            app.handle().clone(),
+            pool.clone(),
+            meeting_id.clone(),
+            started_at,
+            CancellationToken::new(),
+            "Transcript.".to_string(),
+            "unknown-provider".to_string(),
+            "model".to_string(),
+            "".to_string(),
+            "standard_meeting".to_string(),
+            None,
+        )
+        .await;
+
+        let process = SummaryProcessesRepository::get_summary_data(&pool, &meeting_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(process.status.to_lowercase(), "failed");
+        assert!(process.error.unwrap().contains("Unsupported LLM provider"));
+        assert_eq!(process.result.as_deref(), Some("{\"previous\":true}"));
+        assert!(process.result_backup.is_none());
+    }
+
+    #[tokio::test]
+    async fn background_service_records_pre_cancelled_generation_without_http() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
+        let meeting_id = format!("summary-service-cancelled-{}", uuid::Uuid::new_v4());
+        let started_at = Utc::now();
+        seed_meeting_and_process(&pool, &meeting_id, started_at).await;
+        set_custom_provider(&pool, "http://127.0.0.1:1/v1").await;
+        let token = CancellationToken::new();
+        token.cancel();
+
+        SummaryService::process_transcript_background(
+            app.handle().clone(),
+            pool.clone(),
+            meeting_id.clone(),
+            started_at,
+            token,
+            "Transcript.".to_string(),
+            "custom-openai".to_string(),
+            "coverage-model".to_string(),
+            "".to_string(),
+            "standard_meeting".to_string(),
+            Some("en".to_string()),
+        )
+        .await;
+
+        let process = SummaryProcessesRepository::get_summary_data(&pool, &meeting_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(process.status.to_lowercase(), "cancelled");
+        assert_eq!(process.error.as_deref(), Some("Generation was cancelled by user"));
     }
 
     #[test]

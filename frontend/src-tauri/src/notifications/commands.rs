@@ -285,6 +285,81 @@ pub async fn get_notification_stats(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notifications::types::{Notification, NotificationType};
+    use tauri::Manager;
+
+    fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_app();
+        app.manage(Arc::new(RwLock::new(None)) as NotificationManagerState<Wry>);
+        app
+    }
+
+    #[tokio::test]
+    async fn commands_report_uninitialized_manager_consistently() {
+        let app = mock_app();
+        let expected = "Notification manager not initialized";
+
+        assert_eq!(get_notification_settings(app.state()).await.unwrap_err(), expected);
+        assert_eq!(
+            set_notification_settings(NotificationSettings::default(), app.state())
+                .await
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            request_notification_permission(app.state())
+                .await
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            show_notification(
+                Notification::new("Minomeet", "Test", NotificationType::Test),
+                app.state()
+            )
+            .await
+            .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            show_test_notification(app.state()).await.unwrap_err(),
+            expected
+        );
+        assert_eq!(is_dnd_active(app.state()).await.unwrap_err(), expected);
+        assert_eq!(get_system_dnd_status(app.state()).await.unwrap_err(), expected);
+        assert_eq!(
+            set_manual_dnd(true, app.state()).await.unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            set_notification_consent(true, app.state())
+                .await
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(clear_notifications(app.state()).await.unwrap_err(), expected);
+        assert!(!is_notification_system_ready(app.state()).await.unwrap());
+        assert_eq!(get_notification_stats(app.state()).await.unwrap_err(), expected);
+    }
+
+    #[tokio::test]
+    async fn internal_lifecycle_notifications_are_safe_before_initialization() {
+        let state: NotificationManagerState<Wry> = Arc::new(RwLock::new(None));
+
+        show_recording_paused_notification(&state).await.unwrap();
+        show_recording_resumed_notification(&state).await.unwrap();
+        show_transcription_complete_notification(&state, Some("transcript.txt".into()))
+            .await
+            .unwrap();
+        show_system_error_notification(&state, "capture failed".into())
+            .await
+            .unwrap();
+    }
+}
+
 // Helper functions for showing specific notification types
 // These are used internally by the app and don't need to be Tauri commands
 

@@ -72,7 +72,7 @@ impl MeetingsRepository {
 
         if meeting.is_none() {
             transaction.rollback().await?;
-            return Err(SqlxError::RowNotFound);
+            return Ok(None);
         }
 
         if let Some(mut meeting) = meeting {

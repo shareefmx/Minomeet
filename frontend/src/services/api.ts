@@ -523,8 +523,11 @@ export const api = {
       throw new Error('Templates must contain between 1 and 10 sections.');
     }
 
+    const requestedId = typeof payload.id === 'string' ? payload.id.trim() : '';
     const newTmpl: MOMTemplate = {
-      id: 'custom-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+      id: requestedId && !list.some((template) => template.id === requestedId)
+        ? requestedId
+        : 'custom-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
       name,
       category: payload.category || 'Custom',
       description: (payload.description || '').slice(0, 200),

@@ -55,7 +55,9 @@ describe('Notes Screen & Import Pipeline Bug Fixes Verification', () => {
   // =========================================================================
   describe('Fix 2: Import Pipeline Stage Weights & Decoupled Summary', () => {
     test('Rust import pipeline allocates 100% across import stages ending at Save', () => {
-      expect(rustImportCode).toContain('StageWeight { stage: ImportStage::Saving, label: "Save", weight: 5 }');
+      expect(rustImportCode).toMatch(
+        /StageWeight\s*\{\s*stage:\s*ImportStage::Saving,\s*label:\s*"Save",\s*weight:\s*5,?\s*\}/,
+      );
       expect(rustImportCode).toContain('get_pipeline_stages');
     });
 

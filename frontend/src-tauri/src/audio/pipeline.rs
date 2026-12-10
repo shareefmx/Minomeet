@@ -1435,7 +1435,16 @@ impl AudioPipelineManager {
 
 #[cfg(test)]
 mod tests {
-    use super::{PipelineLogStats, VadOperation};
+    use super::{
+        AudioMixerRingBuffer, AudioPipelineManager, DeviceType, PipelineLogStats,
+        ProfessionalAudioMixer, VadOperation,
+    };
+    use crate::audio::device_detection::InputDeviceKind;
+    use crate::audio::recording_preferences::AudioCaptureMode;
+    use crate::audio::recording_state::{AudioChunk, RecordingState};
+    use crate::audio::segment_cutter::SegmentCutterConfig;
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
 
     #[test]
     fn logging_pipeline_diagnostics_aggregate_and_reset() {
@@ -1465,6 +1474,172 @@ mod tests {
         assert_eq!(reset.vad_process_inference_failures, 0);
         assert_eq!(reset.vad_flush_invalid_data_failures, 0);
         assert_eq!(reset.vad_flush_inference_failures, 0);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn ring_buffer_waits_for_active_streams_extracts_windows_and_tracks_overflow() {
+        let mut ring = AudioMixerRingBuffer::new(10_000);
+        let window = ring.window_size_samples;
+        ring.add_samples(DeviceType::Microphone, vec![0.25; window]);
+        ring.add_samples(DeviceType::System, vec![0.5; window - 1]);
+        assert!(!ring.can_mix());
+        assert!(ring.extract_window().is_none());
+
+        ring.add_samples(DeviceType::System, vec![0.5]);
+        assert!(ring.can_mix());
+        let (mic, system) = ring.extract_window().unwrap();
+        assert_eq!(mic, vec![0.25; window]);
+        assert_eq!(system, vec![0.5; window]);
+        assert_eq!(ring.take_dropped_samples(), (0, 0));
+
+        ring.max_buffer_size = window * 2;
+        ring.add_samples(DeviceType::Microphone, vec![0.75; window * 2 + 5]);
+        ring.add_samples(DeviceType::System, vec![0.5; window * 2 + 1]);
+        assert_eq!(ring.mic_buffer.len(), ring.max_buffer_size);
+        assert_eq!(ring.system_buffer.len(), ring.max_buffer_size);
+        assert_eq!(ring.take_dropped_samples(), (5, 1));
+        assert_eq!(ring.take_dropped_samples(), (0, 0));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn ring_buffer_flushes_a_stalled_counterpart_with_silence() {
+        let mut ring = AudioMixerRingBuffer::new(10_000);
+        let window = ring.window_size_samples;
+        ring.add_samples(DeviceType::Microphone, vec![0.75; window * 2]);
+        ring.add_samples(DeviceType::System, vec![0.25; window / 2]);
+
+        assert!(ring.can_mix());
+        let (mic, system) = ring.extract_window().unwrap();
+        assert_eq!(mic, vec![0.75; window]);
+        assert!(system.iter().all(|sample| *sample == 0.0));
+        ring.add_samples(DeviceType::System, vec![0.25; window / 2]);
+        let (remaining_mic, recovered_system) = ring.extract_window().unwrap();
+        assert_eq!(remaining_mic, vec![0.75; window]);
+        assert_eq!(recovered_system, vec![0.25; window]);
+        assert!(ring.mic_buffer.is_empty());
+    }
+
+    #[test]
+    fn professional_mixer_handles_unequal_channels_and_soft_clipping() {
+        let mut mixer = ProfessionalAudioMixer::new(48_000);
+        assert_eq!(
+            mixer.mix_window(&[0.75, -0.75, 0.25], &[-0.75, -0.75, 2.0]),
+            vec![0.0, -1.0, 1.0]
+        );
+        assert_eq!(mixer.mix_window(&[0.2], &[0.3, 0.4]), vec![0.5, 0.4]);
+    }
+
+    #[tokio::test]
+    async fn pipeline_manager_flushes_queued_audio_and_stops_idempotently() {
+        let state = RecordingState::new();
+        state.set_capture_mode(AudioCaptureMode::Mic);
+        let (transcript_tx, mut transcript_rx) = mpsc::unbounded_channel();
+        let (recording_tx, mut recording_rx) = mpsc::unbounded_channel();
+        let mut manager = AudioPipelineManager::new();
+
+        // Stopping a never-started manager is a valid cleanup path.
+        manager.stop().await.unwrap();
+        manager.force_flush_and_stop().await.unwrap();
+
+        manager
+            .start(
+                Arc::clone(&state),
+                transcript_tx,
+                240,
+                16_000,
+                Some(recording_tx),
+                "test microphone".into(),
+                InputDeviceKind::Wired,
+                "test output".into(),
+                InputDeviceKind::Unknown,
+                SegmentCutterConfig::default(),
+            )
+            .unwrap();
+
+        state.start_recording().unwrap();
+        state
+            .send_audio_chunk(AudioChunk {
+                data: vec![0.0; 3_840],
+                sample_rate: 16_000,
+                timestamp: 1.0,
+                chunk_id: 1,
+                device_type: DeviceType::Microphone,
+            })
+            .unwrap();
+        // Match the recording manager's shutdown order: close the state's
+        // producer before awaiting the pipeline task.
+        state.stop_recording();
+        manager.force_flush_and_stop().await.unwrap();
+        manager.stop().await.unwrap();
+
+        assert!(transcript_rx.try_recv().is_err());
+        let recorded = recording_rx.try_recv().unwrap();
+        assert_eq!(recorded.sample_rate, 16_000);
+        assert_eq!(recorded.data.len(), 3_840);
+        assert!(recorded.data.iter().all(|sample| *sample == 0.0));
+    }
+
+    #[tokio::test]
+    async fn pipeline_segments_real_speech_and_flushes_the_final_segment_on_stop() {
+        use crate::audio::segment_cutter::SegmentWorkKind;
+
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/import/speech_10s.wav");
+        let decoded = crate::audio::decoder::decode_audio_file(&fixture).unwrap();
+        let samples = decoded.to_whisper_format();
+        assert_eq!(decoded.sample_rate, 16_000);
+
+        let state = RecordingState::new();
+        state.set_capture_mode(AudioCaptureMode::Mic);
+        let (transcript_tx, mut transcript_rx) = mpsc::unbounded_channel();
+        let mut manager = AudioPipelineManager::new();
+        manager
+            .start(
+                Arc::clone(&state),
+                transcript_tx,
+                240,
+                16_000,
+                None,
+                "fixture microphone".into(),
+                InputDeviceKind::Wired,
+                "fixture output".into(),
+                InputDeviceKind::Unknown,
+                SegmentCutterConfig::default(),
+            )
+            .unwrap();
+        state.start_recording().unwrap();
+
+        for (chunk_id, chunk) in samples.chunks(3_840).enumerate() {
+            state
+                .send_audio_chunk(AudioChunk {
+                    data: chunk.to_vec(),
+                    sample_rate: 16_000,
+                    timestamp: chunk_id as f64 * 0.24,
+                    chunk_id: chunk_id as u64,
+                    device_type: DeviceType::Microphone,
+                })
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+
+        state.stop_recording();
+        manager.force_flush_and_stop().await.unwrap();
+        let mut segments = Vec::new();
+        while let Ok(segment) = transcript_rx.try_recv() {
+            segments.push(segment);
+        }
+        assert!(
+            segments
+                .iter()
+                .any(|segment| segment.kind == SegmentWorkKind::Final),
+            "speech audio must produce a final segment when the pipeline is flushed"
+        );
+        assert!(segments
+            .iter()
+            .filter(|segment| segment.kind == SegmentWorkKind::Final)
+            .all(|segment| !segment.samples.is_empty()));
     }
 }
 

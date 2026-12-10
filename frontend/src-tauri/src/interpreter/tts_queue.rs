@@ -498,6 +498,57 @@ impl BoundedTtsQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interpreter::providers::TextToSpeechProvider;
+    use crate::interpreter::tts::{AudioResult, SpeechRequest};
+
+    struct FakeTts {
+        fail: bool,
+        calls: AtomicU64,
+    }
+
+    #[async_trait::async_trait]
+    impl TextToSpeechProvider for FakeTts {
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+
+        fn provider_name(&self) -> &str {
+            "coverage-fake"
+        }
+
+        fn is_local(&self) -> bool {
+            true
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SpeechSynthesizer for FakeTts {
+        async fn synthesize(&self, _: &SpeechRequest) -> Result<AudioResult, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail {
+                return Err("test synthesis failure".into());
+            }
+            Ok(AudioResult {
+                samples: vec![0.2; 2_400],
+                sample_rate: 48_000,
+                latency_ms: 23,
+                provider: "coverage-fake".into(),
+            })
+        }
+    }
+
+    fn utterance(id: &str, text: &str) -> QueuedTtsUtterance {
+        QueuedTtsUtterance {
+            segment_id: id.into(),
+            revision: 1,
+            text: text.into(),
+            language: "en".into(),
+            voice: None,
+            speed: 1.0,
+            pitch: 1.0,
+            enqueued_ms: 0,
+        }
+    }
 
     #[test]
     fn bounded_queue_dedups_same_segment_and_enforces_backpressure() {
@@ -560,5 +611,88 @@ mod tests {
 
         // Saved recording slice remains completely untouched.
         assert_eq!(original_recording, original_snapshot);
+    }
+
+    #[tokio::test]
+    async fn worker_emits_synthesized_audio_and_records_latency() {
+        let queue = Arc::new(BoundedTtsQueue::new(2));
+        let synthesizer = Arc::new(FakeTts { fail: false, calls: AtomicU64::new(0) });
+        let cancel = CancellationToken::new();
+        let muted = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let (audio_tx, mut audio_rx) = tokio::sync::mpsc::unbounded_channel();
+        queue.enqueue(utterance("spoken", "Hello there"));
+        queue.clone().spawn_worker(
+            synthesizer.clone(),
+            cancel.clone(),
+            muted,
+            paused,
+            move |samples, sample_rate| {
+                let _ = audio_tx.send((samples.len(), sample_rate));
+            },
+        );
+
+        let (samples, sample_rate) = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            audio_rx.recv(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(samples, 2_400);
+        assert_eq!(sample_rate, 48_000);
+        assert_eq!(synthesizer.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(queue.last_tts_latency_ms.load(Ordering::SeqCst), 23);
+        cancel.cancel();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    #[tokio::test]
+    async fn worker_skips_muted_or_paused_items_and_counts_synthesis_failures() {
+        for (muted_value, paused_value, should_synthesize) in
+            [(true, false, false), (false, true, false), (false, false, true)]
+        {
+            let queue = Arc::new(BoundedTtsQueue::new(2));
+            let synthesizer = Arc::new(FakeTts { fail: true, calls: AtomicU64::new(0) });
+            let cancel = CancellationToken::new();
+            queue.enqueue(utterance("failure", "Try this phrase"));
+            queue.clone().spawn_worker(
+                synthesizer.clone(),
+                cancel.clone(),
+                Arc::new(AtomicBool::new(muted_value)),
+                Arc::new(AtomicBool::new(paused_value)),
+                |_, _| {},
+            );
+
+            if should_synthesize {
+                tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                    while queue.tts_failures.load(Ordering::SeqCst) == 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                assert_eq!(queue.tts_failures.load(Ordering::SeqCst), 1);
+            } else {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert_eq!(synthesizer.calls.load(Ordering::SeqCst), u64::from(should_synthesize));
+            cancel.cancel();
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    }
+
+    #[test]
+    fn queue_rejects_empty_text_and_clamps_its_capacity() {
+        let queue = BoundedTtsQueue::new(1);
+        assert!(!queue.enqueue(utterance("blank", "  \n ")));
+        assert!(queue.enqueue(utterance("first", "First")));
+        assert!(queue.enqueue(utterance("second", "Second")));
+        assert_eq!(queue.len(), 2);
+        assert!(queue.enqueue(utterance("third", "Third")));
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue.dropped_stale.load(Ordering::SeqCst), 1);
+        queue.clear();
+        assert_eq!(queue.len(), 0);
     }
 }

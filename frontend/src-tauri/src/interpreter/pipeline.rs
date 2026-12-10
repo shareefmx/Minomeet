@@ -1023,6 +1023,193 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn live_pipeline_filters_partial_duplicate_and_echo_segments_then_persists_final_results()
+    {
+        use crate::interpreter::types::TranslationDirection;
+        use tauri::Listener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let pool = db.pool().clone();
+        sqlx::query(
+            "INSERT INTO interpreter_sessions (id, meeting_id, my_language, participant_language, direction, processing_mode, status, started_at) VALUES ('pipeline-session', NULL, 'en', 'es', 'both', 'local', 'interpreting', '2026-12-09T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let app = tauri::test::mock_app();
+        app.manage(AppState { db_manager: db });
+        let emitted = Arc::new(Mutex::new(Vec::<InterpreterTranscriptEvent>::new()));
+        let emitted_sink = Arc::clone(&emitted);
+        app.listen("interpreter-transcript", move |event| {
+            if let Ok(payload) = serde_json::from_str::<InterpreterTranscriptEvent>(event.payload())
+            {
+                emitted_sink.lock().unwrap().push(payload);
+            }
+        });
+
+        let mut config = InterpreterConfig::default();
+        config.my_language = "en".into();
+        config.participant_language = "es".into();
+        config.direction = TranslationDirection::Both;
+        config.enable_incoming_voice = true;
+        config.enable_outgoing_voice = true;
+
+        let translator = Arc::new(CountingTranslator::new());
+        let translator_for_assertions = Arc::clone(&translator);
+        let (segment_tx, segment_rx) = mpsc::unbounded_channel();
+        let handle = spawn_interpreter_pipeline(
+            app.handle().clone(),
+            "pipeline-session".into(),
+            None,
+            config,
+            translator,
+            None,
+            None,
+            None,
+            false,
+            segment_rx,
+        );
+
+        let mut rejected_source = mk_hook(
+            "tts-loopback",
+            1,
+            AudioSource::IncomingTranslatedTts,
+            "ignore translated playback",
+        );
+        rejected_source.is_partial = true;
+        segment_tx.send(rejected_source).unwrap();
+
+        let mut blank_partial = mk_hook("blank-partial", 2, AudioSource::RemoteSystemAudio, "   ");
+        blank_partial.is_partial = true;
+        segment_tx.send(blank_partial).unwrap();
+
+        let mut partial = mk_hook(
+            "segment-1",
+            3,
+            AudioSource::RemoteSystemAudio,
+            "Hola equipo",
+        );
+        partial.is_partial = true;
+        segment_tx.send(partial).unwrap();
+        segment_tx
+            .send(mk_hook(
+                "blank-final",
+                4,
+                AudioSource::RemoteSystemAudio,
+                "  ",
+            ))
+            .unwrap();
+
+        let mut incoming = mk_hook(
+            "segment-1",
+            3,
+            AudioSource::RemoteSystemAudio,
+            "Hola equipo",
+        );
+        incoming.detected_language = Some("es".into());
+        segment_tx.send(incoming.clone()).unwrap();
+        segment_tx.send(incoming).unwrap();
+
+        let echoed_text = "[es->en] Hola equipo";
+        segment_tx
+            .send(mk_hook(
+                "echoed-microphone",
+                5,
+                AudioSource::PhysicalMicrophone,
+                echoed_text,
+            ))
+            .unwrap();
+        segment_tx
+            .send(mk_hook(
+                "outgoing-1",
+                6,
+                AudioSource::PhysicalMicrophone,
+                "Thanks for joining",
+            ))
+            .unwrap();
+        drop(segment_tx);
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let diagnostics = handle.diagnostics.lock().unwrap().clone();
+                if diagnostics.non_stt_frames_rejected == 1
+                    && diagnostics.duplicate_events_prevented == 1
+                    && diagnostics.echo_suppressed == 1
+                    && diagnostics.segments_processed == 2
+                {
+                    break diagnostics;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("pipeline should process the queued segments");
+
+        assert_eq!(
+            translator_for_assertions
+                .incoming_calls
+                .load(Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            translator_for_assertions
+                .outgoing_calls
+                .load(Ordering::SeqCst),
+            1
+        );
+
+        let emitted = emitted.lock().unwrap();
+        let partial = emitted
+            .iter()
+            .find(|event| {
+                event.segment.segment_id == "pipeline-session:segment-1" && !event.segment.is_final
+            })
+            .unwrap();
+        assert_eq!(partial.segment.revision, 1);
+        assert_eq!(partial.segment.translation_status, "partial");
+
+        let incoming_final = emitted
+            .iter()
+            .filter(|event| {
+                event.segment.segment_id == "pipeline-session:segment-1" && event.segment.is_final
+            })
+            .last()
+            .unwrap();
+        assert_eq!(incoming_final.segment.revision, 3);
+        assert_eq!(incoming_final.segment.translation_status, "completed");
+        assert_eq!(
+            incoming_final.segment.translated_text.as_deref(),
+            Some("[es->en] Hola equipo")
+        );
+
+        assert!(emitted
+            .iter()
+            .all(|event| event.segment.segment_id != "pipeline-session:echoed-microphone"));
+        assert!(emitted
+            .iter()
+            .any(|event| event.segment.segment_id == "pipeline-session:outgoing-1"));
+        drop(emitted);
+
+        let persisted: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT id, original_text, translation_status FROM interpreter_segments ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(persisted.len(), 2);
+        assert_eq!(persisted[0].0, "pipeline-session:outgoing-1");
+        assert_eq!(persisted[1].0, "pipeline-session:segment-1");
+        assert!(persisted.iter().all(|row| row.2 == "completed"));
+    }
+
+    #[tokio::test]
     async fn macos_say_and_mic_clip_persist_and_reload_incoming_mode() {
         use crate::interpreter::types::TranslationDirection;
 

@@ -791,6 +791,72 @@ pub async fn api_generate_followup_email<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(AppState { db_manager: db });
+        (dir, app)
+    }
+
+    async fn serve_email_completion(content: &str) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let content = content.to_string();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+            }
+            let captured = String::from_utf8_lossy(&request).into_owned();
+            let body = serde_json::json!({
+                "choices": [{"message": {"content": content}}]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            captured
+        });
+        (format!("http://{address}/v1"), server)
+    }
 
     #[test]
     fn prompt_uses_structured_fields_and_excludes_transcript_when_summary_exists() {
@@ -919,5 +985,234 @@ mod tests {
         assert_ne!(body_pro, body_act);
         assert!(count_words(&body_pro) <= 150);
         assert!(count_words(&body_act) <= 150);
+    }
+
+    #[test]
+    fn structured_input_reads_legacy_aliases_and_section_data_without_raw_prose() {
+        let raw = serde_json::json!({
+            "date": "  2026-12-08  ",
+            "attendees": ["  Alex  ", "", 12],
+            "key_decisions": ["  Approve release  ", null],
+            "action_items": [
+                {"text": "Publish notes", "owner": " ", "due": ""},
+                {"task": "", "owner": "Ignored"}
+            ],
+            "discussion_highlights": ["A blocker remains", "Informational highlight"],
+            "next_steps": ["Schedule review"],
+            "sectionsData": {
+                "Decision Log": [{"content": "Approve release"}, {"content": "Confirm owner"}],
+                "Open Questions": [{"content": "Can the migration ship Friday?"}],
+                "Next Steps": [{"content": "Schedule review"}, {"content": "Notify support"}]
+            },
+            "summary": "PRIVATE_RAW_SUMMARY_PROSE"
+        }).to_string();
+        let transcript = vec![(None, "TRANSCRIPT MUST NOT BE INCLUDED".into())];
+        let input = extract_structured_email_input(
+            "  Release Sync  ",
+            "2026-12-08T09:00:00Z",
+            Some(&raw),
+            &transcript,
+            true,
+        );
+
+        assert!(input.has_summary);
+        assert_eq!(input.title, "Release Sync");
+        assert_eq!(input.date, "2026-12-08");
+        assert_eq!(input.participants, vec!["Alex"]);
+        assert_eq!(input.decisions, vec!["Approve release", "Confirm owner"]);
+        assert_eq!(input.action_items.len(), 1);
+        assert_eq!(input.action_items[0].owner, "Unassigned");
+        assert_eq!(input.action_items[0].due, "TBD");
+        assert_eq!(input.open_questions.len(), 2);
+        assert_eq!(input.next_steps, vec!["Schedule review", "Notify support"]);
+        assert!(input.transcript_excerpt.is_none());
+
+        let (_, prompt) = build_followup_email_prompt(&input, "", "  ", -4);
+        assert!(prompt.contains("Confirm owner"));
+        assert!(!prompt.contains("PRIVATE_RAW_SUMMARY_PROSE"));
+        assert!(!prompt.contains("TRANSCRIPT MUST NOT BE INCLUDED"));
+    }
+
+    #[test]
+    fn transcript_excerpt_skips_blank_rows_and_respects_short_character_caps() {
+        let rows = vec![
+            (Some("  ".into()), " \n\t ".into()),
+            (Some(" Alex ".into()), "  We   approved   the plan. ".into()),
+            (None, "A second line".into()),
+        ];
+        assert_eq!(cap_transcript_excerpt(&rows, 100), "Alex: We approved the plan.\nA second line");
+        assert!(cap_transcript_excerpt(&rows, 12).chars().count() <= 12);
+        assert!(cap_transcript_excerpt(&rows, 0).is_empty());
+
+        let no_summary = extract_structured_email_input(" ", "unknown", Some("not JSON"), &rows, true);
+        assert_eq!(no_summary.title, "Meeting Sync");
+        assert_eq!(no_summary.date, "unknown");
+        assert!(no_summary.transcript_excerpt.is_some());
+        let disabled = extract_structured_email_input("Sync", "", None, &rows, false);
+        assert!(disabled.transcript_excerpt.is_none());
+    }
+
+    #[test]
+    fn subject_and_body_cleanup_handle_unicode_wrapping_signoffs_and_long_messages() {
+        assert_eq!(truncate_subject_under_70(" \"Release\r\nPlan\" "), "Release  Plan");
+        let unicode = format!("{} release readiness", "é".repeat(80));
+        assert!(truncate_subject_under_70(&unicode).chars().count() < 70);
+
+        let cleaned = clean_email_body_for_tone(
+            "# Meeting Overview:\\nHello team,\\nThe decision is final.\\n* Owner: Alex\\n* Due: Friday\\n\\n\\nSincerely,\\nTeam",
+            "concise",
+        );
+        assert!(!cleaned.contains('#'));
+        assert!(!cleaned.contains("* Owner"));
+        assert!(cleaned.contains("- Owner: Alex\n- Due: Friday"));
+        assert!(cleaned.contains("Sincerely,\nTeam"));
+
+        for (tone, expected) in [("concise", "Best,\nTeam"), ("action-oriented", "Thanks,\nTeam"), ("warm", "Best regards,\nTeam")] {
+            let body = clean_email_body_for_tone("Hi team,\\nA short update.", tone);
+            assert!(body.ends_with(expected));
+        }
+
+        let huge = format!("Hi team,\\n{}", "important detail ".repeat(230));
+        let limited = clean_email_body(&huge);
+        assert!(count_words(&limited) <= 180);
+        assert!(limited.contains("Best regards,\nTeam"));
+    }
+
+    #[test]
+    fn parser_rejects_missing_fields_and_fallback_handles_empty_structured_data() {
+        assert!(parse_followup_email_json("plain text only").is_none());
+        assert!(parse_followup_email_json(r#"{"subject":"Missing body"}"#).is_none());
+        assert!(parse_followup_email_json(r#"{"body":"Missing subject"}"#).is_none());
+        assert!(parse_followup_email_json(r#"{"subject":"","body":"   "}"#).is_none());
+        let wrapped = parse_followup_email_json_for_tone(
+            "```json\n{\"subject\":\"Status\",\"body\":\"Already complete.\\n\\nThanks,\\nAri\"}\n```",
+            "action-oriented",
+        )
+        .unwrap();
+        assert_eq!(wrapped.0, "Status");
+        assert!(wrapped.1.ends_with("Thanks,\nAri"));
+
+        let empty = StructuredEmailInput {
+            title: "Empty Sync".into(),
+            ..Default::default()
+        };
+        let (subject, body) = build_structured_fallback_email(&empty, "concise", 1);
+        assert!(subject.starts_with("Outcomes from"));
+        assert!(body.contains("Alignment reached on key priorities"));
+        assert!(body.contains("Owners will confirm timelines"));
+        assert!(body.starts_with("Hi team,"));
+
+        let many_people = StructuredEmailInput {
+            title: "Team Sync".into(),
+            participants: vec!["A".into(), "B".into(), "C".into(), "D".into()],
+            ..Default::default()
+        };
+        let (_, professional) = build_structured_fallback_email(&many_people, "professional", 0);
+        assert!(professional.starts_with("Hi A, B, C,"));
+        assert!(!professional.starts_with("Hi A, B, C, D"));
+    }
+
+    #[tokio::test]
+    async fn followup_email_command_handles_missing_summary_fallback_and_custom_provider() {
+        let _health_lock = crate::summary::ai_provider_store::AI_HEALTH_TEST_LOCK
+            .lock()
+            .await;
+        crate::summary::ai_provider_store::clear_cached_health_state();
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+
+        let missing = api_generate_followup_email(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "missing-email-meeting".into(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(missing.contains("Meeting 'missing-email-meeting' not found"));
+
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, duration, folder_path) VALUES ('email-meeting', 'Release Sync', '2026-12-09T10:00:00Z', '2026-12-09T10:00:00Z', 60.0, NULL)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES ('email-segment', 'email-meeting', 'We approved release 1.4 for Friday.', '2026-12-09T10:00:00Z', 0.0, 10.0, 10.0, 'Alex')")
+            .execute(&pool).await.unwrap();
+
+        let needs_summary = api_generate_followup_email(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "email-meeting".into(),
+            None,
+            None,
+            None,
+            Some(false),
+        )
+        .await
+        .unwrap();
+        assert!(needs_summary.needs_summary);
+        assert!(needs_summary.subject.is_empty());
+        assert_eq!(needs_summary.word_count, 0);
+
+        let offline_fallback = api_generate_followup_email(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "email-meeting".into(),
+            Some("concise".into()),
+            None,
+            Some(3),
+            Some(true),
+        )
+        .await
+        .unwrap();
+        assert!(!offline_fallback.needs_summary);
+        assert!(offline_fallback.used_fallback);
+        assert_eq!(
+            offline_fallback.ai_error.as_ref().unwrap().code,
+            "not_configured"
+        );
+
+        let email_content = serde_json::json!({
+            "subject": "Release 1.4 follow-up",
+            "body": "Hi Alex,\n\nThanks for agreeing to ship release 1.4 on Friday. I will send the rollout checklist before launch.\n\nBest,\nTeam"
+        })
+        .to_string();
+        let (endpoint, server) = serve_email_completion(&email_content).await;
+        let summary = serde_json::json!({
+            "attendees": ["Alex"],
+            "keyDecisions": ["Ship release 1.4 on Friday"],
+            "actionItems": [{"owner": "Alex", "task": "Review rollout checklist", "due": "Thursday"}],
+            "nextSteps": ["Send the rollout checklist"]
+        });
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('email-meeting', 'completed', '2026-12-09T10:00:00Z', '2026-12-09T10:00:00Z', ?) ON CONFLICT(meeting_id) DO UPDATE SET status = excluded.status, result = excluded.result")
+            .bind(summary.to_string())
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO settings (id, provider, model, whisperModel, ollamaEndpoint) VALUES ('1', 'custom-openai', 'local-email-model', 'large-v3', ?) ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, model = excluded.model, ollamaEndpoint = excluded.ollamaEndpoint")
+            .bind(&endpoint)
+            .execute(&pool).await.unwrap();
+
+        let generated = api_generate_followup_email(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "email-meeting".into(),
+            Some("professional".into()),
+            Some("English".into()),
+            Some(0),
+            None,
+        )
+        .await
+        .unwrap();
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/chat/completions http/1.1"));
+        assert!(request.contains("local-email-model"));
+        assert!(request.contains("ship release 1.4 on friday"));
+        assert!(!request.contains("we approved release 1.4"));
+        assert!(!generated.used_fallback);
+        assert!(!generated.needs_summary);
+        assert_eq!(generated.subject, "Release 1.4 follow-up");
+        assert!(generated.body.contains("rollout checklist"));
+        assert!(generated.word_count > 0);
+        assert!(generated.ai_error.is_none());
+        crate::summary::ai_provider_store::clear_cached_health_state();
     }
 }

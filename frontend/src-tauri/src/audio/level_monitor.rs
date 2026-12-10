@@ -356,3 +356,55 @@ pub async fn stop_monitoring() -> Result<()> {
     info!("Audio level monitoring stopped globally");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn level_processing_handles_empty_inactive_multichannel_and_clamped_audio() {
+        let levels = Arc::new(Mutex::new(Vec::new()));
+
+        process_audio_levels(&[], 1, "Mic", "input", Arc::clone(&levels));
+        assert!(levels.lock().await.is_empty());
+
+        process_audio_levels(&[0.0, 0.0], 2, "Mic", "input", Arc::clone(&levels));
+        {
+            let current = levels.lock().await;
+            assert_eq!(current.len(), 1);
+            assert_eq!(current[0].rms_level, 0.0);
+            assert_eq!(current[0].peak_level, 0.0);
+            assert!(!current[0].is_active);
+        }
+
+        // Four-channel devices use their first two channels for the level estimate.
+        process_audio_levels(&[2.0, 2.0, 100.0, 100.0, 0.0, 0.0, -100.0, -100.0], 4, "Mic", "input", Arc::clone(&levels));
+        let current = levels.lock().await;
+        assert_eq!(current.len(), 1, "updates replace the previous device entry");
+        assert_eq!(current[0].device_name, "Mic");
+        assert_eq!(current[0].device_type, "input");
+        assert_eq!(current[0].rms_level, 1.0);
+        assert_eq!(current[0].peak_level, 1.0);
+        assert!(current[0].is_active);
+    }
+
+    #[tokio::test]
+    async fn monitor_lifecycle_tracks_and_stops_empty_device_sessions() {
+        let app = tauri::test::mock_app();
+        let mut monitor = AudioLevelMonitor::new();
+
+        monitor
+            .start_monitoring(app.handle().clone(), Vec::new())
+            .await
+            .unwrap();
+        assert!(monitor.is_monitoring());
+        assert!(is_monitoring());
+
+        monitor.stop_monitoring().await.unwrap();
+        assert!(!monitor.is_monitoring());
+        assert!(!is_monitoring());
+
+        // The global stop path is safe when no monitor owns the streams.
+        stop_monitoring().await.unwrap();
+    }
+}

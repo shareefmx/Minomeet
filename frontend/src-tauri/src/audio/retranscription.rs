@@ -841,6 +841,175 @@ pub async fn is_retranscription_in_progress_command() -> bool {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn configured_transcription_models_follow_provider_and_defaults() {
+        let app_without_state = tauri::test::mock_app();
+        assert!(get_configured_whisper_model(&app_without_state.handle().clone())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("App state not available"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::manager::DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let pool = db.pool().clone();
+        sqlx::query("DELETE FROM transcript_settings")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(crate::state::AppState { db_manager: db });
+
+        assert_eq!(
+            get_configured_whisper_model(&app.handle().clone())
+                .await
+                .unwrap(),
+            DEFAULT_WHISPER_MODEL
+        );
+        assert_eq!(
+            get_configured_parakeet_model(&app.handle().clone())
+                .await
+                .unwrap(),
+            DEFAULT_PARAKEET_MODEL
+        );
+
+        crate::database::repositories::setting::SettingsRepository::save_transcript_config(
+            &pool,
+            "localWhisper",
+            "whisper-custom",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            get_configured_whisper_model(&app.handle().clone())
+                .await
+                .unwrap(),
+            "whisper-custom"
+        );
+        assert_eq!(
+            get_configured_parakeet_model(&app.handle().clone())
+                .await
+                .unwrap(),
+            DEFAULT_PARAKEET_MODEL
+        );
+
+        crate::database::repositories::setting::SettingsRepository::save_transcript_config(
+            &pool,
+            "parakeet",
+            "parakeet-custom",
+        )
+        .await
+        .unwrap();
+        assert!(get_configured_whisper_model(&app.handle().clone())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("does not support retranscription"));
+        assert_eq!(
+            get_configured_parakeet_model(&app.handle().clone())
+                .await
+                .unwrap(),
+            "parakeet-custom"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_audio_emits_retranscription_error_and_releases_busy_guard() {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let errors = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let error_sink = Arc::clone(&errors);
+        app.handle().listen("retranscription-error", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                error_sink.lock().unwrap().push(payload);
+            }
+        });
+
+        let result = start_retranscription(
+            app.handle().clone(),
+            "missing-meeting".into(),
+            "/no/such/retranscription-folder".into(),
+            None,
+            None,
+            None,
+        )
+        .await;
+
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("No audio file found"));
+        assert!(!is_retranscription_in_progress());
+        let errors = errors.lock().unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["meeting_id"], "missing-meeting");
+        assert!(errors[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("No audio file found"));
+    }
+
+    #[tokio::test]
+    async fn silent_audio_reports_progress_and_returns_no_speech_without_loading_an_engine() {
+        use tauri::Listener;
+
+        let folder = tempfile::tempdir().unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/import/silent_10s.wav");
+        let audio_path = folder.path().join("audio.wav");
+        std::fs::copy(fixture, &audio_path).unwrap();
+
+        let app = tauri::test::mock_app();
+        let progress = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let progress_sink = Arc::clone(&progress);
+        app.handle()
+            .listen("retranscription-progress", move |event| {
+                if let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                    if let Some(stage) = payload.get("stage").and_then(|value| value.as_str()) {
+                        progress_sink.lock().unwrap().push(stage.to_string());
+                    }
+                }
+            });
+        let errors = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let error_sink = Arc::clone(&errors);
+        app.handle().listen("retranscription-error", move |event| {
+            if let Ok(payload) = serde_json::from_str(event.payload()) {
+                error_sink.lock().unwrap().push(payload);
+            }
+        });
+
+        let result = start_retranscription(
+            app.handle().clone(),
+            "silent-meeting".into(),
+            folder.path().to_string_lossy().into_owned(),
+            Some("en".into()),
+            None,
+            None,
+        )
+        .await;
+
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("No speech detected"));
+        assert!(!is_retranscription_in_progress());
+        assert!(progress.lock().unwrap().contains(&"vad".to_string()));
+        let errors = errors.lock().unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["meeting_id"], "silent-meeting");
+        assert!(errors[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("No speech detected"));
+        assert!(audio_path.exists());
+    }
+
     #[test]
     fn test_create_transcript_segments_empty() {
         let transcripts: Vec<(String, f64, f64)> = vec![];

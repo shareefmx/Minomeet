@@ -568,3 +568,155 @@ pub async fn open_parakeet_models_folder() -> Result<(), String> {
     log::info!("Opened Parakeet models folder: {}", folder_path);
     Ok(())
 }
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    static COMMANDS_TEST_MUTEX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[tokio::test]
+    async fn model_commands_cover_uninitialized_and_empty_engine_states() {
+        let _serial = COMMANDS_TEST_MUTEX.lock().await;
+        struct RestoreCommandGlobals {
+            engine: Option<Arc<ParakeetEngine>>,
+            models_dir: Option<PathBuf>,
+        }
+        impl Drop for RestoreCommandGlobals {
+            fn drop(&mut self) {
+                *PARAKEET_ENGINE.lock().unwrap() = self.engine.take();
+                *MODELS_DIR.lock().unwrap() = self.models_dir.take();
+            }
+        }
+
+        let previous_engine = PARAKEET_ENGINE.lock().unwrap().take();
+        let previous_models_dir = MODELS_DIR.lock().unwrap().take();
+        let _restore = RestoreCommandGlobals {
+            engine: previous_engine,
+            models_dir: previous_models_dir,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let models_dir = root.path().join("models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        *MODELS_DIR.lock().unwrap() = Some(models_dir.clone());
+        let app = tauri::test::mock_app();
+
+        assert_eq!(
+            parakeet_get_current_model().await.unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert_eq!(
+            parakeet_is_model_loaded().await.unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert!(!parakeet_has_available_models().await.unwrap());
+        assert_eq!(
+            parakeet_validate_model_ready().await.unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert_eq!(
+            parakeet_get_models_directory().await.unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert_eq!(
+            parakeet_transcribe_audio(vec![]).await.unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert_eq!(
+            parakeet_cancel_download("parakeet-tdt-0.6b-v3-int8".into())
+                .await
+                .unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert_eq!(
+            parakeet_delete_corrupted_model("unknown".into())
+                .await
+                .unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert_eq!(
+            parakeet_load_model(app.handle().clone(), "unknown".into())
+                .await
+                .unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert_eq!(
+            parakeet_download_model(app.handle().clone(), "unknown".into())
+                .await
+                .unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+        assert_eq!(
+            parakeet_retry_download(app.handle().clone(), "unknown".into())
+                .await
+                .unwrap_err(),
+            "Parakeet engine not initialized"
+        );
+
+        let models = parakeet_get_available_models().await.unwrap();
+        assert_eq!(models.len(), 2);
+        assert!(models
+            .iter()
+            .all(|model| matches!(model.status, crate::parakeet_engine::ModelStatus::Missing)));
+        assert!(parakeet_init().await.is_ok());
+        assert_eq!(
+            parakeet_get_models_directory().await.unwrap(),
+            models_dir.join("parakeet").to_string_lossy()
+        );
+        assert_eq!(parakeet_get_current_model().await.unwrap(), None);
+        assert!(!parakeet_is_model_loaded().await.unwrap());
+        assert!(!parakeet_has_available_models().await.unwrap());
+        assert!(parakeet_validate_model_ready()
+            .await
+            .unwrap_err()
+            .contains("No Parakeet models are available"));
+        assert_eq!(
+            parakeet_cancel_download("parakeet-tdt-0.6b-v3-int8".into())
+                .await
+                .unwrap(),
+            CancelDownloadOutcome::Cancelled
+        );
+
+        let app_dir = tempfile::tempdir().unwrap();
+        let db_manager = crate::database::manager::DatabaseManager::new(
+            app_dir.path().join("app.sqlite").to_str().unwrap(),
+            app_dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let managed_app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        managed_app.manage(crate::state::AppState { db_manager });
+        assert!(
+            parakeet_validate_model_ready_with_config(managed_app.handle())
+                .await
+                .unwrap_err()
+                .contains("No Parakeet models are available")
+        );
+        assert!(
+            parakeet_load_model(managed_app.handle().clone(), "unknown".into())
+                .await
+                .unwrap_err()
+                .contains("Failed to load Parakeet model")
+        );
+        assert!(
+            parakeet_download_model(managed_app.handle().clone(), "unknown".into())
+                .await
+                .unwrap_err()
+                .contains("Failed to download Parakeet model")
+        );
+        assert!(
+            parakeet_retry_download(managed_app.handle().clone(), "unknown".into())
+                .await
+                .unwrap_err()
+                .contains("Failed to download Parakeet model")
+        );
+        assert!(parakeet_delete_corrupted_model("unknown".into())
+            .await
+            .unwrap_err()
+            .contains("Failed to delete Parakeet model"));
+    }
+}

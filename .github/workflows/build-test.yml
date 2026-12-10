@@ -41,3 +41,4 @@ jobs:
       asset-prefix: "minomeet-test"
       upload-artifacts: true
       is-debug-build: ${{ contains(matrix.args, '--debug') }}
+    secrets: inherit

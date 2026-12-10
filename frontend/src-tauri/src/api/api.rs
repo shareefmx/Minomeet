@@ -292,8 +292,27 @@ async fn make_api_request<R: Runtime, T: for<'de> Deserialize<'de>>(
     additional_headers: Option<HashMap<String, String>>,
     auth_token: Option<String>,
 ) -> Result<T, String> {
-    let client = reqwest::Client::new();
     let server_url = get_server_address(app).await?;
+    make_api_request_to_server(
+        &server_url,
+        endpoint,
+        method,
+        body,
+        additional_headers,
+        auth_token,
+    )
+    .await
+}
+
+async fn make_api_request_to_server<T: for<'de> Deserialize<'de>>(
+    server_url: &str,
+    endpoint: &str,
+    method: &str,
+    body: Option<&str>,
+    additional_headers: Option<HashMap<String, String>>,
+    auth_token: Option<String>,
+) -> Result<T, String> {
+    let client = reqwest::Client::new();
     let url = format!("{}{}", server_url, endpoint);
     let origin = url_origin_for_log(&url);
     log_info!(
@@ -1973,26 +1992,342 @@ pub async fn api_test_ai_connection<R: Runtime>(
 
 #[cfg(test)]
 mod external_url_tests {
-    use super::{parse_external_url, validate_custom_endpoint_url};
+    use super::*;
+    use crate::database::manager::DatabaseManager;
+    use std::sync::{Arc, Mutex as StdMutex};
+    use tauri::Manager;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    static FIXED_APP_API_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    async fn serve_custom_openai_response(
+        status: &str,
+        body: &str,
+    ) -> (String, tokio::task::JoinHandle<Option<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let status = status.to_string();
+        let body = body.to_string();
+        let authorization = Arc::new(StdMutex::new(None));
+        let captured_authorization = authorization.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 8192];
+            let read = stream.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..read]);
+            let header = request
+                .lines()
+                .find(|line| line.to_ascii_lowercase().starts_with("authorization:"))
+                .map(str::to_owned);
+            *captured_authorization.lock().unwrap() = header;
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            authorization.lock().unwrap().clone()
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    async fn serve_api_response(
+        status: &str,
+        body: &str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let status = status.to_string();
+        let body = body.to_string();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+            }
+            let captured = String::from_utf8_lossy(&request).into_owned();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            captured
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    async fn serve_ollama_responses(
+        responses: &[(&str, &str)],
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let responses = responses
+            .iter()
+            .map(|(status, body)| (status.to_string(), body.to_string()))
+            .collect::<Vec<_>>();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if let Some(header_end) =
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= header_end + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                let captured = String::from_utf8_lossy(&request).into_owned();
+                requests.push(captured.lines().next().unwrap_or_default().to_string());
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        (format!("http://{address}"), server)
+    }
+
+    async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(
+            dir.path().join("app.sqlite").to_str().unwrap(),
+            dir.path().join("legacy.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        app.manage(AppState { db_manager: db });
+        (dir, app)
+    }
+
+    #[tokio::test]
+    async fn profile_commands_send_expected_payloads_to_the_configured_api_origin() {
+        let _guard = FIXED_APP_API_TEST_LOCK.lock().await;
+        // The production API origin is intentionally fixed to localhost:5167.
+        // Bind that origin so this test exercises the actual command wrappers
+        // and HTTP transport without reaching an external service.
+        let listener = TcpListener::bind("127.0.0.1:5167").await.unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            let responses = [
+                r#"{"id":"profile-1","name":"Ada Lovelace","email":"ada@example.test","license_key":"MINO-TEST","company":"Analytical Engines","position":"Engineer","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-02T00:00:00Z","is_licensed":true}"#,
+                r#"{"saved":true}"#,
+                r#"{"updated":true}"#,
+            ];
+
+            for response_body in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if let Some(header_end) = request
+                        .windows(4)
+                        .position(|window| window == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= header_end + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&request).into_owned());
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    response_body.len(),
+                    response_body
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+
+        let (_dir, app) = test_app().await;
+        let profile = api_get_profile(
+            app.handle().clone(),
+            "ada@example.test".into(),
+            "MINO-TEST".into(),
+            Some("test-session-token".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(profile.id, "profile-1");
+        assert_eq!(profile.email, "ada@example.test");
+        assert!(profile.is_licensed);
+
+        let saved = api_save_profile(
+            app.handle().clone(),
+            "profile-1".into(),
+            "ada@example.test".into(),
+            Some("test-session-token".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved["saved"], true);
+
+        let updated = api_update_profile(
+            app.handle().clone(),
+            "ada@example.test".into(),
+            "MINO-TEST".into(),
+            "Analytical Engines".into(),
+            "Engineer".into(),
+            Some("test-session-token".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated["updated"], true);
+
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        for (request, route) in requests.iter().zip([
+            "POST /get-profile HTTP/1.1",
+            "POST /save-profile HTTP/1.1",
+            "POST /update-profile HTTP/1.1",
+        ]) {
+            assert!(request.starts_with(route), "unexpected request: {request}");
+            assert!(request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-session-token"));
+        }
+
+        let body = |request: &str| {
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            serde_json::from_str::<serde_json::Value>(body).unwrap()
+        };
+        assert_eq!(body(&requests[0])["email"], "ada@example.test");
+        assert_eq!(body(&requests[0])["license_key"], "MINO-TEST");
+        assert_eq!(body(&requests[1])["id"], "profile-1");
+        assert_eq!(body(&requests[1])["email"], "ada@example.test");
+        assert_eq!(body(&requests[2])["company"], "Analytical Engines");
+        assert_eq!(body(&requests[2])["position"], "Engineer");
+    }
+
+    async fn insert_meeting(pool: &sqlx::SqlitePool, id: &str, title: &str, duration: Option<f64>) {
+        sqlx::query(
+            "INSERT INTO meetings (id, title, created_at, updated_at, duration, folder_path) VALUES (?, ?, '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z', ?, NULL)",
+        )
+        .bind(id)
+        .bind(title)
+        .bind(duration)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn insert_transcript(
+        pool: &sqlx::SqlitePool,
+        id: &str,
+        meeting_id: &str,
+        text: &str,
+        audio_start: Option<f64>,
+        audio_end: Option<f64>,
+        duration: Option<f64>,
+    ) {
+        sqlx::query(
+            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration) VALUES (?, ?, ?, '00:00', ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(meeting_id)
+        .bind(text)
+        .bind(audio_start)
+        .bind(audio_end)
+        .bind(duration)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
 
     #[test]
     fn external_url_preserves_https_query_parameters_and_escapes() {
         let raw = "https://example.invalid/path?a=1&b=2&literal=%25PATH%25#section";
         let url = parse_external_url(raw).unwrap();
         assert_eq!(url.as_str(), raw);
-        assert_eq!(url.query_pairs().collect::<Vec<_>>(), [
-            ("a".into(), "1".into()),
-            ("b".into(), "2".into()),
-            ("literal".into(), "%PATH%".into()),
-        ]);
+        assert_eq!(
+            url.query_pairs().collect::<Vec<_>>(),
+            [
+                ("a".into(), "1".into()),
+                ("b".into(), "2".into()),
+                ("literal".into(), "%PATH%".into()),
+            ]
+        );
     }
 
     #[test]
     fn external_url_rejects_invalid_urls_and_non_https_schemes() {
         for raw in [
-            "", "not a URL", "/relative", "//example.invalid", "https://",
-            "http://example.invalid", "javascript:alert(1)", "data:text/html,test",
-            "file:///C:/Windows/System32/cmd.exe", "mailto:test@example.invalid",
+            "",
+            "not a URL",
+            "/relative",
+            "//example.invalid",
+            "https://",
+            "http://example.invalid",
+            "javascript:alert(1)",
+            "data:text/html,test",
+            "file:///C:/Windows/System32/cmd.exe",
+            "mailto:test@example.invalid",
         ] {
             assert!(parse_external_url(raw).is_err(), "accepted {raw:?}");
         }
@@ -2005,5 +2340,1085 @@ mod external_url_tests {
         assert!(validate_custom_endpoint_url("http://169.254.169.254/latest/meta-data").is_err());
         assert!(validate_custom_endpoint_url("http://metadata.google.internal/").is_err());
         assert!(validate_custom_endpoint_url("file:///etc/passwd").is_err());
+    }
+
+    #[tokio::test]
+    async fn api_transport_handles_supported_methods_headers_and_response_errors() {
+        let (server_url, server) = serve_api_response("200 OK", r#"{"ok":true}"#).await;
+        let mut headers = HashMap::new();
+        headers.insert("x-test-request".to_string(), "coverage".to_string());
+        let get_response = make_api_request_to_server::<serde_json::Value>(
+            &server_url,
+            "/profile?include=team",
+            "GET",
+            None,
+            Some(headers),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(get_response["ok"], true);
+        let get_request = server.await.unwrap().to_ascii_lowercase();
+        assert!(get_request.starts_with("get /v1/profile?include=team http/1.1"));
+        assert!(get_request.contains("x-test-request: coverage"));
+        assert!(get_request.contains("content-type: application/json"));
+        assert!(!get_request.contains("authorization:"));
+
+        for method in ["POST", "PUT", "DELETE"] {
+            let (server_url, server) = serve_api_response("200 OK", r#"{"saved":true}"#).await;
+            let response = make_api_request_to_server::<serde_json::Value>(
+                &server_url,
+                "/resource",
+                method,
+                Some(r#"{"name":"test"}"#),
+                None,
+                Some("coverage-auth".to_string()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response["saved"], true);
+            let request = server.await.unwrap().to_ascii_lowercase();
+            assert!(request
+                .starts_with(&format!("{method} /v1/resource http/1.1").to_ascii_lowercase()));
+            assert!(request.contains("authorization: bearer coverage-auth"));
+            assert!(request.contains("content-type: application/json"));
+            assert!(request.contains(r#"{"name":"test"}"#));
+        }
+
+        let unsupported = make_api_request_to_server::<serde_json::Value>(
+            "http://127.0.0.1:1",
+            "/resource",
+            "PATCH",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unsupported, "Unsupported HTTP method: PATCH");
+
+        let (server_url, server) = serve_api_response("403 Forbidden", "denied").await;
+        let forbidden = make_api_request_to_server::<serde_json::Value>(
+            &server_url,
+            "/resource",
+            "GET",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(forbidden.contains("HTTP 403 Forbidden: denied"));
+        let _ = server.await.unwrap();
+
+        let (server_url, server) = serve_api_response("200 OK", "not-json").await;
+        let invalid_json = make_api_request_to_server::<serde_json::Value>(
+            &server_url,
+            "/resource",
+            "GET",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(invalid_json.contains("Failed to parse JSON"));
+        let _ = server.await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let connection_error = make_api_request_to_server::<serde_json::Value>(
+            &format!("http://{address}"),
+            "/resource",
+            "GET",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(connection_error.contains("Request failed"));
+    }
+
+    #[tokio::test]
+    async fn auth_token_is_loaded_only_when_store_value_is_a_string() {
+        let (_dir, app) = test_app().await;
+        let unsupported = make_api_request::<_, serde_json::Value>(
+            &app.handle().clone(),
+            "/profile",
+            "PATCH",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unsupported, "Unsupported HTTP method: PATCH");
+
+        assert_eq!(get_auth_token(&app.handle().clone()).await, None);
+
+        let store = app.store("store.json").unwrap();
+        store.set("authToken", serde_json::json!(42));
+        store.save().unwrap();
+        assert_eq!(get_auth_token(&app.handle().clone()).await, None);
+
+        store.set("authToken", serde_json::json!("test-access-token"));
+        store.save().unwrap();
+        assert_eq!(
+            get_auth_token(&app.handle().clone()).await.as_deref(),
+            Some("test-access-token")
+        );
+    }
+
+    #[tokio::test]
+    async fn reqwest_error_class_distinguishes_connection_timeout_status_decode_and_request_errors() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let connect_error = reqwest::Client::new()
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&connect_error), "connect");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (_socket, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        });
+        let timeout_error = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(10))
+            .build()
+            .unwrap()
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&timeout_error), "timeout");
+        server.await.unwrap();
+
+        let (server_url, server) = serve_api_response("503 Service Unavailable", "down").await;
+        let status_error = reqwest::Client::new()
+            .get(server_url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&status_error), "status");
+        let _ = server.await.unwrap();
+
+        let (server_url, server) = serve_api_response("200 OK", "not-json").await;
+        let decode_error = reqwest::Client::new()
+            .get(server_url)
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&decode_error), "decode");
+        let _ = server.await.unwrap();
+
+        let request_error = reqwest::Client::new()
+            .get("not a URL")
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(reqwest_error_class(&request_error), "request");
+    }
+
+    #[tokio::test]
+    async fn meeting_list_repairs_durations_and_attaches_only_valid_summaries() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+
+        insert_meeting(&pool, "end-time", "End time", None).await;
+        insert_transcript(
+            &pool,
+            "t-end",
+            "end-time",
+            "finished",
+            Some(0.0),
+            Some(119.6),
+            Some(2.0),
+        )
+        .await;
+        insert_meeting(&pool, "start-duration", "Start and duration", Some(0.0)).await;
+        insert_transcript(
+            &pool,
+            "t-start",
+            "start-duration",
+            "continued",
+            Some(20.0),
+            None,
+            Some(4.0),
+        )
+        .await;
+        insert_meeting(&pool, "stored", "Stored", Some(3600.2)).await;
+        insert_meeting(&pool, "empty", "Empty", None).await;
+
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('end-time', 'completed', '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z', '{\"overview\":\"ready\"}')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('start-duration', 'failed', '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z', 'not-json')")
+            .execute(&pool).await.unwrap();
+
+        let meetings = api_get_meetings(app.handle().clone(), app.state::<AppState>(), None)
+            .await
+            .unwrap();
+        let by_id: HashMap<_, _> = meetings
+            .into_iter()
+            .map(|meeting| (meeting.id.clone(), meeting))
+            .collect();
+
+        let from_end = &by_id["end-time"];
+        assert_eq!(from_end.duration, Some(119.6));
+        assert_eq!(from_end.formatted_duration.as_deref(), Some("02:00"));
+        assert_eq!(from_end.summary.as_ref().unwrap()["overview"], "ready");
+        assert_eq!(from_end.summary_status.as_deref(), Some("completed"));
+
+        let from_start = &by_id["start-duration"];
+        assert_eq!(from_start.duration, Some(24.0));
+        assert_eq!(from_start.formatted_duration.as_deref(), Some("00:24"));
+        assert!(from_start.summary.is_none());
+        assert!(from_start.summary_status.is_none());
+
+        let stored = &by_id["stored"];
+        assert_eq!(stored.duration, Some(3600.2));
+        assert_eq!(stored.formatted_duration.as_deref(), Some("01:00:00"));
+        let empty = &by_id["empty"];
+        assert_eq!(empty.duration, Some(0.0));
+        assert_eq!(empty.formatted_duration.as_deref(), Some("00:00"));
+
+        let persisted: f64 =
+            sqlx::query_scalar("SELECT duration FROM meetings WHERE id = 'end-time'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(persisted, 119.6);
+        let persisted: f64 =
+            sqlx::query_scalar("SELECT duration FROM meetings WHERE id = 'start-duration'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(persisted, 24.0);
+    }
+
+    #[tokio::test]
+    async fn transcript_search_details_metadata_and_pagination_work_together() {
+        let (_dir, app) = test_app().await;
+        let pool = app.state::<AppState>().db_manager.pool().clone();
+        insert_meeting(&pool, "meeting-1", "Coverage review", None).await;
+        let long_text = format!("{} needle {}", "before ".repeat(20), "after ".repeat(20));
+        insert_transcript(
+            &pool,
+            "segment-1",
+            "meeting-1",
+            &long_text,
+            Some(0.0),
+            Some(5.0),
+            Some(5.0),
+        )
+        .await;
+        insert_transcript(
+            &pool,
+            "segment-2",
+            "meeting-1",
+            "A second needle appears here",
+            Some(5.0),
+            Some(10.0),
+            Some(5.0),
+        )
+        .await;
+        insert_transcript(
+            &pool,
+            "segment-3",
+            "meeting-1",
+            "The final line",
+            Some(10.0),
+            Some(12.0),
+            Some(2.0),
+        )
+        .await;
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('meeting-1', 'completed', '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z', '{\"decisions\":[\"ship\"]}')")
+            .execute(&pool).await.unwrap();
+
+        let found = api_search_transcripts(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "NEEDLE".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|hit| hit.title == "Coverage review"));
+        assert!(found
+            .iter()
+            .any(|hit| hit.match_context.starts_with("...") && hit.match_context.ends_with("...")));
+        assert!(api_search_transcripts(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "  ".into(),
+            None,
+        )
+        .await
+        .unwrap()
+        .is_empty());
+
+        let details = api_get_meeting(
+            app.handle().clone(),
+            "meeting-1".into(),
+            app.state::<AppState>(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(details.transcripts.len(), 3);
+        assert_eq!(details.transcripts[0].id, "segment-1");
+        assert_eq!(details.transcripts[1].speaker, None);
+        assert_eq!(details.summary.unwrap()["decisions"][0], "ship");
+        assert_eq!(details.duration, Some(12.0));
+        assert_eq!(details.formatted_duration.as_deref(), Some("00:12"));
+        let missing = api_get_meeting(
+            app.handle().clone(),
+            "missing".into(),
+            app.state::<AppState>(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing, "Meeting not found: missing");
+
+        let metadata = api_get_meeting_metadata(
+            app.handle().clone(),
+            "meeting-1".into(),
+            app.state::<AppState>(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(metadata.title, "Coverage review");
+        assert!(metadata.folder_path.is_none());
+        let missing_metadata = api_get_meeting_metadata(
+            app.handle().clone(),
+            "missing".into(),
+            app.state::<AppState>(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing_metadata, "Meeting not found: missing");
+
+        let first_page = api_get_meeting_transcripts(
+            app.handle().clone(),
+            "meeting-1".into(),
+            2,
+            0,
+            app.state::<AppState>(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_page.total_count, 3);
+        assert_eq!(first_page.transcripts.len(), 2);
+        assert!(first_page.has_more);
+        let second_page = api_get_meeting_transcripts(
+            app.handle().clone(),
+            "meeting-1".into(),
+            2,
+            2,
+            app.state::<AppState>(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second_page.transcripts.len(), 1);
+        assert!(!second_page.has_more);
+    }
+
+    #[tokio::test]
+    async fn custom_openai_config_validation_and_persistence_are_safe() {
+        let (_dir, app) = test_app().await;
+
+        let empty_endpoint = api_save_custom_openai_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "  ".into(),
+            None,
+            "local-model".into(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(empty_endpoint, "Endpoint URL is required");
+        let empty_model = api_save_custom_openai_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "http://localhost:8000/v1".into(),
+            None,
+            "  ".into(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(empty_model, "Model name is required");
+        let invalid_endpoint = api_save_custom_openai_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "http://169.254.169.254/latest/meta-data".into(),
+            None,
+            "model".into(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(!invalid_endpoint.is_empty());
+        let invalid_temperature = api_save_custom_openai_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "http://localhost:8000/v1".into(),
+            None,
+            "model".into(),
+            None,
+            Some(2.1),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            invalid_temperature,
+            "Temperature must be between 0.0 and 2.0"
+        );
+        let invalid_top_p = api_save_custom_openai_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "http://localhost:8000/v1".into(),
+            None,
+            "model".into(),
+            None,
+            None,
+            Some(1.1),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid_top_p, "Top P must be between 0.0 and 1.0");
+        let invalid_tokens = api_save_custom_openai_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "http://localhost:8000/v1".into(),
+            None,
+            "model".into(),
+            Some(0),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid_tokens, "Max tokens must be at least 1");
+        assert!(
+            api_get_custom_openai_config(app.handle().clone(), app.state::<AppState>())
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let saved = api_save_custom_openai_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "http://localhost:8000/v1/".into(),
+            None,
+            "  local-model  ".into(),
+            Some(256),
+            Some(0.7),
+            Some(0.9),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved["status"], "success");
+        let loaded = api_get_custom_openai_config(app.handle().clone(), app.state::<AppState>())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.endpoint, "http://localhost:8000/v1");
+        assert_eq!(loaded.model, "local-model");
+        assert_eq!(loaded.max_tokens, Some(256));
+        assert_eq!(loaded.temperature, Some(0.7));
+        assert_eq!(loaded.top_p, Some(0.9));
+        assert!(loaded.api_key.is_none());
+    }
+
+    #[tokio::test]
+    async fn custom_openai_connection_validates_response_and_reports_local_http_failures() {
+        let app = tauri::test::mock_app();
+        let (endpoint, server) = serve_custom_openai_response(
+            "200 OK",
+            r#"{"choices":[{"message":{"content":"ready"}}]}"#,
+        )
+        .await;
+        let success = api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            Some("test-only-key".into()),
+            "local-model".into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(success["status"], "success");
+        assert_eq!(success["http_status"], 200);
+        assert!(server
+            .await
+            .unwrap()
+            .unwrap()
+            .to_ascii_lowercase()
+            .starts_with("authorization: bearer test-only-key"));
+
+        let (endpoint, server) = serve_custom_openai_response(
+            "200 OK",
+            r#"{"choices":[{"message":{"reasoning_content":"ready"}}]}"#,
+        )
+        .await;
+        assert!(api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            None,
+            "local-model".into(),
+        )
+        .await
+        .is_ok());
+        assert_eq!(server.await.unwrap(), None);
+
+        let (endpoint, server) = serve_custom_openai_response("200 OK", "not-json").await;
+        let invalid_json = api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            None,
+            "local-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(invalid_json.contains("returned invalid JSON"));
+        let _ = server.await.unwrap();
+
+        let (endpoint, server) =
+            serve_custom_openai_response("200 OK", r#"{"object":"models"}"#).await;
+        let incompatible = api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            None,
+            "local-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(incompatible.contains("doesn't appear to be OpenAI-compatible"));
+        let _ = server.await.unwrap();
+
+        let (endpoint, server) = serve_custom_openai_response("401 Unauthorized", "denied").await;
+        let rejected = api_test_custom_openai_connection(
+            app.handle().clone(),
+            endpoint,
+            None,
+            "local-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(rejected.contains("status 401"));
+        let _ = server.await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let unreachable = api_test_custom_openai_connection(
+            app.handle().clone(),
+            format!("http://{address}/v1"),
+            None,
+            "local-model".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(unreachable.contains("Could not connect to endpoint"));
+    }
+
+    #[tokio::test]
+    async fn ollama_connection_check_handles_installed_and_missing_models() {
+        let (_dir, app) = test_app().await;
+        let (endpoint, server) = serve_ollama_responses(&[
+            ("200 OK", r#"{"models":[{"model":"local-model:latest"}]}"#),
+            ("200 OK", r#"{"message":{"content":"OK"}}"#),
+        ])
+        .await;
+
+        let connected = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "ollama".into(),
+            "local-model".into(),
+            None,
+            Some(endpoint.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(connected["success"], true);
+        assert_eq!(connected["status"], "connected");
+        assert_eq!(connected["fetchedModels"][0], "local-model:latest");
+        assert_eq!(
+            server.await.unwrap(),
+            ["GET /api/tags HTTP/1.1", "POST /api/chat HTTP/1.1"]
+        );
+
+        let (endpoint, server) = serve_ollama_responses(&[(
+            "200 OK",
+            r#"{"models":[{"name":"another-model:latest"}]}"#,
+        )])
+        .await;
+        let missing = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "ollama".into(),
+            "local-model".into(),
+            None,
+            Some(endpoint),
+        )
+        .await
+        .unwrap();
+        assert_eq!(missing["success"], false);
+        assert_eq!(missing["status"], "invalid");
+        assert_eq!(missing["fetchedModels"][0], "another-model:latest");
+        assert_eq!(server.await.unwrap(), ["GET /api/tags HTTP/1.1"]);
+    }
+
+    #[tokio::test]
+    async fn unified_ai_connection_checks_custom_endpoints_and_maps_provider_errors() {
+        let (_dir, app) = test_app().await;
+
+        let (endpoint, success_server) =
+            serve_api_response("200 OK", r#"{"choices":[{"message":{"content":"OK"}}]}"#).await;
+        let success = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "custom-openai".into(),
+            "local-model".into(),
+            None,
+            Some(endpoint),
+        )
+        .await
+        .unwrap();
+        assert_eq!(success["success"], true);
+        assert_eq!(success["status"], "connected");
+        let request = success_server.await.unwrap().to_ascii_lowercase();
+        assert!(
+            request.starts_with("post /v1/chat/completions http/1.1"),
+            "unexpected request line: {}",
+            request.lines().next().unwrap_or_default()
+        );
+        assert!(request.contains("local-model"));
+
+        for (status, body, expected_status, expected_message) in [
+            (
+                "401 Unauthorized",
+                r#"{"error":{"message":"invalid api key"}}"#,
+                "invalid",
+                "Invalid API key",
+            ),
+            (
+                "404 Not Found",
+                r#"{"error":{"message":"model not found"}}"#,
+                "error",
+                "not found",
+            ),
+            (
+                "429 Too Many Requests",
+                r#"{"error":{"message":"rate limit exceeded"}}"#,
+                "error",
+                "Rate limit or quota",
+            ),
+            (
+                "503 Service Unavailable",
+                "provider unavailable",
+                "error",
+                "temporarily unavailable",
+            ),
+        ] {
+            let (endpoint, server) = serve_api_response(status, body).await;
+            let result = api_test_ai_connection(
+                app.handle().clone(),
+                app.state(),
+                "custom-openai".into(),
+                "local-model".into(),
+                None,
+                Some(endpoint),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result["success"], false, "{status}");
+            assert_eq!(result["status"], expected_status, "{status}");
+            assert!(
+                result["message"]
+                    .as_str()
+                    .unwrap()
+                    .to_ascii_lowercase()
+                    .contains(&expected_message.to_ascii_lowercase()),
+                "{status}: {}",
+                result["message"]
+            );
+            let request = server.await.unwrap().to_ascii_lowercase();
+            assert!(request.starts_with("post /v1/chat/completions http/1.1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn builtin_connection_check_reports_unknown_and_not_downloaded_models() {
+        let (_dir, app) = test_app().await;
+
+        let unknown = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "builtin-ai".into(),
+            "not-a-model".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(unknown["success"], false);
+        assert_eq!(unknown["status"], "invalid");
+        assert!(unknown["message"]
+            .as_str()
+            .unwrap()
+            .contains("not a recognized"));
+
+        let not_downloaded = api_test_ai_connection(
+            app.handle().clone(),
+            app.state(),
+            "builtin-ai".into(),
+            "qwen3.5:4b".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(not_downloaded["success"], false);
+        assert_eq!(not_downloaded["status"], "download_required");
+        assert!(not_downloaded["message"]
+            .as_str()
+            .unwrap()
+            .contains("Download required"));
+        assert!(not_downloaded["latencyMs"].as_u64().unwrap() == 0);
+    }
+
+    #[tokio::test]
+    async fn model_transcript_and_live_timing_settings_commands_round_trip() {
+        let (_dir, app) = test_app().await;
+
+        assert!(
+            api_get_model_config(app.handle().clone(), app.state::<AppState>(), None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let no_transcript_config =
+            api_get_transcript_config(app.handle().clone(), app.state::<AppState>(), None)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(no_transcript_config.provider, "parakeet");
+        assert_eq!(
+            no_transcript_config.model,
+            crate::config::DEFAULT_PARAKEET_MODEL
+        );
+        assert!(no_transcript_config.api_key.is_none());
+
+        let defaults = api_get_live_timing_settings(app.handle().clone(), app.state::<AppState>())
+            .await
+            .unwrap();
+        assert_eq!(defaults.pause_ms, 2000);
+        assert_eq!(defaults.max_seg_ms, 15000);
+        assert!(defaults.speaker_change_cut);
+
+        let saved_timing = api_save_live_timing_settings(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            100,
+            90000,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved_timing.pause_ms, 1000);
+        assert_eq!(saved_timing.max_seg_ms, 30000);
+        assert!(!saved_timing.speaker_change_cut);
+        let loaded_timing =
+            api_get_live_timing_settings(app.handle().clone(), app.state::<AppState>())
+                .await
+                .unwrap();
+        assert_eq!(loaded_timing, saved_timing);
+
+        let saved_transcript = api_save_transcript_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "parakeet".into(),
+            crate::config::DEFAULT_PARAKEET_MODEL.into(),
+            Some(String::new()),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved_transcript["status"], "success");
+        let loaded_transcript =
+            api_get_transcript_config(app.handle().clone(), app.state::<AppState>(), None)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(loaded_transcript.provider, "parakeet");
+        assert_eq!(
+            loaded_transcript.model,
+            crate::config::DEFAULT_PARAKEET_MODEL
+        );
+        assert!(loaded_transcript.api_key.is_none());
+        assert_eq!(
+            api_get_transcript_api_key(
+                app.handle().clone(),
+                app.state::<AppState>(),
+                "parakeet".into(),
+                None,
+            )
+            .await
+            .unwrap(),
+            ""
+        );
+        assert!(api_get_transcript_api_key(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "unsupported".into(),
+            None,
+        )
+        .await
+        .is_err());
+
+        let saved_model = api_save_model_config(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "builtin".into(),
+            "qwen3.5:4b".into(),
+            "base".into(),
+            Some("...".into()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved_model["status"], "success");
+
+        let model_config =
+            api_get_model_config(app.handle().clone(), app.state::<AppState>(), None)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(model_config.provider, "builtin-ai");
+        assert_eq!(model_config.model, "qwen3.5:4b");
+        assert_eq!(model_config.whisper_model, "base");
+        assert!(model_config.api_key.is_none());
+        assert_eq!(
+            api_get_api_key(
+                app.handle().clone(),
+                app.state::<AppState>(),
+                "builtin-ai".into(),
+                None,
+            )
+            .await
+            .unwrap(),
+            ""
+        );
+        api_delete_api_key(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "builtin-ai".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(api_delete_api_key(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "unsupported".into(),
+            None,
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn transcript_save_rejects_invalid_payload_before_touching_storage() {
+        let (_dir, app) = test_app().await;
+        let error = api_save_transcript(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "Review".into(),
+            vec![serde_json::json!({"id": "segment-1", "unexpected": true})],
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.starts_with("Invalid transcript data format:"));
+    }
+
+    #[tokio::test]
+    async fn transcript_save_persists_typed_segments_and_rejects_uncontained_recording_paths() {
+        let (_dir, app) = test_app().await;
+        let response = api_save_transcript(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "Coverage transcript".into(),
+            vec![serde_json::json!({
+                "id": "coverage-segment",
+                "text": "Persisted transcript text",
+                "timestamp": "00:02",
+                "audio_start_time": 2.0,
+                "audio_end_time": 3.25,
+                "duration": 1.25,
+                "speaker": "Sam",
+            })],
+            Some("../outside-recordings".into()),
+            None,
+            Some("coverage-transcript".into()),
+            Some(3.25),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response["status"], "success");
+        assert_eq!(response["meeting_id"], "coverage-transcript");
+        assert!(response["folder_path"].is_null());
+
+        let app_state = app.state::<AppState>();
+        let pool = app_state.db_manager.pool();
+        let row: (String, String, Option<f64>, Option<f64>, Option<String>) = sqlx::query_as(
+            "SELECT transcript, timestamp, audio_start_time, audio_end_time, speaker FROM transcripts WHERE id = 'coverage-transcript:coverage-segment'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(row.0, "Persisted transcript text");
+        assert_eq!(row.1, "00:02");
+        assert_eq!(row.2, Some(2.0));
+        assert_eq!(row.3, Some(3.25));
+        assert_eq!(row.4.as_deref(), Some("Sam"));
+    }
+
+    #[tokio::test]
+    async fn meeting_title_save_rejects_blank_input_and_sanitizes_and_truncates_titles() {
+        let (_dir, app) = test_app().await;
+        let blank = api_save_meeting_title(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "title-blank".into(),
+            " \n\t ".into(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(blank, "Meeting title cannot be empty");
+
+        let title = format!("  Release\n  readiness\u{0007} {}  ", "x".repeat(130));
+        let response = api_save_meeting_title(
+            app.handle().clone(),
+            app.state::<AppState>(),
+            "title-sanitized".into(),
+            title,
+            None,
+        )
+        .await
+        .unwrap();
+        let saved_title = response["title"].as_str().unwrap();
+        assert!(saved_title.starts_with("Release readiness "));
+        assert_eq!(saved_title.chars().count(), 120);
+
+        let app_state = app.state::<AppState>();
+        let pool = app_state.db_manager.pool();
+        let stored: String = sqlx::query_scalar("SELECT title FROM meetings WHERE id = 'title-sanitized'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, saved_title);
+    }
+
+    #[tokio::test]
+    async fn meeting_folder_commands_reject_missing_and_uncontained_paths_safely() {
+        let (_dir, app) = test_app().await;
+        let state = app.state::<AppState>();
+
+        assert_eq!(
+            open_meeting_folder(app.handle().clone(), state.clone(), "missing-folder-meeting".into())
+                .await
+                .unwrap_err(),
+            "Meeting not found"
+        );
+
+        let pool = state.db_manager.pool().clone();
+        insert_meeting(&pool, "folderless-meeting", "Folderless", None).await;
+        assert_eq!(
+            open_meeting_folder(app.handle().clone(), state.clone(), "folderless-meeting".into())
+                .await
+                .unwrap_err(),
+            "Recording folder path not available for this meeting"
+        );
+
+        insert_meeting(&pool, "unsafe-folder-meeting", "Unsafe", None).await;
+        sqlx::query("UPDATE meetings SET folder_path = '../outside-recordings' WHERE id = 'unsafe-folder-meeting'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let open_error = open_meeting_folder(
+            app.handle().clone(),
+            state.clone(),
+            "unsafe-folder-meeting".into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(open_error.contains("Folder path must reference a direct subfolder"));
+
+        let delete_error = api_delete_meeting(
+            app.handle().clone(),
+            state.clone(),
+            "unsafe-folder-meeting".into(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(delete_error.contains("Folder path must reference a direct subfolder"));
+        let retained: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM meetings WHERE id = 'unsafe-folder-meeting'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(retained, 1, "unsafe folder metadata must not delete the meeting row");
+
+        let deleted = api_delete_meeting(
+            app.handle().clone(),
+            state.clone(),
+            "folderless-meeting".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(deleted["status"], "success");
+        assert!(api_delete_meeting(
+            app.handle().clone(),
+            state,
+            "missing-folder-meeting".into(),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .contains("Meeting not found or could not be deleted"));
     }
 }

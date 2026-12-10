@@ -277,3 +277,94 @@ impl Default for PostProcessor {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(raw_text: &str, is_partial: bool) -> PostProcessRequest {
+        PostProcessRequest {
+            sequence_id: 7,
+            raw_text: raw_text.to_string(),
+            is_partial,
+            timestamp: "00:00:07".to_string(),
+        }
+    }
+
+    #[test]
+    fn text_helpers_remove_repetition_artifacts_and_normalize_sentences() {
+        assert_eq!(
+            PostProcessor::clean_repetitive_text("we we we need to go"),
+            "we need to go"
+        );
+        assert_eq!(
+            PostProcessor::clean_repetitive_text("we need we need to go"),
+            "we need to go"
+        );
+        assert_eq!(
+            PostProcessor::clean_repetitive_text("one two"),
+            "one two"
+        );
+        assert_eq!(
+            PostProcessor::remove_artifacts("uh I um think hmm maybe uhh now"),
+            "I think maybe now"
+        );
+        assert_eq!(
+            PostProcessor::normalize_text("  hello .  how are you ?  "),
+            "Hello. how are you?"
+        );
+        assert_eq!(PostProcessor::normalize_text(""), "");
+        assert_eq!(
+            PostProcessor::apply_contextual_improvements(
+                "cant wont dont doesnt didnt wouldnt couldnt shouldnt isnt arent wasnt werent hasnt havent hadnt"
+            ),
+            "can't won't don't doesn't didn't wouldn't couldn't shouldn't isn't aren't wasn't weren't hasn't haven't hadn't"
+        );
+    }
+
+    #[tokio::test]
+    async fn processing_skips_short_text_and_contextual_edits_for_partials() {
+        assert_eq!(
+            PostProcessor::process_text(&request("uh", false))
+                .await
+                .unwrap(),
+            "uh"
+        );
+        assert_eq!(
+            PostProcessor::process_text(&request("we cant do that", true))
+                .await
+                .unwrap(),
+            "We cant do that"
+        );
+        assert_eq!(
+            PostProcessor::process_text(&request("we cant do that", false))
+                .await
+                .unwrap(),
+            "We can't do that"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_worker_preserves_request_metadata_and_confidence() {
+        let processor = PostProcessor::new();
+        processor
+            .process_async(request("hello hello um world", true))
+            .unwrap();
+        let response = processor.recv().await.unwrap();
+        assert_eq!(response.sequence_id, 7);
+        assert_eq!(response.processed_text, "Hello world");
+        assert_eq!(response.confidence, 0.8);
+        assert!(response.is_partial);
+        assert_eq!(response.timestamp, "00:00:07");
+
+        assert!(processor.try_recv().await.is_none());
+
+        processor
+            .process_async(request("we dont need that", false))
+            .unwrap();
+        let final_response = processor.recv().await.unwrap();
+        assert_eq!(final_response.processed_text, "We don't need that");
+        assert_eq!(final_response.confidence, 0.95);
+        assert!(!final_response.is_partial);
+    }
+}

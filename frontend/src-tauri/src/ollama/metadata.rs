@@ -309,6 +309,25 @@ fn get_fallback_metadata(model_name: &str) -> ModelMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn serve_once(status: &str, body: &str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let body = body.to_owned();
+        let status = status.to_owned();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 2048];
+            let _ = stream.read(&mut request).await;
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        format!("http://{address}")
+    }
 
     #[test]
     fn test_parse_num_ctx_standard() {
@@ -357,5 +376,90 @@ mod tests {
     fn test_fallback_metadata_phi() {
         let metadata = get_fallback_metadata("phi4:latest");
         assert_eq!(metadata.context_size, 2048);
+    }
+
+    #[test]
+    fn context_extraction_uses_family_then_generic_keys_and_ignores_invalid_values() {
+        let model_info = HashMap::from([
+            ("llama.context_length".into(), serde_json::Value::String("invalid".into())),
+            ("llama.context_size".into(), serde_json::json!(12_288)),
+            ("context_length".into(), serde_json::json!(16_384)),
+        ]);
+        assert_eq!(extract_context_from_model_info(&model_info, "llama"), 12_288);
+
+        let generic = HashMap::from([("context_length".into(), serde_json::json!(6_144))]);
+        assert_eq!(extract_context_from_model_info(&generic, "unknown"), 6_144);
+        assert_eq!(extract_context_from_model_info(&HashMap::new(), "unknown"), ULTIMATE_FALLBACK);
+    }
+
+    #[tokio::test]
+    async fn fetches_verbose_metadata_and_uses_modelfile_and_family_fallbacks() {
+        let endpoint = serve_once(
+            "200 OK",
+            r#"{"modelfile":"FROM llama\nPARAMETER num_ctx 8192\n","details":{"family":"llama","parameter_size":"8B"},"model_info":{"llama.context_length":32768}}"#,
+        )
+        .await;
+        let metadata = fetch_model_info("llama3:8b", Some(&endpoint)).await.unwrap();
+        assert_eq!(metadata.context_size, 32_768);
+        assert_eq!(metadata.parameter_count, "8B");
+        assert_eq!(metadata.family, "llama");
+
+        let endpoint = serve_once(
+            "200 OK",
+            r#"{"modelfile":"FROM qwen\nPARAMETER num_ctx 12288\n","details":{"family":"","parameter_size":"4B"},"model_info":{}}"#,
+        )
+        .await;
+        let from_modelfile = fetch_model_info("qwen3:4b", Some(&endpoint)).await.unwrap();
+        assert_eq!(from_modelfile.context_size, 12_288);
+        assert_eq!(from_modelfile.family, "");
+
+        let endpoint = serve_once(
+            "200 OK",
+            r#"{"modelfile":"FROM qwen\n","details":{"family":"qwen","parameter_size":"7B"},"model_info":{}}"#,
+        )
+        .await;
+        assert_eq!(fetch_model_info("qwen:7b", Some(&endpoint)).await.unwrap().context_size, 8_192);
+
+        let endpoint = serve_once(
+            "404 Not Found",
+            r#"{"error":"model missing"}"#,
+        )
+        .await;
+        let fallback = fetch_model_info("mistral:7b", Some(&endpoint)).await.unwrap();
+        assert_eq!(fallback.context_size, 8_192);
+        assert_eq!(fallback.parameter_count, "unknown");
+    }
+
+    #[tokio::test]
+    async fn metadata_fetch_errors_are_reported_and_cache_clear_refetches() {
+        let endpoint = serve_once("200 OK", "not json").await;
+        assert!(fetch_model_info("model", Some(&endpoint)).await.unwrap_err().contains("Failed to parse API response"));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_address = listener.local_addr().unwrap();
+        drop(listener);
+        let error = fetch_model_info("model", Some(&format!("http://{closed_address}"))).await.unwrap_err();
+        assert!(error.contains("Cannot connect"));
+
+        let cache = ModelMetadataCache::new(Duration::from_secs(30));
+        let endpoint = serve_once(
+            "200 OK",
+            r#"{"modelfile":"","details":{"family":"phi","parameter_size":"3B"},"model_info":{"phi.context_length":4096}}"#,
+        )
+        .await;
+        let first = cache.get_or_fetch("phi3:mini", Some(&endpoint)).await.unwrap();
+        let cached = cache.get_or_fetch("phi3:mini", Some(&endpoint)).await.unwrap();
+        assert_eq!(first.context_size, 4_096);
+        assert_eq!(cached.name, first.name);
+        cache.clear().await;
+        assert!(cache.cache.read().await.is_empty());
+
+        let refetch_endpoint = serve_once(
+            "200 OK",
+            r#"{"modelfile":"PARAMETER num_ctx 6144","details":{"family":"phi","parameter_size":"3B"},"model_info":{}}"#,
+        )
+        .await;
+        let refetched = cache.get_or_fetch("phi3:mini", Some(&refetch_endpoint)).await.unwrap();
+        assert_eq!(refetched.context_size, 6_144);
     }
 }

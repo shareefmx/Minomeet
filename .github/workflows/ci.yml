@@ -93,7 +93,7 @@ jobs:
           files: frontend/coverage/lcov.info
           flags: frontend
           token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: false
+          fail_ci_if_error: true
 
       - name: Upload frontend test results to Codecov Test Analytics
         if: ${{ !cancelled() }}
@@ -103,7 +103,7 @@ jobs:
           disable_search: true
           report_type: test_results
           token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: false
+          fail_ci_if_error: true
 
       - name: Verify deterministic static Next.js build output
         working-directory: frontend
@@ -240,8 +240,8 @@ jobs:
       - name: Run security fuzz, build idempotency, and upgrade migration tests
         run: cargo test -p minomeet --test security_fuzz --test build_idempotency --test upgrade_migration
 
-      - name: Run Rust backend unit tests with cargo-llvm-cov
-        run: cargo llvm-cov --package minomeet --lib --lcov --output-path target/rust-lcov.info
+      - name: Run Rust backend tests with cargo-llvm-cov
+        run: cargo llvm-cov --package minomeet --all-targets --lcov --output-path target/rust-lcov.info
 
       - name: Archive Rust LCOV report
         if: always()
@@ -259,4 +259,4 @@ jobs:
           files: target/rust-lcov.info
           flags: backend
           token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: false
+          fail_ci_if_error: true

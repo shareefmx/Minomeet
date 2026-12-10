@@ -329,6 +329,12 @@ pub fn get_default_recordings_folder() -> PathBuf {
 
 /// Ensure the recordings directory exists
 pub fn ensure_recordings_directory(path: &PathBuf) -> Result<()> {
+    if path.exists() && !path.is_dir() {
+        return Err(anyhow::anyhow!(
+            "Recordings path exists but is not a directory: {:?}",
+            path
+        ));
+    }
     if !path.exists() {
         std::fs::create_dir_all(path)?;
         info!("Created recordings directory: {:?}", path);
@@ -748,8 +754,75 @@ mod device_preference_tests {
     use super::*;
     use crate::audio::devices::{AudioDevice, DeviceType};
 
+    fn app_with_preferences_store(dir: &tempfile::TempDir) -> tauri::App<tauri::test::MockRuntime> {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(dir.path().join("app-data")),
+        );
+        tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap()
+    }
+
     fn mic(id: &str) -> AudioDevice {
         AudioDevice::new(id.into(), DeviceType::Input)
+    }
+
+    #[tokio::test]
+    async fn preference_commands_restore_defaults_recover_bad_values_and_persist_valid_settings() {
+        use tauri_plugin_store::StoreExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_preferences_store(&dir);
+        let initial = get_recording_preferences(app.handle().clone()).await.unwrap();
+        assert_eq!(initial.file_format, "mp4");
+
+        let store = app.store("recording_preferences.json").unwrap();
+        store.set("preferences", serde_json::Value::String("invalid preferences".into()));
+        store.save().unwrap();
+        let recovered = load_recording_preferences(app.handle()).await.unwrap();
+        assert_eq!(recovered.file_format, "mp4");
+        assert!(recovered.auto_save);
+
+        let mut prefs = RecordingPreferences::default();
+        prefs.save_folder = dir.path().join("recordings");
+        prefs.auto_save = false;
+        prefs.file_format = "flac".into();
+        prefs.default_audio_source = Some(AudioCaptureMode::System);
+        prefs.preferred_mic_device = Some("USB Mic".into());
+        prefs.noise_suppression = Some(false);
+        set_recording_preferences(app.handle().clone(), prefs.clone())
+            .await
+            .unwrap();
+
+        let restored = get_recording_preferences(app.handle().clone()).await.unwrap();
+        assert_eq!(restored.save_folder, prefs.save_folder);
+        assert!(!restored.auto_save);
+        assert_eq!(restored.file_format, "flac");
+        assert_eq!(restored.default_audio_source, Some(AudioCaptureMode::System));
+        assert_eq!(restored.preferred_mic_device.as_deref(), Some("USB Mic"));
+        assert_eq!(restored.noise_suppression, Some(false));
+        assert!(prefs.save_folder.is_dir());
+
+        let default_path = get_default_recordings_folder_path().await.unwrap();
+        assert!(!default_path.is_empty());
+        assert_eq!(select_recording_folder(app.handle().clone()).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn saving_preferences_reports_recordings_path_creation_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_preferences_store(&dir);
+        let occupied_path = dir.path().join("not-a-directory");
+        std::fs::write(&occupied_path, b"file").unwrap();
+
+        let mut prefs = RecordingPreferences::default();
+        prefs.save_folder = occupied_path;
+        let error = save_recording_preferences(app.handle(), &prefs)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("not a directory"));
     }
 
     #[tokio::test]

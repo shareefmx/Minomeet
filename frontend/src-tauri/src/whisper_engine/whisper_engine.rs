@@ -1305,6 +1305,120 @@ mod tests {
             .expect("tiny should be present in the Whisper model catalog")
     }
 
+    #[test]
+    fn repetitive_text_cleanup_filters_hallucinations_and_collapses_repetitions() {
+        assert_eq!(WhisperEngine::clean_repetitive_text(""), "");
+        for hallucination in [
+            "Thank you for watching this video",
+            "Music playing in the background",
+            "Applause and laughter",
+            "um um um",
+            "uh uh uh",
+            "ah ah ah",
+        ] {
+            assert_eq!(WhisperEngine::clean_repetitive_text(hallucination), "");
+        }
+        assert_eq!(WhisperEngine::clean_repetitive_text("aaaaaaaaaaaa"), "");
+        assert_eq!(WhisperEngine::clean_repetitive_text("yes yes"), "yes yes");
+        assert_eq!(
+            WhisperEngine::clean_repetitive_text("yes yes we should ship today today"),
+            "yes we should ship today"
+        );
+        assert_eq!(
+            WhisperEngine::clean_repetitive_text("we should ship we should ship after review"),
+            "we should ship after review"
+        );
+        assert_eq!(
+            WhisperEngine::clean_repetitive_text("a b c d a c b d a d c b a c d b"),
+            ""
+        );
+    }
+
+    #[test]
+    fn repetitive_text_helpers_cover_case_insensitive_patterns_and_ratio() {
+        assert!(WhisperEngine::is_meaningless_output("THANKS FOR WATCHING"));
+        assert!(!WhisperEngine::is_meaningless_output("Thank the team for joining"));
+        assert_eq!(
+            WhisperEngine::remove_word_repetitions(&["go", "go", "go", "now"]),
+            ["go", "now"]
+        );
+        assert_eq!(
+            WhisperEngine::remove_phrase_repetitions(&["we", "ship", "we", "ship", "today"]),
+            ["we", "ship", "today"]
+        );
+        assert_eq!(WhisperEngine::calculate_repetition_ratio("one two three"), 0.0);
+        assert!(WhisperEngine::calculate_repetition_ratio("go go go go now") > 0.5);
+    }
+
+    #[tokio::test]
+    async fn ggml_header_validation_accepts_supported_magic_and_rejects_invalid_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for magic in [b"ggml".as_slice(), b"GGUF", b"ggmf", b"lmgg", b"FUGU", b"fmgg"] {
+            let path = dir.path().join(format!("{}.bin", String::from_utf8_lossy(magic)));
+            let mut bytes = magic.to_vec();
+            bytes.extend_from_slice(&[0; 4]);
+            tokio::fs::write(&path, bytes).await.unwrap();
+            validate_ggml_header_file(&path).await.unwrap();
+        }
+
+        let invalid = dir.path().join("invalid.bin");
+        tokio::fs::write(&invalid, b"notgguf!").await.unwrap();
+        assert!(validate_ggml_header_file(&invalid)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("missing GGML/GGUF magic number"));
+
+        let short = dir.path().join("short.bin");
+        tokio::fs::write(&short, b"GGUF").await.unwrap();
+        assert!(validate_ggml_header_file(&short)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Failed to read model file header"));
+        assert!(validate_ggml_header_file(&dir.path().join("missing.bin"))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Failed to open model file"));
+    }
+
+    #[tokio::test]
+    async fn model_deletion_cleans_partials_but_refuses_an_active_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = WhisperEngine::new_with_models_dir(Some(dir.path().to_path_buf())).unwrap();
+        let partial = dir.path().join("ggml-unknown.bin.part");
+        tokio::fs::write(&partial, b"partial").await.unwrap();
+        assert!(engine.delete_model("unknown").await.is_err());
+        assert!(!partial.exists());
+
+        let model_path = dir.path().join("ggml-tiny.bin");
+        tokio::fs::write(&model_path, b"model").await.unwrap();
+        engine.available_models.write().await.insert(
+            "tiny".to_string(),
+            ModelInfo {
+                name: "tiny".to_string(),
+                path: model_path.clone(),
+                size_mb: 75,
+                accuracy: "test".to_string(),
+                speed: "test".to_string(),
+                status: ModelStatus::Downloading { progress: 42 },
+                description: "test model".to_string(),
+            },
+        );
+        assert!(engine.delete_model("tiny").await.unwrap_err().to_string().contains("in-flight"));
+        assert!(model_path.exists());
+
+        engine.available_models.write().await.get_mut("tiny").unwrap().status =
+            ModelStatus::Available;
+        assert!(engine.delete_model("tiny").await.unwrap().contains("Successfully deleted"));
+        assert!(!model_path.exists());
+        assert!(matches!(
+            engine.available_models.read().await.get("tiny").unwrap().status,
+            ModelStatus::Missing
+        ));
+    }
+
     #[tokio::test]
     async fn discover_models_keeps_active_downloads_downloading_before_a_file_exists() {
         let dir = tempfile::tempdir().unwrap();
