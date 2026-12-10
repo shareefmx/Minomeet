@@ -19,6 +19,14 @@ jobs:
       contents: read
     timeout-minutes: 10
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes minisign
+
       - name: Verify app and updater configuration
         shell: bash
         env:
@@ -35,6 +43,15 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Verify updater signing key matches embedded public key
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 scripts/check-updater-signing-key.py
 
   verify-upgrade-migrations:
     needs: verify-release-config
@@ -115,7 +132,7 @@ jobs:
           VERSION=$(python3 -c 'import json; print(json.load(open("frontend/src-tauri/tauri.conf.json"))["version"])')
           git fetch --tags
           if git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
-            if [ "${{ github.ref }}" = "refs/tags/v${VERSION}" ]; then
+            if [ "${GITHUB_REF}" = "refs/tags/v${VERSION}" ]; then
               echo "Triggered on pre-created tag v${VERSION}; checking cryptographic signature..."
               git verify-tag "v${VERSION}" || {
                 echo "::error::Release tag v${VERSION} must be cryptographically signed (git tag -s)."
