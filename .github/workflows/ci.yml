@@ -196,7 +196,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-            libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev
+            libssl-dev libasound2-dev libpulse-dev libsqlite3-dev pkg-config cmake clang libclang-dev \
+            pulseaudio pulseaudio-utils
+
+      - name: Start headless PulseAudio server for Linux audio coverage
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/pulse-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          pulseaudio --start --exit-idle-time=-1 --log-target="file:$RUNNER_TEMP/pulseaudio-test.log"
+          for attempt in $(seq 1 20); do
+            if pactl info >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pactl info
+          pactl load-module module-null-sink sink_name=minomeet_test_a sink_properties=device.description="Minomeet Test Output"
+          pactl load-module module-null-sink sink_name=minomeet_test_b sink_properties=device.description="Minomeet Test Output"
+          pactl set-default-sink minomeet_test_b
+          pactl load-module module-null-source source_name=minomeet_test_source source_properties=device.description="Minomeet Test Input"
+          pactl set-default-source minomeet_test_source
+          pactl load-module module-sine sink=minomeet_test_a frequency=440
+          pactl load-module module-sine sink=minomeet_test_b frequency=440
+          echo "MINOMEET_PULSE_TEST_SERVER=1" >> "$GITHUB_ENV"
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # stable
