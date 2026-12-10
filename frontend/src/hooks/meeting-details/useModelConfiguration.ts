@@ -11,6 +11,31 @@ interface UseModelConfigurationProps {
   serverAddress: string | null;
 }
 
+type LoadedModelConfig = ModelConfig & { customOpenAIDisplayName?: string | null };
+
+const MODEL_PROVIDERS = new Set<string>([
+  'ollama', 'groq', 'claude', 'openai', 'openrouter', 'builtin-ai', 'custom-openai',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isModelConfig(value: unknown): value is ModelConfig {
+  return isRecord(value) &&
+    typeof value.provider === 'string' && MODEL_PROVIDERS.has(value.provider) &&
+    typeof value.model === 'string' &&
+    typeof value.whisperModel === 'string';
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === 'string' && value ? value : null;
+}
+
+function optionalNumber(value: unknown): number | null {
+  return typeof value === 'number' && value ? value : null;
+}
+
 export function useModelConfiguration({ serverAddress }: UseModelConfigurationProps) {
   // Note: No hardcoded defaults - DB is the source of truth
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
@@ -27,8 +52,9 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
       setIsLoading(true);
       try {
         console.log('🔄 Fetching model configuration from database...');
-        const data = await invokeTauri('api_get_model_config', {}) as any;
-        if (data && data.provider !== null) {
+        const result = await invokeTauri<unknown>('api_get_model_config', {});
+        if (isModelConfig(result)) {
+          const data: LoadedModelConfig = { ...result };
           console.log('✅ Loaded model config from database:', {
             provider: data.provider,
             model: data.model,
@@ -39,10 +65,10 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
           // Fetch API key if not included and provider requires it
           if (data.provider !== 'ollama' && data.provider !== 'custom-openai' && !data.apiKey) {
             try {
-              const apiKeyData = await invokeTauri('api_get_api_key', {
+              const apiKeyData = await invokeTauri<unknown>('api_get_api_key', {
                 provider: data.provider
-              }) as string;
-              data.apiKey = apiKeyData;
+              });
+              if (typeof apiKeyData === 'string') data.apiKey = apiKeyData;
             } catch (err) {
               console.error('Failed to fetch API key:', err);
             }
@@ -51,17 +77,17 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
           // Fetch custom OpenAI config if provider is custom-openai
           if (data.provider === 'custom-openai') {
             try {
-              const customConfig = await invokeTauri('api_get_custom_openai_config') as any;
-              if (customConfig) {
-                data.customOpenAIDisplayName = customConfig.displayName || null;
-                data.customOpenAIEndpoint = customConfig.endpoint || null;
-                data.customOpenAIModel = customConfig.model || null;
-                data.customOpenAIApiKey = customConfig.apiKey || null;
-                data.maxTokens = customConfig.maxTokens || null;
-                data.temperature = customConfig.temperature || null;
-                data.topP = customConfig.topP || null;
+              const customConfig = await invokeTauri<unknown>('api_get_custom_openai_config');
+              if (isRecord(customConfig)) {
+                data.customOpenAIDisplayName = optionalString(customConfig.displayName);
+                data.customOpenAIEndpoint = optionalString(customConfig.endpoint);
+                data.customOpenAIModel = optionalString(customConfig.model);
+                data.customOpenAIApiKey = optionalString(customConfig.apiKey);
+                data.maxTokens = optionalNumber(customConfig.maxTokens);
+                data.temperature = optionalNumber(customConfig.temperature);
+                data.topP = optionalNumber(customConfig.topP);
                 // For custom-openai, model field should match customOpenAIModel
-                data.model = customConfig.model || data.model;
+                data.model = optionalString(customConfig.model) || data.model;
                 console.log('✅ Loaded custom OpenAI config:', {
                   displayName: customConfig.displayName,
                   endpoint: customConfig.endpoint,

@@ -50,7 +50,10 @@ export function useRecordingStateSync(
 
     // Test if Tauri is available
     console.log('Testing Tauri availability...');
-    if (typeof window !== 'undefined' && (window as any).__TAURI__) {
+    const runtimeWindow = typeof window !== 'undefined'
+      ? window as Window & { __TAURI__?: unknown }
+      : undefined;
+    if (runtimeWindow?.__TAURI__) {
       console.log('Tauri is available, starting state check');
       checkRecordingState();
 

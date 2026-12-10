@@ -24,6 +24,15 @@ import {
   X
 } from 'lucide-react';
 
+interface BuiltInAiDownloadProgressEvent {
+  model: string;
+  progress: number;
+  downloaded_mb?: number;
+  total_mb?: number;
+  speed_mbps?: number;
+  status?: 'downloading' | 'completed' | 'cancelled' | 'error';
+}
+
 export const HomeScreen: React.FC = () => {
   const {
     meetings,
@@ -57,7 +66,7 @@ export const HomeScreen: React.FC = () => {
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        unlisten = await listen<any>('builtin-ai-download-progress', (event) => {
+        unlisten = await listen<BuiltInAiDownloadProgressEvent>('builtin-ai-download-progress', (event) => {
           if (unmounted) return;
           const { model, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
           if (status === 'completed' || progress >= 100) {

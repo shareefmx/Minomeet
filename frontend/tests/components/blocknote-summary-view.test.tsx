@@ -154,7 +154,7 @@ describe('BlockNoteSummaryView', () => {
       );
     });
     await allowContentLoad();
-    await act(async () => renderer!.root.findByProps({ title: 'edit-blocknote-blocks' }).props.onClick());
+    await act(async () => renderer!.root.findByProps({ title: 'edit-markdown-blocks' }).props.onClick());
 
     markdownError = new Error('converter unavailable');
     await act(async () => ref.current!.saveSummary());
@@ -162,7 +162,7 @@ describe('BlockNoteSummaryView', () => {
       summary_json: [{ type: 'paragraph', text: 'updated block' }],
     });
 
-    await act(async () => renderer!.root.findByProps({ title: 'edit-blocknote-blocks' }).props.onClick());
+    await act(async () => renderer!.root.findByProps({ title: 'edit-markdown-blocks' }).props.onClick());
     saveError = new Error('disk full');
     await act(async () => {
       await expect(ref.current!.saveSummary()).rejects.toThrow('disk full');

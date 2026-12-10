@@ -32,7 +32,7 @@ export const DeleteConfirmModal: React.FC = () => {
             Delete Meeting Permanently?
           </h3>
           <p className="text-xs text-[#4b5563] leading-relaxed">
-            Are you sure you want to permanently delete <b className="text-[#111827]">"{meetingToDelete.title}"</b>?
+            Are you sure you want to permanently delete <b className="text-[#111827]">&quot;{meetingToDelete.title}&quot;</b>?
           </p>
           <div className="p-3 rounded-xl bg-red-50/60 border border-red-100 text-[11.5px] text-red-800 leading-relaxed">
             This will remove all associated speech transcripts, MOM executive summaries, and action item records. This action cannot be undone.

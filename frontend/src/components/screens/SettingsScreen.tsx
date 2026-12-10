@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage } from '@/utils/errors';
+import { invoke } from '@tauri-apps/api/core';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import type { AudioDevice } from '@/lib/audioDevices';
+import type { RecordingPreferences } from '../RecordingSettings';
 import { useMeeting } from '../../context/MeetingContext';
 import { useI18n } from '../../contexts/I18nContext';
 import { AudioToolsSettingsCard } from '../settings/AudioToolsCard';
@@ -62,7 +67,7 @@ import {
 } from 'lucide-react';
 import { MeetingsSettingsTab } from './MeetingsSettingsTab';
 import { InterpreterSettingsTab } from './InterpreterSettingsTab';
-import { SettingsTab, MOMTemplate, MOMTemplateSection, MOMSectionType, AIConnectionStatus, ProviderCredential, AIAgentOverride, AUDIO_CAPTURE_MODES, AudioCaptureMode, TRANSCRIPTION_LANGUAGES, SUMMARY_LANGUAGES } from '../../types/meeting';
+import { SettingsTab, MOMTemplate, MOMTemplateSection, MOMSectionType, AIConnectionStatus, ProviderCredential, AIAgentOverride, AUDIO_CAPTURE_MODES, AudioCaptureMode, TRANSCRIPTION_LANGUAGES, SUMMARY_LANGUAGES, TranscriptionModel } from '../../types/meeting';
 import { normalizeSections, isBuiltInTemplateId, resolveActiveTemplate } from '../../utils/momTemplates';
 import { renderMomDocumentHtml, printMomDocument } from '../../utils/momDocumentRenderer';
 import {
@@ -77,18 +82,7 @@ const isTauri = (): boolean => {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 };
 
-const invokeTauri = async <T = any>(cmd: string, args?: Record<string, any>): Promise<T> => {
-  if (typeof window !== 'undefined') {
-    const w = window as any;
-    if (w.__TAURI_INTERNALS__?.invoke) {
-      return (w.__TAURI_INTERNALS__.invoke as (c: string, a?: any) => Promise<T>)(cmd, args);
-    }
-    if (w.__TAURI__?.core?.invoke) {
-      return (w.__TAURI__.core.invoke as (c: string, a?: any) => Promise<T>)(cmd, args);
-    }
-  }
-  throw new Error(`Tauri invoke unavailable for command: ${cmd}`);
-};
+const invokeTauri = async <T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> => invoke<T>(cmd, args);
 
 const GithubIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -123,6 +117,30 @@ interface MasterModelEntry {
   rating: number;
   description: string;
   recommended?: boolean;
+}
+
+interface TranscriptionCatalogEntry extends MasterModelEntry {
+  status: TranscriptionModel['status'];
+  downloadProgress?: number;
+  downloadSpeed?: string;
+  downloadedMB?: number;
+  totalMB?: number;
+}
+
+interface AudioBackendStatus {
+  id: string;
+  name: string;
+  description: string;
+  available: boolean;
+  permission_granted: boolean;
+  status_message: string;
+  is_active: boolean;
+}
+
+type ModelFilter = 'all' | 'whisper' | 'parakeet';
+
+function isModelFilter(value: string): value is ModelFilter {
+  return value === 'all' || value === 'whisper' || value === 'parakeet';
 }
 
 const MASTER_CATALOG: MasterModelEntry[] = [
@@ -271,7 +289,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     stopTranscriptionModel
   } = useMeeting();
 
-  const [modelFilter, setModelFilter] = useState<'all' | 'whisper' | 'parakeet'>('all');
+  const [modelFilter, setModelFilter] = useState<ModelFilter>('all');
 
   // Transcription Engine Diagnostics state
   const [isTestingEngine, setIsTestingEngine] = useState(false);
@@ -292,8 +310,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       setEngineTestResult(res);
       showToast('Transcription Engine Verified', `Model ${res.modelName} is active and ready (${res.latencyMs}ms)`, 'success');
       sendDesktopNotification('Transcription Engine Verified', `Local ${res.modelName} speech engine is active and hardware accelerated.`);
-    } catch (err: any) {
-      showToast('Diagnostics Error', err?.message || 'Failed to verify speech engine', 'error');
+    } catch (err: unknown) {
+      showToast('Diagnostics Error', getErrorMessage(err) || 'Failed to verify speech engine', 'error');
     } finally {
       setIsTestingEngine(false);
     }
@@ -353,8 +371,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       } else {
         showToast('Orphan Scan Complete', `Found ${found.length} folder(s) with no matching meeting in library.`, 'info');
       }
-    } catch (err: any) {
-      showToast('Orphan Scan Failed', err?.message || 'Could not scan recordings directory.', 'error');
+    } catch (err: unknown) {
+      showToast('Orphan Scan Failed', getErrorMessage(err) || 'Could not scan recordings directory.', 'error');
     } finally {
       setIsScanningOrphans(false);
     }
@@ -376,8 +394,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       } else {
         showToast('Moved to Trash', `Moved ${res.trashed.length} orphan folder(s) to Trash.`, 'success');
       }
-    } catch (err: any) {
-      showToast('Trash Failed', err?.message || 'Failed to move orphan folders to Trash.', 'error');
+    } catch (err: unknown) {
+      showToast('Trash Failed', getErrorMessage(err) || 'Failed to move orphan folders to Trash.', 'error');
     } finally {
       setIsTrashingOrphans(false);
     }
@@ -395,8 +413,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       });
       await Promise.all([refreshMeetings(), refreshStorageStats(true)]);
       showToast('Meeting Imported', `Imported "${imported.title}" (${imported.segmentsCount} segments) into your library.`, 'success');
-    } catch (err: any) {
-      showToast('Import Failed', err?.message || `Failed to import folder "${folderName}".`, 'error');
+    } catch (err: unknown) {
+      showToast('Import Failed', getErrorMessage(err) || `Failed to import folder "${folderName}".`, 'error');
     } finally {
       setImportingOrphanName(null);
     }
@@ -413,8 +431,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       if (settings?.notifications) {
         showToast(newVal ? 'Auto summary enabled' : 'Auto summary disabled', '', 'success');
       }
-    } catch (err: any) {
-      showToast('Failed to update setting', err.message || 'Error updating auto summary', 'error');
+    } catch (err: unknown) {
+      showToast('Failed to update setting', getErrorMessage(err) || 'Error updating auto summary', 'error');
     } finally {
       setIsSavingAutoSummary(false);
     }
@@ -444,8 +462,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
         };
         showToast(`${labels[key]} ${newVal ? 'enabled' : 'disabled'}`, '', 'success');
       }
-    } catch (err: any) {
-      showToast('Failed to update setting', err.message || 'Error updating component', 'error');
+    } catch (err: unknown) {
+      showToast('Failed to update setting', getErrorMessage(err) || 'Error updating component', 'error');
     } finally {
       setIsSavingComponents(false);
     }
@@ -460,8 +478,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       if (settings?.notifications) {
         showToast(`Transcription language updated to ${opt?.label || langCode}`, '', 'success');
       }
-    } catch (err: any) {
-      showToast('Failed to update language', err.message || 'Error updating language', 'error');
+    } catch (err: unknown) {
+      showToast('Failed to update language', getErrorMessage(err) || 'Error updating language', 'error');
     } finally {
       setIsSavingLanguage(false);
     }
@@ -476,8 +494,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       if (settings?.notifications) {
         showToast(`Summary language updated to ${opt?.label || langCode}`, '', 'success');
       }
-    } catch (err: any) {
-      showToast('Failed to update summary language', err.message || 'Error updating summary language', 'error');
+    } catch (err: unknown) {
+      showToast('Failed to update summary language', getErrorMessage(err) || 'Error updating summary language', 'error');
     } finally {
       setIsSavingLanguage(false);
     }
@@ -519,11 +537,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
 
   const previewKeyDecisions = useMemo(() => {
     if (activeTemplate?.sampleDocument) {
-      const sampleText = typeof activeTemplate.sampleDocument === 'string'
-        ? activeTemplate.sampleDocument
-        : (activeTemplate.sampleDocument.sectionsData?.['Key Decisions']?.join?.('\n') ||
-           activeTemplate.sampleDocument.agenda?.join?.('\n') ||
-           JSON.stringify(activeTemplate.sampleDocument));
+      const sampleDocument = activeTemplate.sampleDocument;
+      const decisionData = typeof sampleDocument === 'string'
+        ? undefined
+        : sampleDocument.sectionsData?.['Key Decisions'];
+      const decisionsText = Array.isArray(decisionData) ? decisionData.join('\n') : undefined;
+      const sampleText = typeof sampleDocument === 'string'
+        ? sampleDocument
+        : decisionsText || sampleDocument.agenda?.join('\n') || JSON.stringify(sampleDocument);
       const lines = sampleText.split('\n');
       const decBullets: string[] = [];
       let inDecisions = false;
@@ -657,10 +678,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
           setConnectionStatus('connected');
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (!String(err).includes('already in progress')) {
         setBuiltinModelStatus('failed');
-        setBuiltinErrorMessage(err?.message || String(err));
+        setBuiltinErrorMessage(getErrorMessage(err) || String(err));
       }
     }
   };
@@ -789,8 +810,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     setBaseUrlInput(url);
 
     // Calculate available models with the saved credential for the new provider
-    const available = getAvailableModelsForProvider(
-      {
+    const providerSettings = settings ? {
         ...settings,
         aiProviders: {
           ...settings?.aiProviders,
@@ -798,12 +818,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
             ...savedCred,
             apiKey: key,
             baseUrl: url,
+            status: savedCred?.status || 'not_configured',
             fetchedModels: providerFetchedModels[newProviderId] || savedCred?.fetchedModels
           }
         }
-      } as any,
-      newProviderId
-    );
+      } : null;
+    const available = getAvailableModelsForProvider(providerSettings, newProviderId);
 
     let defaultModel = savedCred?.selectedModel;
     if (!defaultModel || !available.some(m => m.id === defaultModel)) {
@@ -868,12 +888,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
         }
         showToast('Authentication Error', res.error || `Invalid credentials for ${provDef?.name || pId}.`, 'error');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (pId === selectedProviderId) {
         setConnectionStatus('error');
-        setConnectionStatusMessage(err.message || 'Connection failed.');
+        setConnectionStatusMessage(getErrorMessage(err) || 'Connection failed.');
       }
-      showToast('Fetch Failed', err.message || 'Failed to fetch models.', 'error');
+      showToast('Fetch Failed', getErrorMessage(err) || 'Failed to fetch models.', 'error');
     } finally {
       setIsFetchingModels(false);
     }
@@ -921,11 +941,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
         showToast('Connection Failed', res.message, 'error');
       }
       return res;
-    } catch (err: any) {
+    } catch (err: unknown) {
       setConnectionStatus('error');
-      setConnectionStatusMessage(err.message || 'Connection test failed.');
-      showToast('Connection Failed', err.message || 'Failed to connect.', 'error');
-      return { success: false, status: 'error' as AIConnectionStatus, message: err.message };
+      setConnectionStatusMessage(getErrorMessage(err) || 'Connection test failed.');
+      showToast('Connection Failed', getErrorMessage(err) || 'Failed to connect.', 'error');
+      return { success: false, status: 'error' as AIConnectionStatus, message: getErrorMessage(err) };
     } finally {
       setIsTestingConnection(false);
     }
@@ -945,8 +965,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       ? (customModelInput.trim() || 'custom-model')
       : selectedModelId;
 
-    let finalStatus: AIConnectionStatus = connectionStatus;
-    let finalMessage = connectionStatusMessage;
+    const finalStatus: AIConnectionStatus = connectionStatus;
+    const finalMessage = connectionStatusMessage;
 
     const isMaskedKey = (str: string) => str.includes('••••••••') || str.startsWith('sk-...');
     const isMasked = isMaskedKey(apiKeyInput);
@@ -961,8 +981,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
         endpoint: (selectedProviderId === 'ollama' || selectedProviderId === 'custom') ? baseUrlInput.trim() : undefined,
         apiKey: keyToSave,
       });
-    } catch (err: any) {
-      showToast('Save Error', err.message || 'Failed to save AI configuration.', 'error');
+    } catch (err: unknown) {
+      showToast('Save Error', getErrorMessage(err) || 'Failed to save AI configuration.', 'error');
       return;
     }
 
@@ -1059,7 +1079,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
 
     if (isTauri()) {
       try {
-        const nativeDevices = await invokeTauri<any[]>('get_audio_devices');
+        const nativeDevices = await invokeTauri<AudioDevice[]>('get_audio_devices');
         if (Array.isArray(nativeDevices) && nativeDevices.length > 0) {
           const inputs = nativeDevices
             .filter(d => d.device_type === 'Input')
@@ -1081,7 +1101,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
         }
 
         try {
-          const statuses = await invokeTauri<any[]>('get_audio_backend_status');
+          const statuses = await invokeTauri<AudioBackendStatus[]>('get_audio_backend_status');
           if (Array.isArray(statuses) && statuses.length > 0) {
             setBackendStatuses(statuses);
             const active = statuses.find(s => s.is_active);
@@ -1198,7 +1218,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
           }).catch(() => {});
         }
 
-        const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+        const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtxClass) throw new Error('Web Audio is unavailable in this browser.');
         const ctx = new AudioCtxClass();
         micTestAudioCtxRef.current = ctx;
 
@@ -1255,7 +1276,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     updateSettings({ storagePath: trimmed });
     if (isTauri()) {
       try {
-        const prefs = await invokeTauri<any>('get_recording_preferences').catch(() => null);
+        const prefs = await invokeTauri<RecordingPreferences>('get_recording_preferences').catch(() => null);
         if (prefs) {
           prefs.save_folder = trimmed;
           await invokeTauri('set_recording_preferences', { preferences: prefs });
@@ -1274,7 +1295,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       try {
         const nativeDef = await invokeTauri<string>('get_default_recordings_folder_path');
         if (nativeDef) defPath = nativeDef;
-        const prefs = await invokeTauri<any>('get_recording_preferences').catch(() => null);
+        const prefs = await invokeTauri<RecordingPreferences>('get_recording_preferences').catch(() => null);
         if (prefs) {
           prefs.save_folder = defPath;
           await invokeTauri('set_recording_preferences', { preferences: prefs });
@@ -1313,13 +1334,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
         await invokeTauri('set_audio_backend', { backend });
         setSystemBackend(backend);
         updateSettings({ systemAudioBackend: backend });
-        const updated = await invokeTauri<any[]>('get_audio_backend_status').catch(() => null);
+        const updated = await invokeTauri<AudioBackendStatus[]>('get_audio_backend_status').catch(() => null);
         if (updated && Array.isArray(updated)) setBackendStatuses(updated);
         showToast('Audio Backend Selected', `${backend === 'coreaudio' ? 'Core Audio' : 'ScreenCaptureKit'} (Active)`, 'success');
         return;
-      } catch (e: any) {
+      } catch (e: unknown) {
         console.warn('Failed to invoke set_audio_backend:', e);
-        showToast('Permission Notice', e?.message || String(e), 'warning');
+        showToast('Permission Notice', getErrorMessage(e) || String(e), 'warning');
         return;
       }
     }
@@ -1552,8 +1573,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       }
       setIsTemplateModalOpen(false);
       setFormError(null);
-    } catch (err: any) {
-      setFormError(err.message || 'Failed to save template');
+    } catch (err: unknown) {
+      setFormError(getErrorMessage(err) || 'Failed to save template');
     }
   };
 
@@ -1580,8 +1601,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       await api.resetApplication(resetDeleteRecordings);
       setIsResetModalOpen(false);
       await api.relaunchApplication();
-    } catch (err: any) {
-      const msg = err?.message || String(err) || 'Failed to reset application.';
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err) || String(err) || 'Failed to reset application.';
       setResetError(msg);
       showToast('Reset Failed', msg, 'error');
       setIsResettingApp(false);
@@ -1619,9 +1640,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       const folderMsg = stats.audioFoldersCount ? ` across ${stats.audioFoldersCount} folders` : '';
       setStorageVerifyMsg(`Verified ${stats.audioFilesCount} audio recordings${folderMsg} (${stats.audioStorageFormatted}), ${stats.modelsCount} AI model(s) (${stats.modelsStorageFormatted}), and database integrity.`);
       showToast('Storage Verified', `Audio (${stats.audioFilesCount} files${folderMsg}, ${stats.audioStorageFormatted}), Models (${stats.modelsCount} models, ${stats.modelsStorageFormatted}), Database healthy on disk.`, 'success');
-    } catch (err: any) {
+    } catch (err: unknown) {
       setStorageVerifyMsg('Failed to inspect storage paths.');
-      showToast('Storage Verification Failed', err.message || 'Storage check failed', 'error');
+      showToast('Storage Verification Failed', getErrorMessage(err) || 'Storage check failed', 'error');
     } finally {
       setIsVerifyingStorage(false);
     }
@@ -1636,8 +1657,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       const res = await api.purgeRecordings(days);
       showToast('Storage Purge Completed', res.message || `Deleted recordings older than ${days} days.`, 'info');
       await refreshStorageStats();
-    } catch (err: any) {
-      showToast('Purge Failed', err.message || 'Failed to purge recordings.', 'error');
+    } catch (err: unknown) {
+      showToast('Purge Failed', getErrorMessage(err) || 'Failed to purge recordings.', 'error');
     } finally {
       setIsAutoPurging(false);
     }
@@ -1657,8 +1678,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       showToast('Backup Exported', 'Complete JSON archive downloaded successfully.', 'success');
-    } catch (err: any) {
-      showToast('Backup Failed', err.message || 'Export failed.', 'error');
+    } catch (err: unknown) {
+      showToast('Backup Failed', getErrorMessage(err) || 'Export failed.', 'error');
     } finally {
       setIsExportingBackup(false);
     }
@@ -1673,8 +1694,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
       const res = await api.restoreBackup(text);
       showToast('Backup Restored', res.message || 'Data successfully restored.', 'success');
       await refreshStorageStats();
-    } catch (err: any) {
-      showToast('Restore Failed', err.message || 'Invalid backup JSON file.', 'error');
+    } catch (err: unknown) {
+      showToast('Restore Failed', getErrorMessage(err) || 'Invalid backup JSON file.', 'error');
     } finally {
       setIsRestoringBackup(false);
       if (backupFileInputRef.current) {
@@ -1716,7 +1737,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
 
   // Merge API transcriptionModels with MASTER_CATALOG strictly using canonical IDs
   const allTranscriptionCatalog = useMemo(() => {
-    const map = new Map<string, any>();
+    const map = new Map<string, TranscriptionCatalogEntry>();
     MASTER_CATALOG.forEach(m => {
       map.set(m.id, {
         id: m.id,
@@ -1736,7 +1757,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     });
 
     transcriptionModels.forEach(m => {
-      const canonicalId = toCanonicalModelId(m.id || (m as any).name || '');
+      const canonicalId = toCanonicalModelId(m.id);
       if (map.has(canonicalId)) {
         const existing = map.get(canonicalId)!;
         map.set(canonicalId, {
@@ -1747,10 +1768,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
           family: existing.family,
           tag: existing.tag,
           sizeFormatted: existing.sizeFormatted,
-          accuracy: (m as any).accuracy || existing.accuracy,
-          speed: (m as any).speed || m.speedRating || existing.speed,
+          accuracy: existing.accuracy,
+          speed: m.speedRating || existing.speed,
           ramRequired: existing.ramRequired || m.ramRequired,
-          rating: existing.rating || m.rating || (m as any).accuracyScore || 5.0,
+          rating: existing.rating,
           status: m.status,
           downloadProgress: m.downloadProgress ?? existing.downloadProgress,
           downloadSpeed: m.downloadSpeed,
@@ -1785,8 +1806,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
   }, [allTranscriptionCatalog, modelFilter]);
 
   const availableModels = useMemo(() => {
-    return getAvailableModelsForProvider(
-      {
+    const providerSettings = settings ? {
         ...settings,
         aiProviders: {
           ...settings?.aiProviders,
@@ -1794,12 +1814,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
             ...settings?.aiProviders?.[selectedProviderId],
             apiKey: apiKeyInput,
             baseUrl: baseUrlInput,
+            status: settings?.aiProviders?.[selectedProviderId]?.status || 'not_configured',
             fetchedModels: providerFetchedModels[selectedProviderId] || settings?.aiProviders?.[selectedProviderId]?.fetchedModels
           }
         }
-      } as any,
-      selectedProviderId
-    );
+      } : null;
+    return getAvailableModelsForProvider(providerSettings, selectedProviderId);
   }, [settings, selectedProviderId, apiKeyInput, baseUrlInput, providerFetchedModels]);
 
   // When availableModels transitions from empty to populated upon API key entry, auto-select the first valid model
@@ -1809,7 +1829,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialTab }) =>
     }
   }, [availableModels, selectedModelId]);
 
-  const tabs: { id: SettingsTab; label: string; shortLabel: string; icon: any; badge?: string }[] = [
+  const tabs: { id: SettingsTab; label: string; shortLabel: string; icon: LucideIcon; badge?: string }[] = [
     { id: 'recording', label: 'Recording', shortLabel: 'Recording', icon: Mic },
     { id: 'transcription', label: 'Transcription', shortLabel: 'Transcribe', icon: FileAudio },
     { id: 'model', label: 'AI Model', shortLabel: 'AI Model', icon: Cpu },
@@ -2568,7 +2588,7 @@ if (!settings) return null;
                           <div>
                             <div className="font-bold text-[#111827]">ScreenCaptureKit</div>
                             <p className="text-[11px] text-[#6b7280] mt-0.5">
-                              Apple's ScreenCaptureKit framework - High-level API for isolated desktop &amp; meeting audio capture.
+                              Apple&apos;s ScreenCaptureKit framework - High-level API for isolated desktop &amp; meeting audio capture.
                             </p>
                             {!hasPerm && (
                               <p className="text-[10px] text-amber-700 font-semibold mt-1">
@@ -2678,15 +2698,15 @@ if (!settings) return null;
               <div>
                 <div className="text-xs font-bold text-[#374151] mb-1.5">Audio Quality / Bitrate Preset:</div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {[
+                  {([
                     { id: '128k', label: 'Standard (128 kbps)', desc: 'Compact file size, ideal for voice' },
                     { id: '256k', label: 'High Quality (256 kbps)', desc: 'Balanced clarity & studio grade' },
                     { id: '320k', label: 'Studio Master (320 kbps)', desc: 'Maximum fidelity lossless capture' }
-                  ].map((preset) => (
+                  ] as const).map((preset) => (
                     <button
                       key={preset.id}
                       onClick={() => {
-                        updateSettings({ audioBitrate: preset.id as any });
+                        updateSettings({ audioBitrate: preset.id });
                         showToast('Audio Quality', `${preset.label} selected`, 'info');
                       }}
                       className={`p-2.5 rounded-xl text-left border transition cursor-pointer ${
@@ -2929,7 +2949,7 @@ if (!settings) return null;
                     { id: 'whisper', label: 'Whisper (High Accuracy)' }
                   ]}
                   value={modelFilter}
-                  onChange={(v) => setModelFilter(v as any)}
+                  onChange={(v) => { if (isModelFilter(v)) setModelFilter(v); }}
                 />
               </div>
 
@@ -3505,7 +3525,7 @@ if (!settings) return null;
                       <span>Connected {testLatencyMs ? `(${testLatencyMs}ms)` : ''}</span>
                     </StatusBadge>
                   )}
-                  {connectionStatus === ('download_required' as any) && (
+                  {connectionStatus === 'download_required' && (
                     <StatusBadge tone="warning">
                       <AlertCircle className="w-3.5 h-3.5" />
                       <span>Download Required</span>
@@ -3928,7 +3948,7 @@ if (!settings) return null;
                 const isBuiltIn = isBuiltInTemplateId(tpl.id);
                 const normSecs = normalizeSections(tpl.sections);
                 const tableSec = normSecs.find(s => s.type === 'table');
-                const actionCols = (tpl as any).actionItemsColumns || tableSec?.columns || [];
+                const actionCols = tpl.actionItemsColumns || tableSec?.columns || [];
 
                 return (
                   <div

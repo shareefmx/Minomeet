@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage } from '@/utils/errors';
 import React, { useState, useEffect, useRef } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { exportService } from '../../services/export';
 import { api } from '../../services/api';
+import type { DefaultLlmStatus } from '../../services/api';
+import type { MOMSummary } from '../../types/meeting';
 import {
   Copy,
   FolderOpen,
@@ -61,6 +64,32 @@ import { ToolbarButton, ToolbarSelect } from '../common/ToolbarButton';
 import { listen } from '@tauri-apps/api/event';
 import { useOperationProgress } from '../../hooks/useOperationProgress';
 import { OperationProgressBar } from '../ui/OperationProgressBar';
+
+interface MomGenerationProgressEvent {
+  meetingId: string;
+  stageLabel: string;
+}
+
+interface TranscriptEnhancementSegment {
+  id: string;
+  original_text: string;
+  enhanced_text: string;
+  changed: boolean;
+}
+
+interface TranscriptEnhancementProgressEvent {
+  meeting_id: string;
+  job_id?: string;
+  done: number;
+  total: number;
+  changed_count: number;
+  partial_segments?: TranscriptEnhancementSegment[];
+  phase: string;
+  phasePercent: number;
+  overallPercent: number;
+  message: string;
+  elapsedMs: number;
+}
 
 interface TemplateConfig {
   summaryLabel: string;
@@ -233,7 +262,10 @@ export const NotesScreen: React.FC = () => {
       )
     );
     if (!items.length) return;
-    const currentIndex = items.indexOf(document.activeElement as any);
+    const activeElement = document.activeElement;
+    const currentIndex = activeElement instanceof HTMLButtonElement || activeElement instanceof HTMLDivElement
+      ? items.indexOf(activeElement)
+      : -1;
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -254,7 +286,7 @@ export const NotesScreen: React.FC = () => {
       setExportMenuOpen(false);
     }
   };
-  const [defaultLlmStatus, setDefaultLlmStatus] = useState<any>(null);
+  const [defaultLlmStatus, setDefaultLlmStatus] = useState<DefaultLlmStatus | null>(null);
   const [isEnhanceConfirmOpen, setIsEnhanceConfirmOpen] = useState(false);
   const [enhanceProgress, setEnhanceProgress] = useState<{ done: number; total: number; changedCount: number } | null>(null);
   const [enhanceReview, setEnhanceReview] = useState<{ changedCount: number; showChanges: boolean } | null>(null);
@@ -268,14 +300,14 @@ export const NotesScreen: React.FC = () => {
   const activeMeetingRef = useRef<Meeting | null>(activeMeeting);
   activeMeetingRef.current = activeMeeting;
   const [momUndoStack, setMomUndoStack] = useState<
-    Array<{ summary: any; title?: string; label: string }>
+    Array<{ summary: MOMSummary; title?: string; label: string }>
   >([]);
   const [undoBannerLabel, setUndoBannerLabel] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [bilingualSegments, setBilingualSegments] = useState<InterpreterTranscriptSegment[]>([]);
   const [transcriptView, setTranscriptView] = useState<'standard' | 'bilingual'>('standard');
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const summaryIntervalRef = useRef<any>(null);
+  const summaryIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const summaryStartInfoRef = useRef<{
     startedAt: number;
     provider?: string;
@@ -445,7 +477,7 @@ export const NotesScreen: React.FC = () => {
       setSummaryElapsedSec(0);
       setSummaryPhase('Reading transcript');
 
-      listen<any>('mom_generation_progress', (event) => {
+      listen<MomGenerationProgressEvent>('mom_generation_progress', (event) => {
         if (!active || !event.payload) return;
         const p = event.payload;
         if (activeMeeting?.id && p.meetingId && p.meetingId !== activeMeeting.id) return;
@@ -619,7 +651,7 @@ export const NotesScreen: React.FC = () => {
 
     let unlisten: (() => void) | null = null;
     try {
-      unlisten = await listen('transcript_enhance_progress', (event: any) => {
+      unlisten = await listen<TranscriptEnhancementProgressEvent>('transcript_enhance_progress', (event) => {
         const payload = event.payload;
         const latestMeeting = activeMeetingRef.current;
         if (payload && latestMeeting && payload.meeting_id === latestMeeting.id) {
@@ -638,9 +670,9 @@ export const NotesScreen: React.FC = () => {
             total: payload.total,
             changedCount: payload.changed_count
           });
-          if (Array.isArray(payload.partial_segments) && payload.partial_segments.length > 0) {
-            const byId = new Map<string, any>(
-              payload.partial_segments.map((s: any) => [s.id, s])
+          if (payload.partial_segments && payload.partial_segments.length > 0) {
+            const byId = new Map<string, TranscriptEnhancementSegment>(
+              payload.partial_segments.map((segment): [string, TranscriptEnhancementSegment] => [segment.id, segment])
             );
             const scopedPrefix = `${latestMeeting.id}:`;
             const updatedTranscript = (latestMeeting.transcript || []).map((line) => {
@@ -666,7 +698,7 @@ export const NotesScreen: React.FC = () => {
       let result;
       try {
         result = await api.enhanceTranscript(meetingSnap.id);
-      } catch (firstErr: any) {
+      } catch (firstErr: unknown) {
         const parsedFirst = parseAiError(firstErr);
         const errText = `${parsedFirst.code} ${parsedFirst.message}`.toLowerCase();
         if (errText.includes('empty_transcript') || errText.includes('no segments')) {
@@ -696,7 +728,7 @@ export const NotesScreen: React.FC = () => {
           : 'Original text kept.';
         showToast('Transcript Enhanced', `${result.changedCount} lines improved. ${suffix}`, 'success');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       enhanceOp.markFailed('Enhancement failed');
       setIsEnhancing(false);
       setEnhanceProgress(null);
@@ -741,8 +773,8 @@ export const NotesScreen: React.FC = () => {
       }
       setEnhanceReview(null);
       showToast('Enhance Reverted', 'Original transcript restored.', 'info');
-    } catch (err: any) {
-      showToast('Revert Failed', err?.message || 'Failed to revert', 'error');
+    } catch (err: unknown) {
+      showToast('Revert Failed', getErrorMessage(err) || 'Failed to revert', 'error');
     }
   };
 
@@ -762,8 +794,8 @@ export const NotesScreen: React.FC = () => {
         api.updateLocalMeetingCache(activeMeeting.id, { transcript: updated });
         showToast('Line Reverted', 'Restored original text.', 'info');
       }
-    } catch (err: any) {
-      showToast('Revert Failed', err?.message || 'Failed to revert line', 'error');
+    } catch (err: unknown) {
+      showToast('Revert Failed', getErrorMessage(err) || 'Failed to revert line', 'error');
     }
   };
 
@@ -778,8 +810,8 @@ export const NotesScreen: React.FC = () => {
       });
       setHasUnsavedChanges(false);
       showToast('Saved', 'Your changes have been saved locally.', 'success');
-    } catch (err: any) {
-      showToast('Save Failed', err?.message || 'Failed to save changes.', 'error');
+    } catch (err: unknown) {
+      showToast('Save Failed', getErrorMessage(err) || 'Failed to save changes.', 'error');
     }
   };
 
@@ -810,7 +842,7 @@ export const NotesScreen: React.FC = () => {
   };
 
   const applyMomEditWithUndo = (
-    nextSummary: any,
+    nextSummary: MOMSummary,
     label: string,
     nextTitle?: string
   ) => {
@@ -1487,8 +1519,8 @@ export const NotesScreen: React.FC = () => {
                                   });
                                   showToast('AI Model Selected', `Active summary model set to ${m.name}`, 'success');
                                   setModelsPopoverOpen(false);
-                                } catch (err: any) {
-                                  showToast('Model Selection Error', err?.message || 'Failed to select model', 'error');
+                                } catch (err: unknown) {
+                                  showToast('Model Selection Error', getErrorMessage(err) || 'Failed to select model', 'error');
                                 }
                               }}
                               className={`flex items-center justify-between px-3 py-2 rounded-xl cursor-pointer transition ${
@@ -1648,8 +1680,8 @@ export const NotesScreen: React.FC = () => {
                           const savedPath = await exportService.exportToMarkdown(activeMeeting);
                           showToast('Markdown Downloaded', `Saved to ${savedPath}`, 'success');
                           sendDesktopNotification('MOM Report Downloaded', `Saved Markdown (.md) to ${savedPath}`);
-                        } catch (err: any) {
-                          showToast('Export Error', err?.message || 'Failed to export Markdown', 'error');
+                        } catch (err: unknown) {
+                          showToast('Export Error', getErrorMessage(err) || 'Failed to export Markdown', 'error');
                         }
                       }}
                       className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
@@ -1670,8 +1702,8 @@ export const NotesScreen: React.FC = () => {
                           const savedPath = await exportService.exportToWord(activeMeeting);
                           showToast('Word Document Downloaded', `Saved to ${savedPath}`, 'success');
                           sendDesktopNotification('MOM Report Downloaded', `Saved Word Document (.doc) to ${savedPath}`);
-                        } catch (err: any) {
-                          showToast('Export Error', err?.message || 'Failed to export Word document', 'error');
+                        } catch (err: unknown) {
+                          showToast('Export Error', getErrorMessage(err) || 'Failed to export Word document', 'error');
                         }
                       }}
                       className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
@@ -1696,8 +1728,8 @@ export const NotesScreen: React.FC = () => {
                           setExportMenuOpen(false);
                           showToast('MOM PDF Report Ready', `Saved vector PDF to ${savedPath}`, 'success');
                           sendDesktopNotification('MOM Report Downloaded', `Saved PDF report to ${savedPath}`);
-                        } catch (err: any) {
-                          showToast('Export Error', err?.message || 'Failed to export PDF', 'error');
+                        } catch (err: unknown) {
+                          showToast('Export Error', getErrorMessage(err) || 'Failed to export PDF', 'error');
                         } finally {
                           setIsExportingPDF(false);
                         }
@@ -1721,7 +1753,7 @@ export const NotesScreen: React.FC = () => {
                         try {
                           exportService.printMeeting(activeMeeting);
                           showToast('Print Dialog Opened', 'Select your printer or choose Save as PDF', 'info');
-                        } catch (err: any) {
+                        } catch (err: unknown) {
                           showToast('Print Unavailable', 'Printing is not available here.', 'info');
                         }
                       }}
@@ -1751,8 +1783,8 @@ export const NotesScreen: React.FC = () => {
                                 bilingualSegments
                               );
                               showToast('Bilingual Transcript Exported', `Saved to ${savedPath}`, 'success');
-                            } catch (err: any) {
-                              showToast('Export Error', err?.message || 'Failed to export bilingual Markdown', 'error');
+                            } catch (err: unknown) {
+                              showToast('Export Error', getErrorMessage(err) || 'Failed to export bilingual Markdown', 'error');
                             }
                           }}
                           className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
@@ -1774,8 +1806,8 @@ export const NotesScreen: React.FC = () => {
                                 bilingualSegments
                               );
                               showToast('SRT Subtitles Exported', `Saved to ${savedPath}`, 'success');
-                            } catch (err: any) {
-                              showToast('Export Error', err?.message || 'Failed to export SRT', 'error');
+                            } catch (err: unknown) {
+                              showToast('Export Error', getErrorMessage(err) || 'Failed to export SRT', 'error');
                             }
                           }}
                           className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
@@ -1797,8 +1829,8 @@ export const NotesScreen: React.FC = () => {
                                 bilingualSegments
                               );
                               showToast('WebVTT Subtitles Exported', `Saved to ${savedPath}`, 'success');
-                            } catch (err: any) {
-                              showToast('Export Error', err?.message || 'Failed to export VTT', 'error');
+                            } catch (err: unknown) {
+                              showToast('Export Error', getErrorMessage(err) || 'Failed to export VTT', 'error');
                             }
                           }}
                           className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-gray-700 dark:text-neutral-200 hover:bg-gray-50 dark:hover:bg-neutral-800 hover:text-blue-600 transition font-medium cursor-pointer"
@@ -2774,6 +2806,7 @@ export const NotesScreen: React.FC = () => {
 
                     {/* 8. Additional Custom Template Sections */}
                     {summary.sectionsData && Object.entries(summary.sectionsData).map(([secName, secVal], sIdx) => {
+                      const sectionItems = Array.isArray(secVal) ? secVal as unknown[] : null;
                       const normKey = secName.toLowerCase();
                       if (
                         normKey.includes('summary') ||
@@ -2785,7 +2818,7 @@ export const NotesScreen: React.FC = () => {
                       ) {
                         return null;
                       }
-                      if (!secVal || (Array.isArray(secVal) && secVal.length === 0)) return null;
+                      if (!secVal || (sectionItems && sectionItems.length === 0)) return null;
                       return (
                         <div key={sIdx} className="space-y-2 group/sec">
                           <div className="flex items-center justify-between">
@@ -2827,9 +2860,9 @@ export const NotesScreen: React.FC = () => {
                               </button>
                             )}
                           </div>
-                          {Array.isArray(secVal) ? (
+                          {sectionItems ? (
                             <ul className="list-disc pl-5 space-y-1.5 text-[14px] text-[#374151]">
-                              {secVal.map((item: any, iIdx: number) => (
+                              {sectionItems.map((item, iIdx) => (
                                 <li key={iIdx} className="leading-relaxed group/row">
                                   <div className="flex items-start justify-between gap-2">
                                     <span className="flex-1">

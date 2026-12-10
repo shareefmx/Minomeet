@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { RefreshCw, Globe, Loader2, AlertCircle, CheckCircle2, X, Cpu } from 'lucide-react';
 import {
@@ -228,9 +229,9 @@ export function RetranscribeDialog({
         model: selectedModelDetails?.name || null,
         provider: selectedModelDetails?.provider || null,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       setIsProcessing(false);
-      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err));
+      const errorMsg = typeof err === 'string' ? err : (getErrorMessage(err) || String(err));
       setError(errorMsg);
 
       await Analytics.trackError('enhance_transcript_failed', errorMsg);
@@ -337,7 +338,7 @@ export function RetranscribeDialog({
                   <span className="text-sm font-medium">Language</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Language selection isn't supported for Parakeet. It always uses automatic detection.
+                  Language selection isn&apos;t supported for Parakeet. It always uses automatic detection.
                 </p>
               </div>
             )

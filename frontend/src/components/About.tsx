@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState } from "react";
 import { invoke } from '@tauri-apps/api/core';
 import Image from 'next/image';
@@ -37,9 +38,9 @@ export function About() {
             } else {
                 toast.success('You are running the latest version of Minomeet AI');
             }
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error('Failed to check for updates:', error);
-            toast.error('Failed to check for updates: ' + (error.message || 'Unknown error'));
+            toast.error('Failed to check for updates: ' + (getErrorMessage(error) || 'Unknown error'));
         } finally {
             setIsChecking(false);
         }

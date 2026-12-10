@@ -27,14 +27,24 @@ import {
 const isTauri = (): boolean =>
   typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 
-async function invokeCmd<T>(cmd: string, args?: Record<string, any>): Promise<T> {
-  const w = window as any;
-  if (w?.__TAURI_INTERNALS__?.invoke) {
-    return w.__TAURI_INTERNALS__.invoke(cmd, args);
+type TauriInvoke = <T = unknown>(command: string, args?: Record<string, unknown>) => Promise<T>;
+type TauriWindow = Window & {
+  __TAURI_INTERNALS__?: { invoke?: TauriInvoke };
+  __TAURI__?: { core?: { invoke?: TauriInvoke } };
+};
+
+async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const tauriWindow = typeof window !== 'undefined' ? window as TauriWindow : undefined;
+  const internalsInvoke = tauriWindow?.__TAURI_INTERNALS__?.invoke;
+  if (typeof internalsInvoke === 'function') {
+    return internalsInvoke<T>(cmd, args);
   }
-  if (w?.__TAURI__?.core?.invoke) {
-    return w.__TAURI__.core.invoke(cmd, args);
+
+  const globalInvoke = tauriWindow?.__TAURI__?.core?.invoke;
+  if (typeof globalInvoke === 'function') {
+    return globalInvoke<T>(cmd, args);
   }
+
   throw new Error(`Tauri runtime unavailable for ${cmd}`);
 }
 

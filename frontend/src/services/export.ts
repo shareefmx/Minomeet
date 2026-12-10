@@ -17,7 +17,7 @@ function isTauri(): boolean {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 }
 
-function escapeHtml(str: any): string {
+function escapeHtml(str: unknown): string {
   if (str === null || str === undefined) return '';
   return String(str)
     .replace(/&/g, '&amp;')
@@ -242,7 +242,8 @@ export const exportService = {
    * Browser file download fallback for binary bytes.
    */
   downloadBinary(bytes: Uint8Array, filename: string, mimeType: string) {
-    const blob = new Blob([bytes as any], { type: mimeType });
+    const copy = Uint8Array.from(bytes);
+    const blob = new Blob([copy.buffer as ArrayBuffer], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;

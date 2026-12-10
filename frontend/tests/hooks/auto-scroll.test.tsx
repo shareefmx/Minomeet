@@ -7,7 +7,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { useAutoScroll } from '../../src/hooks/useAutoScroll';
 
-type Segment = { id: string };
+type Segment = { id: string; timestamp: number; text: string };
+const segment = (id: string): Segment => ({ id, timestamp: 0, text: 'transcript' });
 type ScrollElement = {
   scrollTop: number;
   scrollHeight: number;
@@ -113,15 +114,15 @@ describe('useAutoScroll', () => {
 
   it('scrolls on new live segments only while unpaused and near the bottom', async () => {
     mount({ segments: [], isRecording: true }, 300);
-    await update({ segments: [{ id: 'first' }], isRecording: true });
+    await update({ segments: [segment('first')], isRecording: true });
     expect(element.scrollTop).toBe(500);
 
     element.scrollTop = 80;
-    await update({ segments: [{ id: 'first' }, { id: 'second' }], isRecording: true });
+    await update({ segments: [segment('first'), segment('second')], isRecording: true });
     expect(element.scrollTop).toBe(80);
 
     element.scrollTop = 300;
-    await update({ segments: [{ id: 'first' }, { id: 'second' }, { id: 'third' }], isRecording: true, isPaused: true });
+    await update({ segments: [segment('first'), segment('second'), segment('third')], isRecording: true, isPaused: true });
     expect(element.scrollTop).toBe(300);
   });
 
@@ -132,9 +133,9 @@ describe('useAutoScroll', () => {
       scrollToOffset: (offset: number, options: { align: string }) => offsets.push([offset, options]),
       scrollToIndex: () => undefined,
     };
-    const segments = Array.from({ length: 10 }, (_, index) => ({ id: String(index) }));
+    const segments = Array.from({ length: 10 }, (_, index) => segment(String(index)));
     mount({ segments, isRecording: true, virtualizer, virtualizationThreshold: 10 }, 300);
-    await update({ segments: [...segments, { id: '10' }], isRecording: true, virtualizer, virtualizationThreshold: 10 });
+    await update({ segments: [...segments, segment('10')], isRecording: true, virtualizer, virtualizationThreshold: 10 });
     expect(offsets).toEqual([[1900, { align: 'end' }]]);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
     expect(element.scrollTop).toBe(500);
@@ -149,7 +150,7 @@ describe('useAutoScroll', () => {
       value: { getElementById: (id: string) => { scrolledId = id; return { scrollIntoView }; } },
     });
     try {
-      const segments = [{ id: 'a' }, { id: 'b' }];
+      const segments = [segment('a'), segment('b')];
       mount({ segments });
       await update({ segments, activeSegmentId: 'b' });
       expect(scrolledId as string | null).toBe('segment-b');
@@ -160,7 +161,7 @@ describe('useAutoScroll', () => {
         scrollToOffset: () => undefined,
         scrollToIndex: (index: number, options: { align: string; behavior: string }) => indexes.push([index, options]),
       };
-      const long = Array.from({ length: 12 }, (_, index) => ({ id: `s${index}` }));
+      const long = Array.from({ length: 12 }, (_, index) => segment(`s${index}`));
       await update({ segments: long, activeSegmentId: 's8', virtualizer });
       expect(indexes).toEqual([[8, { align: 'center', behavior: 'smooth' }]]);
       await update({ segments: long, activeSegmentId: 'missing', virtualizer });
@@ -173,7 +174,7 @@ describe('useAutoScroll', () => {
 
   it('does not auto-scroll when explicitly disabled', async () => {
     mount({ segments: [], isRecording: true, disableAutoScroll: true }, 45);
-    await update({ segments: [{ id: 'new' }], isRecording: true, disableAutoScroll: true });
+    await update({ segments: [segment('new')], isRecording: true, disableAutoScroll: true });
     expect(element.scrollTop).toBe(45);
   });
 });

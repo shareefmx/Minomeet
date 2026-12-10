@@ -9,12 +9,12 @@ import {
   FormDescription,
 } from '@/components/ui/form';
 import { Switch } from '@/components/ui/switch';
-import { Control } from 'react-hook-form'; // Import Control type
+import type { Control, FieldValues, Path } from 'react-hook-form';
 
-type IInpuItemProps = {
-  name: string;
+type IInpuItemProps<TFieldValues extends FieldValues> = {
+  name: Path<TFieldValues>;
   placeholder?: string;
-  control: Control<any>; // Add control prop of type Control
+  control: Control<TFieldValues>;
   label?: string;
   value?: string | number;
   formStyle?: string;
@@ -27,14 +27,14 @@ type IInpuItemProps = {
   isFormDescription?: boolean;
 };
 
-export const SwitchInput = ({
+export const SwitchInput = <TFieldValues extends FieldValues,>({
   control,
   label,
   description,
   name,
   isFormDescription = true,
   formStyle,
-}: IInpuItemProps) => {
+}: IInpuItemProps<TFieldValues>) => {
   return (
     <FormField
       control={control}

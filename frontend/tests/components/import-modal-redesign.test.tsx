@@ -28,7 +28,7 @@ describe('Import Recording Pipeline & Modal Redesign Tests', () => {
     });
 
     it('api.ts getMeeting preserves summary object from backend', () => {
-      expect(apiContent).toContain('summary: m.summary');
+      expect(apiContent).toContain('summary: parseMOMSummary(m.summary)');
     });
 
     it('Rust backend saves meeting, transcripts and summary in atomic transaction', () => {

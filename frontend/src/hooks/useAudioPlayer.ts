@@ -4,6 +4,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 
+type AudioWindow = Window & { webkitAudioContext?: typeof AudioContext };
+
 export const useAudioPlayer = (audioPath: string | null) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -20,7 +22,7 @@ export const useAudioPlayer = (audioPath: string | null) => {
     try {
       if (!audioRef.current) {
         console.log('Creating new AudioContext');
-        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+        const AudioContextClass = window.AudioContext || (window as AudioWindow).webkitAudioContext;
         audioRef.current = new AudioContextClass();
         console.log('AudioContext created:', {
           state: audioRef.current.state,

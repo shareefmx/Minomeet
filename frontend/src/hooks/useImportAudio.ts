@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
@@ -181,9 +182,9 @@ export function useImportAudio({
         setStatus('idle');
         return null;
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setStatus('error');
-      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to validate file');
+      const errorMsg = typeof err === 'string' ? err : (getErrorMessage(err) || String(err) || 'Failed to validate file');
       setError(errorMsg);
       onErrorRef.current?.(errorMsg);
       return null;
@@ -200,9 +201,9 @@ export function useImportAudio({
       setFileInfo(result);
       setStatus('idle');
       return result;
-    } catch (err: any) {
+    } catch (err: unknown) {
       setStatus('error');
-      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to validate file');
+      const errorMsg = typeof err === 'string' ? err : (getErrorMessage(err) || String(err) || 'Failed to validate file');
       setError(errorMsg);
       onErrorRef.current?.(errorMsg);
       return null;
@@ -241,9 +242,9 @@ export function useImportAudio({
           model: model || null,
           provider: provider || null,
         });
-      } catch (err: any) {
+      } catch (err: unknown) {
         setStatus('error');
-        const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to start import');
+        const errorMsg = typeof err === 'string' ? err : (getErrorMessage(err) || String(err) || 'Failed to start import');
         setError(errorMsg);
 
         await Analytics.trackError('import_audio_failed', errorMsg);
@@ -261,7 +262,7 @@ export function useImportAudio({
       await invoke('cancel_import_command');
       setStatus('idle');
       setProgress(null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to cancel import:', err);
     }
   }, []);

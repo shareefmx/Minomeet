@@ -3,10 +3,11 @@
 
 import { useRef, useState, useEffect, useCallback, RefObject } from "react";
 import { Virtualizer } from "@tanstack/react-virtual";
+import { TranscriptSegmentData } from "@/types";
 
 interface UseAutoScrollProps {
     scrollRef: RefObject<HTMLDivElement | null>;
-    segments: any[];
+    segments: TranscriptSegmentData[];
     isRecording: boolean;
     isPaused: boolean;
     activeSegmentId?: string;
@@ -185,7 +186,7 @@ export function useAutoScroll({
             isProgrammaticScrollRef.current = true;
 
             if (useVirtualization && virtualizer) {
-                const index = segments.findIndex((s: any) => s.id === activeSegmentId);
+                const index = segments.findIndex((segment) => segment.id === activeSegmentId);
                 if (index >= 0) {
                     virtualizer.scrollToIndex(index, { align: "center", behavior: "smooth" });
                 }

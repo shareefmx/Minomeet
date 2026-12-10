@@ -363,35 +363,61 @@ export const DEFAULT_MOM_TEMPLATES: MOMTemplate[] = [...BUILT_IN_TEMPLATES];
 /**
  * Normalizes template sections into strongly typed objects: { id, title, type }
  */
-export function normalizeSections(sections?: (MOMTemplateSection | string)[]): MOMTemplateSection[] {
-  if (!Array.isArray(sections)) return [];
-  return sections.map((sec, idx) => {
-    if (typeof sec === 'string') {
-      const title = sec.trim();
-      const lower = title.toLowerCase();
-      let type: 'text' | 'bullets' | 'table' = 'text';
-      let columns: string[] | undefined;
-      if (lower.includes('table') || lower.includes('matrix') || lower.includes('action') || lower.includes('task') || lower.includes('deliverable')) {
-        type = 'table';
-        columns = ['Owner', 'Task', 'Due Date', 'Status'];
-      } else if (lower.includes('decision') || lower.includes('highlight') || lower.includes('step') || lower.includes('bullet') || lower.includes('finding')) {
-        type = 'bullets';
-      }
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `section-${idx + 1}`;
-      return { id: slug, title, name: title, type, columns };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSectionType(value: unknown): value is MOMTemplateSection['type'] {
+  return value === 'text' || value === 'bullets' || value === 'table' || value === 'numbered';
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item): item is string => typeof item === 'string');
+}
+
+function normalizeSection(section: unknown, idx: number): MOMTemplateSection | null {
+  if (typeof section === 'string') {
+    const title = section.trim();
+    const lower = title.toLowerCase();
+    let type: 'text' | 'bullets' | 'table' = 'text';
+    let columns: string[] | undefined;
+    if (lower.includes('table') || lower.includes('matrix') || lower.includes('action') || lower.includes('task') || lower.includes('deliverable')) {
+      type = 'table';
+      columns = ['Owner', 'Task', 'Due Date', 'Status'];
+    } else if (lower.includes('decision') || lower.includes('highlight') || lower.includes('step') || lower.includes('bullet') || lower.includes('finding')) {
+      type = 'bullets';
     }
-    const title = sec.title || (sec as any).name || `Section ${idx + 1}`;
-    const name = (sec as any).name || sec.title || title;
-    const id = sec.id || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `section-${idx + 1}`;
-    return {
-      ...sec,
-      id,
-      title,
-      name,
-      type: sec.type || 'text',
-      columns: (sec as any).columns || (sec.type === 'table' ? ['Owner', 'Task', 'Due Date', 'Status'] : undefined)
-    };
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `section-${idx + 1}`;
+    return { id: slug, title, name: title, type, columns };
+  }
+  if (!isRecord(section)) return null;
+
+  const title = (typeof section.title === 'string' && section.title) ||
+    (typeof section.name === 'string' && section.name) || `Section ${idx + 1}`;
+  const name = (typeof section.name === 'string' && section.name) ||
+    (typeof section.title === 'string' && section.title) || title;
+  const id = (typeof section.id === 'string' && section.id) ||
+    title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `section-${idx + 1}`;
+  const columns = isStringArray(section.columns) ? section.columns : undefined;
+  return {
+    id,
+    title,
+    name,
+    type: isSectionType(section.type) ? section.type : 'text',
+    columns: columns || (section.type === 'table' ? ['Owner', 'Task', 'Due Date', 'Status'] : undefined)
+  };
+}
+
+export function normalizeSections(sections?: unknown): MOMTemplateSection[] {
+  if (!Array.isArray(sections)) return [];
+
+  const normalizedSections: MOMTemplateSection[] = [];
+  const rawSections: unknown[] = sections;
+  rawSections.forEach((section, index) => {
+    const normalizedSection = normalizeSection(section, index);
+    if (normalizedSection) normalizedSections.push(normalizedSection);
   });
+  return normalizedSections;
 }
 
 /**
@@ -408,14 +434,14 @@ export function isBuiltInTemplateId(id?: string): boolean {
  * 2. Stale or duplicated legacy built-in copies are pruned.
  * 3. Genuinely user-created custom templates are preserved.
  */
-export function migrateTemplates(storedList: any[] = []): MOMTemplate[] {
+export function migrateTemplates(storedList: unknown[] = []): MOMTemplate[] {
   const customTemplates: MOMTemplate[] = [];
   const seenIds = new Set<string>(BUILT_IN_TEMPLATE_IDS);
   const builtInNames = new Set<string>(BUILT_IN_TEMPLATES.map(b => b.name.toLowerCase()));
 
   if (Array.isArray(storedList)) {
     for (const item of storedList) {
-      if (!item || !item.id) continue;
+      if (!isRecord(item) || !item.id) continue;
       const id = String(item.id);
       const name = String(item.name || '').trim().toLowerCase();
 
@@ -426,10 +452,24 @@ export function migrateTemplates(storedList: any[] = []): MOMTemplate[] {
       if (!seenIds.has(id)) {
         seenIds.add(id);
         customTemplates.push({
-          ...item,
+          id,
+          name: String(item.name || ''),
+          category: String(item.category || ''),
+          description: String(item.description || ''),
+          promptInstructions: String(item.promptInstructions || ''),
+          sections: normalizeSections(item.sections),
+          icon: typeof item.icon === 'string' ? item.icon : undefined,
+          accentColor: typeof item.accentColor === 'string' ? item.accentColor : undefined,
+          tableColumns: isStringArray(item.tableColumns) ? item.tableColumns : undefined,
+          actionItemsColumns: isStringArray(item.actionItemsColumns) ? item.actionItemsColumns : undefined,
+          sampleDocument: typeof item.sampleDocument === 'string' || isRecord(item.sampleDocument)
+            ? item.sampleDocument
+            : undefined,
+          isDefault: typeof item.isDefault === 'boolean' ? item.isDefault : undefined,
+          createdAt: typeof item.createdAt === 'string' ? item.createdAt : undefined,
+          updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
           isBuiltIn: false,
           isSystem: false,
-          sections: normalizeSections(item.sections || [])
         });
       }
     }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import {
@@ -103,8 +104,8 @@ export const RecordingScreen: React.FC = () => {
         setIsPaused(true);
         showToast('Recording Paused', '', 'info');
       }
-    } catch (e: any) {
-      showToast('Pause Error', e?.message || String(e), 'error');
+    } catch (e: unknown) {
+      showToast('Pause Error', getErrorMessage(e) || String(e), 'error');
     }
   };
 

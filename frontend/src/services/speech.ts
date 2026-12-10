@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import { TranscriptLine, AudioSourceType, AUDIO_CAPTURE_MODES } from '../types/meeting';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
@@ -47,6 +48,129 @@ export interface TauriTranscriptUpdate {
   replaced?: boolean;
 }
 
+interface SpeechRecognitionAlternativeLike {
+  readonly transcript: string;
+}
+
+interface SpeechRecognitionResultLike extends ArrayLike<SpeechRecognitionAlternativeLike> {
+  readonly isFinal: boolean;
+}
+
+interface SpeechRecognitionResultEventLike {
+  readonly resultIndex: number;
+  readonly results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionResultEventLike) => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+interface SpeechRecognitionConstructorLike {
+  new (): SpeechRecognitionLike;
+}
+
+interface SpeechRecognitionWindow extends Window {
+  SpeechRecognition?: SpeechRecognitionConstructorLike;
+  webkitSpeechRecognition?: SpeechRecognitionConstructorLike;
+}
+
+type TauriTranscriptEvent = Pick<TauriTranscriptUpdate, 'text'> & Partial<Omit<TauriTranscriptUpdate, 'text'>>;
+type TauriSegmentOpenEvent = Pick<TauriSegmentOpen, 'segment_id'> & Partial<Omit<TauriSegmentOpen, 'segment_id'>>;
+
+interface TauriAudioLevels {
+  mic_level?: number;
+  system_level?: number;
+}
+
+interface RecordingSavedEvent {
+  meeting_folder: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isOptionalFieldOfType(
+  value: Record<string, unknown>,
+  key: string,
+  type: 'string' | 'number' | 'boolean'
+): boolean {
+  return value[key] === undefined || typeof value[key] === type;
+}
+
+function isTauriTranscriptEvent(value: unknown): value is TauriTranscriptEvent {
+  if (!isRecord(value) || typeof value.text !== 'string') return false;
+
+  const stringFields = ['timestamp', 'source', 'segment_id', 'speaker_tag', 'close_reason'];
+  const numberFields = [
+    'sequence_id', 'chunk_start_time', 'confidence', 'audio_start_time', 'audio_end_time',
+    'duration', 'start_ms', 'end_ms', 'latency_ms',
+  ];
+  const booleanFields = ['is_partial', 'replaced'];
+
+  return stringFields.every(key => isOptionalFieldOfType(value, key, 'string')) &&
+    numberFields.every(key => isOptionalFieldOfType(value, key, 'number')) &&
+    booleanFields.every(key => isOptionalFieldOfType(value, key, 'boolean'));
+}
+
+function isTauriSegmentOpenEvent(value: unknown): value is TauriSegmentOpenEvent {
+  return isRecord(value) &&
+    typeof value.segment_id === 'string' &&
+    value.segment_id.length > 0 &&
+    isOptionalFieldOfType(value, 'sequence_id', 'number') &&
+    isOptionalFieldOfType(value, 'start_ms', 'number') &&
+    isOptionalFieldOfType(value, 'speaker_tag', 'string') &&
+    isOptionalFieldOfType(value, 'display_time', 'string');
+}
+
+function isTauriAudioLevels(value: unknown): value is TauriAudioLevels {
+  return isRecord(value) &&
+    isOptionalFieldOfType(value, 'mic_level', 'number') &&
+    isOptionalFieldOfType(value, 'system_level', 'number');
+}
+
+function isRecordingSavedEvent(value: unknown): value is RecordingSavedEvent {
+  return isRecord(value) && typeof value.meeting_folder === 'string';
+}
+
+function isSpeechRecognitionResultEvent(value: unknown): value is SpeechRecognitionResultEventLike {
+  if (!isRecord(value) || typeof value.resultIndex !== 'number' ||
+    !Number.isInteger(value.resultIndex) || value.resultIndex < 0) {
+    return false;
+  }
+
+  const results = value.results;
+  if (typeof results !== 'object' || results === null || !('length' in results)) return false;
+  const resultCount = Reflect.get(results, 'length') as unknown;
+  if (typeof resultCount !== 'number' || !Number.isInteger(resultCount) || resultCount < 0) return false;
+
+  for (let i = 0; i < resultCount; i++) {
+    const result: unknown = Reflect.get(results, i);
+    if (typeof result !== 'object' || result === null) return false;
+    const isFinal: unknown = Reflect.get(result, 'isFinal');
+    const alternativeCount: unknown = Reflect.get(result, 'length');
+    if (typeof isFinal !== 'boolean' || typeof alternativeCount !== 'number' ||
+      !Number.isInteger(alternativeCount) || alternativeCount < 1) {
+      return false;
+    }
+
+    for (let j = 0; j < alternativeCount; j++) {
+      const alternative: unknown = Reflect.get(result, j);
+      if (typeof alternative !== 'object' || alternative === null ||
+        typeof Reflect.get(alternative, 'transcript') !== 'string') {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 }
@@ -80,6 +204,8 @@ export class SpeechCaptureService {
   private isPaused = false;
   private isTauri = false;
   private audioChunks: Blob[] = [];
+  private recognition: SpeechRecognitionLike | null = null;
+  public lastRecordingFolder: string | null = null;
 
   constructor() {
     this.isTauri = isTauriEnvironment();
@@ -149,11 +275,11 @@ export class SpeechCaptureService {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
     }
-    if ((this as any).recognition) {
+    if (this.recognition) {
       try {
-        (this as any).recognition.stop();
-      } catch (e) {}
-      (this as any).recognition = null;
+        this.recognition.stop();
+      } catch {}
+      this.recognition = null;
     }
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
       try {
@@ -203,8 +329,8 @@ export class SpeechCaptureService {
 
         this.cleanupListeners();
 
-        const dispatchFinal = (update: TauriTranscriptUpdate) => {
-          if (!update || !update.text || !update.text.trim()) return;
+        const dispatchFinal = (update: TauriTranscriptEvent) => {
+          if (!update.text || !update.text.trim()) return;
           const seq = update.sequence_id ?? 0;
           const segId = update.segment_id || `seg_${seq || Date.now()}`;
           const startMs =
@@ -232,9 +358,9 @@ export class SpeechCaptureService {
           onInterimText?.('');
         };
 
-        this.unlistenSegmentOpen = await listen<TauriSegmentOpen>('segment-open', (event) => {
+        this.unlistenSegmentOpen = await listen<unknown>('segment-open', (event) => {
           const payload = event.payload;
-          if (!payload || !payload.segment_id) return;
+          if (!isTauriSegmentOpenEvent(payload)) return;
           onInterimText?.('...', {
             segmentId: payload.segment_id,
             sequenceId: payload.sequence_id,
@@ -243,9 +369,9 @@ export class SpeechCaptureService {
           });
         });
 
-        this.unlistenSegmentPartial = await listen<TauriTranscriptUpdate>('segment-partial', (event) => {
+        this.unlistenSegmentPartial = await listen<unknown>('segment-partial', (event) => {
           const update = event.payload;
-          if (!update || !update.text || !update.text.trim()) return;
+          if (!isTauriTranscriptEvent(update) || !update.text.trim()) return;
           const startMs =
             typeof update.start_ms === 'number'
               ? update.start_ms
@@ -258,14 +384,14 @@ export class SpeechCaptureService {
           });
         });
 
-        this.unlistenSegmentFinal = await listen<TauriTranscriptUpdate>('segment-final', (event) => {
-          dispatchFinal(event.payload);
+        this.unlistenSegmentFinal = await listen<unknown>('segment-final', (event) => {
+          if (isTauriTranscriptEvent(event.payload)) dispatchFinal(event.payload);
         });
 
         // Compatibility fallback listener for transcript-update events (reducer dedupes by segmentId/sequenceId)
-        this.unlistenTranscript = await listen<TauriTranscriptUpdate>('transcript-update', (event) => {
+        this.unlistenTranscript = await listen<unknown>('transcript-update', (event) => {
           const update = event.payload;
-          if (!update || !update.text || !update.text.trim()) return;
+          if (!isTauriTranscriptEvent(update) || !update.text.trim()) return;
           if (update.is_partial) {
             const startMs =
               typeof update.start_ms === 'number'
@@ -285,8 +411,8 @@ export class SpeechCaptureService {
         // Listen to native audio levels from Rust audio engine
         if (this.unlistenLevels) this.unlistenLevels();
         if (onVolumeChange) {
-          this.unlistenLevels = await listen<{ mic_level?: number; system_level?: number }>('audio-levels', (event) => {
-            if (event.payload) {
+          this.unlistenLevels = await listen<unknown>('audio-levels', (event) => {
+            if (isTauriAudioLevels(event.payload)) {
               const mic = event.payload.mic_level || 0;
               const sys = event.payload.system_level || 0;
               const level = Math.max(mic, sys);
@@ -326,11 +452,11 @@ export class SpeechCaptureService {
         }
 
         return { success: true, hasSystemAudio: true };
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.cleanupListeners();
         this.cleanupWebAudio();
         console.error('[SpeechService] Tauri native recording call failed:', err);
-        throw new Error(typeof err === 'string' ? err : err?.message || 'Could not start native audio capture');
+        throw new Error(typeof err === 'string' ? err : getErrorMessage(err) || 'Could not start native audio capture');
       }
     }
 
@@ -369,14 +495,16 @@ export class SpeechCaptureService {
       this.mediaRecorder.start(1000);
 
       // Web Speech API fallback if available in browser
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (SpeechRecognition) {
+      const speechWindow = window as SpeechRecognitionWindow;
+      const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+      if (typeof SpeechRecognition === 'function') {
         const recognition = new SpeechRecognition();
         recognition.continuous = true;
         recognition.interimResults = true;
         recognition.lang = 'en-US';
 
-        recognition.onresult = (event: any) => {
+        recognition.onresult = (event) => {
+          if (!isSpeechRecognitionResultEvent(event)) return;
           let interim = '';
           for (let i = event.resultIndex; i < event.results.length; ++i) {
             const transcript = event.results[i][0].transcript;
@@ -398,16 +526,16 @@ export class SpeechCaptureService {
 
         try {
           recognition.start();
-          (this as any).recognition = recognition;
+          this.recognition = recognition;
         } catch (e) {
           console.warn('[SpeechService] WebSpeech recognition start warning:', e);
         }
       }
 
       return { success: true, hasSystemAudio: false };
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[SpeechService] Failed to start microphone capture:', err);
-      throw new Error(`Microphone permission or hardware error: ${err.message || 'Could not access audio device'}`);
+      throw new Error(`Microphone permission or hardware error: ${getErrorMessage(err) || 'Could not access audio device'}`);
     }
   }
 
@@ -418,8 +546,8 @@ export class SpeechCaptureService {
     if (!onVolumeChange) return;
 
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (typeof AudioCtx !== 'function') return;
 
       this.audioContext = new AudioCtx();
       this.analyser = this.audioContext.createAnalyser();
@@ -516,15 +644,14 @@ export class SpeechCaptureService {
     }
 
     // Stop native Tauri recording while keeping transcript listeners active until drain completes
-    (this as any).lastRecordingFolder = null;
+    this.lastRecordingFolder = null;
     if (this.isTauri) {
       let unlistenSaved: (() => void) | null = null;
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        unlistenSaved = await listen<any>('recording-saved', (event) => {
-          const folder = event?.payload?.meeting_folder;
-          if (typeof folder === 'string' && folder.trim()) {
-            (this as any).lastRecordingFolder = folder.trim();
+        unlistenSaved = await listen<unknown>('recording-saved', (event) => {
+          if (isRecordingSavedEvent(event.payload) && event.payload.meeting_folder.trim()) {
+            this.lastRecordingFolder = event.payload.meeting_folder.trim();
           }
         });
       } catch {}

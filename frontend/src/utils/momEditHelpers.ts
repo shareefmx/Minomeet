@@ -22,12 +22,12 @@ export function splitSentences(paragraph: string): string[] {
 }
 
 function clearMatchingSectionDataKeys(
-  sectionsData: Record<string, any> | undefined,
+  sectionsData: Record<string, unknown> | undefined,
   patterns: string[],
-  value: any = undefined
-): Record<string, any> | undefined {
+  value: unknown = undefined
+): Record<string, unknown> | undefined {
   if (!sectionsData) return undefined;
-  const next: Record<string, any> = { ...sectionsData };
+  const next: Record<string, unknown> = { ...sectionsData };
   for (const k of Object.keys(next)) {
     const kl = k.toLowerCase();
     if (patterns.some((p) => kl.includes(p))) {

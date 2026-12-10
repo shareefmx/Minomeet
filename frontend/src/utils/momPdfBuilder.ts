@@ -7,6 +7,27 @@ import { Meeting, MOMTemplate } from '../types/meeting';
 import { BUILT_IN_TEMPLATES, normalizeSections } from './momTemplates';
 import { resolveDocumentData } from './momDocumentRenderer';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+function asArray(value: unknown): unknown[] | undefined {
+  return Array.isArray(value) ? value as unknown[] : undefined;
+}
+
+function getLastAutoTableY(doc: jsPDF): number {
+  // jspdf-autotable adds this property after rendering a table.
+  const finalY = (doc as jsPDF & { lastAutoTable?: { finalY?: unknown } }).lastAutoTable?.finalY;
+  if (typeof finalY !== 'number' || !Number.isFinite(finalY)) {
+    throw new Error('PDF table renderer did not report its final vertical position.');
+  }
+  return finalY;
+}
+
 export interface MomPdfBuildResult {
   doc: jsPDF;
   hasUnsupportedUnicode: boolean;
@@ -205,7 +226,7 @@ export async function buildMomPdfDocument(
       }
     });
 
-    currentY = (doc as any).lastAutoTable.finalY + 8;
+    currentY = getLastAutoTableY(doc) + 8;
   }
 
   // 7. Agenda Topics
@@ -233,15 +254,16 @@ export async function buildMomPdfDocument(
 
   // 8. Template-Driven Dynamic Sections (Excluding raw transcript)
   for (const sec of sections) {
-    const secName = sec.title || (sec as any).name || '';
+    const secName = sec.title || sec.name || '';
     if (secName.toLowerCase().includes('transcript')) {
       continue; // Transcript is strictly excluded from MOM report
     }
 
     const nameLower = secName.toLowerCase();
-    let rawVal = docData.sections[secName] ||
-      ((sec as any).name ? docData.sections[(sec as any).name] : '') ||
+    let rawVal: unknown = docData.sections[secName] ||
+      (sec.name ? docData.sections[sec.name] : '') ||
       (sec.id ? docData.sections[sec.id] : '') || '';
+    let items = asArray(rawVal);
 
     // Fuzzy section match
     if (!rawVal || (Array.isArray(rawVal) && rawVal.length === 0)) {
@@ -256,11 +278,12 @@ export async function buildMomPdfDocument(
       });
       if (matchedKey && docData.sections[matchedKey]) {
         rawVal = docData.sections[matchedKey];
+        items = asArray(rawVal);
       }
     }
 
-    const hasTable = Array.isArray(rawVal) && rawVal.length > 0 && typeof rawVal[0] === 'object' && rawVal[0] !== null;
-    const hasList = Array.isArray(rawVal) && rawVal.length > 0 && !hasTable;
+    const hasTable = Boolean(items && items.length > 0 && isRecord(items[0]));
+    const hasList = Boolean(items && items.length > 0 && !hasTable);
     const hasPara = typeof rawVal === 'string' && rawVal.trim().length > 0;
     if (!hasTable && !hasList && !hasPara) {
       continue;
@@ -284,10 +307,11 @@ export async function buildMomPdfDocument(
         ? sec.columns
         : ['Owner', 'Task / Deliverable', 'Due Date', 'Status'];
 
-      const tableRows = rawVal.map((row: any) => {
+      const tableRows = (items || []).map((row: unknown) => {
+        const rowData = asRecord(row);
         return cols.map(c => {
           const cLower = c.toLowerCase();
-          const cellKey = Object.keys(row).find(k => {
+          const cellKey = Object.keys(rowData).find(k => {
             const kl = k.toLowerCase();
             return kl === cLower ||
               (cLower.includes('task') && kl.includes('task')) ||
@@ -295,7 +319,7 @@ export async function buildMomPdfDocument(
               (cLower.includes('due') && kl.includes('due')) ||
               (cLower.includes('status') && (kl.includes('status') || kl.includes('completed')));
           }) || c;
-          let val = row[cellKey] ?? row[c] ?? '';
+          let val = rowData[cellKey] ?? rowData[c] ?? '';
           if (typeof val === 'boolean') {
             val = val ? 'Completed' : 'Pending';
           }
@@ -325,16 +349,16 @@ export async function buildMomPdfDocument(
         }
       });
 
-      currentY = (doc as any).lastAutoTable.finalY + 8;
+      currentY = getLastAutoTableY(doc) + 8;
     }
     // B. List / Bullets Section (e.g. Decisions, Highlights, Next Steps)
-    else if (Array.isArray(rawVal) && rawVal.length > 0) {
+    else if (items && items.length > 0) {
       const isDecision = secName.toLowerCase().includes('decision');
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(51, 65, 85);
 
-      rawVal.forEach((item, idx) => {
+      items.forEach((item, idx) => {
         ensureSpace(7);
         const prefix = isDecision ? `[D-${String(idx + 1).padStart(2, '0')}] ` : '• ';
         const textStr = String(item).replace(/^\[D-\d+\]\s*/, '');

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   X,
@@ -221,8 +222,8 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
     try {
       await interpreterService.downloadParakeetModel();
       await refreshRuntimeState();
-    } catch (e: any) {
-      setErrorMsg(e?.message || String(e));
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || String(e));
     }
   };
 
@@ -234,8 +235,8 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
         defaultAi?.builtinLocalModel || 'qwen3.5:4b'
       );
       await refreshRuntimeState();
-    } catch (e: any) {
-      setErrorMsg(e?.message || String(e));
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || String(e));
     } finally {
       setIsDownloadingBuiltin(false);
     }
@@ -252,8 +253,8 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
         speed: config.voiceSpeed,
         pitch: config.voicePitch,
       });
-    } catch (e: any) {
-      setErrorMsg(e?.message || String(e));
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || String(e));
     } finally {
       setIsPreviewingVoice(false);
     }
@@ -279,8 +280,8 @@ export const InterpreterConfigModal: React.FC<InterpreterConfigModalProps> = ({
       await interpreterService.saveSettings(sanitized);
       await onStart(sanitized);
       onClose();
-    } catch (e: any) {
-      setErrorMsg(e?.message || String(e));
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || String(e));
     } finally {
       setIsStarting(false);
     }

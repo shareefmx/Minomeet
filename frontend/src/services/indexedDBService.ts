@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { TranscriptUpdate } from '@/types';
+
 /**
  * IndexedDB Service for Transcript Recovery
  * Provides browser-based persistence for meeting transcripts and metadata
@@ -24,12 +26,15 @@ export interface StoredTranscript {
   text: string;               // Transcript text
   timestamp: string;          // ISO 8601 timestamp
   confidence: number;         // Whisper confidence score
-  sequenceId: number;         // Sequence number for ordering
+  sequenceId?: number;        // Sequence number for ordering in older records
+  sequence_id?: number;       // Sequence number from the transcript update event
   storedAt: number;           // Unix timestamp when saved
+  source?: string;            // Transcript source from the update event
+  chunk_start_time?: number;  // Legacy chunk start time in seconds
+  is_partial?: boolean;       // Whether the segment is still being streamed
   audio_start_time?: number;  // Recording-relative start time in seconds
   audio_end_time?: number;    // Recording-relative end time in seconds
   duration?: number;          // Duration in seconds
-  [key: string]: any;         // Allow additional fields from TranscriptUpdate
 }
 
 class IndexedDBService {
@@ -230,7 +235,7 @@ class IndexedDBService {
   /**
    * Save a transcript segment
    */
-  async saveTranscript(meetingId: string, transcript: any): Promise<void> {
+  async saveTranscript(meetingId: string, transcript: TranscriptUpdate): Promise<void> {
     try {
       if (!this.db) await this.init();
 
@@ -289,7 +294,10 @@ class IndexedDBService {
         request.onsuccess = () => {
           const transcripts = request.result as StoredTranscript[];
           // Sort by sequence ID
-          transcripts.sort((a, b) => a.sequenceId - b.sequenceId);
+          transcripts.sort((a, b) => {
+            if (a.sequenceId === undefined || b.sequenceId === undefined) return 0;
+            return a.sequenceId - b.sequenceId;
+          });
           resolve(transcripts);
         };
         request.onerror = () => reject(request.error);

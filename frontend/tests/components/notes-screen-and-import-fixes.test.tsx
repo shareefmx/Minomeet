@@ -83,7 +83,8 @@ describe('Notes Screen & Import Pipeline Bug Fixes Verification', () => {
 
     test('api.ts getMeeting lazily calculates duration from last segment when duration is 0', () => {
       expect(apiCode).toContain('rawTranscripts[rawTranscripts.length - 1]');
-      expect(apiCode).toContain('last.audio_end_time');
+      expect(apiCode).toContain("getNumber(last, 'audio_end_time')");
+      expect(apiCode).toContain("getNumber(last, 'audio_start_time')");
     });
 
     test('api.ts getMeetings formats duration from numeric seconds', () => {

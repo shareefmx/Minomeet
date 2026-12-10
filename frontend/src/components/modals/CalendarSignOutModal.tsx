@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
@@ -55,8 +56,8 @@ export const CalendarSignOutModal: React.FC = () => {
         }
       }
       closeModal('calendarSignOut');
-    } catch (err: any) {
-      showToast('Sign out error', err?.message || 'Failed to sign out', 'error');
+    } catch (err: unknown) {
+      showToast('Sign out error', getErrorMessage(err) || 'Failed to sign out', 'error');
     } finally {
       setIsSubmitting(false);
     }

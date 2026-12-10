@@ -4,7 +4,19 @@
 import { MOMTemplate, MOMSampleDocument, Meeting } from '../types/meeting';
 import { normalizeSections, BUILT_IN_TEMPLATES } from './momTemplates';
 
-function escapeHtml(str: any): string {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+function asArray(value: unknown): unknown[] | undefined {
+  return Array.isArray(value) ? value as unknown[] : undefined;
+}
+
+function escapeHtml(str: unknown): string {
   if (str === null || str === undefined) return '';
   return String(str)
     .replace(/&/g, '&amp;')
@@ -25,7 +37,7 @@ export interface ResolvedDocumentData {
   status: string;
   attendees: Array<{ name: string; role: string; attendance: string }>;
   agenda: string[];
-  sections: Record<string, any>;
+  sections: Record<string, unknown>;
   nextMeeting?: string;
   distribution?: string;
   approvedBy?: string;
@@ -36,7 +48,7 @@ export interface ResolvedDocumentData {
  */
 export function resolveDocumentData(
   template: MOMTemplate,
-  sourceData?: MOMSampleDocument | Meeting | any
+  sourceData?: MOMSampleDocument | Meeting | string
 ): ResolvedDocumentData {
   // If template has a sample document in BUILT_IN_TEMPLATES, use it as baseline
   const canonical = BUILT_IN_TEMPLATES.find(t => t.id === template.id);
@@ -46,7 +58,7 @@ export function resolveDocumentData(
       : (typeof canonical?.sampleDocument === 'object' ? canonical.sampleDocument : undefined);
 
   // If sourceData is a Meeting
-  if (sourceData && 'transcript' in sourceData && 'title' in sourceData) {
+  if (sourceData && typeof sourceData === 'object' && 'transcript' in sourceData && 'title' in sourceData) {
     const meeting = sourceData as Meeting;
     const summary = meeting.summary;
 
@@ -65,10 +77,10 @@ export function resolveDocumentData(
       : [];
 
     // Combine sectionsData from summary without hallucinating deleted sections
-    const sectionsData: Record<string, any> = { ...(summary?.sectionsData || {}) };
+    const sectionsData: Record<string, unknown> = { ...(summary?.sectionsData || {}) };
 
     // Explicitly synchronize top-level edited fields so deleted sections stay deleted
-    const setOrDeleteKeys = (keys: string[], value: any, isEmpty: boolean) => {
+    const setOrDeleteKeys = (keys: string[], value: unknown, isEmpty: boolean) => {
       for (const k of keys) {
         if (isEmpty) {
           delete sectionsData[k];
@@ -118,7 +130,7 @@ export function resolveDocumentData(
   }
 
   // If sourceData is already a sample document object
-  if (sourceData && ('title' in sourceData || 'sections' in sourceData)) {
+  if (sourceData && typeof sourceData === 'object' && ('title' in sourceData || 'sections' in sourceData)) {
     const s = sourceData as MOMSampleDocument;
     return {
       title: s.title || baselineSample?.title || 'Minutes of Meeting',
@@ -139,7 +151,9 @@ export function resolveDocumentData(
   }
 
   // Fallback to baseline sample or generic template mock
-  const sections: Record<string, any> = baselineSample?.sections || baselineSample?.sectionsData || {};
+  const sections: Record<string, unknown> = {
+    ...(baselineSample?.sections || baselineSample?.sectionsData || {})
+  };
   const normSections = normalizeSections(template.sections);
   for (const sec of normSections) {
     const key = sec.name || sec.title || sec.id || 'Section';
@@ -200,7 +214,7 @@ export function sanitizeHexColor(raw?: string | null): string {
  */
 export function renderMomDocumentHtml(
   template: MOMTemplate,
-  sourceData?: MOMSampleDocument | Meeting | any,
+  sourceData?: MOMSampleDocument | Meeting | string,
   options?: { embedBodyOnly?: boolean; forWord?: boolean; forPrint?: boolean }
 ): string {
   const doc = resolveDocumentData(template, sourceData);
@@ -209,9 +223,10 @@ export function renderMomDocumentHtml(
 
   // Render individual sections
   const renderedSectionsHtml = sections.map((sec) => {
-    const secName = sec.title || (sec as any).name || '';
+    const secName = sec.title || sec.name || '';
     const nameLower = secName.toLowerCase();
-    let rawVal = doc.sections[secName] || ((sec as any).name ? doc.sections[(sec as any).name] : '') || (sec.id ? doc.sections[sec.id] : '') || '';
+    let rawVal: unknown = doc.sections[secName] || (sec.name ? doc.sections[sec.name] : '') || (sec.id ? doc.sections[sec.id] : '') || '';
+    let items = asArray(rawVal);
     if (!rawVal || (Array.isArray(rawVal) && rawVal.length === 0)) {
       const matchedKey = Object.keys(doc.sections).find(k => {
         const kLower = k.toLowerCase();
@@ -224,17 +239,18 @@ export function renderMomDocumentHtml(
       });
       if (matchedKey && doc.sections[matchedKey]) {
         rawVal = doc.sections[matchedKey];
+        items = asArray(rawVal);
       }
     }
     let contentHtml = '';
 
     const isDecisionSection = secName.toLowerCase().includes('decision');
 
-    if (Array.isArray(rawVal) && rawVal.length > 0 && typeof rawVal[0] === 'object' && rawVal[0] !== null) {
+    if (items && items.length > 0 && isRecord(items[0])) {
       // Table data
       const cols = sec.columns && sec.columns.length > 0
         ? sec.columns
-        : Object.keys(rawVal[0]).filter(k => k !== 'id');
+        : Object.keys(items[0]).filter(k => k !== 'id');
 
       contentHtml = `
         <div style="overflow-x: auto; margin-top: 6px; margin-bottom: 10px;">
@@ -245,11 +261,13 @@ export function renderMomDocumentHtml(
               </tr>
             </thead>
             <tbody>
-              ${rawVal.map((row: any, rIdx: number) => `
+              ${items.map((row: unknown, rIdx: number) => {
+                const rowData = asRecord(row);
+                return `
                 <tr style="border-bottom: 1px solid #e2e8f0; background-color: ${rIdx % 2 === 1 ? '#fafafa' : '#ffffff'};">
                   ${cols.map(c => {
                     const cLower = c.toLowerCase();
-                    const cellKey = Object.keys(row).find(k => {
+                    const cellKey = Object.keys(rowData).find(k => {
                       const kl = k.toLowerCase();
                       return kl === cLower ||
                         (cLower.includes('task') && kl.includes('task')) ||
@@ -257,7 +275,7 @@ export function renderMomDocumentHtml(
                         (cLower.includes('due') && kl.includes('due')) ||
                         (cLower.includes('status') && (kl.includes('status') || kl.includes('completed')));
                     }) || c;
-                    let val = row[cellKey] ?? row[c] ?? '';
+                    let val = rowData[cellKey] ?? rowData[c] ?? '';
                     if (typeof val === 'boolean') {
                       val = val ? 'Completed' : 'Pending';
                     }
@@ -266,7 +284,7 @@ export function renderMomDocumentHtml(
 
                     let cellDisplay = escapeHtml(String(val));
                     if (isStatus) {
-                      const isDone = String(val).toLowerCase().includes('done') || String(val).toLowerCase().includes('complete') || row.completed;
+                      const isDone = String(val).toLowerCase().includes('done') || String(val).toLowerCase().includes('complete') || rowData.completed;
                       const isPending = String(val).toLowerCase().includes('pending') || String(val).toLowerCase().includes('progress');
                       const bg = isDone ? '#dcfce7' : (isPending ? '#fef9c3' : '#f1f5f9');
                       const fg = isDone ? '#15803d' : (isPending ? '#854d0e' : '#475569');
@@ -277,16 +295,17 @@ export function renderMomDocumentHtml(
                     return `<td style="padding: 6px 10px; color: #1e293b; vertical-align: top;">${cellDisplay}</td>`;
                   }).join('')}
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
         </div>
       `;
-    } else if (Array.isArray(rawVal) && rawVal.length > 0) {
+    } else if (items && items.length > 0) {
       // Bullet or numbered list
       contentHtml = `
         <ul style="margin: 6px 0 10px 18px; padding-left: 0; font-size: 12px; line-height: 1.6; color: #334155;">
-          ${rawVal.map((item, idx) => {
+          ${items.map((item, idx) => {
             const strItem = String(item);
             let prefix = '';
             if (isDecisionSection && !strItem.startsWith('[D-')) {
@@ -313,7 +332,7 @@ export function renderMomDocumentHtml(
       <section style="margin-bottom: 16px;">
         <div style="border-left: 3.5px solid ${accentColor}; padding-left: 8px; margin-bottom: 6px;">
           <h2 style="margin: 0; font-size: 12.5px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: 0.05em;">
-            ${escapeHtml(sec.name)}
+            ${escapeHtml(sec.title || sec.name || '')}
           </h2>
         </div>
         ${contentHtml}
@@ -497,7 +516,7 @@ export function renderMomDocumentHtml(
  */
 export function renderMomDocumentMarkdown(
   template: MOMTemplate,
-  sourceData?: MOMSampleDocument | Meeting | any
+  sourceData?: MOMSampleDocument | Meeting | string
 ): string {
   const doc = resolveDocumentData(template, sourceData);
   const sections = normalizeSections(template.sections);
@@ -530,9 +549,10 @@ export function renderMomDocumentMarkdown(
 
   // Dynamic sections
   for (const sec of sections) {
-    const secName = sec.title || (sec as any).name || '';
+    const secName = sec.title || sec.name || '';
     const nameLower = secName.toLowerCase();
-    let rawVal = doc.sections[secName] || ((sec as any).name ? doc.sections[(sec as any).name] : '') || (sec.id ? doc.sections[sec.id] : '') || '';
+    let rawVal: unknown = doc.sections[secName] || (sec.name ? doc.sections[sec.name] : '') || (sec.id ? doc.sections[sec.id] : '') || '';
+    let items = asArray(rawVal);
     if (!rawVal || (Array.isArray(rawVal) && rawVal.length === 0)) {
       const matchedKey = Object.keys(doc.sections).find(k => {
         const kLower = k.toLowerCase();
@@ -545,20 +565,22 @@ export function renderMomDocumentMarkdown(
       });
       if (matchedKey && doc.sections[matchedKey]) {
         rawVal = doc.sections[matchedKey];
+        items = asArray(rawVal);
       }
     }
     const isDecisionSection = secName.toLowerCase().includes('decision');
 
-    if (Array.isArray(rawVal) && rawVal.length > 0 && typeof rawVal[0] === 'object' && rawVal[0] !== null) {
+    if (items && items.length > 0 && isRecord(items[0])) {
       md += `### ${secName}\n`;
       const cols = sec.columns && sec.columns.length > 0
         ? sec.columns
-        : Object.keys(rawVal[0]).filter(k => k !== 'id');
+        : Object.keys(items[0]).filter(k => k !== 'id');
       md += `| ${cols.join(' | ')} |\n| ${cols.map(() => '---').join(' | ')} |\n`;
-      for (const row of rawVal) {
+      for (const row of items) {
+        const rowData = asRecord(row);
         const line = cols.map(c => {
           const cLower = c.toLowerCase();
-          const k = Object.keys(row).find(key => {
+          const k = Object.keys(rowData).find(key => {
             const kl = key.toLowerCase();
             return kl === cLower ||
               (cLower.includes('task') && kl.includes('task')) ||
@@ -566,7 +588,7 @@ export function renderMomDocumentMarkdown(
               (cLower.includes('due') && kl.includes('due')) ||
               (cLower.includes('status') && (kl.includes('status') || kl.includes('completed')));
           }) || c;
-          let cellVal = row[k] ?? row[c] ?? '';
+          let cellVal = rowData[k] ?? rowData[c] ?? '';
           if (typeof cellVal === 'boolean') {
             cellVal = cellVal ? 'Completed' : 'Pending';
           }
@@ -575,9 +597,9 @@ export function renderMomDocumentMarkdown(
         md += `| ${line} |\n`;
       }
       md += `\n`;
-    } else if (Array.isArray(rawVal) && rawVal.length > 0) {
+    } else if (items && items.length > 0) {
       md += `### ${secName}\n`;
-      rawVal.forEach((item, idx) => {
+      items.forEach((item, idx) => {
         const str = String(item);
         if (isDecisionSection && !str.startsWith('[D-')) {
           md += `- **[D-${String(idx + 1).padStart(2, '0')}]** ${str}\n`;
@@ -605,7 +627,7 @@ export function renderMomDocumentMarkdown(
  */
 export function printMomDocument(
   template: MOMTemplate,
-  sourceData?: MOMSampleDocument | Meeting | any
+  sourceData?: MOMSampleDocument | Meeting | string
 ): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 

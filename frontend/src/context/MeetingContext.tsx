@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import {
   Meeting,
@@ -186,6 +187,36 @@ interface MeetingContextType {
 
 const MeetingContext = createContext<MeetingContextType | undefined>(undefined);
 
+interface ModelDownloadProgressEvent {
+  modelName: string;
+  progress: number;
+}
+
+interface ModelDownloadCompleteEvent {
+  modelName: string;
+}
+
+interface ModelDownloadErrorEvent extends ModelDownloadCompleteEvent {
+  error: string;
+}
+
+interface ParakeetDownloadProgressEvent extends ModelDownloadProgressEvent {
+  downloaded_mb?: number;
+  total_mb?: number;
+  speed_mbps?: number;
+  status?: 'downloading' | 'completed' | 'cancelled';
+}
+
+interface BuiltInModelDownloadProgressEvent {
+  model?: string;
+  progress?: number;
+  downloaded_mb?: number;
+  total_mb?: number;
+  speed_mbps?: number;
+  status?: 'downloading' | 'completed' | 'cancelled' | 'error';
+  error?: string;
+}
+
 export const MeetingProvider: React.FC<{
   children: ReactNode;
   initialModals?: Partial<MeetingContextType['modals']>;
@@ -207,7 +238,7 @@ export const MeetingProvider: React.FC<{
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [timerInterval, setTimerInterval] = useState<any>(null);
+  const [timerInterval, setTimerInterval] = useState<ReturnType<typeof setInterval> | null>(null);
 
   const [transcriptionModels, setTranscriptionModels] = useState<TranscriptionModel[]>([]);
   const [activeTranscriptionModel, setActiveTranscriptionModel] = useState<TranscriptionModel | null>(null);
@@ -355,12 +386,12 @@ export const MeetingProvider: React.FC<{
       // and clear the success state set above before the UI can observe it.
       setModals(prev => ({ ...prev, connectCalendar: false }));
       setCurrentScreen('meetings');
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (signInTimeoutRef.current) {
         clearTimeout(signInTimeoutRef.current);
         signInTimeoutRef.current = null;
       }
-      const msg = err?.message || 'Authentication was cancelled or failed.';
+      const msg = getErrorMessage(err) || 'Authentication was cancelled or failed.';
       setCalendarSignInState({
         status: 'error',
         provider,
@@ -386,10 +417,10 @@ export const MeetingProvider: React.FC<{
         closeModal('calendarSignOut');
         setCurrentScreen('home');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Rollback on failure
       setCalendarAccounts(prevAccounts);
-      showToast('Failed to sign out', err?.message || 'Unknown error', 'error');
+      showToast('Failed to sign out', getErrorMessage(err) || 'Unknown error', 'error');
     }
   };
 
@@ -587,15 +618,15 @@ export const MeetingProvider: React.FC<{
 
   // Register Tauri event listeners once (empty dependency array)
   useEffect(() => {
-    let unlisteners: Array<() => void> = [];
+    const unlisteners: Array<() => void> = [];
 
     const setupTauriListeners = async () => {
-      if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) return;
+      if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) return;
       try {
         const { listen } = await import('@tauri-apps/api/event');
 
         // 1. Whisper progress
-        const u1 = await listen<any>('model-download-progress', (event) => {
+        const u1 = await listen<ModelDownloadProgressEvent>('model-download-progress', (event) => {
           const { modelName, progress } = event.payload;
           const canonical = toCanonicalModelId(modelName);
           try {
@@ -625,21 +656,21 @@ export const MeetingProvider: React.FC<{
         unlisteners.push(u1);
 
         // 2. Whisper complete
-        const u2 = await listen<any>('model-download-complete', (event) => {
+        const u2 = await listen<ModelDownloadCompleteEvent>('model-download-complete', (event) => {
           const { modelName } = event.payload;
           handleModelDownloaded(modelName);
         });
         unlisteners.push(u2);
 
         // 3. Whisper error
-        const u3 = await listen<any>('model-download-error', (event) => {
+        const u3 = await listen<ModelDownloadErrorEvent>('model-download-error', (event) => {
           const { modelName, error } = event.payload;
           handleModelDownloadError(modelName, error);
         });
         unlisteners.push(u3);
 
         // 4. Parakeet progress
-        const u4 = await listen<any>('parakeet-model-download-progress', (event) => {
+        const u4 = await listen<ParakeetDownloadProgressEvent>('parakeet-model-download-progress', (event) => {
           const { modelName, progress, downloaded_mb, total_mb, speed_mbps } = event.payload;
           const canonical = toCanonicalModelId(modelName);
           const speed = speed_mbps ? `${speed_mbps.toFixed(1)} MB/s` : undefined;
@@ -674,21 +705,21 @@ export const MeetingProvider: React.FC<{
         unlisteners.push(u4);
 
         // 5. Parakeet complete
-        const u5 = await listen<any>('parakeet-model-download-complete', (event) => {
+        const u5 = await listen<ModelDownloadCompleteEvent>('parakeet-model-download-complete', (event) => {
           const { modelName } = event.payload;
           handleModelDownloaded(modelName);
         });
         unlisteners.push(u5);
 
         // 6. Parakeet error
-        const u6 = await listen<any>('parakeet-model-download-error', (event) => {
+        const u6 = await listen<ModelDownloadErrorEvent>('parakeet-model-download-error', (event) => {
           const { modelName, error } = event.payload;
           handleModelDownloadError(modelName, error);
         });
         unlisteners.push(u6);
 
         // 7. Built-in AI summary model download progress & completion
-        const u7 = await listen<any>('builtin-ai-download-progress', (event) => {
+        const u7 = await listen<BuiltInModelDownloadProgressEvent>('builtin-ai-download-progress', (event) => {
           const { status, model } = event.payload || {};
           if (status === 'completed') {
             loadSettings();
@@ -762,8 +793,8 @@ export const MeetingProvider: React.FC<{
 
       await api.downloadTranscriptionModel(id);
       await handleModelDownloaded(id);
-    } catch (err: any) {
-      handleModelDownloadError(id, err.message || 'Download failed');
+    } catch (err: unknown) {
+      handleModelDownloadError(id, getErrorMessage(err) || 'Download failed');
     }
   };
 
@@ -775,8 +806,8 @@ export const MeetingProvider: React.FC<{
         prev.map(m => toCanonicalModelId(m.id) === canonical ? { ...m, status: 'paused' } : m)
       );
       showToast('Download Paused', 'Model download paused.', 'info');
-    } catch (err: any) {
-      showToast('Failed to pause download', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to pause download', getErrorMessage(err), 'error');
     }
   };
 
@@ -788,8 +819,8 @@ export const MeetingProvider: React.FC<{
         prev.map(m => toCanonicalModelId(m.id) === canonical ? { ...m, status: 'downloading' } : m)
       );
       showToast('Download Resumed', 'Model download resumed.', 'info');
-    } catch (err: any) {
-      showToast('Failed to resume download', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to resume download', getErrorMessage(err), 'error');
     }
   };
 
@@ -801,8 +832,8 @@ export const MeetingProvider: React.FC<{
         prev.map(m => toCanonicalModelId(m.id) === canonical ? { ...m, status: 'not_downloaded', downloadProgress: 0, downloadSpeed: undefined } : m)
       );
       showToast('Download Stopped', 'Model download stopped and partial weights cleaned up.', 'info');
-    } catch (err: any) {
-      showToast('Failed to stop download', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to stop download', getErrorMessage(err), 'error');
     }
   };
 
@@ -812,8 +843,8 @@ export const MeetingProvider: React.FC<{
       await api.deleteTranscriptionModel(id);
       showToast('Model cache cleared', 'Weights removed from local disk.', 'info');
       await refreshTranscriptionModels();
-    } catch (err: any) {
-      showToast('Failed to delete model', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to delete model', getErrorMessage(err), 'error');
     }
   };
 
@@ -826,8 +857,8 @@ export const MeetingProvider: React.FC<{
       }
       showToast('Transcription Engine Selected', active.name, 'success');
       await refreshTranscriptionModels();
-    } catch (err: any) {
-      showToast('Failed to select model', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to select model', getErrorMessage(err), 'error');
     }
   };
 
@@ -841,8 +872,8 @@ export const MeetingProvider: React.FC<{
         showToast('Installation Note', res.output || 'Check terminal output', 'info');
       }
       await refreshTranscriptionModels();
-    } catch (err: any) {
-      showToast('Installation error', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Installation error', getErrorMessage(err), 'error');
     }
   };
 
@@ -1058,7 +1089,7 @@ export const MeetingProvider: React.FC<{
         `${config.participantLanguage.toUpperCase()} \u2192 ${config.myLanguage.toUpperCase()} (${modeLabel})`,
         'success'
       );
-    } catch (e: any) {
+    } catch (e: unknown) {
       activeInterpreterSessionIdRef.current = null;
       setInterpreterSessionId(null);
       setIsInterpreterActive(false);
@@ -1066,7 +1097,7 @@ export const MeetingProvider: React.FC<{
       setIsOutgoingMuted(false);
       setInterpreterDiagnostics(null);
       await interpreterService.stopSession().catch(() => {});
-      const parsed = parseAiError(e?.message || String(e));
+      const parsed = parseAiError(getErrorMessage(e) || String(e));
       notifyAiError({
         feature: 'AI Interpreter',
         code: parsed.code,
@@ -1223,11 +1254,11 @@ export const MeetingProvider: React.FC<{
           sampleRate: settings?.sampleRate
         }
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       clearRecordingTimer();
       setIsRecording(false);
       setCurrentScreen('home');
-      showToast('Failed to start recording', err?.message || 'Could not start microphone capture', 'error');
+      showToast('Failed to start recording', getErrorMessage(err) || 'Could not start microphone capture', 'error');
       throw err;
     } finally {
       recordingStartInFlightRef.current = false;
@@ -1304,8 +1335,8 @@ export const MeetingProvider: React.FC<{
         }
       }
 
-      if (!audioPath && (speechService as any).lastRecordingFolder) {
-        audioPath = (speechService as any).lastRecordingFolder;
+      if (!audioPath && speechService.lastRecordingFolder) {
+        audioPath = speechService.lastRecordingFolder;
       }
 
       const interpreterSummaryLang =
@@ -1388,16 +1419,16 @@ export const MeetingProvider: React.FC<{
             setMeetings(prev => prev.map(m => m.id === updated.id ? updated : m));
             showToast('Summary generated successfully!', 'Your meeting minutes are ready.', 'success');
             sendDesktopNotification('AI Minutes of Meeting Ready', `Summary generated for "${newMeeting.title}"`);
-          } catch (sumErr: any) {
+          } catch (sumErr: unknown) {
             console.error('Auto summary generation error:', sumErr);
-            showToast('Summary Notice', sumErr.message || 'Could not generate summary.', 'warning');
+            showToast('Summary Notice', getErrorMessage(sumErr) || 'Could not generate summary.', 'warning');
           } finally {
             setIsGeneratingSummary(false);
           }
         }
       }
-    } catch (err: any) {
-      showToast('Failed to save meeting', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to save meeting', getErrorMessage(err), 'error');
     }
   };
 
@@ -1612,7 +1643,7 @@ export const MeetingProvider: React.FC<{
       }
 
       return summary;
-    } catch (err: any) {
+    } catch (err: unknown) {
       const parsed = parseAiError(err);
       if (parsed.message.toLowerCase().includes('cancel')) {
         if (settings?.notifications !== false) {
@@ -1663,9 +1694,9 @@ export const MeetingProvider: React.FC<{
       if (!silent) {
         showToast('Saved', 'Your changes have been saved.', 'success');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (!silent) {
-        showToast('Save failed', err.message, 'error');
+        showToast('Save failed', getErrorMessage(err), 'error');
       }
     }
   };
@@ -1678,8 +1709,8 @@ export const MeetingProvider: React.FC<{
       setActiveMeeting(prev => prev && prev.id === activeMeeting.id ? { ...prev, summary: newSummary } : prev);
       setMeetings(prev => prev.map(m => m.id === activeMeeting.id ? { ...m, summary: newSummary } : m));
       showToast('Saved', 'Your changes have been saved.', 'success');
-    } catch (err: any) {
-      showToast('Save failed', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Save failed', getErrorMessage(err), 'error');
     }
   };
 
@@ -1707,8 +1738,8 @@ export const MeetingProvider: React.FC<{
       }
       refreshStorageStats(true).catch(() => {});
       showToast('Meeting deleted permanently', meetingToDelete.title, 'info');
-    } catch (err: any) {
-      showToast('Delete failed', err.message || 'Could not delete meeting and its folder.', 'error');
+    } catch (err: unknown) {
+      showToast('Delete failed', getErrorMessage(err) || 'Could not delete meeting and its folder.', 'error');
     } finally {
       closeDeleteModal();
     }
@@ -1738,8 +1769,8 @@ export const MeetingProvider: React.FC<{
         setActiveMeeting(prev => prev ? { ...prev, ...updated, title: finalTitle } : prev);
       }
       showToast('Meeting renamed successfully', finalTitle, 'success');
-    } catch (err: any) {
-      showToast('Rename failed', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Rename failed', getErrorMessage(err), 'error');
     } finally {
       closeRenameModal();
     }
@@ -1816,8 +1847,8 @@ export const MeetingProvider: React.FC<{
           }
         );
       }
-    } catch (err: any) {
-      showToast('Failed to save meeting title', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to save meeting title', getErrorMessage(err), 'error');
     }
   };
 
@@ -1843,8 +1874,8 @@ export const MeetingProvider: React.FC<{
         setActiveMeeting(updated);
       }
       showToast(updated.isPinned ? 'Meeting pinned' : 'Meeting unpinned', target.title, 'success');
-    } catch (err: any) {
-      showToast('Pin failed', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Pin failed', getErrorMessage(err), 'error');
     }
   };
 
@@ -1867,8 +1898,8 @@ export const MeetingProvider: React.FC<{
     try {
       const res = await api.openFolder(target || settings?.storagePath);
       showToast('Folder Opened in Finder', res.path, 'success');
-    } catch (err: any) {
-      showToast('Could not open folder', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Could not open folder', getErrorMessage(err), 'error');
     }
   };
 
@@ -1877,8 +1908,8 @@ export const MeetingProvider: React.FC<{
       const res = await api.purgeRecordings(days);
       showToast('Storage Optimized', res.message, 'info');
       await refreshStorageStats();
-    } catch (err: any) {
-      showToast('Purge Failed', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Purge Failed', getErrorMessage(err), 'error');
     }
   };
 
@@ -1894,8 +1925,8 @@ export const MeetingProvider: React.FC<{
       setSettings(updated);
       showToast('Settings updated', 'Configuration saved.', 'success');
       await refreshStorageStats();
-    } catch (err: any) {
-      showToast('Failed to update settings', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to update settings', getErrorMessage(err), 'error');
     }
   };
 
@@ -1914,8 +1945,8 @@ export const MeetingProvider: React.FC<{
       setTemplates(prev => [...prev, created]);
       showToast('Template Created', created.name, 'success');
       return created;
-    } catch (err: any) {
-      showToast('Failed to create template', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to create template', getErrorMessage(err), 'error');
       return null;
     }
   };
@@ -1926,8 +1957,8 @@ export const MeetingProvider: React.FC<{
       setTemplates(prev => prev.map(t => t.id === id ? updated : t));
       showToast('Template Updated', updated.name, 'success');
       return updated;
-    } catch (err: any) {
-      showToast('Failed to update template', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to update template', getErrorMessage(err), 'error');
       return null;
     }
   };
@@ -1942,8 +1973,8 @@ export const MeetingProvider: React.FC<{
         await loadSettings();
       }
       return success;
-    } catch (err: any) {
-      showToast('Failed to delete template', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to delete template', getErrorMessage(err), 'error');
       return false;
     }
   };
@@ -1956,8 +1987,8 @@ export const MeetingProvider: React.FC<{
         setSettings({ ...settings, defaultTemplateId: updated.id, defaultTemplate: updated.name });
       }
       showToast('Default Template Set', updated.name, 'success');
-    } catch (err: any) {
-      showToast('Failed to set default template', err.message, 'error');
+    } catch (err: unknown) {
+      showToast('Failed to set default template', getErrorMessage(err), 'error');
     }
   };
 

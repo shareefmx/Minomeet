@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage } from '@/utils/errors';
 import React, { useState } from 'react';
 import { useMeeting } from '../../context/MeetingContext';
 import { api } from '../../services/api';
@@ -62,8 +63,8 @@ export const MeetingsSettingsTab: React.FC = () => {
     };
     try {
       await updateSettings({ calendarPreferences: updated });
-    } catch (err: any) {
-      showToast('Settings Error', err?.message || 'Failed to update calendar preferences', 'error');
+    } catch (err: unknown) {
+      showToast('Settings Error', getErrorMessage(err) || 'Failed to update calendar preferences', 'error');
     }
   };
 
@@ -75,8 +76,8 @@ export const MeetingsSettingsTab: React.FC = () => {
     try {
       const cleared = await api.clearCalendarCache();
       showToast('Calendar Cache Cleared', `Removed ${cleared} cached meetings`, 'success');
-    } catch (err: any) {
-      showToast('Cache Error', err?.message || 'Failed to clear cache', 'error');
+    } catch (err: unknown) {
+      showToast('Cache Error', getErrorMessage(err) || 'Failed to clear cache', 'error');
     } finally {
       setIsClearingCache(false);
     }
@@ -90,8 +91,8 @@ export const MeetingsSettingsTab: React.FC = () => {
       showToast('Calendar Reset', 'Signed out of all accounts and deleted all calendar data', 'info');
       setConfirmSignOutAll(false);
       setCurrentScreen('home');
-    } catch (err: any) {
-      showToast('Sign Out Error', err?.message || 'Failed to sign out all accounts', 'error');
+    } catch (err: unknown) {
+      showToast('Sign Out Error', getErrorMessage(err) || 'Failed to sign out all accounts', 'error');
     } finally {
       setIsSigningOutAll(false);
     }
@@ -353,7 +354,11 @@ export const MeetingsSettingsTab: React.FC = () => {
                 { id: 'last_viewed', label: 'Last viewed' }
               ]}
               value={calPrefs.defaultView}
-              onChange={(id) => updateCalPref('defaultView', id as any)}
+              onChange={(id) => {
+                if (id === 'today' || id === 'tomorrow' || id === 'last_viewed') {
+                  void updateCalPref('defaultView', id);
+                }
+              }}
             />
           </div>
 
@@ -370,7 +375,11 @@ export const MeetingsSettingsTab: React.FC = () => {
                 { id: 'system', label: 'System' }
               ]}
               value={calPrefs.timeFormat}
-              onChange={(id) => updateCalPref('timeFormat', id as any)}
+              onChange={(id) => {
+                if (id === '12h' || id === '24h' || id === 'system') {
+                  void updateCalPref('timeFormat', id);
+                }
+              }}
             />
           </div>
 
@@ -386,7 +395,11 @@ export const MeetingsSettingsTab: React.FC = () => {
                 { id: 'sunday', label: 'Sunday' }
               ]}
               value={calPrefs.weekStartsOn}
-              onChange={(id) => updateCalPref('weekStartsOn', id as any)}
+              onChange={(id) => {
+                if (id === 'monday' || id === 'sunday') {
+                  void updateCalPref('weekStartsOn', id);
+                }
+              }}
             />
           </div>
 
@@ -429,7 +442,11 @@ export const MeetingsSettingsTab: React.FC = () => {
                 { id: '15m', label: '15 min' }
               ]}
               value={calPrefs.autoRefreshInterval}
-              onChange={(id) => updateCalPref('autoRefreshInterval', id as any)}
+              onChange={(id) => {
+                if (id === 'off' || id === '5m' || id === '15m') {
+                  void updateCalPref('autoRefreshInterval', id);
+                }
+              }}
             />
           </div>
         </div>

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect } from 'react';
 import packageJson from '../../../package.json';
 import {
@@ -258,9 +259,9 @@ export function ActionItemSyncModal({
       }
 
       toast.success('Action items dispatched to webhook successfully!');
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Webhook dispatch error', err);
-      toast.error(`Webhook dispatch failed: ${err.message || 'Unknown network error'}`);
+      toast.error(`Webhook dispatch failed: ${getErrorMessage(err) || 'Unknown network error'}`);
     } finally {
       setIsSending(false);
     }

@@ -51,10 +51,10 @@ export interface Summary {
   [key: string]: Section;
 }
 
-export interface ApiResponse {
+export interface ApiResponse<T = unknown> {
   message: string;
   num_chunks: number;
-  data: any[];
+  data: T[];
 }
 
 export interface SummaryResponse {
@@ -74,8 +74,8 @@ export type SummaryFormat = 'legacy' | 'markdown' | 'blocknote';
 export interface BlockNoteBlock {
   id: string;
   type: string;
-  props?: Record<string, any>;
-  content?: any[];
+  props?: Record<string, unknown>;
+  content?: unknown[];
   children?: BlockNoteBlock[];
 }
 
@@ -87,7 +87,7 @@ export interface SummaryDataResponse {
   // Legacy format fields
   MeetingName?: string;
   _section_order?: string[];
-  [key: string]: any; // For legacy section data
+  [key: string]: unknown; // For legacy section data
 }
 
 export type MeetingSummary = Summary | SummaryDataResponse;
@@ -144,4 +144,21 @@ export interface TranscriptSegmentData {
   endTime?: number; // audio_end_time in seconds
   text: string;
   confidence?: number;
+}
+
+export interface TranscriptHistorySegment {
+  id: string;
+  text: string;
+  audio_start_time: number;
+  audio_end_time: number;
+  duration: number;
+  display_time: string;
+  confidence: number;
+  sequence_id: number;
+}
+
+/** Minimal record returned by Tauri model-list commands during download checks. */
+export interface ModelAvailabilityInfo {
+  name: string;
+  status?: string | Record<string, unknown>;
 }

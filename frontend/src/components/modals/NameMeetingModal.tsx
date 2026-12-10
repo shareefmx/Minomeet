@@ -65,7 +65,7 @@ export const NameMeetingModal: React.FC = () => {
         setTitle(suggested.trim());
         setHasAiSuggested(true);
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
       const parsed = parseAiError(e);
       setErrorMessage(`AI not working: ${parsed.message}`);
       notifyAiError({

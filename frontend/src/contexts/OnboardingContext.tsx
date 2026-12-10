@@ -6,6 +6,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { PermissionStatus, OnboardingPermissions } from '@/types/onboarding';
+import type { ModelAvailabilityInfo } from '@/types';
 import { resolveOnboardingSummaryModelStatus } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 import { api, defaultSettings } from '@/services/api';
@@ -528,7 +529,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     // Determine the correct step based on verified status
     // New simplified flow: Step 1: Welcome, Step 2: Setup Overview, Step 3: Download Progress, Step 4: Permissions (macOS)
     let currentStep = savedStatus.current_step;
-    let completed = savedStatus.completed;
+    const completed = savedStatus.completed;
 
     // Clamp step to platform max (4 on macOS, 3 on other platforms)
     const maxStep = isMac ? 4 : 3;
@@ -763,11 +764,11 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   // Check if any models are currently downloading (for re-entry)
   const checkActiveDownloads = async () => {
     try {
-      const models = await invoke<any[]>('parakeet_get_available_models');
+      const models = await invoke<ModelAvailabilityInfo[]>('parakeet_get_available_models');
       let isDownloading = models.some(m => m.status && (typeof m.status === 'object' ? 'Downloading' in m.status : m.status === 'Downloading'));
 
       try {
-        const summaryModels = await invoke<any[]>('builtin_ai_list_models');
+        const summaryModels = await invoke<ModelAvailabilityInfo[]>('builtin_ai_list_models');
         if (summaryModels.some(m => m.status && (typeof m.status === 'object' ? 'downloading' in m.status || 'Downloading' in m.status : String(m.status).toLowerCase() === 'downloading'))) {
           isDownloading = true;
         }

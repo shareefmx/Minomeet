@@ -69,6 +69,6 @@ describe('STAGE 4: Meetings Screen Verification Suite', () => {
     expect(content).toContain('reconnectNeededAccounts');
     expect(content).toContain('Action required:');
     expect(content).toContain('reauthenticateCalendar');
-    expect(content).toContain('Couldn\'t reach calendar provider');
+    expect(content).toContain('Couldn&apos;t reach calendar provider');
   });
 });

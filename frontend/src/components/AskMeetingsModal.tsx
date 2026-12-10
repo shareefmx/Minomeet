@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+import { getErrorMessage, isAbortError } from '@/utils/errors';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
@@ -42,6 +43,11 @@ export interface ChatMessage {
 export interface MeetingItem {
   id: string;
   title: string;
+}
+
+interface AskModelConfig {
+  provider: string;
+  model: string;
 }
 
 interface AskMeetingsModalProps {
@@ -140,7 +146,7 @@ export function AskMeetingsModal({
   useEffect(() => {
     const fetchModelInfo = async () => {
       try {
-        const data = (await invoke('api_get_model_config')) as any;
+        const data = await invoke<AskModelConfig | null>('api_get_model_config');
         if (data && data.provider) {
           let providerDisplay = data.provider;
           if (data.provider === 'openrouter') providerDisplay = 'OpenRouter';
@@ -180,7 +186,7 @@ export function AskMeetingsModal({
     const setupListener = async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        const unlisten = await listen<any>('model-config-updated', (event) => {
+        const unlisten = await listen<AskModelConfig>('model-config-updated', (event) => {
           if (event.payload && event.payload.provider) {
             let providerDisplay = event.payload.provider;
             if (providerDisplay === 'openrouter') providerDisplay = 'OpenRouter';
@@ -284,9 +290,9 @@ export function AskMeetingsModal({
       };
 
       setMessages(prev => [...prev, assistantMessage]);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Ask AI error:', error);
-      const errStr = typeof error === 'string' ? error : error?.message || 'Failed to generate response';
+      const errStr = typeof error === 'string' ? error : getErrorMessage(error) || 'Failed to generate response';
       const assistantMessage: ChatMessage = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',

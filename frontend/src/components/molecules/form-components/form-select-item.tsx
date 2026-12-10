@@ -17,11 +17,11 @@ import {
   SelectGroup,
   SelectLabel,
 } from '@/components/ui/select';
-import { Control } from 'react-hook-form'; // Import Control type
-type ISelectItemProps = {
-  name: string;
+import type { Control, FieldValues, Path } from 'react-hook-form';
+type ISelectItemProps<TFieldValues extends FieldValues> = {
+  name: Path<TFieldValues>;
   placeholder: string;
-  control: Control<any>;
+  control: Control<TFieldValues>;
   label: string;
   formStyle: string;
   formLabelStyle: string;
@@ -32,7 +32,7 @@ type ISelectItemProps = {
   defaultValue: string;
 };
 
-export const FormSelectItem = ({
+export const FormSelectItem = <TFieldValues extends FieldValues,>({
   name,
   placeholder,
   control,
@@ -44,7 +44,7 @@ export const FormSelectItem = ({
   options,
   selectLabel,
   defaultValue,
-}: ISelectItemProps) => {
+}: ISelectItemProps<TFieldValues>) => {
   return (
     <div>
       <FormField
