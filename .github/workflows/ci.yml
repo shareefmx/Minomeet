@@ -214,7 +214,7 @@ jobs:
           pactl load-module module-null-sink sink_name=minomeet_test_a sink_properties=device.description=Minomeet-Test-Output
           pactl load-module module-null-sink sink_name=minomeet_test_b sink_properties=device.description=Minomeet-Test-Output
           pactl set-default-sink minomeet_test_b
-          pactl load-module module-null-source source_name=minomeet_test_source source_properties=device.description=Minomeet-Test-Input
+          pactl load-module module-null-source source_name=minomeet_test_source description=Minomeet-Test-Input
           pactl set-default-source minomeet_test_source
           pactl load-module module-sine sink=minomeet_test_a frequency=440
           pactl load-module module-sine sink=minomeet_test_b frequency=440
