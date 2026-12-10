@@ -3,7 +3,7 @@
 
 # Minomeet v0.1.31 — Live Progress
 
-Updated: 11/12/2026 04:43:54 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
+Updated: 11/12/2026 04:48:54 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
 
 ## Current status
 
@@ -14,8 +14,8 @@ Updated: 11/12/2026 04:43:54 IST. The initial tracking start is 10/12/2026 22:22
 | Testing and verification | 98% |
 | Build and release | 62% |
 | Website and deployment | 80% |
-| Tasks completed | 21 / 25 |
-| Tasks in progress | 3 |
+| Tasks completed | 20 / 25 |
+| Tasks in progress | 4 |
 | Tasks pending | 1 |
 | Tasks failed | 0 |
 
@@ -35,6 +35,7 @@ Updated: 11/12/2026 04:43:54 IST. The initial tracking start is 10/12/2026 22:22
 ## Acceptance checklist
 
 Percentages below reflect verified work available in the resumed execution record. “Reverify” means the older passing result remains useful evidence but must be rerun after current source edits before release.
+Overall verified completion is the rounded mean of the 25 acceptance-row percentages; task counts include only 100% rows as completed.
 
 | # | Priority | Task and measurable acceptance criteria | Status | Evidence / next action |
 |---:|---|---|---:|---|
@@ -53,7 +54,7 @@ Percentages below reflect verified work available in the resumed execution recor
 | 13 | P3 | Frontend tests cover current source and produce genuine frontend LCOV/JUnit reports. | 100% | Current full suite passes 1,696 JUnit cases across 120 frontend files; frontend LCOV is 91.08%, with no failures/errors/skips. |
 | 14 | P3 | Website installer, metrics, CTA, Linux, Windows PowerShell, responsive/static validations pass. | 100% | 678 static checks; npm metrics 10, CTA 4, macOS installer 26, Linux installer 16; Windows 5.1/7 tests and MSI dry run passed. |
 | 15 | P3 | Rust tests, clippy, audit, deny, fuzz boundary checks, docs, and licensing pass without weakened controls. | 100% | PR #61 passed Rust tests, Clippy, audit, fuzz, CodeQL, and REUSE; local validation passed 728 Rust unit tests and 17 integration tests, llama-helper 2/2, docs (113 files), licensing (612 source/997 workspace files), and REUSE 3.3 (990/990). |
-| 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 99% | Codecov accepted the PR #61 report at 80.04% (60,591/75,697). The latest merged-main upload on `8b2ede6` is still running; previous main SHA `91658b8` measured 80.05%. |
+| 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 100% | Codecov accepted the PR #61 report at 80.04% (60,591/75,697) and the merged-main report on `8b2ede6` at 80.05% (60,599/75,696): frontend 91.08% (19,325/21,217), backend 75.76% (41,274/54,479). |
 | 17 | P3 | Current frontend TypeScript source passes type checking after lint remediation. | 100% | Full `pnpm typecheck` passes after fixing model and fixture types; no suppressions added. |
 | 18 | P3 | Frontend lint has zero errors with existing rules retained. | 100% | Full ESLint scan across 241 files: 0 errors and 243 warnings (unused variables / hook dependencies). No lint rules or exclusions were weakened. |
 | 19 | P3 | Merged app PR has passing required CI, coverage upload, security, compliance, and packaged build jobs. | 98% | PR #61 passed all 17 checks and merged as `8b2ede6`; post-merge CI and the three-platform package matrix are still running. The preceding main package matrix on `91658b8` passed Linux, Windows, and Apple Silicon. |
@@ -67,7 +68,7 @@ Percentages below reflect verified work available in the resumed execution recor
 ## Verified release baseline
 
 - App main commit: `8b2ede69f69ba13e3322869b9a9d66fe0c055932`; PR #61 merged after all 17 PR checks passed; post-merge workflows and platform builds are running.
-- Codecov on PR #61 head `f6f5bb4`: overall 80.04% (60,591 / 75,697). Latest verified main SHA `91658b8` is 80.05% (60,603 / 75,700); the `8b2ede6` upload is still pending.
+- Codecov on PR #61 head `f6f5bb4`: overall 80.04% (60,591 / 75,697). Latest main SHA `8b2ede6` is 80.05% (60,599 / 75,696), frontend 91.08% (19,325 / 21,217), backend 75.76% (41,274 / 54,479).
 - Website main commit: `23f53f27278e43dd1ff717b35a3487c7cbcc56b9`; PR #11 merged, website post-merge workflow passed, production installer scripts match main.
 - Release branch `release/v0.1.31` is based on verified main. Version parity, changelog, docs, licensing, and REUSE checks passed before current lint edits.
 - DCO-signed PR #60 merged to `main` as `91658b8`; the test-race fix in DCO-signed commit `f6f5bb4` merged via PR #61 as `8b2ede6`. Gitleaks passed with no credentials in history. Post-merge Actions and the latest Codecov upload are running.
@@ -95,7 +96,7 @@ Percentages below reflect verified work available in the resumed execution recor
 | 28 | Verified the final main Codecov total at 80.05% with frontend/backend reports, and confirmed all post-merge workflows and Linux/Windows/Apple Silicon package tests passed. Release secret/migration checks passed; Windows and Apple Silicon v0.1.31 packages are in the draft release, with Linux and Intel builds still running. |
 | 29 | The v0.1.31 release secret and migration checks passed, and Windows/Linux/Apple Silicon assets built. Both Intel macOS attempts were cancelled at the 45-minute Tauri build timeout without a compiler error; extending the reusable timeout before recreating the draft and rerunning the release. |
 | 30 | Increased the reusable timeout in PR #59; fresh v0.1.31 run `48639865397` built all four package jobs and attached 14 assets, then failed validation on an updater-key ID mismatch. Added `scripts/check-updater-signing-key.py` and an early release job in PR #60; matching, mismatching, encrypted-key, and wrong-password harness cases passed without emitting key material. Local actionlint/Ruff/docs/licensing/REUSE, frontend typecheck/lint/1,696 tests/91.08% coverage, Rust Clippy, 728 unit + 17 integration tests, and LCOV generation passed. PR #60 has 10/14 required checks passing and four pending. Release publication waits for the existing matching key pair to be restored in GitHub Actions secrets. |
-| 31 | Fixed parallel Rust test port contention in `doodle.rs` and merged DCO-signed PR #61 as `8b2ede6`. All 17 PR checks passed, including Rust tests/Clippy/Codecov, frontend, fuzz, CodeQL, audit, REUSE, Gitleaks, DCO, and security scans. Codecov accepted the PR report at 80.04% (60,591/75,697). The post-merge main workflows and three-platform build matrix are running. Overall verified completion is 93% (21/25 tasks complete; three in progress; one pending). Release remains blocked by the unmatched updater key pair; GitHub still reports Dec 9 secret timestamps. |
+| 31 | Fixed parallel Rust test port contention in `doodle.rs` and merged DCO-signed PR #61 as `8b2ede6`. All 17 PR checks passed, including Rust tests/Clippy/Codecov, frontend, fuzz, CodeQL, audit, REUSE, Gitleaks, DCO, and security scans. Codecov accepted the PR report at 80.04% (60,591/75,697) and the main report at 80.05% (60,599/75,696). The post-merge CI and three-platform build matrix are running. Overall verified completion is 93% (20/25 tasks complete; four in progress; one pending). Release remains blocked by the unmatched updater key pair; GitHub still reports Dec 9 secret timestamps. |
 
 ## Next actions
 
