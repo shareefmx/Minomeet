@@ -3,33 +3,33 @@
 
 # Minomeet v0.1.31 — Live Progress
 
-Updated: 11/12/2026 00:04:00 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracking file; its original start timestamp was not persisted, so total elapsed time from that earlier start is unknown. Elapsed figures below use the continuation tracking start and must not be read as the complete historical execution duration.
+Updated: 11/12/2026 00:29:29 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracking file; its original start timestamp was not persisted, so total elapsed figures below only cover the continuation tracker.
 
 ## Current status
 
 | Measure | Progress |
 |---|---:|
-| Overall verified completion | 88% |
+| Overall verified completion | 89% |
 | Implementation | 100% |
-| Testing and verification | 99% |
-| Build and release | 55% |
+| Testing and verification | 100% |
+| Build and release | 70% |
 | Website and deployment | 80% |
-| Tasks completed | 20 / 25 |
-| Tasks in progress | 3 |
+| Tasks completed | 22 / 25 |
+| Tasks in progress | 1 |
 | Tasks pending | 2 |
 | Tasks failed | 0 |
 
 **Tracking started:** 10/12/2026 22:22:47 IST (continuation; original execution start unavailable)
-**Current time:** 11/12/2026 00:04:00 IST
-**Elapsed under this tracker:** 01h 41m 13s
-**Estimated remaining:** 2–4 hours; uncertain because cross-platform release builds, publication, website deployment, and final verification are outstanding.
-**Estimated completion:** 11/12/2026 02:00–04:00 IST; uncertain because release and deployment workflows are still running.
-**Current task:** Run the v0.1.31 release workflow; verify main-branch coverage and builds, publish release assets, and update the production website.
-**Current task duration:** about 2 minutes
-**Last completed task:** Merged PR #58 to `main` as `45b65e0` after all 17 PR checks passed, including 20m27s of Continuous LibFuzzer and Rust CodeQL. Codecov on PR commit `7d93538` is 80.03% (60,587/75,700). Fresh main CI and the v0.1.31 release workflow are running.
-**Next task:** Confirm main Codecov remains above 80% after the Rust report arrives, finish release verification and cross-platform builds, publish v0.1.31, then deploy and verify the website.
-**Last successful verification:** All 17 PR #58 checks passed. Frontend suite: 805 tests across 120 files, 91.08% line coverage, zero failures/errors/skips. `pnpm typecheck`, configured lint, and `pnpm build` pass. Rust tests/Clippy, CodeQL for Rust/JS/Actions, continuous LibFuzzer, fuzz-boundary/ASan, audits, SAST, REUSE, Gitleaks, DCO, portability, SonarCloud, and Snyk pass. Codecov on PR SHA `7d93538`: 80.03% (60,587/75,700). On merge SHA `45b65e0`, the initial API snapshot was 79.92% while the fresh main Rust coverage upload was still pending; recheck after both main uploads complete.
-**Blockers:** None. Main Codecov and release workflows are active and need their final reports before acceptance.
+**Current time:** 11/12/2026 00:29:29 IST
+**Elapsed under this tracker:** 02h 06m 42s
+**Estimated remaining:** 1–3 hours; uncertain because the Linux/Intel release builds, publication, website deployment, and final verification remain.
+**Estimated completion:** 11/12/2026 01:30–03:30 IST; uncertain while release and deployment workflows are running.
+**Current task:** Finish v0.1.31 Linux and Intel macOS release builds, validate and publish the release evidence, then refresh and deploy the production website.
+**Current task duration:** about 27 minutes
+**Last completed task:** All post-merge main workflows and the Linux, Windows, and Apple Silicon `Build Test` matrix passed on `45b65e0`. Main Codecov is 80.05% (60,605/75,700). Windows and Apple Silicon v0.1.31 installers are uploaded to the draft release.
+**Next task:** Finish Linux and Intel macOS installers, checksum/signature/SBOM/provenance validation, and publication; then update site metrics/version, deploy, and verify public endpoints.
+**Last successful verification:** PR #58 had all 17 checks pass. Post-merge main CI, package builds for Linux/Windows/Apple Silicon, CodeQL, continuous LibFuzzer, fuzz boundary/ASan, security scans, audits, REUSE, DCO, portability, SonarCloud, and Scorecard all pass. Codecov API on main SHA `45b65e0`: 80.05% (60,605/75,700), frontend 91.08% (19,325/21,217), backend 75.76% (41,280/54,483). The release draft has Windows and Apple Silicon assets; Linux and Intel macOS builds remain in progress.
+**Blockers:** None. The remaining release builds and deployment checks are active.
 **Status:** IN PROGRESS
 
 ## Acceptance checklist
@@ -53,21 +53,21 @@ Percentages below reflect verified work available in the resumed execution recor
 | 13 | P3 | Frontend tests cover current source and produce genuine frontend LCOV/JUnit reports. | 100% | Current full suite passes 805 tests across 120 frontend files; frontend LCOV is 91.08%, with no failures/errors/skips. The delayed calendar opener regression path passes with `window` removed before the timeout fires. |
 | 14 | P3 | Website installer, metrics, CTA, Linux, Windows PowerShell, responsive/static validations pass. | 100% | 678 static checks; npm metrics 10, CTA 4, macOS installer 26, Linux installer 16; Windows 5.1/7 tests and MSI dry run passed. |
 | 15 | P3 | Rust tests, clippy, audit, deny, fuzz boundary checks, docs, and licensing pass without weakened controls. | 100% | Current branch: 745 Rust tests passed, 2 ignored; helper 2 passed; clippy passed; cargo audit and deny pass with allowed advisory/yanked/deprecated dependency warnings; docs (113 files), licensing (610 source/994 workspace files), REUSE 3.3 (987/987) passed. |
-| 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 90% | Codecov API on PR commit `7d93538`: 80.03% (60,587/75,700). Both upload jobs passed on PR CI. Main merge SHA `45b65e0` initially reports 79.92% (59,588/74,559) after frontend upload while the fresh Rust upload is pending; verify the final main total before release completion. |
+| 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 100% | Codecov API on merged main SHA `45b65e0`: overall 80.05% (60,605/75,700), frontend 91.08% (19,325/21,217), backend 75.76% (41,280/54,483). Frontend and Rust uploads both succeeded. |
 | 17 | P3 | Current frontend TypeScript source passes type checking after lint remediation. | 100% | Full `pnpm typecheck` passes after fixing model and fixture types; no suppressions added. |
 | 18 | P3 | Frontend lint has zero errors with existing rules retained. | 100% | Full ESLint scan across 241 files: 0 errors and 243 warnings (unused variables / hook dependencies). No lint rules or exclusions were weakened. |
-| 19 | P3 | Merged app PR has passing required CI, coverage upload, security, compliance, and packaged build jobs. | 95% | PR #58 merged to main `45b65e0` after all 17 PR checks passed. Fresh main Linux/Windows build-test jobs are running; macOS is queued. |
+| 19 | P3 | Merged app PR has passing required CI, coverage upload, security, compliance, and packaged build jobs. | 100% | PR #58 and all post-merge workflows passed. `Build Test` succeeded on Linux, Windows, and Apple Silicon for main SHA `45b65e0`. |
 | 20 | P3 | DCO-signed PR #57 is merged and main is the verified release base. | 100% | Commit `108d27c` signed; PR #57 merged to `2faa68bf`. |
 | 21 | P3 | Release branch passes full frontend/Rust/security/compliance/coverage/build validation after current changes. | 100% | Local frontend suite/typecheck/lint/build pass. All 17 PR #58 checks passed, including current Rust tests, CodeQL, continuous LibFuzzer, security, compliance, and Codecov at 80.03%. Post-merge main CI is running. |
 | 22 | P3 | Commit release changes with `git commit -s`, push branch, pass CI/Codecov, and merge authorized PR. | 100% | DCO-signed commits `dc17842`, `c3607db`, and `7d93538` are pushed. PR #58 merged as `45b65e0` after all 17 checks passed; PR Codecov was 80.03%. |
-| 23 | P3 | Publish GitHub release `v0.1.31` with all available verified packages, checksums, release notes, provenance, and SBOMs. | 5% | Release workflow `48617446792` started from main SHA `45b65e0`; release secret validation passed and migration verification is in progress. |
+| 23 | P3 | Publish GitHub release `v0.1.31` with all available verified packages, checksums, release notes, provenance, and SBOMs. | 35% | Release workflow `48617446792`: secret and migration checks passed; draft release exists; Windows and Apple Silicon assets uploaded. Linux and Intel macOS builds are running, followed by checksum, signature, SBOM, provenance, and publish validation. |
 | 24 | P3 | Update website/README current version and live metrics, deploy to Vercel production, and verify deployment. | 0% | Existing website is live; version-specific update follows task 23. |
 | 25 | P3 | Verify final Actions, Codecov, release assets, public download links, installer endpoints, and production deployment. | 0% | Final end-to-end release verification is pending. |
 
 ## Verified release baseline
 
 - App main commit: `45b65e0abb63933f34727323231c07b5f30f3716`; PR #58 merged after all 17 PR checks passed; post-merge workflows are running.
-- Codecov on PR #58 head `7d93538`: 80.03% (60,587 / 75,700). Initial main merge SHA `45b65e0` total: 79.92% after frontend upload, with Rust coverage upload pending; recheck after CI.
+- Codecov on merged main SHA `45b65e0`: overall 80.05% (60,605 / 75,700), frontend 91.08%, backend 75.76%; frontend and backend reports both received.
 - Website main commit: `23f53f27278e43dd1ff717b35a3487c7cbcc56b9`; PR #11 merged, website post-merge workflow passed, production installer scripts match main.
 - Release branch `release/v0.1.31` is based on verified main. Version parity, changelog, docs, licensing, and REUSE checks passed before current lint edits.
 - DCO-signed commits `dc17842`, `c3607db`, and `7d93538` are merged to `main` via PR #58 (`45b65e0`). Gitleaks passed with no credentials in history. Main Codecov and release verification remain in progress.
@@ -90,11 +90,12 @@ Percentages below reflect verified work available in the resumed execution recor
 | 24 | Local frontend production build and all local test/security/compliance gates pass; current release PR Codecov and platform package workflows remain pending. |
 | 25 | Retrieved the exact PR CI failure (`window is not defined` in the 500 ms calendar URL callback); guarded browser fallback, added a deterministic 550 ms regression case, and removed explicit `any` from the touched test file. Focused test passes 10/10; all 118 frontend files pass with 90.84% LCOV. Typecheck, configured lint, and production build pass. The prior PR Rust/security/CodeQL/audit/compliance jobs passed; fresh CI/Codecov awaits push. |
 | 26 | Confirmed Codecov’s project total on `c3607db` is 79.97% (60,540/75,700). Added isolated behavioral tests for ConfigService and useTemplates covering 29 and 30 production lines, respectively. Full frontend suite now passes 805 tests across 120 files; frontend LCOV is 91.08%. Typecheck, configured lint, targeted test ESLint, and diff checks pass. Standalone `eslint src tests` also surfaced 173 existing test-only errors and 268 warnings outside the configured lint command; no repo lint config was changed. |
-| 27 | Pushed DCO-signed coverage tests and merged PR #58 to `main` as `45b65e0` after all 17 checks passed, including Rust CodeQL and continuous LibFuzzer. PR-head Codecov is 80.03% (60,587/75,700). Main-branch CI and the v0.1.31 release workflow are now running; the initial main Codecov snapshot is 79.92% until its pending Rust report is uploaded. |
+| 27 | Merged PR #58 to `main` as `45b65e0` after all 17 PR checks passed. PR Codecov was 80.03% (60,587/75,700); initial main snapshot was 79.92% while Rust upload was pending. |
+| 28 | Verified the final main Codecov total at 80.05% with frontend/backend reports, and confirmed all post-merge workflows and Linux/Windows/Apple Silicon package tests passed. Release secret/migration checks passed; Windows and Apple Silicon v0.1.31 packages are in the draft release, with Linux and Intel builds still running. |
 
 ## Next actions
 
-1. Confirm the final Codecov total on main exceeds 80% after Rust report upload and complete main-branch CI/package builds.
-2. Finish release workflow `48617446792`; resolve any migration, signing, platform-build, checksum, attestation, or SBOM failures.
-3. Publish v0.1.31, refresh website version/metrics, deploy production, and verify all release assets and installer endpoints.
-4. Record final hashes, workflow results, production checks, and any remaining limitations in this tracker.
+1. Finish Linux and Intel macOS release builds; validate checksums, updater signatures, Sigstore, SBOMs, and provenance before publication.
+2. Publish v0.1.31 and verify all attached platform assets and public download links.
+3. Refresh website release/coverage/workflow metrics, update its latest-version fallback, run all website checks, merge the website PR, and verify production deployment and installer endpoints.
+4. Update this tracker to final verified status, merge its DCO-signed PR, and verify the resulting main workflows and Codecov remain green.
