@@ -58,6 +58,6 @@ The Tauri process hosts the webview and Rust library. `llama-helper` is configur
 
 ## IPC contract
 
-The `generate_handler!` list in `frontend/src-tauri/src/lib.rs` registers 285 unique Tauri commands, including a macOS-conditional command. Frontend callers use `invoke(commandName, args)`; Tauri maps serializable Rust arguments/results to webview JSON. Native events use `Emitter::emit` and frontend listeners use `listen`. The exhaustive reference is [commands and events](05-tauri-commands-and-events.md).
+The `generate_handler!` list in `frontend/src-tauri/src/lib.rs` registers 287 unique Tauri commands, including a macOS-conditional command. Frontend callers use `invoke(commandName, args)`; Tauri maps serializable Rust arguments/results to webview JSON. Native events use `Emitter::emit` and frontend listeners use `listen`. The exhaustive reference is [commands and events](05-tauri-commands-and-events.md).
 
 Not every command is called through a literal frontend invoke. `services/interpreter.ts` also uses dynamic dispatch. Five literal UI command strings do not match the registered command list; see [known issues](11-known-issues-and-limitations.md).

@@ -13,13 +13,13 @@
 **A privacy-first, bot-free desktop meeting assistant for macOS, Windows, and Linux.**
 
 <p align="center">
+  <a href="BUILD.md"><img src="https://badgen.net/badge/Stack/Tauri%20v2%20%7C%20Rust%20%7C%20React%20%7C%20TS/0B0F19" height="20" alt="Tauri v2, Rust, React, TypeScript" /></a>
+  &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/releases/latest"><img src="https://badgen.net/github/release/shareefmx/Minomeet?color=4F46E5&label=latest%20release" height="20" alt="Latest release" /></a>
   &nbsp;
   <a href="LICENSE"><img src="https://badgen.net/github/license/shareefmx/Minomeet?color=312E81" height="20" alt="MIT License" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/release.yml/badge.svg?branch=main" height="20" alt="Release workflow status" /></a>
-  &nbsp;
-  <a href="BUILD.md"><img src="https://badgen.net/badge/Stack/Tauri%20v2%20%7C%20Rust%20%7C%20React%20%7C%20TS/0B0F19" height="20" alt="Tauri v2, Rust, React, TypeScript" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet"><img src="https://badgen.net/github/stars/shareefmx/Minomeet?color=7C3AED" height="20" alt="GitHub stars" /></a>
 </p>
@@ -39,55 +39,50 @@
 </p>
 
 <p align="center">
+  <a href="https://api.reuse.software/info/github.com/shareefmx/Minomeet"><img src="https://api.reuse.software/badge/github.com/shareefmx/Minomeet" height="20" alt="REUSE status" /></a>
+  &nbsp;
   <a href="https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet"><img src="https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard" height="20" alt="OpenSSF Scorecard" /></a>
   &nbsp;
-  <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices" /></a>
+  <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices Gold" /></a>
   &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml/badge.svg?branch=main" height="20" alt="CI Build and Tests" /></a>
+  <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing self-assessment" /></a>
   &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml/badge.svg?branch=main" height="20" alt="CodeQL Static Analysis" /></a>
+  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/Historical%20snapshot/64748b" height="20" alt="OpenSSF Silver historical self-assessment snapshot" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml/badge.svg?branch=main" height="20" alt="CI build and tests" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml/badge.svg?branch=main" height="20" alt="CodeQL static analysis" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml/badge.svg?branch=main" height="20" alt="Security scanning with Semgrep, Gitleaks and OSV" /></a>
+  &nbsp;
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml/badge.svg?branch=main" height="20" alt="Dynamic security and fuzz testing with ASan and cargo-fuzz" /></a>
+  &nbsp;
+  <a href="docs/RELEASE_VERIFICATION.md"><img src="https://badgen.net/badge/Release%20workflow/Sigstore%20%2B%20provenance/4F46E5" height="20" alt="Release workflow Sigstore and provenance evidence; verify current release assets" /></a>
+  &nbsp;
+  <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/Release%20workflow/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="Release workflow SPDX and CycloneDX SBOMs; verify current release assets" /></a>
   &nbsp;
   <a href="https://codecov.io/gh/shareefmx/Minomeet"><img src="https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg" height="20" alt="Codecov" /></a>
-  &nbsp;
-  <a href="https://api.reuse.software/info/github.com/shareefmx/Minomeet"><img src="https://api.reuse.software/badge/github.com/shareefmx/Minomeet" height="20" alt="REUSE status" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://img.shields.io/badge/Rust-Cargo%20Audit-DEA584?logo=rust&logoColor=white" height="20" alt="Cargo Audit configured in CI" /></a>
 </p>
 
-<details>
-<summary><b>Additional Security, Supply Chain & Certification Badges</b></summary>
-<br />
-
 <p align="center">
-  <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing (Self-Certified)" /></a>
-  &nbsp;
-  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/100%25%20Passed/64748b" height="20" alt="OpenSSF Best Practices Silver (Historical Self-Certified Snapshot)" /></a>
-  &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml/badge.svg?branch=main" height="20" alt="Security Scanning (Semgrep, Gitleaks, OSV)" /></a>
-  &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/fuzz.yml/badge.svg?branch=main" height="20" alt="Dynamic Security and Fuzz Testing (ASan and cargo-fuzz)" /></a>
-  &nbsp;
-  <a href="docs/RELEASE_VERIFICATION.md"><img src="https://badgen.net/badge/Release%20workflow/Sigstore%20%2B%20provenance/4F46E5" height="20" alt="Release workflow for Sigstore and build provenance; check current release assets" /></a>
-  &nbsp;
-  <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/Release%20workflow/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="Release workflow generates SPDX and CycloneDX SBOMs; check current release assets" /></a>
+  <a href="https://youtu.be/Gtfbd8UOxIw"><img src="https://img.shields.io/badge/YouTube-Watch%20the%20Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the Minomeet demo on YouTube" /></a>
 </p>
-
-</details>
 
 <p align="center">
   <a href="https://www.minomeet.in">Website</a> •
   <a href="https://www.minomeet.in/download/">Download</a> •
+  <a href="https://www.minomeet.in/#features">Features</a> •
+  <a href="#-product-walkthrough">Demo</a> •
   <a href="https://www.minomeet.in/compare/">Compare</a> •
-  <a href="#-product-walkthrough">Demo GIFs</a> •
-  <a href="#-setup-details">Setup Details</a> •
+  <a href="#-quick-install">Quick Install</a> •
+  <a href="#-setup-details">Setup Guide</a> •
   <a href="#-ai-model-control-panel">AI Control Panel</a> •
+  <a href="#-architecture">Architecture</a> •
   <a href="#-project-structure">Project Structure</a> •
-  <a href="#-privacy--security">Security & Trust</a> •
+  <a href="#-privacy--security">Security &amp; Trust</a> •
   <a href="#-how-you-can-support">Support</a>
-</p>
-
-<p align="center">
-  <a href="https://youtu.be/Gtfbd8UOxIw"><img src="https://img.shields.io/badge/YouTube-Watch%20the%20Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the Minomeet demo on YouTube" /></a>
 </p>
 
 <p align="center">
@@ -99,46 +94,6 @@
 ---
 
 Minomeet helps you record live calls or import audio/video recordings, transcribe locally on your device, structure Minutes of Meeting (MOM), draft follow-up emails, and chat across your past meetings — without sending a visible meeting bot into your calls or locking your notes behind subscriptions.
-
-## ⚡ Quick Install
-
-Use the command for your platform. Each official installer selects a stable release and verifies the exact package against its SHA-256 manifest. See the [installation guide](docs/INSTALLATION.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), and [security and release evidence](https://minomeet.in/security/); review the linked installer source before running it.
-
-### macOS (10.13 or later)
-
-The installer detects Apple Silicon, Intel, or Rosetta, checks the DMG and app bundle, asks before replacing an existing app, and never uses `sudo` or removes quarantine attributes.
-
-```sh
-(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install.sh -o "$d/install.sh" && bash "$d/install.sh")
-```
-
-Review the [macOS installer source](https://minomeet.in/install.sh) before use if you want to inspect it.
-
-### Linux (x86_64)
-
-The default installs the verified AppImage under `~/.local` without `sudo`. To choose the Debian package on Debian or Ubuntu, add `--format deb` after the script path; it asks before using `sudo apt`.
-
-```sh
-(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install-linux.sh -o "$d/install-linux.sh" && bash "$d/install-linux.sh")
-```
-
-Review the [Linux installer source](https://minomeet.in/install-linux.sh). The release currently provides x64 DEB and AppImage files, not RPM.
-
-### Windows (x64, PowerShell 5.1 or later)
-
-The installer verifies the MSI and uses the normal Windows Installer/UAC flow. It does not change the PowerShell execution policy or disable SmartScreen.
-
-```powershell
-& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://minomeet.in/install.ps1').Content))
-```
-
-Review the [Windows installer source](https://minomeet.in/install.ps1). Windows MSI/EXE files do not have a trusted Authenticode publisher signature; if Windows reports malware or file damage, stop and report it. Do not disable SmartScreen.
-
-> **One-time manual update for v0.1.31:** The Tauri updater signing key changed in this release. Installed versions through v0.1.30 cannot verify the new update signature. Download the installer for your platform from the [official v0.1.31 release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31), verify it against `SHA256SUMS.txt`, and install it over the existing app once. Do not uninstall Minomeet or delete its data. After installing v0.1.31, future in-app updates will verify with the new key. See the [upgrade guide](docs/UPGRADE.md#one-time-v031-updater-key-migration).
-
-> Minomeet is independently developed and open source. Current macOS releases do not have Apple Developer ID distribution signing or notarization because the project does not currently have a paid Apple Developer Program membership. Current Windows releases do not have publicly trusted publisher signing through Microsoft Azure Artifact Signing or another trusted certificate. Your operating system may ask for additional approval because it cannot establish publisher identity or notarization status, or because the application has insufficient reputation. Download only from official sources and verify release integrity. Stop and report malware, invalid-signature, damaged-app, or other genuine integrity warnings. Ad-hoc signing, SHA-256 checksums, Sigstore/Cosign, build attestations, SBOMs, and OpenSSF badges do not replace platform signing or notarization; lack of signing alone does not establish safety or danger. Sponsorship can help fund signing, independent reviews, infrastructure, and maintenance ([GitHub Sponsors](https://github.com/sponsors/shareefmx)).
-
----
 
 ## 🎬 Product Walkthrough
 
@@ -238,21 +193,72 @@ Explore five core workflows captured from the Minomeet desktop app:
 
 ## 📥 Download & First Launch
 
+### ⚡ Quick Install
+
+Choose your platform. The official installers select a stable release, verify the exact package against its SHA-256 manifest, and check any Sigstore or GitHub provenance evidence attached to that release. Review the linked source before running a command. See the [installation guide](docs/INSTALLATION.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), and [security and release evidence](https://minomeet.in/security/).
+
+#### macOS (Intel macOS 10.13+ · Apple Silicon macOS 11+)
+
+The installer detects Apple Silicon, Intel, and Rosetta. It checks the DMG and app bundle, asks before replacing an existing app, and never uses `sudo` or removes quarantine attributes. The Intel build requires macOS 10.13 or later; Apple Silicon requires macOS 11 or later. Choosing the Intel build on Apple Silicon requires Rosetta 2.
+
+```sh
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install.sh -o "$d/install.sh" && bash "$d/install.sh")
+```
+
+Review the [macOS installer source](https://minomeet.in/install.sh) before use if you want to inspect it.
+
+#### Windows (x64, PowerShell 5.1 or later)
+
+The installer verifies the MSI and uses the normal Windows Installer/UAC flow. It does not change the PowerShell execution policy or disable SmartScreen.
+
+```powershell
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://minomeet.in/install.ps1').Content))
+```
+
+Review the [Windows installer source](https://minomeet.in/install.ps1). Windows MSI/EXE files do not have a trusted Authenticode publisher signature; if Windows reports malware or file damage, stop and report it. Do not disable SmartScreen.
+
+#### Linux (x86_64)
+
+The default installs the verified AppImage under `~/.local` without `sudo`. To choose the Debian package on Debian or Ubuntu, add `--format deb` after the script path; it asks before using `sudo apt`.
+
+```sh
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install-linux.sh -o "$d/install-linux.sh" && bash "$d/install-linux.sh")
+```
+
+Review the [Linux installer source](https://minomeet.in/install-linux.sh). The current release provides x64 DEB and AppImage files, not RPM.
+
+### ⚠️ Important Installation Notice
+
+Minomeet is an independently developed, open-source AI meeting assistant. It currently has no paid Apple Developer Program membership or trusted Windows publisher certificate, so macOS Gatekeeper and Windows SmartScreen may show additional warnings. Download only from the [official website](https://minomeet.in/download/) or [GitHub Releases](https://github.com/shareefmx/Minomeet/releases), and verify release integrity before installation. If your operating system reports malware, an invalid signature, a damaged application, or another integrity issue, stop and report it. Do not remove quarantine or disable SmartScreen.
+
+**One-time v0.1.31 updater-key change:** Installed versions through v0.1.30 cannot verify the new updater signature. Download the installer for your platform from the [official v0.1.31 release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31), verify it against `SHA256SUMS.txt`, and install it over the existing app once. Do not uninstall Minomeet or delete its data. See the [upgrade guide](docs/UPGRADE.md#one-time-v031-updater-key-migration).
+
+### ❤️ Support Minomeet
+
+Your sponsorship helps fund Apple notarization, trusted Windows signing, independent security reviews, infrastructure, and continued open-source development. Every contribution helps improve access and the installation experience.
+
+- [GitHub Sponsors](https://github.com/sponsors/shareefmx)
+- [Buy Me a Coffee](https://buymeacoffee.com/shareefmx)
+
+### 📦 Manual Downloads
+
 Get official desktop installers from the [Minomeet Download Page](https://www.minomeet.in/download/) or the [Latest GitHub Release](https://github.com/shareefmx/Minomeet/releases/latest):
 
 | Platform | Installer | Verification |
 |---|---|---|
-| **macOS (Apple Silicon)** | `Minomeet_<version>_aarch64.dmg` | Verify against `SHA256SUMS.txt` |
-| **macOS (Intel)** | `Minomeet_<version>_x64.dmg` | Verify against `SHA256SUMS.txt` |
+| **macOS (Apple Silicon, macOS 11+)** | `Minomeet_<version>_aarch64.dmg` | Verify against `SHA256SUMS.txt` |
+| **macOS (Intel, macOS 10.13+)** | `Minomeet_<version>_x64.dmg` | Verify against `SHA256SUMS.txt` |
 | **Windows (x64)** | Setup `.exe` or `.msi` | Verify against `SHA256SUMS.txt` |
 | **Linux (x64)** | Debian/Ubuntu `.deb` or `.AppImage` | Verify against `SHA256SUMS.txt` |
 
+### 🛠️ First Launch Instructions
+
 <details>
-<summary><b>OS First-Launch Instructions (macOS Gatekeeper · Windows SmartScreen · Linux)</b></summary>
+<summary><b>Platform-specific first-launch steps (macOS Gatekeeper · Windows SmartScreen · Linux)</b></summary>
 <br />
 
 #### macOS (Ad-Hoc Signed, Not Notarized)
-Minomeet is ad-hoc signed without a paid Apple Developer certificate and is **not notarized by Apple**, so macOS Gatekeeper may ask for a one-time approval:
+Minomeet is ad-hoc signed without a paid Apple Developer certificate and is **not notarized by Apple**, so macOS Gatekeeper may ask for a one-time approval. Intel requires macOS 10.13 or later; Apple Silicon requires macOS 11 or later:
 1. Verify your downloaded `aarch64` or `x64` DMG against `SHA256SUMS.txt`, open it, and drag **Minomeet** into `Applications`.
 2. Open Minomeet. If macOS says it cannot verify the app, click **Done**, then open **System Settings → Privacy &amp; Security**, scroll to **Security**, and click **Open Anyway** next to Minomeet ([Apple guide](https://support.apple.com/en-us/102445)).
 3. If macOS reports the app is “damaged” or the checksum does not match, stop. Do not remove quarantine or bypass Gatekeeper. Delete the file, download it again from the official release, verify the checksum, and [report the problem](https://github.com/shareefmx/Minomeet/issues/new/choose) if the warning remains.
@@ -268,9 +274,11 @@ Run the `.exe` or `.msi` installer after verifying it against `SHA256SUMS.txt`. 
   ./Minomeet_*.AppImage
   ```
 
-### Verify Your Download
+</details>
 
-Always verify downloaded installers against `SHA256SUMS.txt` from the GitHub release before installing:
+### 🔐 Release Verification
+
+Always verify downloaded installers against `SHA256SUMS.txt` from the GitHub release before installing. This detects a mismatch with the published manifest; it does not replace platform code signing. Current v0.1.31 also attaches a Sigstore checksum bundle, GitHub build provenance, and SPDX/CycloneDX SBOMs. See [release verification](docs/RELEASE_VERIFICATION.md) for the verification commands, and check the release page for its exact files.
 
 ```sh
 # macOS
@@ -280,17 +288,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
-When GPG release signatures (`SHA256SUMS.txt.asc` and `minomeet-release.asc`) are attached to a release, verify the checksum manifest before checking your download:
-
-```sh
-gpg --import minomeet-release.asc
-gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
-sha256sum -c SHA256SUMS.txt --ignore-missing
-```
-
-On Debian/Ubuntu, you can also inspect installed binary paths and shared libraries with `dpkg -L minomeet` (or check the `.deb` directly with `scripts/verify-linux-packages.sh`).
-
-</details>
+On Windows, compare the checksum shown by `Get-FileHash .\Minomeet_<version>_x64-setup.exe -Algorithm SHA256` or the corresponding `.msi` command with the matching entry in `SHA256SUMS.txt`. On Debian/Ubuntu, you can also inspect installed binary paths and shared libraries with `dpkg -L minomeet` (or check the `.deb` directly with `scripts/verify-linux-packages.sh`).
 
 ---
 
@@ -384,6 +382,44 @@ AI Model Control Panel (Built-In Local GGUF · Ollama · Cloud & Custom APIs)
 
 ---
 
+## 🏗️ Architecture
+
+The desktop app uses a static Next.js/React interface inside a Tauri webview. UI actions cross Tauri IPC into Rust services. Rust owns audio devices, model execution, SQLite, local files, OAuth callbacks, and operating-system integrations.
+
+```mermaid
+flowchart LR
+  User[Meeting user] --> UI[React screens and contexts]
+  UI -->|Tauri invoke| IPC[Rust command layer]
+  IPC --> Capture[Audio capture or media import]
+  Capture --> STT[Parakeet ONNX or Whisper local STT]
+  STT -->|events and results| UI
+  IPC --> DB[(SQLite meeting database)]
+  STT --> DB
+  IPC --> Summary[Summary and Q&A service]
+  Summary --> Local[Built-in GGUF via llama-helper or local Ollama]
+  Summary -. selected cloud provider .-> Cloud[OpenAI, Anthropic, Gemini, Groq, OpenRouter or custom endpoint]
+  Summary --> DB
+  IPC --> Calendar[Optional Google or Microsoft calendar]
+  IPC --> Files[(Recordings, models and app settings)]
+  UI --> Export[PDF, DOCX, Markdown and print]
+  UI -. user-selected action items .-> Webhook[Configured HTTPS webhook]
+```
+
+| Layer | Main code | What it does |
+|---|---|---|
+| User interface | `frontend/src/app/`, `frontend/src/App.tsx`, `frontend/src/components/` | Onboarding, meeting screens, settings, editors, and dialogs. The exported frontend is loaded locally by Tauri. |
+| Native bridge | `@tauri-apps/api` and `frontend/src-tauri/src/lib.rs` | Sends typed JSON arguments to registered Rust commands; Rust emits progress and recording events back to frontend listeners. |
+| Audio and speech | `frontend/src-tauri/src/audio/`, `parakeet_engine/`, `whisper_engine/` | Captures microphone/system audio or imports media; default transcription engines run on device. A user-selected remote transcription provider may send audio to that provider. |
+| Meeting intelligence | `frontend/src-tauri/src/summary/`, `llama-helper/` | Creates structured MOMs, follow-up drafts, and meeting Q&A using built-in local models, local Ollama, or a provider the user configures. |
+| Data and credentials | `frontend/src-tauri/src/database/`, `calendar/`, `summary/keychain.rs` | Stores meeting data in local SQLite and files; stores provider credentials through platform credential storage and encrypts calendar tokens locally. |
+| Optional integrations | `calendar/`, configured AI providers, action-item webhook | Connects only when configured or used. Calendar event data stays local and is not sent to AI providers. |
+
+Local transcription, local inference, exports, and storage do not require a Minomeet cloud backend. Choosing a cloud AI or transcription provider sends the information required by that feature to the provider selected in Settings. Calendar sign-in uses a local PKCE callback. The website is a separate static site and does not receive meeting data.
+
+For exact trust boundaries and implementation details, see the [system architecture](docs/03-system-architecture.md), [architecture overview](docs/ARCHITECTURE.md), [database and storage](docs/04-data-and-storage.md), [Tauri commands and events](docs/05-tauri-commands-and-events.md), [privacy architecture](docs/PRIVACY_ARCHITECTURE.md), and [credential storage](docs/CREDENTIAL_STORAGE.md).
+
+---
+
 ## 📂 Project Structure
 
 ```text
@@ -399,7 +435,7 @@ Minomeet/
 │   │   ├── app/                   # Next.js routes & root page startup hydration
 │   │   ├── components/
 │   │   │   ├── onboarding/        # 4-step Setup Wizard (Welcome, Engine, Downloads/API, Permissions)
-│   │   │   ├── screens/           # Home, Meetings/Notes, Recording, Search, SettingsScreen (8 tabs)
+│   │   │   ├── screens/           # Home, Meetings/Notes, Recording, Search, SettingsScreen
 │   │   │   ├── settings/          # AudioToolsCard, MeetingsSettingsTab, InterpreterSettingsTab
 │   │   │   └── ...                # Modals (AskMeetings, Email Draft, Export, ModelSettings, Templates)
 │   │   ├── contexts/              # MeetingContext, ConfigContext, OnboardingContext, Download contexts
@@ -416,10 +452,10 @@ Minomeet/
 │   │       ├── database/          # Local SQLite pool, meeting storage, search & migrations
 │   │       ├── parakeet_engine/   # ONNX Runtime Parakeet local speech engine
 │   │       ├── whisper_engine/    # whisper-rs local transcription & parallel chunk processor
-│   │       ├── summary/           # Built-in GGUF orchestration, cloud adapters & Keychain helper
+│   │       ├── summary/           # Local/cloud summary orchestration, providers & credential storage
 │   │       ├── interpreter/       # Live AI Interpreter (Beta) session pipeline
 │   │       ├── reset.rs           # Clean reset of app data, caches, keys & installed models
-│   │       └── lib.rs             # Tauri app builder & 280+ registered IPC commands
+│   │       └── lib.rs             # Tauri app builder and registered IPC commands
 │   └── tests/                     # Bun frontend tests
 ├── llama-helper/                  # Rust inference sidecar for bundled llama.cpp GGUF execution
 ├── scripts/
@@ -441,10 +477,10 @@ Minomeet/
 
 Minomeet is engineered around strict local ownership of your meetings:
 
-- **Zero Bots & Zero Mandatory Cloud:** Audio recording, imported `.mp3`/`.wav`/`.mp4`/`.mov`/`.mkv` decoding, and speech transcription run on your hardware. No bot ever joins your Zoom, Meet, or Teams calls.
+- **Zero Bots & Local-First Defaults:** Audio recording, imported `.mp3`/`.wav`/`.mp4`/`.mov`/`.mkv` decoding, and default speech transcription run on your hardware. If you configure a remote speech provider, the audio needed for that request is sent to that provider. No bot ever joins your Zoom, Meet, or Teams calls.
 - **Local SQLite & Portable Archives:** Meetings, transcripts, MOM documents, tags, and model files live on your device in local SQLite storage with built-in JSON backup and restore.
 - **Calendar OAuth Protection:** Google Calendar and Microsoft Outlook integrations use OAuth with PKCE over a local loopback callback (`calendar.readonly` primary-calendar scope on Google). Access and refresh tokens are encrypted locally with **AES-256-GCM** (with `0600` Unix permissions on the key/ciphertext files) or can optionally use your OS Keychain in **Settings → Meetings**. Calendar data stays on your device and is never sent to AI providers, complying with the [Google API Services User Data Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) including Limited Use requirements.
-- **Credential Handling:** On macOS, API keys for optional cloud AI providers are stored via macOS Keychain (`summary/keychain.rs` using `/usr/bin/security -i` over `stdin`), and the frontend receives masked key status while stripping `apiKey` fields from `localStorage` and JSON backups.
+- **Credential Handling:** API keys for optional cloud AI providers use the operating system credential store: macOS Keychain, Windows Credential Manager, or Linux Secret Service (`summary/keychain.rs`). The frontend receives masked key status and strips `apiKey` fields from `localStorage` and JSON backups.
 - **Explicit Network Boundaries:** Minomeet collects no third-party telemetry. Outbound network requests occur only when you connect a calendar account, download models from Hugging Face, use an optional cloud AI provider, check GitHub for updates, or explicitly send selected action items to a user-configured webhook URL.
 - **Release Build Verification:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, and pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`. The published [v0.1.31 release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31) includes `SHA256SUMS.txt`, its Sigstore bundle, SPDX and CycloneDX SBOMs, a GitHub build-provenance bundle, and Minisign updater signatures. See the [live release inventory](https://minomeet.in/security/) for the current attachment list and verification instructions.
 
