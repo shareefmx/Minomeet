@@ -3,32 +3,32 @@
 
 # Minomeet v0.1.31 — Live Progress
 
-Updated: 11/12/2026 05:49:46 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
+Updated: 11/12/2026 06:27:32 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
 
 ## Current status
 
 | Measure | Progress |
 |---|---:|
-| Overall verified completion | 93% |
+| Overall verified completion | 94% |
 | Implementation | 100% |
 | Testing and verification | 100% |
 | Build and release | 62% |
-| Website and deployment | 80% |
+| Website and deployment | 85% |
 | Tasks completed | 22 / 25 |
 | Tasks in progress | 2 |
 | Tasks pending | 1 |
 | Tasks failed | 0 |
 
 **Tracking started:** 10/12/2026 22:22:47 IST (continuation; original execution start unavailable)
-**Current time:** 11/12/2026 05:49:46 IST
-**Elapsed under this tracker:** 07h 27m 00s
-**Estimated remaining:** 2–4 hours after the updater signing secret matches the public key embedded in the app; this depends on rebuilding and publishing v0.1.31, website deployment, and final verification.
-**Estimated completion:** 11/12/2026 07:50–09:50 IST after secret repair; uncertain while release and deployment workflows are active.
-**Current task:** Await the matching updater signing key pair; after the key metadata changes, run the fast release preflight, rebuild and validate v0.1.31, then deploy and verify the website.
-**Current task duration:** about 1h 01m since the previous tracker update.
-**Last completed task:** Verified all post-merge workflows on `d25d0d8`: CI, CodeQL, security scanning, REUSE, Scorecard, SonarCloud, and the Windows/Linux/Apple Silicon build matrix passed. Codecov is 80.05% (60,603/75,697), with frontend 91.08% and backend 75.76%. The CI and fuzz suites on the unchanged app source passed on `8b2ede6`; `d25d0d8` adds only tracker documentation.
-**Next task:** Once the original matching updater key pair is saved, run the release preflight, replace the stale unpublished draft/tag, build and validate v0.1.31 across all platforms, publish, then deploy and verify the website.
-**Last successful verification:** Main SHA `d25d0d8` passed CI, CodeQL, security scans, licensing, Scorecard, SonarCloud, and all three package builds. Codecov reports 80.05% (60,603/75,697), frontend 91.08% (19,325/21,217), backend 75.76% (41,278/54,480). Release run `48639865397` built all four platform package jobs and attached 14 assets, but validation stopped before manifests, SBOMs, provenance, and publication: the configured signing secret derives key ID `852B5932C6DD5802`, while the updater public key embedded in `tauri.conf.json` is `6F107EE53ED893FE`. GitHub still reports the two signing-secret update times as Dec 9. PR #60 adds a fast preflight to catch this mismatch before platform builds.
+**Current time:** 11/12/2026 06:27:32 IST
+**Elapsed under this tracker:** 08h 04m 45s
+**Estimated remaining:** 2–4 hours after the updater signing secret matches the public key embedded in the app; this depends on rebuilding and publishing v0.1.31, updating the release-specific website content, and final verification. The estimate is uncertain because the required secret repair is external.
+**Estimated completion:** 11/12/2026 08:28–10:28 IST after secret repair; uncertain while release and deployment workflows are active.
+**Current task:** Await the matching updater signing key pair; after the key metadata changes, run the fast release preflight and rebuild v0.1.31.
+**Current task duration:** about 38 minutes since the previous progress update; the signing-secret mismatch has been reported in earlier iterations.
+**Last completed task:** Merged website PR #12 as `405385d`; its validation, Windows installer, Vercel preview, and post-merge workflow all passed. Production pages now show current Codecov values and v0.1.30 as the latest stable release. `/install.sh`, `/install-linux.sh`, and `/install.ps1` return their expected scripts.
+**Next task:** After the original matching updater key pair is saved, run the release preflight, replace the stale unpublished draft/tag, build and validate v0.1.31 across all platforms, publish, then update the website to the new release and verify production.
+**Last successful verification:** App main SHA `82ea662` passed CI, CodeQL, security scans, licensing, Scorecard, SonarCloud, and all three package builds. Refreshed Codecov reports 80.05% (60,601/75,697), frontend 91.08% (19,325/21,217), backend 75.76% (41,276/54,480). Website main is `405385d`; post-merge workflow `48685888361` passed. Public pages show 80.05%, 91.08%, 75.76%, and latest stable v0.1.30; installer endpoints return HTTP 200 with shell/PowerShell content. Release run `48639865397` built all four platform package jobs and attached 14 assets, but validation stopped before manifests, SBOMs, provenance, and publication: the configured signing secret derives key ID `852B5932C6DD5802`, while the updater public key embedded in `tauri.conf.json` is `6F107EE53ED893FE`. GitHub still reports the two signing-secret update times as Dec 9.
 **Blockers:** v0.1.31 cannot be published while `TAURI_SIGNING_PRIVATE_KEY` and its password do not match the existing embedded updater public key. Preserve the embedded public key so installed clients continue to verify updates; restore its matching private key pair in GitHub Actions secrets.
 **Status:** IN PROGRESS
 
@@ -49,12 +49,12 @@ Overall verified completion is the rounded mean of the 25 acceptance-row percent
 | 8 | P1 | README preserves requested visible and collapsed badges, accurate links, install guidance, security notice, demos, and supplied GIFs. | 100% | README review; five walkthrough GIFs byte-match supplied assets; no unsupported Go Report badge. |
 | 9 | P1 | Installation, troubleshooting, release verification, security, contribution, and release notes are consistent and REUSE-compliant. | 100% | Documentation checks passed (113 Markdown files); REUSE 3.3 passes 990/990 files on PR #60. |
 | 10 | P2 | Native security/trust cards use source verification links, accessible theme states, and sponsorship guidance. | 100% | Security page and original README badge destinations verified. |
-| 11 | P2 | Dynamic metrics use verified data, timestamps, cache/fallback behavior, and never fabricate passing values. | 100% | 13 metric records; prior build reported zero stale/unavailable records. Re-run website checks after release updates. |
+| 11 | P2 | Dynamic metrics use verified data, timestamps, cache/fallback behavior, and never fabricate passing values. | 100% | Refreshed official Codecov, Scorecard, Best Practices, REUSE, workflow, and release sources at `2026-12-11T00:49:54Z`; current stable release remains v0.1.30. |
 | 12 | P0/P1 | Release workflow produces supported packages, checksum manifest, signatures/attestations, SBOMs, and release notes with exact names. | 100% | Workflow and provenance naming tests passed; v0.1.30 baseline verified. Run v0.1.31 workflow after merge. |
 | 13 | P3 | Frontend tests cover current source and produce genuine frontend LCOV/JUnit reports. | 100% | Current full suite passes 1,696 JUnit cases across 120 frontend files; frontend LCOV is 91.08%, with no failures/errors/skips. |
-| 14 | P3 | Website installer, metrics, CTA, Linux, Windows PowerShell, responsive/static validations pass. | 100% | 678 static checks; npm metrics 10, CTA 4, macOS installer 26, Linux installer 16; Windows 5.1/7 tests and MSI dry run passed. |
+| 14 | P3 | Website installer, metrics, CTA, Linux, Windows PowerShell, responsive/static validations pass. | 100% | PR #12 passed validation, Windows installer CI, and Vercel checks. Local: 678 static checks; metrics 10, CTA 4, macOS installer 26, Linux installer 16; lint and JavaScript syntax pass. |
 | 15 | P3 | Rust tests, clippy, audit, deny, fuzz boundary checks, docs, and licensing pass without weakened controls. | 100% | PR #61 passed Rust tests, Clippy, audit, fuzz, CodeQL, and REUSE; local validation passed 728 Rust unit tests and 17 integration tests, llama-helper 2/2, docs (113 files), licensing (612 source/997 workspace files), and REUSE 3.3 (990/990). |
-| 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 100% | Codecov on main `d25d0d8` is 80.05% (60,603/75,697): frontend 91.08% (19,325/21,217), backend 75.76% (41,278/54,480). |
+| 16 | P3 | Codecov receives frontend and backend reports and combined coverage remains above 80%. | 100% | Refreshed Codecov on main `82ea662` is 80.05% (60,601/75,697): frontend 91.08% (19,325/21,217), backend 75.76% (41,276/54,480). |
 | 17 | P3 | Current frontend TypeScript source passes type checking after lint remediation. | 100% | Full `pnpm typecheck` passes after fixing model and fixture types; no suppressions added. |
 | 18 | P3 | Frontend lint has zero errors with existing rules retained. | 100% | Full ESLint scan across 241 files: 0 errors and 243 warnings (unused variables / hook dependencies). No lint rules or exclusions were weakened. |
 | 19 | P3 | Merged app PR has passing required CI, coverage upload, security, compliance, and packaged build jobs. | 100% | PR #61 passed all 17 checks; latest main `d25d0d8` passed CI, security, licensing, CodeQL, and the Windows/Linux/Apple Silicon build matrix. |
@@ -62,7 +62,7 @@ Overall verified completion is the rounded mean of the 25 acceptance-row percent
 | 21 | P3 | Release branch passes full frontend/Rust/security/compliance/coverage/build validation after current changes. | 100% | PR #61 passed all hosted checks; latest main `d25d0d8` passed full Rust and frontend CI, CodeQL, security/audit/licensing scans, coverage upload, and the three-platform build matrix. |
 | 22 | P3 | Commit release changes with `git commit -s`, push branch, pass CI/Codecov, and merge authorized PR. | 100% | DCO-signed commits `dc17842`, `c3607db`, and `7d93538` are pushed. PR #58 merged as `45b65e0` after all 17 checks passed; PR Codecov was 80.03%. |
 | 23 | P3 | Publish GitHub release `v0.1.31` with all available verified packages, checksums, release notes, provenance, and SBOMs. | 55% | Release run `48639865397` built all four package jobs and attached 14 assets. Validation found the configured minisign key does not match the updater public key embedded in `tauri.conf.json`; manifests, signatures, SBOMs, provenance, and publication were not completed. PR #60 adds a 10-minute preflight; restore the existing matching private key pair, then recreate and rerun the draft release. |
-| 24 | P3 | Update website/README current version and live metrics, deploy to Vercel production, and verify deployment. | 80% | Existing website worktree contains the metrics refresh and v0.1.31 fallback change, but do not deploy until v0.1.31 is published. Website checks and production verification remain. |
+| 24 | P3 | Update website/README current version and live metrics, deploy to Vercel production, and verify deployment. | 85% | DCO-signed website PR #12 (`56ad7dd`) merged as `405385d`; workflow and public production pages/endpoints verified. Current production correctly shows v0.1.30 and current metrics. Update release-specific links/version for v0.1.31 after it is published. |
 | 25 | P3 | Verify final Actions, Codecov, release assets, public download links, installer endpoints, and production deployment. | 0% | Final end-to-end release verification is pending. |
 
 ## Verified release baseline
@@ -72,6 +72,7 @@ Overall verified completion is the rounded mean of the 25 acceptance-row percent
 - Website main commit: `23f53f27278e43dd1ff717b35a3487c7cbcc56b9`; PR #11 merged, website post-merge workflow passed, production installer scripts match main.
 - Release branch `release/v0.1.31` is based on verified main. Version parity, changelog, docs, licensing, and REUSE checks passed before current lint edits.
 - DCO-signed PR #60 merged to `main` as `91658b8`; test-race fix commit `f6f5bb4` merged via PR #61 as `8b2ede6`; tracker PR #62 merged as `d25d0d8`. Gitleaks passed with no credentials in history. Main Codecov is 80.05%; all latest main workflows and three-platform builds passed.
+- Website PR #12 (`56ad7dd`) merged as `405385d`; required validation, Windows installer, Vercel, and post-merge workflow checks passed. Production pages now show verified metrics and v0.1.30 as latest stable; all three installer endpoints return HTTP 200 and script content.
 - PR #60 local coverage run passed 728 Rust unit tests and 17 integration tests (73.93% backend LCOV on macOS); frontend passed 1,696 JUnit cases across 120 files at 91.08%. PR #61 passed all 17 checks and continuous fuzzing. GitHub still reports the original updater signing secrets last updated Dec 9. There are no open PRs; Dependabot has 19 merged PRs and 15 closed PRs.
 
 ## Iteration log
@@ -99,10 +100,11 @@ Overall verified completion is the rounded mean of the 25 acceptance-row percent
 | 31 | Fixed parallel Rust test port contention in `doodle.rs` and merged DCO-signed PR #61 as `8b2ede6`. All 17 PR checks passed, including Rust tests/Clippy/Codecov, frontend, fuzz, CodeQL, audit, REUSE, Gitleaks, DCO, and security scans. Codecov accepted the PR report at 80.04% (60,591/75,697) and the main report at 80.05% (60,599/75,696). The post-merge CI and three-platform build matrix are running. Overall verified completion is 93% (20/25 tasks complete; four in progress; one pending). Release remains blocked by the unmatched updater key pair; GitHub still reports Dec 9 secret timestamps. |
 | 31 | Fixed parallel Rust test port contention in `doodle.rs` and merged DCO-signed PR #61 as `8b2ede6`. All 17 PR checks passed, including Rust tests/Clippy/Codecov, frontend, fuzz, CodeQL, audit, REUSE, Gitleaks, DCO, and security scans. Codecov accepted the PR report at 80.04% (60,591/75,697) and the main report at 80.05% (60,599/75,696). The post-merge CI and three-platform build matrix are running. Overall verified completion is 93% (20/25 tasks complete; four in progress; one pending). Release remains blocked by the unmatched updater key pair; GitHub still reports Dec 9 secret timestamps. |
 | 32 | Merged the DCO-signed progress update as PR #62 (`d25d0d8`). On that latest main SHA, Rust/frontend CI, coverage upload, all CodeQL languages, security scans, REUSE, Scorecard, SonarCloud, and the Windows/Linux/Apple Silicon package matrix passed. Codecov is 80.05% (60,603/75,697), including frontend 91.08% and backend 75.76%. Overall verified completion is 93% (22/25 tasks complete; two in progress; one pending). The only release blocker is the updater key mismatch; GitHub secrets remain unchanged since Dec 9. |
+| 33 | Refreshed website metrics from official sources, corrected the stable-release fallback to v0.1.30 and coverage fallbacks to Codecov’s 80.05% / 91.08% / 75.76%. `npm run check` (678), lint, typecheck, and `npm test` (10 metrics, 4 CTA, 26 macOS installer, 16 Linux installer assertions) pass. DCO-signed website commit `56ad7dd` merged via PR #12 as `405385d`; all required CI and post-merge checks passed, and production content/endpoints were verified. The v0.1.31 release remains blocked by unchanged GitHub updater signing secrets. |
 
 ## Next actions
 
 1. Restore the private key and password that match the existing embedded updater key; confirm the secret metadata changes without exposing the values.
 2. Run the fast release preflight, recreate the unpublished draft/tag, then run v0.1.31 and validate checksums, updater signatures, Sigstore, SBOMs, and provenance before publishing.
-3. Refresh website release/coverage/workflow metrics, update the latest-version fallback, run website checks, deploy production, and verify public URLs.
+3. Update website release links and version for v0.1.31, deploy production, and verify public URLs after release publication.
 4. Update this tracker to final verified status, merge its DCO-signed PR, and verify resulting main workflows and Codecov remain green.
