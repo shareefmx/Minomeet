@@ -22,6 +22,8 @@ As an independently maintained MIT project, maintenance focus concentrates on th
 | **`0.1.24` – `0.1.29`** | **Upgrade Supported (EOL for patches)** | No backported patch builds; upgrade forward to `0.1.30+` | Eligible for signed in-app updater (`latest.json` + Minisign `.sig`) or manual installer |
 | **`0.1.0` – `0.1.23`** | **Unsupported (Legacy)** | No patches or signed updater manifests (`latest.json`) | Manual upgrade required; forward SQLite & preference migrations still preserve user data |
 
+**v0.1.31 updater-key transition:** Install v0.1.31 manually once from any version through v0.1.30. Those older apps cannot verify an update signed by v0.1.31's new updater key. Installing over the existing app preserves user data; in-app updates work again after v0.1.31 is installed. See the [upgrade guide](UPGRADE.md#one-time-v031-updater-key-migration).
+
 ---
 
 ## 3. Release Cadence & End-of-Life (EOL)

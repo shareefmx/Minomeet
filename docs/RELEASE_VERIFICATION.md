@@ -79,6 +79,8 @@ If either file is absent, do not substitute a badge, workflow configuration, or 
 
 No private key or password belongs in the source tree or release assets. Keyless Cosign and GitHub attestations use short-lived GitHub Actions OIDC identity. The Tauri updater signing key is stored only in protected GitHub Actions secrets and has a corresponding public key in `frontend/src-tauri/tauri.conf.json`.
 
+The v0.1.31 build is configured with updater public key ID `4A2116F4E71DB7E9`. This key migration requires users on v0.1.30 or earlier to perform a one-time manual installation of v0.1.31 after verifying the official package checksum. The older app cannot verify an updater signature made by the new key; once v0.1.31 is installed, subsequent updater signatures are checked against the new embedded public key. Never bypass Minisign verification.
+
 Historical release tags `v0.1.18` through `v0.1.30` were created as unsigned lightweight tags. They are preserved. New public release tags follow the signed-tag policy in `.github/workflows/release.yml`; verify a tag with:
 
 ```sh

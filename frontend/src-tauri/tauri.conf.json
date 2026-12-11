@@ -131,7 +131,7 @@
     },
     "plugins": {
         "updater": {
-            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZGMTA3RUU1M0VEODkzRkUKUldUK2s5Zys1WDRRYjFqNkYwL3k0SGVoSXZxVGM2Ri8xcG1GeHlmMDhpTVJRN1dXRHVNekF2VU4K",
+            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBMjExNkY0RTcxREI3RTkKUldUcHR4M245QlloU2hrU28raGprZ1dsd2xab09IcEdmNFN6SzdhV3JvdEJ4V3dDVFNYOUt1QnQK",
             "endpoints": [
                 "https://github.com/shareefmx/Minomeet/releases/latest/download/latest.json"
             ]
