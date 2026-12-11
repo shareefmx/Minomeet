@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.31] - 2026-12-10
+## [0.1.31] - 2026-12-11
 
 ### Added
 - **OpenSSF Silver Reporting & Issue Tracking:** Added documentation issue template (`.github/ISSUE_TEMPLATE/documentation_issue.yml`), GitHub triage/security labels (`security`, `confirmed`, `needs-triage`, `regression`), [SECURITY_ACKNOWLEDGMENTS.md](docs/SECURITY_ACKNOWLEDGMENTS.md), and the 14-step [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md).

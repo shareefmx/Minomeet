@@ -2,7 +2,7 @@
 
 This document summarizes controls configured in `.github/workflows/release.yml`; it does not assert every output is attached to every historical release. See [docs/RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) and the [live release inventory](https://minomeet.in/security/) for current attachment status.
 
-**Current attachment status checked 2026-12-10:** `v0.1.30` includes `SHA256SUMS.txt` and Tauri updater signature sidecars. It does not include `SHA256SUMS.txt.sigstore.json`, SPDX/CycloneDX SBOM files, a GitHub build-provenance bundle, or offline GPG signature files. The release workflow is configured to generate the Sigstore bundle, SBOMs, and provenance for new releases and now fails rather than publishing if its provenance bundle or required evidence files are missing.
+**Current attachment status checked 2026-12-11:** The published [`v0.1.31` release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31) includes `SHA256SUMS.txt`, `SHA256SUMS.txt.sigstore.json`, SPDX and CycloneDX SBOMs, the GitHub build-provenance bundle, and platform-specific Minisign updater signature sidecars. The release workflow also verifies the checksum signature and each updater signature before publication. Offline GPG detached-signature files are not attached. Earlier releases may have a different evidence set; inspect their individual asset lists.
 
 ## Release Workflow Controls (`.github/workflows/release.yml`)
 
