@@ -337,7 +337,7 @@ cargo test --locked -p minomeet --lib
 cargo test --locked -p minomeet --test build_idempotency --test security_fuzz --test upgrade_migration
 ```
 
-- **Optional Calendar OAuth Configuration:** Release builds configure desktop OAuth settings (`MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_GOOGLE_CLIENT_SECRET`, and `MINOMEET_MICROSOFT_CLIENT_ID`) at build time; see [BUILD.md](BUILD.md), [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example), and [`docs/07-build-release-ci.md`](docs/07-build-release-ci.md). Keep real `.env` secrets out of Git.
+ - **Optional Calendar OAuth Configuration:** Release builds configure desktop OAuth client IDs (`MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`) at build time. Google desktop sign-in uses PKCE and does not embed a client secret; see [BUILD.md](BUILD.md), [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example), and [`docs/07-build-release-ci.md`](docs/07-build-release-ci.md). Keep real `.env` values out of Git.
 
 ---
 
