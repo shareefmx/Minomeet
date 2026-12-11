@@ -10,6 +10,8 @@ Ad-hoc signing, SHA-256 checksums, Sigstore/Cosign, build attestations, SBOMs, a
 
 Choose the command for your operating system. Each installer checks the latest stable release's exact package against `SHA256SUMS.txt` and verifies any attached Sigstore or GitHub provenance evidence.
 
+> **One-time v0.1.31 updater-key migration:** When v0.1.31 is published, installed versions through v0.1.30 cannot verify its new updater signature. Download the correct official installer, verify it against the release `SHA256SUMS.txt`, and install it over your existing Minomeet app once. Do not uninstall the app or delete its data. After v0.1.31 is installed, future in-app updates can be installed normally. See the [upgrade guide](UPGRADE.md#one-time-v031-updater-key-migration).
+
 ### macOS quick install
 
 The official installer supports macOS 10.13 or later and detects Apple Silicon, Intel, and Rosetta. It downloads the latest stable, architecture-specific DMG from GitHub Releases, verifies its exact SHA-256 manifest entry, checks the mounted app bundle, asks before replacing an existing app, and rolls back if a replacement fails. It never uses `sudo` and does not remove quarantine attributes.

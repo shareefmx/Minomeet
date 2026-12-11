@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Enhanced update failure handling so signature verification and corrupted archive errors fail closed cleanly without bypassing Minisign verification.
 - Google desktop OAuth builds use the public-client PKCE flow without injecting or embedding a client secret.
+- **One-time updater-key migration:** v0.1.31 uses the new Tauri updater public key (`4A2116F4E71DB7E9`). Existing installs through v0.1.30 cannot verify an in-app update signed by the new key, so install v0.1.31 manually once from the official release and verify the package against `SHA256SUMS.txt`. Install over the existing application without uninstalling or deleting app data; after v0.1.31 is installed, future in-app updates use the new key normally.
 
 ## [0.1.30] - 2026-12-03
 
