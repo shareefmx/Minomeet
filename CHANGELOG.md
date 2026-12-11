@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - Enhanced update failure handling so signature verification and corrupted archive errors fail closed cleanly without bypassing Minisign verification.
+- Google desktop OAuth builds use the public-client PKCE flow without injecting or embedding a client secret.
 
 ## [0.1.30] - 2026-12-03
 

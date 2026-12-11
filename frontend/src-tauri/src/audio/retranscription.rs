@@ -841,6 +841,8 @@ pub async fn is_retranscription_in_progress_command() -> bool {
 mod tests {
     use super::*;
 
+    static RETRANSCRIPTION_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn configured_transcription_models_follow_provider_and_defaults() {
         let app_without_state = tauri::test::mock_app();
@@ -922,6 +924,7 @@ mod tests {
     async fn missing_audio_emits_retranscription_error_and_releases_busy_guard() {
         use tauri::Listener;
 
+        let _test_guard = RETRANSCRIPTION_TEST_LOCK.lock().await;
         let app = tauri::test::mock_app();
         let errors = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
         let error_sink = Arc::clone(&errors);
@@ -959,6 +962,7 @@ mod tests {
     async fn silent_audio_reports_progress_and_returns_no_speech_without_loading_an_engine() {
         use tauri::Listener;
 
+        let _test_guard = RETRANSCRIPTION_TEST_LOCK.lock().await;
         let folder = tempfile::tempdir().unwrap();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/import/silent_10s.wav");
@@ -1088,6 +1092,7 @@ mod tests {
 
     #[test]
     fn test_cancellation_flag() {
+        let _test_guard = RETRANSCRIPTION_TEST_LOCK.blocking_lock();
         // Reset flag to known state
         RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
         RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
