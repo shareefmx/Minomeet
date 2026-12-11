@@ -9,7 +9,7 @@
 5. `package.json` retains `main: electron/main.js` although Tauri configuration drives desktop builds. The referenced Electron file was not found in the inspected top-level tree. This appears stale; runtime effect is **Not verified**.
 6. `SettingsScreen` provides a beta settings type value, but the rendered tab list does not include a Beta tab; beta flags are exposed via other UI controls.
 7. The app-data paths on Windows and Linux and audio capture behavior on each OS were not runtime-verified. Release workflows/build targets do not prove end-user runtime support.
-8. The security policy grants broad filesystem and network permissions. AI provider keys also have legacy SQLite columns, while the current keychain helper supports macOS only.
+8. The security policy grants broad filesystem and network permissions. Legacy SQLite API-key columns remain for migration compatibility; the current credential helper uses macOS Keychain, Windows Credential Manager, and Linux Secret Service. Noninteractive Linux Secret Service behavior was not runtime-verified.
 9. The database backup/restore UI is narrower than a complete filesystem backup: it omits audio, models, SQLite bytes, calendar tokens, and keychain data.
 10. The analytics client’s current implementation records events in logs/session state; no outbound analytics HTTP transport was found in `analytics.rs`. Delivery elsewhere is **Not verified**.
 

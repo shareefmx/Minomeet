@@ -4,18 +4,18 @@ This guide distinguishes files that are attached to the current release from evi
 
 ## Current published release
 
-Last verified: **2026-12-10**, stable release `v0.1.30`.
+Last verified: **2026-12-11**, stable release `v0.1.31`.
 
-| Evidence or file | Attached to `v0.1.30`? | What it verifies |
+| Evidence or file | Attached to `v0.1.31`? | What it verifies |
 |---|---:|---|
-| `SHA256SUMS.txt` | Yes | File contents match the release's published SHA-256 values. The manifest itself is not signed in this release. |
-| Tauri updater `.sig` sidecars and `latest.json` | Yes | Tauri updater signature material for supported auto-update artifacts. These are not Sigstore signatures for the checksum manifest. |
-| `SHA256SUMS.txt.sigstore.json` | No | The release's checksum manifest cannot currently be verified with the workflow's Sigstore identity. |
-| `minomeet-sbom.spdx.json` and `minomeet-sbom.cdx.json` | No | No SPDX or CycloneDX SBOM file is attached to this release. |
-| GitHub build provenance bundle | No | This release has no attached build-provenance bundle. |
-| GPG detached checksum signature | No | Optional offline GPG signatures are not attached. |
+| `SHA256SUMS.txt` | Yes | Published SHA-256 values for the release files. |
+| Tauri updater `.sig` sidecars and `latest.json` | Yes | Tauri updater signature material for supported auto-update artifacts; distinct from Sigstore. |
+| `SHA256SUMS.txt.sigstore.json` | Yes | Sigstore verification bundle for the checksum manifest. |
+| `minomeet-sbom.spdx.json` and `minomeet-sbom.cdx.json` | Yes | SPDX and CycloneDX software bills of materials. |
+| `minomeet-v0.1.31-provenance.sigstore.json` | Yes | GitHub Actions build provenance bundle. |
+| GPG detached checksum signature | No | No GPG checksum signature is attached. |
 
-The Apple Silicon DMG `Minomeet_0.1.30_aarch64.dmg` was downloaded and checked against the manifest. Its SHA-256 is `74c5c09b82675c5ab61d31b770f36b6ab3e73b9138055de5f84d6ca4477667fd`. The mounted app bundle identifier is `ai.minomeet.desktop`, its version is `0.1.30`, and its `LSMinimumSystemVersion` is `10.13`. `codesign --verify --deep --strict` passed. This is an ad-hoc signature check, not Apple Developer ID signing or notarization.
+The v0.1.31 Apple Silicon and Intel DMGs were downloaded and matched against the release manifest. Both app bundles report version `0.1.31` and `LSMinimumSystemVersion=10.13`; `codesign --verify --deep --strict` passed for both. The builds are ad-hoc signed, not Apple Developer ID signed or notarized. The plist minimum is 10.13; Apple Silicon hardware requires macOS 11 or later.
 
 ## Official command-line installers
 
@@ -42,7 +42,7 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 ### Windows PowerShell
 
 ```powershell
-Get-FileHash .\Minomeet_0.1.30_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Minomeet_0.1.31_x64-setup.exe -Algorithm SHA256
 ```
 
 Compare the displayed hash to the exact installer entry in `SHA256SUMS.txt`. A matching digest detects file corruption or a mismatch with that manifest. If the downloaded file is absent from the manifest, a checksum does not match, or the current release page lists unexpected assets, stop and report the problem.
@@ -64,7 +64,7 @@ cosign verify-blob \
 If GitHub build provenance is attached for a downloaded artifact, install the GitHub CLI and verify that artifact against this repository:
 
 ```sh
-gh attestation verify Minomeet_0.1.30_aarch64.dmg --repo shareefmx/Minomeet
+gh attestation verify Minomeet_0.1.31_aarch64.dmg --repo shareefmx/Minomeet
 ```
 
 If either file is absent, do not substitute a badge, workflow configuration, or a sidecar for another signature type. The current status is listed on the [security page](https://minomeet.in/security/).

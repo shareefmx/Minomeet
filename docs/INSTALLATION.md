@@ -2,19 +2,19 @@
 
 Use the official [Minomeet download page](https://minomeet.in/download/) or the [latest stable GitHub release](https://github.com/shareefmx/Minomeet/releases/latest). The public [security page](https://minomeet.in/security/) lists the files and verification evidence actually attached to the current release. For help diagnosing an installer or platform warning, see the [troubleshooting guide](TROUBLESHOOTING.md).
 
-> **Platform signing notice:** Minomeet is independently developed and open source. Current macOS releases do not have Apple Developer ID distribution signing or notarization because the project does not currently have a paid Apple Developer Program membership. Current Windows releases do not have publicly trusted publisher signing through Microsoft Azure Artifact Signing or another trusted certificate. Your operating system may ask for additional approval because it cannot establish publisher identity or notarization status, or because the application has insufficient reputation. Download only from official sources and verify release integrity. If the OS reports malware, an invalid signature, a damaged app, or another genuine integrity problem, stop and report it.
-
-Ad-hoc signing, SHA-256 checksums, Sigstore/Cosign, build attestations, SBOMs, and OpenSSF badges do not replace platform signing or notarization. Lack of platform signing alone does not establish safety or danger. Sponsorship can help fund signing and maintenance ([GitHub Sponsors](https://github.com/sponsors/shareefmx)).
+> **Platform signing notice:** Minomeet is independently maintained and currently has no paid Apple Developer Program membership or trusted Windows publisher certificate. Gatekeeper and SmartScreen may show prompts. Download only from official releases and verify checksums. Do not remove quarantine or disable SmartScreen; stop and report malware, invalid-signature, or damaged-file warnings. Checksums, Sigstore, attestations, and SBOMs do not replace platform signing or notarization and do not, by themselves, prove an app safe or dangerous.
 
 ## Quick install commands
 
 Choose the command for your operating system. Each installer checks the latest stable release's exact package against `SHA256SUMS.txt` and verifies any attached Sigstore or GitHub provenance evidence.
 
-> **One-time v0.1.31 updater-key migration:** When v0.1.31 is published, installed versions through v0.1.30 cannot verify its new updater signature. Download the correct official installer, verify it against the release `SHA256SUMS.txt`, and install it over your existing Minomeet app once. Do not uninstall the app or delete its data. After v0.1.31 is installed, future in-app updates can be installed normally. See the [upgrade guide](UPGRADE.md#one-time-v031-updater-key-migration).
+> **One-time v0.1.31 updater-key migration:** v0.1.31 is published with a new updater signing key. Installed versions through v0.1.30 cannot verify its updater signature. Download the correct official installer, verify it against the release `SHA256SUMS.txt`, and install it over your existing Minomeet app once. Do not uninstall the app or delete its data. After v0.1.31 is installed, future in-app updates can be installed normally. See the [upgrade guide](UPGRADE.md#one-time-v031-updater-key-migration).
+
+Sponsorship helps fund platform signing and maintenance: [GitHub Sponsors](https://github.com/sponsors/shareefmx) · [Buy Me a Coffee](https://buymeacoffee.com/shareefmx).
 
 ### macOS quick install
 
-The official installer supports macOS 10.13 or later and detects Apple Silicon, Intel, and Rosetta. It downloads the latest stable, architecture-specific DMG from GitHub Releases, verifies its exact SHA-256 manifest entry, checks the mounted app bundle, asks before replacing an existing app, and rolls back if a replacement fails. It never uses `sudo` and does not remove quarantine attributes.
+The Intel build supports macOS 10.13 or later; Apple Silicon requires macOS 11 or later. The installer detects Apple Silicon, Intel, and Rosetta, checks architecture overrides, and requires Rosetta 2 before selecting the Intel build on an Apple Silicon Mac. It downloads the latest stable architecture-specific DMG, verifies its exact SHA-256 manifest entry, checks the mounted app bundle, asks before replacing an existing app, and rolls back if a replacement fails. It never uses `sudo` and does not remove quarantine attributes.
 
 ```sh
 (d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://minomeet.in/install.sh -o "$d/install.sh" && bash "$d/install.sh")
@@ -96,7 +96,7 @@ For Linux packaging tests, [`scripts/install-linux.sh`](../scripts/install-linux
 - `BINDIR` and `DATADIR`: executable and shared-data locations below the prefix.
 
 ```bash
-DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --appimage Minomeet_0.1.30_amd64.AppImage
+DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --appimage Minomeet_0.1.31_amd64.AppImage
 DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --uninstall
 ./scripts/test-install-linux.sh
 ```

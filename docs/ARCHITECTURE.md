@@ -1,6 +1,6 @@
 # Architecture Overview
 
-**Version Context:** Minomeet AI `0.1.30` (Desktop Application & Companion Web Ecosystem)
+**Version Context:** Minomeet AI `0.1.31` (Desktop Application & Companion Web Ecosystem)
 
 Minomeet AI is a privacy-first, local-first desktop meeting assistant built with **Tauri v2**, a **Rust** native backend (`frontend/src-tauri`), a statically exported **Next.js + React + TypeScript** frontend (`frontend/src`), bundled inference and media sidecars (`llama-helper` and `ffmpeg`), and local storage (`SQLite` + Tauri Store).
 
@@ -46,7 +46,7 @@ flowchart TB
 - **Export & Print Engine (`src/utils/momDocumentRenderer.ts`):** Generates PDF, DOCX, Markdown, and sanitized printable HTML exports offline from stored transcripts and structured Minutes of Meeting (MOM) JSON.
 
 ### 2.2 Tauri IPC Bridge (`@tauri-apps/api` ↔ `frontend/src-tauri/src/lib.rs`)
-- **Command Dispatch:** `lib.rs` registers `285` Tauri commands in `generate_handler!`, deserializing JSON payloads into strongly typed Rust structs and returning serialized results or explicit errors.
+- **Command Dispatch:** `lib.rs` registers `287` Tauri commands in `generate_handler!`, deserializing JSON payloads into strongly typed Rust structs and returning serialized results or explicit errors.
 - **Event Streaming:** Rust pushes asynchronous progress updates—such as live transcript segments, audio level meters, model download progress, and interpreter turns—via Tauri's `Emitter::emit` to frontend `listen()` hooks.
 
 ### 2.3 Rust Native Core (`frontend/src-tauri/src/`)

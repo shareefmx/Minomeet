@@ -1,6 +1,6 @@
 # 05. Tauri commands and events
 
-`frontend/src-tauri/src/lib.rs` registers **285 unique commands** in `generate_handler!` (the `open_system_settings` entry is macOS-conditional). The table is generated from that list and each Rust declaration. Arguments and return types are shown from function signatures; `()` is Rust’s implicit unit return when no type is declared. Frontend call sites are literal source matches; dynamic invocation may not be attributed to one command.
+`frontend/src-tauri/src/lib.rs` registers **287 unique commands** in `generate_handler!` (the `open_system_settings` entry is macOS-conditional). The table is maintained against that list and each Rust declaration. Arguments and return types are shown from function signatures; `()` is Rust’s implicit unit return when no type is declared. Frontend call sites are literal source matches; dynamic invocation may not be attributed to one command.
 
 ## Commands
 
@@ -1072,6 +1072,20 @@ Registered commands are grouped by their source feature module. Each row names t
 |---|---|---|---|---|
 | `read_audio_file` | [`frontend/src-tauri/src/lib.rs:411`](../frontend/src-tauri/src/lib.rs#L411) | — | `Result<Vec<u8>, String>` | `frontend/src/hooks/useAudioPlayer.ts` |
 
+### Application reset
+
+#### [Source: frontend/src-tauri/src/reset.rs:279](../frontend/src-tauri/src/reset.rs#L279)
+
+| Command | Rust file | Arguments | Returns | Frontend references |
+|---|---|---|---|---|
+| `reset_application_data` | [`frontend/src-tauri/src/reset.rs:279`](../frontend/src-tauri/src/reset.rs#L279) | `app: AppHandle<R>`<br>`state: State<'_, AppState>`<br>`delete_recordings: Option<bool>` | `Result<ResetAppReport, String>` | `frontend/src/services/api.ts` |
+
+#### [Source: frontend/src-tauri/src/reset.rs:327](../frontend/src-tauri/src/reset.rs#L327)
+
+| Command | Rust file | Arguments | Returns | Frontend references |
+|---|---|---|---|---|
+| `relaunch_application` | [`frontend/src-tauri/src/reset.rs:327`](../frontend/src-tauri/src/reset.rs#L327) | `app: AppHandle<R>` | `()` | `frontend/src/services/api.ts` |
+
 #### [Source: frontend/src-tauri/src/lib.rs:419](../frontend/src-tauri/src/lib.rs#L419)
 
 | Command | Rust file | Arguments | Returns | Frontend references |
@@ -1886,7 +1900,7 @@ Literal event names emitted by Rust or listened to by the frontend are grouped b
 
 ## Registration and event notes
 
-- Registered commands extracted: **285**; missing Rust declarations: **0**.
+- Registered commands extracted: **287**; missing Rust declarations: **0**.
 - Distinct literal event names in this scan: **69** (63 emitted names and 42 listened names).
 - A frontend command with no literal caller can still be invoked through a dynamic wrapper; `services/interpreter.ts` is one such wrapper.
 - Five frontend literal command names were not in the native registration list: `api_get_auto_generate_setting`, `builtin_ai_get_models_directory`, `check_microphone_permission`, `check_system_audio_permission`, and `open_system_settings_pane`.
