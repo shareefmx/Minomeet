@@ -3,7 +3,7 @@
 
 # Minomeet v0.1.31 — Live Progress
 
-Updated: 11/12/2026 14:36:25 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
+Updated: 11/12/2026 14:59:21 IST. The initial tracking start is 10/12/2026 22:22:47 IST, when the newly supplied goal objective was read. Earlier implementation work predates this tracker; its original start timestamp was not persisted.
 
 ## Current status
 
@@ -20,16 +20,16 @@ Updated: 11/12/2026 14:36:25 IST. The initial tracking start is 10/12/2026 22:22
 | Tasks failed | 0 |
 
 **Tracking started:** 10/12/2026 22:22:47 IST (continuation; original execution start unavailable)
-**Current time:** 11/12/2026 14:36:25 IST
-**Elapsed under this tracker:** 16h 13m 38s
-**Estimated remaining:** Approximately 4–6 hours after the corrected preflight passes, depending on platform build time and CI queueing.
-**Estimated completion:** Uncertain until the release builds and website deployment finish.
-**Current task:** Repair the masked release preflight on branch `docs/progress-preflight-retry-20261211` (PR #71). The Actions secret pair was locally verified and updated by the user at 08:52 UTC. The embedded public key and migration documentation are merged to `main` as `d028e67` (tracker update `d4c79f5`). Release run `48748904752` still failed before migrations or draft/build changes.
-**Last completed task:** Compared the Tauri CLI and preflight key handling using disposable Tauri CLI 2.13.0 keys. Root cause: `tauri signer generate` writes Base64-wrapped encrypted private-key bytes, which Tauri decodes internally; the custom preflight wrote the wrapper directly to minisign. After decoding, minisign derives the same key ID and key bytes, though its public-key comment punctuation differs. The checker now decodes the Tauri key, normalizes terminal line endings, and compares parsed key ID plus full public-key bytes. Six focused unit tests pass; end-to-end disposable-key checks accept a matching pair and reject a wrong password or a mismatched key. The regression tests are wired into CI's portability/release-script suite. The embedded production public key parses as `4A2116F4E71DB7E9`. Main Codecov remains 80.07% overall (60,590/75,670), frontend 91.08% (19,325/21,217), backend 75.78% (41,265/54,453); no coverage exclusions were changed.
-**Next task:** Push the DCO-signed preflight repair, wait for all PR #71 checks, merge it, then rerun the masked preflight on `main`. If it passes, validate the unchanged stale draft, remove it safely, and run the full v0.1.31 build, signature, checksum, provenance, SBOM, and publication workflow.
-**Last successful verification:** Focused Python tests (6/6) and end-to-end disposable-key preflight checks pass. The latest failed Actions preflight used the refreshed secret metadata (`TAURI_SIGNING_PRIVATE_KEY` updated at `08:52:00Z`; password at `08:52:11Z`) and stopped before any release side effects. PR #69 and #70 checks passed. The stale unpublished draft still targets old commit `8ad77e7` and contains 14 assets; it remains unchanged. Release publication and website deployment remain pending.
-**Blockers:** The checker fix is local and awaits hosted PR validation/merge; the real Actions preflight has not yet passed. No key regeneration, draft deletion, or release build has occurred.
-**Status:** IN PROGRESS — implementation root cause identified; masked preflight fix under review.
+**Current time:** 11/12/2026 14:59:21 IST
+**Elapsed under this tracker:** 16h 36m 34s
+**Estimated remaining:** Approximately 3–5 hours, depending on platform build time, CI queueing, and website verification.
+**Estimated completion:** Uncertain until the release artifacts publish and production website routes are verified.
+**Current task:** Run the full v0.1.31 release against main `ae38d5210c7e949e4f1cf0da9f2b776c19f2ec72`. The masked signing-key check passed; database/config migration tests are running. The stale unpublished draft was removed after preflight success and before release creation.
+**Last completed task:** Merged DCO-signed preflight repair PR #71 as `ae38d52` after all checks passed, including frontend and Rust tests, Clippy, CodeQL for JS/Actions/Rust, DCO, REUSE, Gitleaks, Semgrep, Snyk, dependency audits, SonarCloud, and the portability job with six new regression tests. The root cause was Base64-wrapped Tauri private-key content and version-specific Minisign comment punctuation; the checker now decodes the key and compares the normalized key ID plus full public-key bytes. Release run `48753832821` passed the masked key check on `ae38d52`; migration tests are in progress. The stale v0.1.31 draft had 14 assets from old commit `8ad77e7`; it is deleted, and no `v0.1.31` git tag existed. Website manual-upgrade notices are prepared locally; its 686 static checks, 56 tests, lint, and JavaScript validation passed.
+**Next task:** Finish migration tests; let the workflow create clean v0.1.31 release assets; validate platform packages, signatures, checksums, attestations, SBOMs, and provenance; then publish. Fast-forward the release branch to verified main, refresh website metrics and release links/notices, merge the DCO-signed website PR after publication, and verify Vercel production routes and downloads.
+**Last successful verification:** Main `ae38d5210c7e949e4f1cf0da9f2b776c19f2ec72` contains the migration and preflight repair. Main Security Scanning, REUSE, Scorecard, and SonarCloud passed; CI Quality & Tests, CodeQL, and Build Test are in progress. Coverage remains 80.07% overall (60,590/75,670), frontend 91.08% (19,325/21,217), backend 75.78% (41,265/54,453); no coverage exclusions were changed. All PR #71 checks passed. The current website working branch passes 686 static checks, 56 tests, lint; its JavaScript-only typecheck reports not applicable.
+**Blockers:** Release migration/build/publication and main post-merge checks are running; no human action is currently required. No key regeneration occurred. The stale draft is deleted; v0.1.31 is not yet published.
+**Status:** IN PROGRESS — key verification passed; release build and website publication remain.
 
 ## Acceptance checklist
 
@@ -115,11 +115,11 @@ Overall verified completion is the rounded mean of the 28 acceptance-row percent
 | 43 | Merged DCO-signed updater-key PR #69 as `d028e67` after all hosted PR checks passed, including Codecov uploads, frontend and Rust tests, CodeQL, LibFuzzer, AddressSanitizer, DCO, REUSE, Gitleaks, Semgrep, and dependency audits. The public key ID `4A2116F4E71DB7E9` is embedded and documented. Release preflight `48743366202` then failed its masked key-derivation check; no draft or assets were modified. Overall verified completion remained 95% (25/28 complete; two in progress; one pending). |
 | 44 | Merged DCO-signed tracker PR #70 as `d4c79f5`; all PR checks passed. Main CI Quality & Tests, CodeQL, security scans, REUSE, Scorecard, and SonarCloud passed; the three-platform Build Test matrix was still running. After the user re-saved both signing secrets (updated at 08:42 UTC), release preflight `48747540004` failed the same masked key-derivation check. The existing unpublished draft remains unchanged with 14 old assets; no key was regenerated and no release build occurred. Overall verified completion remains 95% (25/28 complete; two in progress; one pending). |
 | 45 | User locally verified the matching key/password and saved both secrets at 08:52 UTC. Release preflight `48748904752` still failed before release side effects. Investigation found the checker wrote Tauri's Base64-wrapped `.key` file directly to minisign and byte-compared public-key comments with version-specific punctuation. Updated the checker to decode key content, normalize passphrase line endings, and compare parsed key IDs plus complete public-key bytes; added six unit tests wired into CI's portability/release-script suite. Unit tests pass 6/6, and disposable Tauri-key integration checks pass for valid, wrong-password, and mismatched-key cases. DCO-signed PR validation is pending. Overall verified completion remains 95% (25/28 complete; two in progress; one pending). |
+| 46 | Merged DCO-signed preflight repair PR #71 as `ae38d52` after all hosted checks passed. Release workflow `48753832821` on that exact main commit passed key ID/public-byte verification using the user-updated secrets. Deleted the stale unpublished v0.1.31 draft with its 14 old assets after preflight success; confirmed no v0.1.31 git tag existed. Migration tests are running before a fresh release draft/build. Prepared website manual-upgrade notices and verified 686 site checks plus 56 test assertions and lint. Overall verified completion remains 95% (25/28 complete; two in progress; one pending). |
 
 ## Next actions
 
-1. Push and merge the preflight implementation repair after required DCO and CI checks pass; rerun the masked preflight on `main` and confirm key ID `4A2116F4E71DB7E9` matches.
-2. Remove the stale unpublished v0.1.31 draft and dispatch the full release workflow; validate all platform packages and release evidence before publication.
+1. Complete migration tests and the full release workflow on `ae38d52`; validate all platform packages and release evidence before publication.
 3. Build v0.1.31 packages, validate checksums, updater signatures, Sigstore, SBOMs, provenance, and release notes, then publish only after all checks pass.
 4. Update website release links/version for v0.1.31, deploy to production, and verify public download/install endpoints.
 5. Verify final Actions, Codecov, release assets, public download links, installer endpoints, and deployment; record final status in this tracker.
