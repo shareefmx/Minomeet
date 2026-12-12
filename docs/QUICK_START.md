@@ -1,6 +1,6 @@
 # Quick Start Guide
 
-Get up and running with **Minomeet AI (`0.1.30`)** in under 10 minutes—record a live call or import an existing recording, transcribe locally with zero meeting bots, and export clean Minutes of Meeting (MOM).
+Get up and running with **Minomeet AI (`0.1.32`)** in under 10 minutes—record a live call or import an existing recording, transcribe locally with zero meeting bots, and export clean Minutes of Meeting (MOM).
 
 ---
 

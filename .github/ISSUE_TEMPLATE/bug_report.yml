@@ -29,7 +29,7 @@ body:
     attributes:
       label: Minomeet Version
       description: Found in the bottom-left About modal (or bottom sidebar footer) or the installer filename.
-      placeholder: "0.1.30"
+      placeholder: "0.1.32"
     validations:
       required: true
   - type: textarea

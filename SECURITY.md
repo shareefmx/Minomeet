@@ -66,15 +66,15 @@ Minomeet AI is currently maintained independently (`MAINTAINERS.md`). We target 
 
 ## Supported Versions & Cryptographic Update Verification
 
-Only the latest stable release (`0.1.30`) actively receives security patches. Users on older `0.1.x` versions should upgrade forward following [docs/UPGRADE.md](docs/UPGRADE.md) and [docs/VERSION_SUPPORT.md](docs/VERSION_SUPPORT.md).
+Only the latest stable release (`0.1.32`) actively receives security patches. Users on older `0.1.x` versions should upgrade forward following [docs/UPGRADE.md](docs/UPGRADE.md) and [docs/VERSION_SUPPORT.md](docs/VERSION_SUPPORT.md).
 
 | Version | Security Support Status |
 |---|---|
-| `0.1.30` (Latest Stable) | Supported (active security & dependency fixes) |
-| `0.1.24` – `0.1.29` | Unsupported for backports; upgrade via signed in-app updater or manual release installer |
+| `0.1.32` (Latest Stable) | Supported (active security & dependency fixes) |
+| `0.1.24` – `0.1.31` | No security backports; upgrade to `0.1.32`. Versions through `0.1.30` require the one-time manual install described in [docs/UPGRADE.md](docs/UPGRADE.md); `0.1.31` supports signed in-app updates. |
 | `< 0.1.24` | Unsupported; manual upgrade required |
 
-- **Cryptographic Signatures & Checksums:** In-app updates verify Minisign signatures against the repository public key configured in `frontend/src-tauri/tauri.conf.json`. Check the exact files attached to the current manual release in the [Minomeet Security page](https://minomeet.in/security/) before relying on optional evidence. As verified on 2026-12-10, `v0.1.30` includes `SHA256SUMS.txt` and Tauri updater signature sidecars; it does not include the checksum manifest's Cosign bundle, SPDX/CycloneDX SBOMs, GitHub build provenance, or an offline GPG signature. Never disable updater signature verification or ignore a checksum mismatch.
+- **Cryptographic Signatures & Checksums:** In-app updates verify Minisign signatures against the repository public key configured in `frontend/src-tauri/tauri.conf.json`. The [`v0.1.32` release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32) attaches `SHA256SUMS.txt`, its Sigstore bundle, SPDX and CycloneDX SBOMs, GitHub build provenance, and Tauri updater signature sidecars. Check the [release assets](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32) and [Minomeet Security page](https://minomeet.in/security/) for the exact files before relying on release evidence. Never disable updater signature verification or ignore a checksum mismatch.
 - **Platform Signing Limits:** macOS builds are ad-hoc signed and not Apple notarized. Windows installers are not Authenticode signed. Verify the source and checksum before installation; do not remove macOS quarantine attributes or disable Windows SmartScreen. See the [installation guide](docs/INSTALLATION.md) and [troubleshooting guide](docs/TROUBLESHOOTING.md).
 - **Privileged Access & 2FA Policy:** Maintainers and release/domain admins must follow [docs/AUTH_AND_2FA_POLICY.md](docs/AUTH_AND_2FA_POLICY.md) (TOTP, Passkeys, FIDO2, or WebAuthn; SMS-only 2FA prohibited).
 - **Official Releases & Advisories:**
