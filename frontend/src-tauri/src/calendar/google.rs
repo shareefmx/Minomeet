@@ -548,7 +548,11 @@ async fn refresh_access_token_with_config(
 
     if !status.is_success() {
         let err_text = res.text().await.unwrap_or_default();
-        log::warn!("Google token refresh failed with status {}: {}", status, err_text);
+        log::warn!(
+            "Google token refresh failed with status {}: {}",
+            status,
+            err_text
+        );
 
         if err_text.contains("invalid_grant") {
             let reason_display = if err_text.contains("revoked") {
@@ -568,24 +572,35 @@ async fn refresh_access_token_with_config(
         }
 
         if status.is_server_error() || status.as_u16() == 429 {
-            return Err(RefreshError::Transient(format!("Server error {}: {}", status, err_text)));
+            return Err(RefreshError::Transient(format!(
+                "Server error {}: {}",
+                status, err_text
+            )));
         }
 
-        return Err(RefreshError::Transient(format!("Google token refresh error {}: {}", status, err_text)));
+        return Err(RefreshError::Transient(format!(
+            "Google token refresh error {}: {}",
+            status, err_text
+        )));
     }
 
-    let token_data: GoogleTokenResponse = res
-        .json()
-        .await
-        .map_err(|e| RefreshError::Transient(format!("Failed to parse Google refresh response: {}", e)))?;
+    let token_data: GoogleTokenResponse = res.json().await.map_err(|e| {
+        RefreshError::Transient(format!("Failed to parse Google refresh response: {}", e))
+    })?;
 
     let now_ts = Utc::now().timestamp();
     let rotated = token_data.refresh_token.is_some();
-    log::info!("Google token refresh successful: rotated_rt={}, expires_in={}", rotated, token_data.expires_in);
+    log::info!(
+        "Google token refresh successful: rotated_rt={}, expires_in={}",
+        rotated,
+        token_data.expires_in
+    );
 
     Ok(StoredTokens {
         access_token: token_data.access_token,
-        refresh_token: token_data.refresh_token.or_else(|| Some(refresh_token.to_string())),
+        refresh_token: token_data
+            .refresh_token
+            .or_else(|| Some(refresh_token.to_string())),
         expires_at: now_ts + token_data.expires_in,
     })
 }
@@ -984,37 +999,43 @@ mod tests {
             code_challenge: "test-challenge".to_string(),
         };
 
-        assert!(!is_configured());
-        assert!(build_auth_url("http://127.0.0.1:43210", "state", &pkce).is_err());
-        assert!(exchange_code_for_tokens(
-            &client,
-            "authorization-code",
-            &pkce.code_verifier,
-            "http://127.0.0.1:43210",
-        )
-        .await
-        .is_err());
-        assert!(matches!(
-            refresh_access_token(&client, "refresh-token").await,
-            Err(RefreshError::Transient(_))
-        ));
+        let build_has_client_id = get_client_id().is_some();
+        let build_has_client_secret = get_client_secret().is_some();
+        if !build_has_client_id {
+            assert!(!is_configured());
+            assert!(build_auth_url("http://127.0.0.1:43210", "state", &pkce).is_err());
+            assert!(exchange_code_for_tokens(
+                &client,
+                "authorization-code",
+                &pkce.code_verifier,
+                "http://127.0.0.1:43210",
+            )
+            .await
+            .is_err());
+            assert!(matches!(
+                refresh_access_token(&client, "refresh-token").await,
+                Err(RefreshError::Transient(_))
+            ));
+        }
 
-        env.configure(Some("test-google-client-id"), None);
-        assert_eq!(get_client_secret(), None);
-        assert!(!is_configured());
-        assert!(build_auth_url("http://127.0.0.1:43210", "state", &pkce).is_err());
-        assert!(exchange_code_for_tokens(
-            &client,
-            "authorization-code",
-            &pkce.code_verifier,
-            "http://127.0.0.1:43210",
-        )
-        .await
-        .is_err());
-        assert!(matches!(
-            refresh_access_token(&client, "refresh-token").await,
-            Err(RefreshError::Transient(_))
-        ));
+        if !build_has_client_secret {
+            env.configure(Some("test-google-client-id"), None);
+            assert_eq!(get_client_secret(), None);
+            assert!(!is_configured());
+            assert!(build_auth_url("http://127.0.0.1:43210", "state", &pkce).is_err());
+            assert!(exchange_code_for_tokens(
+                &client,
+                "authorization-code",
+                &pkce.code_verifier,
+                "http://127.0.0.1:43210",
+            )
+            .await
+            .is_err());
+            assert!(matches!(
+                refresh_access_token(&client, "refresh-token").await,
+                Err(RefreshError::Transient(_))
+            ));
+        }
 
         env.configure(
             Some("test-google-client-id"),
@@ -1026,8 +1047,7 @@ mod tests {
         );
         assert!(is_configured());
         let auth_url =
-            Url::parse(&build_auth_url("http://127.0.0.1:43210", "state", &pkce).unwrap())
-                .unwrap();
+            Url::parse(&build_auth_url("http://127.0.0.1:43210", "state", &pkce).unwrap()).unwrap();
         assert_eq!(
             auth_url.query_pairs().find(|(key, _)| key == "client_id"),
             Some(("client_id".into(), "test-google-client-id".into()))
