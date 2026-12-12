@@ -215,7 +215,8 @@ fn refresh_token_params<'a>(
 }
 
 pub fn build_redirect_uri(port: u16) -> String {
-    format!("http://127.0.0.1:{}/callback", port)
+    // Google Desktop OAuth loopback redirects use the IP and ephemeral port only.
+    format!("http://127.0.0.1:{}", port)
 }
 
 pub fn build_auth_url(redirect_uri: &str, state: &str, pkce: &PkcePair) -> Result<String, String> {
@@ -259,10 +260,55 @@ struct GoogleTokenResponse {
 }
 
 #[derive(Deserialize)]
+struct GoogleTokenErrorResponse {
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+fn google_token_exchange_error(status: u16, body: &str) -> String {
+    let response = serde_json::from_str::<GoogleTokenErrorResponse>(body).ok();
+    let description = response
+        .as_ref()
+        .and_then(|response| response.error_description.as_deref())
+        .unwrap_or_default();
+
+    if description.to_ascii_lowercase().contains("client_secret is missing") {
+        return "Google rejected the token exchange because this OAuth client requires a client secret. Minomeet desktop builds use a public Google OAuth Desktop app client with PKCE. Update MINOMEET_GOOGLE_CLIENT_ID to a Desktop app client in Google Cloud Console; do not add a client secret to the app.".to_string();
+    }
+
+    let error_code = response
+        .and_then(|response| response.error)
+        .map(|code| {
+            code.chars()
+                .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
+                .take(48)
+                .collect::<String>()
+        })
+        .filter(|code| !code.is_empty())
+        .unwrap_or_else(|| "unknown_error".to_string());
+
+    format!(
+        "Google token exchange failed (HTTP {}, {}). Verify the Desktop OAuth client ID, PKCE verifier, and loopback redirect URI, then retry.",
+        status, error_code
+    )
+}
+
+#[derive(Deserialize)]
 struct GoogleUserInfo {
     sub: String,
     email: String,
+    email_verified: Option<bool>,
     name: Option<String>,
+}
+
+fn validate_google_user_info(user_info: &GoogleUserInfo) -> Result<(), String> {
+    if user_info.sub.trim().is_empty() {
+        return Err("Google returned an invalid user profile. Please retry sign-in.".to_string());
+    }
+    if user_info.email.trim().is_empty() || user_info.email_verified != Some(true) {
+        return Err("Google did not return a verified email address. Please review your Google account and retry sign-in.".to_string());
+    }
+    Ok(())
 }
 
 pub async fn exchange_code_for_tokens(
@@ -284,14 +330,19 @@ pub async fn exchange_code_for_tokens(
         .map_err(|e| format!("Network error exchanging code with Google: {}", e))?;
 
     if !res.status().is_success() {
+        let status = res.status().as_u16();
         let err_body = res.text().await.unwrap_or_default();
-        return Err(format!("Google token exchange error: {}", err_body));
+        return Err(google_token_exchange_error(status, &err_body));
     }
 
     let token_data: GoogleTokenResponse = res
         .json()
         .await
         .map_err(|e| format!("Failed to parse Google token response: {}", e))?;
+
+    if token_data.access_token.trim().is_empty() || token_data.expires_in <= 0 {
+        return Err("Google returned an invalid token response. Please retry sign-in.".to_string());
+    }
 
     let refresh_token = match token_data.refresh_token {
         Some(ref rt) if !rt.trim().is_empty() => rt.clone(),
@@ -316,14 +367,18 @@ pub async fn exchange_code_for_tokens(
         .map_err(|e| format!("Failed to fetch Google user profile: {}", e))?;
 
     if !profile_res.status().is_success() {
-        let err_body = profile_res.text().await.unwrap_or_default();
-        return Err(format!("Failed to retrieve userinfo from Google: {}", err_body));
+        return Err(format!(
+            "Google user profile request failed (HTTP {}). Please retry sign-in.",
+            profile_res.status().as_u16()
+        ));
     }
 
     let user_info: GoogleUserInfo = profile_res
         .json()
         .await
         .map_err(|e| format!("Failed to parse userinfo from Google: {}", e))?;
+
+    validate_google_user_info(&user_info)?;
 
     let account = CalendarAccount {
         id: format!("google-{}", user_info.sub),
@@ -712,11 +767,13 @@ mod tests {
 
     #[test]
     fn google_desktop_token_requests_use_pkce_without_client_secrets() {
+        let redirect_uri = build_redirect_uri(43210);
+        assert_eq!(redirect_uri, "http://127.0.0.1:43210");
         let code_params = authorization_code_token_params(
             "public-client-id",
             "authorization-code",
             "pkce-verifier",
-            "http://127.0.0.1:43210/oauth/callback",
+            &redirect_uri,
         );
         assert_eq!(code_params.get("client_id"), Some(&"public-client-id"));
         assert_eq!(code_params.get("code_verifier"), Some(&"pkce-verifier"));
@@ -728,6 +785,56 @@ mod tests {
         assert_eq!(refresh_params.get("refresh_token"), Some(&"refresh-token"));
         assert_eq!(refresh_params.get("grant_type"), Some(&"refresh_token"));
         assert!(!refresh_params.contains_key("client_secret"));
+    }
+
+    #[test]
+    fn google_web_client_secret_error_points_to_desktop_client_without_echoing_provider_body() {
+        let error = google_token_exchange_error(
+            400,
+            r#"{"error":"invalid_request","error_description":"client_secret is missing","debug":"do-not-echo-this"}"#,
+        );
+        assert!(error.contains("public Google OAuth Desktop app client with PKCE"));
+        assert!(error.contains("MINOMEET_GOOGLE_CLIENT_ID"));
+        assert!(!error.contains("do-not-echo-this"));
+    }
+
+    #[test]
+    fn google_token_exchange_errors_do_not_log_or_return_raw_descriptions() {
+        let error = google_token_exchange_error(
+            400,
+            r#"{"error":"invalid_grant","error_description":"private-response-details"}"#,
+        );
+        assert!(error.contains("HTTP 400, invalid_grant"));
+        assert!(!error.contains("private-response-details"));
+    }
+
+    #[test]
+    fn google_userinfo_requires_subject_and_verified_email() {
+        let valid = GoogleUserInfo {
+            sub: "google-user-subject".to_string(),
+            email: "owner@example.test".to_string(),
+            email_verified: Some(true),
+            name: Some("Owner".to_string()),
+        };
+        assert!(validate_google_user_info(&valid).is_ok());
+
+        let unverified = GoogleUserInfo {
+            email_verified: Some(false),
+            ..valid
+        };
+        assert!(validate_google_user_info(&unverified)
+            .unwrap_err()
+            .contains("verified email"));
+
+        let missing_subject = GoogleUserInfo {
+            sub: " ".to_string(),
+            email: "owner@example.test".to_string(),
+            email_verified: Some(true),
+            name: None,
+        };
+        assert!(validate_google_user_info(&missing_subject)
+            .unwrap_err()
+            .contains("invalid user profile"));
     }
 
     #[test]
@@ -753,7 +860,7 @@ mod tests {
         };
         let auth_url = build_auth_url_for_client(
             "mock-google-client-id",
-            "http://127.0.0.1:8080/callback",
+            "http://127.0.0.1:8080",
             "xyzstate",
             &pkce,
         )
@@ -997,7 +1104,7 @@ mod tests {
         };
         let url_str = build_auth_url_for_client(
             "123456-test.apps.googleusercontent.com",
-            "http://127.0.0.1:43210/oauth/callback",
+            "http://127.0.0.1:43210",
             "state_xyz",
             &pkce,
         )

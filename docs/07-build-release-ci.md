@@ -25,6 +25,8 @@ Names observed in examples, source, scripts, and workflows (values intentionally
 - Local behavior/build: `MINOMEET_DEBUG_LOG`, `MINOMEET_DOODLE_URL`, `MINOMEET_LLAMA_HELPER`, `LLAMA_IDLE_TIMEOUT`, `SKIP_FFMPEG_DOWNLOAD`, `NODE_ENV`, `PORT`, `NEXT_PUBLIC_GIT_COMMIT`.
 - Acceleration: `TAURI_GPU_FEATURE`, `CUDA_HOME`, `CUDA_PATH`, `ROCM_PATH`, `VULKAN_SDK`, `BLAS_INCLUDE_DIRS`.
 - OAuth client IDs: `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`. Google desktop sign-in is a public-client PKCE flow and does not require or embed a client secret.
+
+Google Calendar production sign-in requires the Google Cloud OAuth credential to be a **Desktop app** client (Google’s installed-app public client type). The GitHub Actions secret `MINOMEET_GOOGLE_CLIENT_ID` must contain that client ID; a Web application client ID is rejected by the native token exchange with `client_secret is missing`. Configure local and release builds using [Google OAuth setup](GOOGLE_OAUTH_SETUP.md). Never add a Google client secret to Actions or a desktop build.
 - Signing/release secret names: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `GITHUB_TOKEN`, plus optional GPG checksum signing secrets (`GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`). Optional Windows DigiCert secrets (`SM_API_KEY`, `SM_HOST`, `SM_CLIENT_CERT_FILE_B64`, `SM_CLIENT_CERT_PASSWORD`, `SM_CODE_SIGNING_CERT_SHA1_HASH`) are unused in public ad-hoc/unsigned releases (`sign-binaries: false`).
 
 The repository has `.env` files, but their values were not read or printed. Example files supply names only.

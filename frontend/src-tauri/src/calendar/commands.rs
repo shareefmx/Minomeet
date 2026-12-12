@@ -15,6 +15,10 @@ use crate::state::AppState;
 
 pub const PROACTIVE_REFRESH_THRESHOLD_SECS: i64 = 300; // 5 minutes
 
+async fn clear_active_signin(state: &CalendarState) {
+    *state.active_signin.lock().await = None;
+}
+
 pub async fn update_account_status(
     pool: &sqlx::SqlitePool,
     account_id: &str,
@@ -227,6 +231,9 @@ pub async fn calendar_start_sign_in<R: Runtime>(
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
     {
         let mut active = state.active_signin.lock().await;
+        if active.is_some() {
+            return Err("A calendar sign-in is already in progress. Finish or cancel it before retrying.".to_string());
+        }
         *active = Some(cancel_tx);
     }
 
@@ -272,17 +279,19 @@ pub async fn calendar_start_sign_in<R: Runtime>(
         return Err(format!("Failed to open system browser: {}", e));
     }
 
-    let code_res = join_handle.await.map_err(|e| format!("Join error: {}", e))?;
-    {
-        let mut active = state.active_signin.lock().await;
-        *active = None;
-    }
-
-    let code = match code_res {
-        Ok(c) => c,
+    let code_res = match join_handle.await {
+        Ok(result) => result,
         Err(err) => {
-            log::warn!("OAuth authorization error for {}: {}. redirect_uri used: {}", prov, err, redirect_uri);
-            eprintln!("[OAuth Error] provider: {}, error: {}, redirect_uri: {}", prov, err, redirect_uri);
+            let mut active = state.active_signin.lock().await;
+            *active = None;
+            return Err(format!("OAuth callback listener failed: {}", err));
+        }
+    };
+    let mut callback = match code_res {
+        Ok(callback) => callback,
+        Err(err) => {
+            clear_active_signin(state.inner()).await;
+            log::warn!("OAuth authorization did not complete for provider {}", prov);
             let res = CalendarSignInResult {
                 provider: prov.clone(),
                 ok: false,
@@ -294,17 +303,21 @@ pub async fn calendar_start_sign_in<R: Runtime>(
         }
     };
 
+    let _ = app.emit(
+        "calendar-sign-in-progress",
+        serde_json::json!({ "provider": prov, "phase": "completing" }),
+    );
+
     let exchange_result = match prov.as_str() {
-        "google" => google::exchange_code_for_tokens(&state.client, &code, &pkce.code_verifier, &redirect_uri).await,
-        "microsoft" => microsoft::exchange_code_for_tokens(&state.client, &code, &pkce.code_verifier, &redirect_uri).await,
+        "google" => google::exchange_code_for_tokens(&state.client, callback.code(), &pkce.code_verifier, &redirect_uri).await,
+        "microsoft" => microsoft::exchange_code_for_tokens(&state.client, callback.code(), &pkce.code_verifier, &redirect_uri).await,
         _ => unreachable!(),
     };
 
     let (tokens, account) = match exchange_result {
         Ok(pair) => pair,
         Err(err) => {
-            log::warn!("Token exchange error for {}: {}. redirect_uri used: {}", prov, err, redirect_uri);
-            eprintln!("[Token Exchange Error] provider: {}, error: {}, redirect_uri: {}", prov, err, redirect_uri);
+            log::warn!("Token exchange failed for provider {}: {}", prov, err);
             let res = CalendarSignInResult {
                 provider: prov.clone(),
                 ok: false,
@@ -312,6 +325,24 @@ pub async fn calendar_start_sign_in<R: Runtime>(
                 error: Some(err),
             };
             let _ = app.emit("calendar-sign-in-result", &res);
+            let _ = callback.finish_failure().await;
+            clear_active_signin(state.inner()).await;
+            return Ok(res);
+        }
+    };
+
+    let previous_tokens = match token_store::get_tokens_result(&account.provider, &account.id) {
+        Ok(tokens) => tokens,
+        Err(err) => {
+            let res = CalendarSignInResult {
+                provider: prov.clone(),
+                ok: false,
+                account: None,
+                error: Some(format!("Could not access the saved credential store: {}", err)),
+            };
+            let _ = app.emit("calendar-sign-in-result", &res);
+            let _ = callback.finish_failure().await;
+            clear_active_signin(state.inner()).await;
             return Ok(res);
         }
     };
@@ -324,27 +355,13 @@ pub async fn calendar_start_sign_in<R: Runtime>(
             error: Some(format!("Failed to save credentials: {}", e)),
         };
         let _ = app.emit("calendar-sign-in-result", &res);
+        let _ = callback.finish_failure().await;
+        clear_active_signin(state.inner()).await;
         return Ok(res);
     }
 
     let app_state = app.state::<AppState>();
     let pool = app_state.db_manager.pool();
-
-    // Clean up any other account for the SAME provider (since we enforce max 1 account per provider)
-    let old_accounts = sqlx::query_as::<_, CalendarAccount>(
-        "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status, status_reason FROM calendar_accounts WHERE provider = ? AND id != ?",
-    )
-    .bind(&account.provider)
-    .bind(&account.id)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-
-    for old in old_accounts {
-        let _ = token_store::delete_tokens(&old.provider, &old.id);
-        let _ = sqlx::query("DELETE FROM calendar_events_cache WHERE account_id = ?").bind(&old.id).execute(pool).await;
-        let _ = sqlx::query("DELETE FROM calendar_accounts WHERE id = ?").bind(&old.id).execute(pool).await;
-    }
 
     if let Err(e) = sqlx::query(
         r#"
@@ -367,6 +384,14 @@ pub async fn calendar_start_sign_in<R: Runtime>(
     .execute(pool)
     .await
     {
+        match previous_tokens {
+            Some(previous) => {
+                let _ = token_store::save_tokens(&account.provider, &account.id, &previous);
+            }
+            None => {
+                let _ = token_store::delete_tokens(&account.provider, &account.id);
+            }
+        }
         let res = CalendarSignInResult {
             provider: prov.clone(),
             ok: false,
@@ -374,7 +399,26 @@ pub async fn calendar_start_sign_in<R: Runtime>(
             error: Some(format!("Failed to store account record: {}", e)),
         };
         let _ = app.emit("calendar-sign-in-result", &res);
+        let _ = callback.finish_failure().await;
+        clear_active_signin(state.inner()).await;
         return Ok(res);
+    }
+
+    // Remove a prior account for this provider only after the new tokens and account row
+    // have both been persisted successfully.
+    let old_accounts = sqlx::query_as::<_, CalendarAccount>(
+        "SELECT id, provider, email, display_name, color, connected_at, last_sync_at, status, status_reason FROM calendar_accounts WHERE provider = ? AND id != ?",
+    )
+    .bind(&account.provider)
+    .bind(&account.id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    for old in old_accounts {
+        let _ = token_store::delete_tokens(&old.provider, &old.id);
+        let _ = sqlx::query("DELETE FROM calendar_events_cache WHERE account_id = ?").bind(&old.id).execute(pool).await;
+        let _ = sqlx::query("DELETE FROM calendar_accounts WHERE id = ?").bind(&old.id).execute(pool).await;
     }
 
     if let Some(window) = app.get_webview_window("main") {
@@ -382,7 +426,7 @@ pub async fn calendar_start_sign_in<R: Runtime>(
         let _ = window.set_focus();
     }
 
-    info!("Successfully signed in calendar account: {} ({})", account.email, account.provider);
+    info!("Successfully signed in calendar provider: {}", account.provider);
     let res = CalendarSignInResult {
         provider: prov,
         ok: true,
@@ -390,12 +434,19 @@ pub async fn calendar_start_sign_in<R: Runtime>(
         error: None,
     };
     let _ = app.emit("calendar-sign-in-result", &res);
+    let _ = callback.finish_success().await;
+    clear_active_signin(state.inner()).await;
     Ok(res)
 }
 
 #[tauri::command]
 pub async fn calendar_cancel_sign_in(state: State<'_, CalendarState>) -> Result<bool, String> {
     let mut active = state.active_signin.lock().await;
+    if active.as_ref().is_some_and(|tx| tx.is_closed()) {
+        // The authorization callback has already completed; token exchange and persistence
+        // are still running and cannot be cancelled by closing the browser dialog.
+        return Ok(false);
+    }
     if let Some(tx) = active.take() {
         let _ = tx.send(());
         info!("Active calendar sign-in listener cancelled");
@@ -425,7 +476,7 @@ pub async fn calendar_list_accounts<R: Runtime>(app: AppHandle<R>) -> Result<Vec
                         && acc
                             .status_reason
                             .as_deref()
-                            .map_or(false, |r| r.contains("saved sign-in") || r.contains("Account tokens missing")))
+                            .is_some_and(|r| r.contains("saved sign-in") || r.contains("Account tokens missing")))
                 {
                     acc.status = "active".to_string();
                     acc.status_reason = None;

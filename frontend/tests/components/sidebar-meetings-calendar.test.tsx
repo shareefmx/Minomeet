@@ -81,11 +81,12 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
     expect(desktopModal).toContain('Data stays on your device and isn&apos;t sent to Minomeet or cloud AI.');
   });
 
-  test('STEP 5: ConnectCalendarModal supports browser authorization waiting, cancel, and 3-minute timeout', () => {
+  test('STEP 5: ConnectCalendarModal verifies browser authorization, supports cancel, and 3-minute timeout', () => {
     for (const code of readPair('src/components/modals/ConnectCalendarModal.tsx')) {
-      expect(code).toContain('Complete sign-in in your browser…');
+      expect(code).toContain('Continue in your system browser. Minomeet will verify the response before confirming sign-in.');
       expect(code).toContain('cancelCalendarSignIn');
       expect(code).toContain('isAuthorizing');
+      expect(code).toContain('isCompleting');
     }
 
     for (const code of readPair('src/context/MeetingContext.tsx')) {
