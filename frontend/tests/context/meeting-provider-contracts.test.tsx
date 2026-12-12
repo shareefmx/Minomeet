@@ -4,7 +4,7 @@
 import React from 'react';
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import type { Meeting, MOMSummary } from '../../src/types/meeting';
+import type { CalendarAccount, Meeting, MOMSummary } from '../../src/types/meeting';
 
 const originalApi = await import('../../src/services/api');
 const originalSpeech = await import('../../src/services/speech');
@@ -293,7 +293,7 @@ describe('MeetingProvider state and navigation', () => {
 });
 
 describe('calendar account flows', () => {
-  const account = { id: 'account-google', provider: 'google', email: 'owner@example.test' };
+  const account = { id: 'account-google', provider: 'google' as const, email: 'owner@example.test' };
 
   test('uses supplied accounts when the backend has none and reports disabled provider setup', async () => {
     handlers.set('getCalendarProvidersConfig', () => ({ googleConfigured: false, microsoftConfigured: false }));
@@ -360,6 +360,43 @@ describe('calendar account flows', () => {
     expect(current.calendarSignInState.status).toBe('success');
     expect(current.modals.connectCalendar).toBe(false);
     expect(current.currentScreen).toBe('meetings');
+  });
+
+  test('shows completion only after the native OAuth callback and blocks cancellation during persistence', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {} });
+    const completedAccount: CalendarAccount = {
+      ...account,
+      displayName: 'Owner',
+      color: '#2563eb',
+      connectedAt: '2026-12-12T00:00:00.000Z',
+      status: 'active',
+    };
+    let resolveSignIn!: (account: CalendarAccount) => void;
+    handlers.set('startCalendarSignIn', () => new Promise<CalendarAccount>((resolve) => { resolveSignIn = resolve; }));
+    await mount();
+
+    let signInPromise!: Promise<void>;
+    await act(async () => {
+      signInPromise = current.startCalendarSignIn('google');
+      await flushPromises();
+    });
+    expect(current.calendarSignInState.status).toBe('authorizing');
+
+    await act(async () => {
+      eventListeners.get('calendar-sign-in-progress')?.({ payload: { provider: 'google', phase: 'completing' } });
+      await flushPromises();
+    });
+    expect(current.calendarSignInState).toEqual({ status: 'completing', provider: 'google' });
+
+    await act(async () => current.cancelCalendarSignIn());
+    expect(current.calendarSignInState.status).toBe('completing');
+    expect(calls.some(({ name }) => name === 'cancelCalendarSignIn')).toBe(false);
+
+    await act(async () => {
+      resolveSignIn(completedAccount);
+      await signInPromise;
+    });
+    expect(current.calendarSignInState.status).toBe('success');
   });
 
   test('keeps sign-in errors visible and cancellation returns to idle', async () => {
@@ -567,7 +604,7 @@ describe('models, templates, and recording controls', () => {
     Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {} });
     await mount();
 
-    expect(eventListeners.size).toBe(7);
+    expect(eventListeners.size).toBe(8);
     await act(async () => {
       eventListeners.get('model-download-progress')?.({ payload: { modelName: 'base', progress: 37 } });
       eventListeners.get('parakeet-model-download-progress')?.({

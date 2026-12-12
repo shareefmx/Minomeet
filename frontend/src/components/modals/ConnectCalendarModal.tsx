@@ -40,6 +40,7 @@ export const ConnectCalendarModal: React.FC = () => {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (calendarSignInState.status === 'authorizing' || calendarSignInState.status === 'completing') return;
         if (switchConfirmProvider) {
           setSwitchConfirmProvider(null);
         } else {
@@ -50,7 +51,7 @@ export const ConnectCalendarModal: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [modals.connectCalendar, switchConfirmProvider, closeModal]);
+  }, [modals.connectCalendar, calendarSignInState.status, switchConfirmProvider, closeModal]);
 
   useEffect(() => {
     if (!modals.connectCalendar) {
@@ -61,6 +62,8 @@ export const ConnectCalendarModal: React.FC = () => {
   if (!modals.connectCalendar) return null;
 
   const isAuthorizing = calendarSignInState.status === 'authorizing';
+  const isCompleting = calendarSignInState.status === 'completing';
+  const isSigningIn = isAuthorizing || isCompleting;
   const hasError = calendarSignInState.status === 'error';
   const errorMessage = calendarSignInState.error;
   const currentProvider = calendarSignInState.provider;
@@ -86,7 +89,7 @@ export const ConnectCalendarModal: React.FC = () => {
     <div
       className="fixed inset-0 bg-[#0f1117]/65 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 animate-in fade-in duration-150"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isAuthorizing) {
+        if (e.target === e.currentTarget && !isSigningIn) {
           closeModal('connectCalendar');
         }
       }}
@@ -105,7 +108,7 @@ export const ConnectCalendarModal: React.FC = () => {
           </div>
           <button
             onClick={() => closeModal('connectCalendar')}
-            disabled={isAuthorizing}
+            disabled={isSigningIn}
             className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             title="Close dialog (Esc)"
             aria-label="Close dialog"
@@ -183,23 +186,27 @@ export const ConnectCalendarModal: React.FC = () => {
             )}
 
             {/* Waiting / Authorizing State */}
-            {isAuthorizing && (
+            {isSigningIn && (
               <div className="mt-5 p-4 rounded-xl bg-gray-50 border border-gray-200 flex flex-col items-center justify-center text-center space-y-3 animate-in fade-in duration-150">
                 <Loader2 className="w-6 h-6 text-[#2563eb] animate-spin" />
                 <div>
                   <p className="text-xs font-bold text-[#111827]">
-                    Complete sign-in in your browser…
+                    {isCompleting ? 'Verifying Google sign-in…' : 'Connecting to Google…'}
                   </p>
                   <p className="text-[11px] text-[#6b7280] mt-0.5">
-                    Waiting for OAuth authorization on loopback listener
+                    {isCompleting
+                      ? 'Minomeet is validating your account and securely saving your calendar session.'
+                      : 'Continue in your system browser. Minomeet will verify the response before confirming sign-in.'}
                   </p>
                 </div>
-                <button
-                  onClick={cancelCalendarSignIn}
-                  className="px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white border border-gray-300 hover:bg-gray-100 rounded-lg transition cursor-pointer shadow-2xs"
-                >
-                  Cancel Authorization
-                </button>
+                {isAuthorizing && (
+                  <button
+                    onClick={cancelCalendarSignIn}
+                    className="px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white border border-gray-300 hover:bg-gray-100 rounded-lg transition cursor-pointer shadow-2xs"
+                  >
+                    Cancel Authorization
+                  </button>
+                )}
               </div>
             )}
 
@@ -208,7 +215,7 @@ export const ConnectCalendarModal: React.FC = () => {
               {/* Google Button */}
               <button
                 onClick={() => handleProviderClick('google')}
-                disabled={isAuthorizing}
+                disabled={isSigningIn}
                 className={`w-full flex items-center justify-between gap-3 py-2.5 px-4 rounded-xl font-bold text-[13px] border border-[#d6dbe2] bg-white text-[#111827] hover:bg-gray-50 hover:border-gray-300 shadow-2xs transition active:scale-[0.99] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed relative ${
                   !calendarProvidersConfig.googleConfigured ? 'opacity-80' : ''
                 }`}
@@ -234,7 +241,7 @@ export const ConnectCalendarModal: React.FC = () => {
               {/* Microsoft Outlook Button */}
               <button
                 onClick={() => handleProviderClick('microsoft')}
-                disabled={isAuthorizing}
+                disabled={isSigningIn}
                 className={`w-full flex items-center justify-between gap-3 py-2.5 px-4 rounded-xl font-bold text-[13px] border border-[#d6dbe2] bg-white text-[#111827] hover:bg-gray-50 hover:border-gray-300 shadow-2xs transition active:scale-[0.99] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                   !calendarProvidersConfig.microsoftConfigured ? 'opacity-80' : ''
                 }`}
@@ -262,7 +269,7 @@ export const ConnectCalendarModal: React.FC = () => {
             <div className="mt-5 text-center">
               <button
                 onClick={() => closeModal('connectCalendar')}
-                disabled={isAuthorizing}
+                disabled={isSigningIn}
                 className="text-xs text-[#6b7280] hover:text-[#111827] font-semibold underline underline-offset-2 transition cursor-pointer disabled:opacity-50"
               >
                 Cancel

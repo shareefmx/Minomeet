@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
+# This test harness sends synthetic OAuth code/state fixtures to 127.0.0.1 to
+# exercise Google's required desktop loopback callback. CodeQL otherwise treats
+# those test-only HTTP requests as production cleartext transmission. The
+# production callback implementation remains in scope for CodeQL analysis.
+paths-ignore:
+  - frontend/src-tauri/tests/oauth_listener.rs

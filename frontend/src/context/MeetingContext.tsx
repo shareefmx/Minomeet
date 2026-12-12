@@ -90,7 +90,7 @@ interface MeetingContextType {
   isCalendarConnected: boolean;
   calendarProvidersConfig: CalendarProvidersConfig;
   calendarSignInState: {
-    status: 'idle' | 'authorizing' | 'error' | 'success';
+    status: 'idle' | 'authorizing' | 'completing' | 'error' | 'success';
     provider?: 'google' | 'microsoft';
     error?: string;
   };
@@ -282,7 +282,7 @@ export const MeetingProvider: React.FC<{
     microsoftConfigured: true
   });
   const [calendarSignInState, setCalendarSignInState] = useState<{
-    status: 'idle' | 'authorizing' | 'error' | 'success';
+    status: 'idle' | 'authorizing' | 'completing' | 'error' | 'success';
     provider?: 'google' | 'microsoft';
     error?: string;
   }>({ status: 'idle' });
@@ -325,6 +325,7 @@ export const MeetingProvider: React.FC<{
   const signInTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const cancelCalendarSignIn = async () => {
+    if (calendarSignInState.status === 'completing') return;
     if (signInTimeoutRef.current) {
       clearTimeout(signInTimeoutRef.current);
       signInTimeoutRef.current = null;
@@ -625,6 +626,23 @@ export const MeetingProvider: React.FC<{
       try {
         const { listen } = await import('@tauri-apps/api/event');
 
+        const calendarProgressListener = await listen<{
+          provider: 'google' | 'microsoft';
+          phase: 'completing';
+        }>('calendar-sign-in-progress', (event) => {
+          const { provider, phase } = event.payload || {};
+          if (phase !== 'completing' || !provider) return;
+          if (signInTimeoutRef.current) {
+            clearTimeout(signInTimeoutRef.current);
+            signInTimeoutRef.current = null;
+          }
+          setCalendarSignInState((current) => {
+            if (current.status !== 'authorizing' || current.provider !== provider) return current;
+            return { status: 'completing', provider };
+          });
+        });
+        unlisteners.push(calendarProgressListener);
+
         // 1. Whisper progress
         const u1 = await listen<ModelDownloadProgressEvent>('model-download-progress', (event) => {
           const { modelName, progress } = event.payload;
@@ -896,6 +914,7 @@ export const MeetingProvider: React.FC<{
 
   const closeModal = (modal: keyof typeof modals) => {
     if (modal === 'connectCalendar') {
+      if (calendarSignInState.status === 'completing') return;
       if (calendarSignInState.status === 'authorizing') {
         cancelCalendarSignIn();
       } else {
@@ -906,6 +925,7 @@ export const MeetingProvider: React.FC<{
   };
 
   const closeAllModals = () => {
+    if (calendarSignInState.status === 'completing') return;
     if (calendarSignInState.status === 'authorizing') {
       cancelCalendarSignIn();
     } else {
