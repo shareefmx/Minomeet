@@ -426,7 +426,7 @@ pub async fn calendar_start_sign_in<R: Runtime>(
         let _ = window.set_focus();
     }
 
-    info!("Successfully signed in calendar provider: {}", account.provider);
+    info!("Successfully signed in calendar provider");
     let res = CalendarSignInResult {
         provider: prov,
         ok: true,
