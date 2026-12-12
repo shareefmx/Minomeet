@@ -81,10 +81,10 @@ describe('Minomeet AI About Modal Redesign Suite', () => {
 
   it('Requirement 5: Stack & Runtime card displays real project technologies and repository link', () => {
     expect(aboutModalCode).toContain('Stack & Runtime:');
-    expect(aboutModalCode).toContain('Tauri 2.6');
-    expect(aboutModalCode).toContain('Next.js 14');
-    expect(aboutModalCode).toContain('React 18');
-    expect(aboutModalCode).toContain('TypeScript 5.7');
+    expect(aboutModalCode).toContain('Tauri 2.13');
+    expect(aboutModalCode).toContain('Next.js 15.5');
+    expect(aboutModalCode).toContain('React 18.3');
+    expect(aboutModalCode).toContain('TypeScript 5.9');
     expect(aboutModalCode).toContain('Rust');
     expect(aboutModalCode).toContain('SQLite');
     expect(aboutModalCode).toContain('github.com/shareefmx/minomeet');
