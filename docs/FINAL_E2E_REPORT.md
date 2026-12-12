@@ -50,7 +50,7 @@
 - BLOCKED: 4
 - NOT TESTED: 5
 - FAIL: 1
-- Confirmed P1: the Homebrew-linked `liblzma.5.dylib` launch crash is fixed by static XZ linking, with a bundle dependency check in local packaging and macOS CI. The Google OAuth client-secret embedding issue is removed and has regression tests.
+- Confirmed P1: the Homebrew-linked `liblzma.5.dylib` launch crash is fixed by static XZ linking, with a bundle dependency check in local packaging and macOS CI. Google Desktop OAuth sends its matching build-time client credentials in token and refresh requests; the client secret is compiled into distributed binaries and is not confidential, while PKCE and OAuth state protect the flow.
 - Known P2 gaps: frontend ESLint is not installed; `cargo audit` reports 31 package/version findings across 23 advisory IDs, including transitive TLS/SQLite findings and archive-parser findings that require dependency-level review. The JavaScript audit reports seven moderate and two low advisories. Interactive feature, privacy, performance, accessibility, and failure-recovery testing remains incomplete.
 
 ## Verdict
