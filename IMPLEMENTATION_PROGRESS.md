@@ -1,11 +1,13 @@
 <!-- SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors -->
 <!-- SPDX-License-Identifier: MIT -->
 
-# Minomeet v0.1.31 — Live Progress
+# Minomeet v0.1.31 — Release Progress Snapshot
+
+> Historical tracker for the v0.1.31 release period, updated 2026-12-11. The latest stable release is now [v0.1.32](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32) (2026-12-12); see [version support](docs/VERSION_SUPPORT.md) and the [current security snapshot](docs/SECURITY_AND_TRUST.md) for current status. The checklist below records verification from its original tracking period.
 
 Updated: 11/12/2026 18:37:04 IST. The tracking period began 10/12/2026 22:22:47 IST; earlier implementation work predates this tracker and its original start time was not persisted.
 
-## Current status
+## Status at snapshot time
 
 | Measure | Progress |
 |---|---:|
@@ -20,12 +22,12 @@ Updated: 11/12/2026 18:37:04 IST. The tracking period began 10/12/2026 22:22:47 
 | Tasks failed | 0 |
 
 **Tracking started:** 10/12/2026 22:22:47 IST (continuation; original execution start unavailable)
-**Current time:** 11/12/2026 18:37:04 IST
+**Snapshot time:** 11/12/2026 18:37:04 IST
 **Elapsed under this tracker:** 20h 14m 17s
-**Current task:** Final audit and progress record. Release v0.1.31 is published, the verified website update is live on Vercel, and the current main source commit passed its required CI, security, compliance, coverage, and platform build workflows.
+**Task at snapshot time:** Final audit and progress record. Release v0.1.31 was published, the verified website update was live on Vercel, and the main source commit at that time passed its required CI, security, compliance, coverage, and platform build workflows.
 **Last completed task:** Repaired the signing preflight by matching Tauri's Base64-decoded private-key format to minisign's parsed public-key ID and full bytes; the masked preflight passed with the user-provided pair. Published and independently verified v0.1.31, updated release and upgrade documentation, refreshed and deployed website metrics, and checked all release assets and public endpoints. No credentials were exposed or signing keys regenerated.
 **Last successful verification:** Codecov reports 80.05% combined line coverage (60,575/75,670), 91.08% frontend, and 75.75% backend without artificial exclusions. All seven recorded current main workflows succeeded on app commit `77aec45688790575ffe16fd291d2fc8f846833f8`; website PR #16's post-merge workflow passed on `ab2519b4ebc35f985d3ae43806d8fa746f253f3e`; production metrics were generated at `2026-12-11T13:04:07Z` and report v0.1.31 plus all five release evidence types.
-**Remaining blockers:** None for implementation, release, or deployment. Users on v0.1.30 or earlier must install v0.1.31 manually once because the updater signing key changed; subsequent in-app updates work normally. The macOS build is not Apple-notarized and Windows installers lack Authenticode signatures; these platform limits are documented.
+**Blockers recorded at snapshot:** None for implementation, release, or deployment. Users on v0.1.30 or earlier must install v0.1.31 manually once because the updater signing key changed; subsequent in-app updates work normally. The macOS build is not Apple-notarized and Windows installers lack Authenticode signatures; these platform limits are documented.
 **Status:** COMPLETE — all 28 acceptance criteria are verified at 100%.
 
 ## Acceptance checklist
