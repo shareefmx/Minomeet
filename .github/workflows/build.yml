@@ -639,9 +639,10 @@ jobs:
         shell: bash
         env:
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
         run: |
-          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_MICROSOFT_CLIENT_ID; do
+          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_GOOGLE_CLIENT_SECRET MINOMEET_MICROSOFT_CLIENT_ID; do
             val="${!var:-}"
             if [ -z "${val//[[:space:]]/}" ]; then
               echo "::error::Missing or empty release secret: $var"
@@ -680,6 +681,7 @@ jobs:
           MINOMEET_DOODLE_URL: ${{ vars.MINOMEET_DOODLE_URL }}
           # Calendar Integration OAuth (compiled in via option_env!)
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ inputs.release-id != '' && secrets.MINOMEET_GOOGLE_CLIENT_SECRET || '' }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
           MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
         with:
