@@ -337,7 +337,7 @@ cargo test --locked -p minomeet --lib
 cargo test --locked -p minomeet --test build_idempotency --test security_fuzz --test upgrade_migration
 ```
 
- - **Optional Calendar OAuth Configuration:** Release builds configure desktop OAuth client IDs (`MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`) at build time. Google requires a **Desktop app** OAuth client ID for this PKCE flow; web client IDs produce a `client_secret is missing` token-exchange error. Do not embed a client secret. See [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md), [BUILD.md](BUILD.md), [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example), and [`docs/07-build-release-ci.md`](docs/07-build-release-ci.md). Keep real `.env` values out of Git.
+ - **Optional Calendar OAuth Configuration:** Release builds configure OAuth credentials at build time. Google uses a **Desktop app** client ID and its matching client secret; Minomeet sends it in token exchanges while PKCE and state protect the native flow. Desktop client secrets cannot be kept confidential after distribution, so never commit the value. See [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md), [BUILD.md](BUILD.md), [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example), and [`docs/07-build-release-ci.md`](docs/07-build-release-ci.md). Keep real `.env` values out of Git.
 
 ---
 

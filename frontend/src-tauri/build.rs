@@ -74,8 +74,9 @@ fn warn_if_cpu_only_build() {
 }
 
 fn load_oauth_env() {
-    const OAUTH_KEYS: [&str; 3] = [
+    const OAUTH_KEYS: [&str; 4] = [
         "MINOMEET_GOOGLE_CLIENT_ID",
+        "MINOMEET_GOOGLE_CLIENT_SECRET",
         "MINOMEET_MICROSOFT_CLIENT_ID",
         "MINOMEET_MICROSOFT_TENANT_ID",
     ];

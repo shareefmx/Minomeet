@@ -210,7 +210,7 @@ pub async fn calendar_start_sign_in<R: Runtime>(
             if !google::is_configured() {
                 return Err(google::missing_oauth_config_error(
                     "Google",
-                    "Set MINOMEET_GOOGLE_CLIENT_ID.",
+                    "Set MINOMEET_GOOGLE_CLIENT_ID and MINOMEET_GOOGLE_CLIENT_SECRET.",
                 ));
             }
         }
