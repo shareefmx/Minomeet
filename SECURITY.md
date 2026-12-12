@@ -71,7 +71,7 @@ Only the latest stable release (`0.1.32`) actively receives security patches. Us
 | Version | Security Support Status |
 |---|---|
 | `0.1.32` (Latest Stable) | Supported (active security & dependency fixes) |
-| `0.1.24` – `0.1.31` | Unsupported for backports; upgrade via signed in-app updater or manual release installer |
+| `0.1.24` – `0.1.31` | No security backports; upgrade to `0.1.32`. Versions through `0.1.30` require the one-time manual install described in [docs/UPGRADE.md](docs/UPGRADE.md); `0.1.31` supports signed in-app updates. |
 | `< 0.1.24` | Unsupported; manual upgrade required |
 
 - **Cryptographic Signatures & Checksums:** In-app updates verify Minisign signatures against the repository public key configured in `frontend/src-tauri/tauri.conf.json`. The [`v0.1.32` release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32) attaches `SHA256SUMS.txt`, its Sigstore bundle, SPDX and CycloneDX SBOMs, GitHub build provenance, and Tauri updater signature sidecars. Check the [release assets](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32) and [Minomeet Security page](https://minomeet.in/security/) for the exact files before relying on release evidence. Never disable updater signature verification or ignore a checksum mismatch.
