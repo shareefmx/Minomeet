@@ -43,11 +43,11 @@
   &nbsp;
   <a href="https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet"><img src="https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard" height="20" alt="OpenSSF Scorecard" /></a>
   &nbsp;
-  <a href="https://www.bestpractices.dev/projects/17654"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices Gold" /></a>
+  <a href="https://www.bestpractices.dev/en/projects/17654/gold"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices Gold" /></a>
   &nbsp;
-  <a href="docs/OPENSSF_COMPLIANCE_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing self-assessment" /></a>
+  <a href="https://www.bestpractices.dev/en/projects/17654/passing"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing self-assessment" /></a>
   &nbsp;
-  <a href="docs/OPENSSF_SILVER_QUALITY_REPORT.md"><img src="https://badgen.net/badge/OpenSSF%20Silver/Historical%20snapshot/64748b" height="20" alt="OpenSSF Silver historical self-assessment snapshot" /></a>
+  <a href="https://www.bestpractices.dev/en/projects/17654/silver"><img src="https://badgen.net/badge/OpenSSF%20Silver/Historical%20snapshot/64748b" height="20" alt="OpenSSF Silver historical self-assessment snapshot" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml/badge.svg?branch=main" height="20" alt="CI build and tests" /></a>
   &nbsp;
@@ -61,13 +61,9 @@
   &nbsp;
   <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/Release%20workflow/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="Release workflow SPDX and CycloneDX SBOMs; verify current release assets" /></a>
   &nbsp;
-  <a href="https://codecov.io/gh/shareefmx/Minomeet"><img src="https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg" height="20" alt="Codecov" /></a>
+  <a href="https://app.codecov.io/gh/shareefmx/Minomeet"><img src="https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg" height="20" alt="Codecov" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://img.shields.io/badge/Rust-Cargo%20Audit-DEA584?logo=rust&logoColor=white" height="20" alt="Cargo Audit configured in CI" /></a>
-</p>
-
-<p align="center">
-  <a href="https://youtu.be/Gtfbd8UOxIw"><img src="https://img.shields.io/badge/YouTube-Watch%20the%20Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the Minomeet demo on YouTube" /></a>
 </p>
 
 <p align="center">
@@ -87,6 +83,10 @@
 
 <p align="center">
   <b>Bot-Free System &amp; Mic Capture • On-Device Parakeet &amp; Whisper STT • Local Built-In AI (Qwen 3.5) + 7 Providers • PDF / DOCX / Markdown Exports</b>
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/Gtfbd8UOxIw"><img src="https://img.shields.io/badge/YouTube-Watch%20the%20Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the Minomeet demo on YouTube" /></a>
 </p>
 
 </div>
@@ -486,13 +486,14 @@ Minomeet is engineered around strict local ownership of your meetings:
 
 | Badge | Current Status | Compliance & Documentation |
 |---|---|---|
-| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/projects/17654) | **Official Live Badge (`Gold`)** | **OpenSSF Best Practices ([Project 17654](https://www.bestpractices.dev/projects/17654)):** The official project badge currently reports Gold. This public self-assessment is not an independent security audit. |
-| [![OpenSSF Best Practices Passing](https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green)](https://www.bestpractices.dev/projects/17654) | **Passing (`100%` Passed)** | Core FLOSS practices, public repo, bug reporting, HTTPS docs, security policy, and baseline tests/static checks. See [`OPENSSF_COMPLIANCE_REPORT.md`](docs/OPENSSF_COMPLIANCE_REPORT.md) and [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md). |
-| [![OpenSSF Best Practices Gold](https://badgen.net/badge/OpenSSF%20Gold/Achieved/F4B400)](https://www.bestpractices.dev/projects/17654) | **Gold (current official level)** | The official OpenSSF Best Practices project page reports Gold. Historical Silver reports remain available in [`docs/`](docs/) for their original audit snapshots. |
+| [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17654/badge)](https://www.bestpractices.dev/en/projects/17654/gold) | **Official Live Badge (`Gold`)** | **OpenSSF Best Practices ([Gold assessment](https://www.bestpractices.dev/en/projects/17654/gold)):** The official project badge currently reports Gold. This public self-assessment is not an independent security audit. |
+| [![OpenSSF Best Practices Passing](https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green)](https://www.bestpractices.dev/en/projects/17654/passing) | **Passing (`100%` Passed)** | Core FLOSS practices, public repo, bug reporting, HTTPS docs, security policy, and baseline tests/static checks. See [`OPENSSF_COMPLIANCE_REPORT.md`](docs/OPENSSF_COMPLIANCE_REPORT.md) and [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md). |
+| [![OpenSSF Best Practices Gold](https://badgen.net/badge/OpenSSF%20Gold/Achieved/F4B400)](https://www.bestpractices.dev/en/projects/17654/gold) | **Gold (current official level)** | The official OpenSSF Best Practices project page reports Gold. Historical Silver reports remain available in [`docs/`](docs/) for their original audit snapshots. |
+| [![OpenSSF Best Practices Silver](https://badgen.net/badge/OpenSSF%20Silver/Historical%20snapshot/64748b)](https://www.bestpractices.dev/en/projects/17654/silver) | **Silver (historical assessment)** | Links to the Silver-level assessment page; it is retained as a historical reference, while Gold is the current reported level. |
 | [![REUSE status](https://api.reuse.software/badge/github.com/shareefmx/Minomeet)](https://api.reuse.software/info/github.com/shareefmx/Minomeet) | **FSFE REUSE (`REUSE 3.3`)** | **Machine-Readable Copyright & Licensing ([REUSE API](https://api.reuse.software/info/github.com/shareefmx/Minomeet)):** Per-file SPDX copyright/license headers + [`REUSE.toml`](REUSE.toml) and [`LICENSES/`](LICENSES/) validated in CI by [`.github/workflows/reuse.yml`](.github/workflows/reuse.yml) and `scripts/check-licensing.mjs`. |
 | [![CodeQL Static Analysis](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml) | **CodeQL (`Active`)** | **GitHub CodeQL Static Analysis ([Workflow](https://github.com/shareefmx/Minomeet/actions/workflows/codeql.yml)):** Automated SAST scanning across `javascript-typescript`, `rust`, and `actions` configured in [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml). |
 | [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard)](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet) | **OpenSSF Scorecard (`Live`)** | **Automated OpenSSF Security Score ([Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet)):** Live independent automated OpenSSF Scorecard security health assessment for `shareefmx/Minomeet`. |
-| [![Codecov](https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg)](https://codecov.io/gh/shareefmx/Minomeet) | **Codecov (`Live`)** | **Coverage, Test Analytics, and Bundle Analysis ([Codecov Dashboard](https://codecov.io/gh/shareefmx/Minomeet)):** CI uploads separate `frontend` and `backend` LCOV reports, Bun JUnit test results, and Next.js/Webpack bundle data from [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Coverage scope and the current baseline are documented in [`docs/QUALITY_REPORT.md`](docs/QUALITY_REPORT.md). |
+| [![Codecov](https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg)](https://app.codecov.io/gh/shareefmx/Minomeet) | **Codecov (`Live`)** | **Coverage, Test Analytics, and Bundle Analysis ([Codecov Dashboard](https://app.codecov.io/gh/shareefmx/Minomeet)):** CI uploads separate `frontend` and `backend` LCOV reports, Bun JUnit test results, and Next.js/Webpack bundle data from [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Coverage scope and the current baseline are documented in [`docs/QUALITY_REPORT.md`](docs/QUALITY_REPORT.md). |
 
 See our [Security Policy](SECURITY.md), [Vulnerability Response Process](docs/VULNERABILITY_RESPONSE.md), [Security Acknowledgments](docs/SECURITY_ACKNOWLEDGMENTS.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), [`docs/08-security-privacy.md`](docs/08-security-privacy.md), and Minomeet's [Privacy Policy](https://www.minomeet.in/privacy/) for full technical disclosures.
 
