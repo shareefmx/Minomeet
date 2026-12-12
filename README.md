@@ -231,7 +231,7 @@ Review the [Linux installer source](https://minomeet.in/install-linux.sh). The c
 
 Minomeet is an independently developed, open-source AI meeting assistant. It currently has no paid Apple Developer Program membership or trusted Windows publisher certificate, so macOS Gatekeeper and Windows SmartScreen may show additional warnings. Download only from the [official website](https://minomeet.in/download/) or [GitHub Releases](https://github.com/shareefmx/Minomeet/releases), and verify release integrity before installation. If your operating system reports malware, an invalid signature, a damaged application, or another integrity issue, stop and report it. Do not remove quarantine or disable SmartScreen.
 
-**One-time v0.1.31 updater-key change:** Installed versions through v0.1.30 cannot verify the new updater signature. Download the installer for your platform from the [official v0.1.31 release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31), verify it against `SHA256SUMS.txt`, and install it over the existing app once. Do not uninstall Minomeet or delete its data. See the [upgrade guide](docs/UPGRADE.md#one-time-v031-updater-key-migration).
+**One-time v0.1.31 updater-key change:** Installed versions through v0.1.30 cannot verify the new updater signature. Download the latest installer from [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/latest), verify it against that release's `SHA256SUMS.txt`, and install it over the existing app once. Do not uninstall Minomeet or delete its data. See the [upgrade guide](docs/UPGRADE.md#one-time-v031-updater-key-migration).
 
 ### ❤️ Support Minomeet
 
@@ -278,7 +278,7 @@ Run the `.exe` or `.msi` installer after verifying it against `SHA256SUMS.txt`. 
 
 ### 🔐 Release Verification
 
-Always verify downloaded installers against `SHA256SUMS.txt` from the GitHub release before installing. This detects a mismatch with the published manifest; it does not replace platform code signing. Current v0.1.31 also attaches a Sigstore checksum bundle, GitHub build provenance, and SPDX/CycloneDX SBOMs. See [release verification](docs/RELEASE_VERIFICATION.md) for the verification commands, and check the release page for its exact files.
+Always verify downloaded installers against `SHA256SUMS.txt` from the GitHub release before installing. This detects a mismatch with the published manifest; it does not replace platform code signing. Current v0.1.32 also attaches a Sigstore checksum bundle, GitHub build provenance, and SPDX/CycloneDX SBOMs. See [release verification](docs/RELEASE_VERIFICATION.md) for the verification commands, and check the release page for its exact files.
 
 ```sh
 # macOS
@@ -482,7 +482,7 @@ Minomeet is engineered around strict local ownership of your meetings:
 - **Calendar OAuth Protection:** Google Calendar and Microsoft Outlook integrations use OAuth with PKCE over a local loopback callback (`calendar.readonly` primary-calendar scope on Google). Access and refresh tokens are encrypted locally with **AES-256-GCM** (with `0600` Unix permissions on the key/ciphertext files) or can optionally use your OS Keychain in **Settings → Meetings**. Calendar data stays on your device and is never sent to AI providers, complying with the [Google API Services User Data Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) including Limited Use requirements.
 - **Credential Handling:** API keys for optional cloud AI providers use the operating system credential store: macOS Keychain, Windows Credential Manager, or Linux Secret Service (`summary/keychain.rs`). The frontend receives masked key status and strips `apiKey` fields from `localStorage` and JSON backups.
 - **Explicit Network Boundaries:** Minomeet collects no third-party telemetry. Outbound network requests occur only when you connect a calendar account, download models from Hugging Face, use an optional cloud AI provider, check GitHub for updates, or explicitly send selected action items to a user-configured webhook URL.
-- **Release Build Verification:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, and pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`. The published [v0.1.31 release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31) includes `SHA256SUMS.txt`, its Sigstore bundle, SPDX and CycloneDX SBOMs, a GitHub build-provenance bundle, and Minisign updater signatures. See the [live release inventory](https://minomeet.in/security/) for the current attachment list and verification instructions.
+- **Release Build Verification:** macOS binaries statically link `liblzma`, embed zero Homebrew/developer paths, and pass `scripts/check-dylibs.sh` across every Mach-O inside `Minomeet.app`. The published [v0.1.32 release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32) includes `SHA256SUMS.txt`, its Sigstore bundle, SPDX and CycloneDX SBOMs, a GitHub build-provenance bundle, and Minisign updater signatures. See the [live release inventory](https://minomeet.in/security/) for the current attachment list and verification instructions.
 
 | Badge | Current Status | Compliance & Documentation |
 |---|---|---|

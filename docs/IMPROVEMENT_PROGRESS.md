@@ -7,13 +7,13 @@ This checklist tracks the work requested in `Minomeet_Improvement_Master_Prompt.
 ## Status
 
 - Started: 2026-12-11 (Asia/Kolkata)
-- Current task: final report and its DCO-signed progress commit
+- Current task: post-release OAuth fix, v0.1.32 verification, and documentation sync
 - Overall verified completion: **100%** (arithmetic mean of the 19 workstream values)
 - Completed workstreams: **19 / 19** (master plan implementation, tests, DCO-signed merges, cross-platform builds, production deployment, release recovery, and final report)
 - Remaining master-plan workstreams: **0 / 19**
-- Elapsed time: **108 minutes** from resumed work at 22:53 IST; time before this resumed context is not available
-- Estimated remaining time: **10–20 minutes** for the signed report PR and its required checks
-- Current blockers: no blocker for the master plan or v0.1.31 release; the earlier grouped Dependabot PR #33's unmerged major upgrades are documented as a separate carryover
+- Elapsed time: the original master-plan report recorded **108 minutes** at drafting; this follow-up completed on 2026-12-12
+- Estimated remaining time: **10–20 minutes** for the documentation PR checks and merge
+- Current blockers: no code or release blocker. A live Google Calendar sign-in still needs an authorized user consent session to verify in the installed app; the earlier grouped Dependabot PR #33's unmerged major upgrades remain a separate carryover
 - Working copies: isolated worktrees based on current `origin/main`; the user's pre-existing dirty checkout is untouched
 
 ## Checklist
@@ -26,7 +26,7 @@ This checklist tracks the work requested in `Minomeet_Improvement_Master_Prompt.
 | 4 | Reorganize README badges, remove the security collapsible group, and place the YouTube demo badge in its place | P1 | 100% | Stack/platform/security/sponsor badges are ordered as requested; Go Report is omitted because the repository has no Go code |
 | 5 | Verify Product Walkthrough GIFs against the five supplied files | P1 | 100% | SHA-256 hashes match all five supplied assets; README already embeds them |
 | 6 | Correct project branding, attribution, copyright metadata and SPDX while retaining third-party notices | P0 | 100% | User-confirmed `site/install.sh` attribution is corrected; other Seif notices and MIT/SPDX notices are retained; app licensing check and website copyright validation pass |
-| 7 | Verify macOS, Windows and Linux installer behavior, compatibility, verification, rollback, data preservation and commands | P0 | 100% | Local macOS dry run and website CI on Linux, macOS, and Windows verify v0.1.31 release artifacts without installing; platform test suites pass |
+| 7 | Verify macOS, Windows and Linux installer behavior, compatibility, verification, rollback, data preservation and commands | P0 | 100% | v0.1.32 release workflow and website CI verify Linux, Windows, and macOS artifacts without installing; the platform test suites pass |
 | 8 | Add concise installation/security notice and sponsorship guidance to README, download site and docs | P1 | 100% | Consistent warning and active sponsor links; signing, checksum and provenance claims remain distinct |
 | 9 | Reorder homepage desktop availability cards, platform quick install, warning, sponsor and links | P1 | 100% | Production homepage deployed and returns HTTP 200; current release cards, platform install controls, updater notice and sponsor are present |
 | 10 | Align the dedicated download page with the same verified download/install experience | P1 | 100% | Production download route returns HTTP 200 with accessible OS tabs, updater notice, signing guidance, sponsorship and help |
@@ -42,13 +42,15 @@ This checklist tracks the work requested in `Minomeet_Improvement_Master_Prompt.
 
 ## Audit notes
 
+The notes below record the original 19-workstream master-plan snapshot. The dated follow-up at the end records the later OAuth fix, v0.1.32 release, and refreshed documentation state.
+
 - The README Quick Install is now the first subsection of Download & First Launch, followed by the installation notice, support links, manual downloads, first-launch help and release verification.
 - README now has exactly 12 navigation links. The security badge disclosure is removed, the YouTube demo badge occupies the former security-section position, and Go Report is omitted because this repository has no Go code.
 - Homepage and download-page flows put current release cards first, followed by accessible OS tabs, the manual updater notice, platform-signing guidance, and sponsorship links. Website checks pass, and the site was inspected at all requested mobile widths plus 1280 px.
 - All five README GIFs exactly match the five user-supplied files by SHA-256; no GIF replacement is needed.
 - v0.1.31 Intel and Apple Silicon DMGs match the release manifest, report app bundle version 0.1.31 and `LSMinimumSystemVersion=10.13`, and pass strict codesign verification. The macOS installer now distinguishes Intel 10.13+ from Apple Silicon 11+ and rejects incompatible architecture/Rosetta selections.
 - The user confirmed the Seif Hashish notice on `site/install.sh` is erroneous and that they wrote that installer. Its notice now names Muhammed Shareef M; the separate website template copyright notice remains Seif Hashish. The site checker has an explicit per-file expectation. App licensing validation passes for 612 source files and 999 workspace files; website checks validate per-file notices.
-- `docs/INSTALLATION.md`, `docs/UPGRADE.md`, and `docs/RELEASE_VERIFICATION.md` are synchronized to the published v0.1.31 release and its attached evidence.
+- `docs/INSTALLATION.md`, `docs/UPGRADE.md`, and `docs/RELEASE_VERIFICATION.md` were synchronized to the published v0.1.31 release at the time of the original report; see the current-version follow-up below.
 - Both configured sponsor URLs returned HTTP 200 during this audit.
 - Vercel's configured static-site build command (`npm run lint && npm run metrics && npm run check && npm test`) passes locally: 692 site checks, 44 macOS installer assertions, 16 Linux installer assertions, 10 security-metrics assertions, and platform-tab/keyboard/clipboard behavior.
 - Frontend TypeScript, critical React hook lint, package audit, and all 120 frontend test files pass; local frontend LCOV is 91.08% line coverage. The current Codecov metrics snapshot reports 80.05% overall, 91.08% frontend, and 75.75% backend.
@@ -66,4 +68,16 @@ This checklist tracks the work requested in `Minomeet_Improvement_Master_Prompt.
 - `cargo audit` exits successfully with 7 pre-allowed warnings for unmaintained or yanked crates with no available fixes; `cargo deny check advisories licenses sources` passes. The app and website diffs both pass a redacted Gitleaks stdin scan with no findings.
 - Release #14 root cause: post-build validation rejected signatures produced with key ID `852B5932C6DD5802` because it differed from the embedded prior updater key ID `6F107EE53ED893FE`. The v0.1.31 tag configuration contains the migrated public key ID `4A2116F4E71DB7E9`; Release #20 passed the same signature-validation stage.
 - Release #13 root cause: the Intel macOS job ended as cancelled after 45m06s at the configured 45-minute job timeout; logs show no compiler failure and GitHub reports no cancellation actor. The timeout was raised to 150 minutes, and the Intel build passed in Release #20 in about 61 minutes.
-- Current `main` is five documentation-only commits ahead of the successful v0.1.31 release commit. Runtime/build source is unchanged after Release #20, so rerunning or publishing another desktop release would create avoidable duplicate-release risk.
+- At the time of the original report, `main` was five documentation-only commits ahead of the successful v0.1.31 release commit. A later OAuth fix was released as v0.1.32; see the follow-up below.
+
+## Post-report follow-up — OAuth fix and v0.1.32 release (2026-12-12)
+
+| Follow-up task | Progress | Verification |
+|---|---:|---|
+| Fix Google Calendar OAuth token exchange and false browser success | 100% | PR #80 merged as `2ca30c3d938edd16b1ef2c54844e7593a67834cb`; exchange and refresh requests use the configured client pair, retain PKCE/state checks, and show browser success only after credentials and account metadata persist. |
+| Rebuild and publish the corrected application | 100% | Release workflow `48961022640` passed, including all four platform builds and release validation; v0.1.32 is published with 20 assets. |
+| Confirm current main checks and coverage | 100% | CI, Build Test, CodeQL, security scans, fuzz, REUSE, Scorecard, and SonarCloud passed on main commit `2ca30c3`. Codecov reports 80.17% combined coverage (frontend 91.09%, backend 75.93%) with no coverage exclusions changed. |
+| Refresh website release metadata and production cache | 100% | Website PR #20 merged as `754b20fc2dd6c9c1d39d050302f3a2ddf6b06160`; Vercel production deployment passed, release cache keys were advanced, and home/download/changelog/security routes return HTTP 200. |
+| Synchronize release and OAuth documentation | 90% | README and current release, upgrade, security, quality, architecture, and coverage docs are updated; local docs and license checks pass. Documentation PR checks and merge are pending. |
+
+**Follow-up progress:** 94% across five tasks. **Remaining:** documentation PR checks and merge. **Live login limitation:** this environment cannot complete Google consent with a user account, so installed-app sign-in must still be confirmed by the user after installing v0.1.32. No OAuth credential value is stored in the repository.

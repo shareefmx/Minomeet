@@ -8,7 +8,7 @@ Use the official [Minomeet download page](https://minomeet.in/download/) or the 
 
 Choose the command for your operating system. Each installer checks the latest stable release's exact package against `SHA256SUMS.txt` and verifies any attached Sigstore or GitHub provenance evidence.
 
-> **One-time v0.1.31 updater-key migration:** v0.1.31 is published with a new updater signing key. Installed versions through v0.1.30 cannot verify its updater signature. Download the correct official installer, verify it against the release `SHA256SUMS.txt`, and install it over your existing Minomeet app once. Do not uninstall the app or delete its data. After v0.1.31 is installed, future in-app updates can be installed normally. See the [upgrade guide](UPGRADE.md#one-time-v031-updater-key-migration).
+> **One-time v0.1.31 updater-key migration:** v0.1.31 introduced a new updater signing key. Installed versions through v0.1.30 cannot verify signatures from that key. Download the latest official installer, verify it against the release `SHA256SUMS.txt`, and install it over your existing Minomeet app once. Do not uninstall the app or delete its data. After v0.1.31 or later is installed, future in-app updates can be installed normally. See the [upgrade guide](UPGRADE.md#one-time-v031-updater-key-migration).
 
 Sponsorship helps fund platform signing and maintenance: [GitHub Sponsors](https://github.com/sponsors/shareefmx) · [Buy Me a Coffee](https://buymeacoffee.com/shareefmx).
 
@@ -96,7 +96,7 @@ For Linux packaging tests, [`scripts/install-linux.sh`](../scripts/install-linux
 - `BINDIR` and `DATADIR`: executable and shared-data locations below the prefix.
 
 ```bash
-DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --appimage Minomeet_0.1.31_amd64.AppImage
+DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --appimage Minomeet_0.1.32_amd64.AppImage
 DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --uninstall
 ./scripts/test-install-linux.sh
 ```

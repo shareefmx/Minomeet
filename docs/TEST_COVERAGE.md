@@ -5,15 +5,15 @@ SPDX-License-Identifier: MIT
 
 # Test coverage
 
-**Current main snapshot checked:** 2026-12-10 · `cf9e0a61a0ebb4858dbf037982206476fdc26403`.
+**Current main snapshot checked:** 2026-12-12 · `2ca30c3d938edd16b1ef2c54844e7593a67834cb`.
 
 ## Current line coverage
 
 | Scope | Covered / total lines | Coverage | Files |
 |---|---:|---:|---:|
-| Combined | 60,126 / 75,123 | **80.03%** | 241 |
-| Frontend (`frontend` Codecov flag) | 18,844 / 20,640 | **91.29%** | 111 |
-| Backend (`backend` Codecov flag) | 41,282 / 54,483 | **75.77%** | 130 |
+| Combined | 60,898 / 75,961 | **80.17%** | — |
+| Frontend (`frontend` Codecov flag) | — | **91.09%** | — |
+| Backend (`backend` Codecov flag) | — | **75.93%** | — |
 
 These are the public Codecov totals for `main`, including frontend and Rust backend source. The combined target exceeds 80%. Backend coverage is still below 80%, and the configured project target remains 85% with an informational status while the baseline is below it. Do not remove production code from the denominator to increase these figures.
 
