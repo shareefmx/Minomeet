@@ -33,9 +33,9 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
         if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-iconTemplate.png")) {
-            builder = builder.icon(icon).icon_as_template(true);
+            builder = builder.icon_templated(icon);
         } else if let Some(icon) = app.default_window_icon() {
-            builder = builder.icon(icon.clone()).icon_as_template(true);
+            builder = builder.icon_templated(icon.clone());
         }
     }
     #[cfg(not(target_os = "macos"))]
