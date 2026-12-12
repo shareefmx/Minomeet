@@ -1,6 +1,6 @@
 # Architecture Overview
 
-**Version Context:** Minomeet AI `0.1.31` (Desktop Application & Companion Web Ecosystem)
+**Version Context:** Minomeet AI `0.1.32` (Desktop Application & Companion Web Ecosystem)
 
 Minomeet AI is a privacy-first, local-first desktop meeting assistant built with **Tauri v2**, a **Rust** native backend (`frontend/src-tauri`), a statically exported **Next.js + React + TypeScript** frontend (`frontend/src`), bundled inference and media sidecars (`llama-helper` and `ffmpeg`), and local storage (`SQLite` + Tauri Store).
 

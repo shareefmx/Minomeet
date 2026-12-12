@@ -1,6 +1,6 @@
 # Dependency Inventory, SBOMs & Vulnerability Monitoring
 
-> **Current main status (checked 2026-12-11, commit `595c642`):** CI's Cargo Audit, pnpm Audit, OSV-Scanner, Semgrep, and Gitleaks checks passed for the current release source. The release includes attached SPDX and CycloneDX SBOMs; their published manifests contain 2,126 SPDX packages and 2,146 CycloneDX components. The older December 7 advisory inventory below is historical and must not be used as the current dependency count. See [`QUALITY_REPORT.md`](QUALITY_REPORT.md) for current Codecov coverage and source timestamps. Scorecard data must be read from its linked, dated workflow report rather than inferred from an older commit.
+> **Current main status (checked 2026-12-12, commit `2ca30c3`):** CI's Cargo Audit, pnpm Audit, OSV-Scanner, Semgrep, and Gitleaks checks passed for the OAuth-fix source. The v0.1.32 release includes attached SPDX and CycloneDX SBOMs; their published manifests contain 2,126 SPDX packages and 2,146 CycloneDX components. The older December 7 advisory inventory below is historical and must not be used as the current dependency count. See [`QUALITY_REPORT.md`](QUALITY_REPORT.md) for current Codecov coverage and source timestamps. Scorecard data must be read from its linked, dated workflow report rather than inferred from an older commit.
 
 Minomeet AI tracks all Rust, npm, vendored, Git-pinned, and bundled native binary dependencies using lockfiles (`Cargo.lock`, `frontend/pnpm-lock.yaml`), pinned integrity hashes, automated security scanners, and machine-readable SBOMs.
 
@@ -8,12 +8,12 @@ Minomeet AI tracks all Rust, npm, vendored, Git-pinned, and bundled native binar
 
 ## 1. Machine-Readable SBOM Generation (`external_dependencies`)
 
-- **Release CI SBOMs (`.github/workflows/release.yml`):** The release workflow generates **SPDX JSON** (`minomeet-sbom.spdx.json`) and **CycloneDX JSON** (`minomeet-sbom.cdx.json`) via `anchore/sbom-action`. Both are attached to the published [`v0.1.31` release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31); verify the chosen release's asset list and provenance before using an SBOM.
+- **Release CI SBOMs (`.github/workflows/release.yml`):** The release workflow generates **SPDX JSON** (`minomeet-sbom.spdx.json`) and **CycloneDX JSON** (`minomeet-sbom.cdx.json`) via `anchore/sbom-action`. Both are attached to the published [`v0.1.32` release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32); verify the chosen release's asset list and provenance before using an SBOM.
 - **Local / Developer SBOM Generator ([`scripts/generate-sbom.mjs`](../scripts/generate-sbom.mjs)):** Generates both CycloneDX 1.5 and SPDX 2.3 JSON manifests offline covering Cargo, npm, and manually staged external binaries:
   ```bash
   node scripts/generate-sbom.mjs --out-dir /tmp/minomeet-sbom
   ```
-  - The release-attached `v0.1.31` manifests report **`2,126` SPDX packages** and **`2,146` CycloneDX components**. These counts use different SBOM formats and are not directly interchangeable with the local generator's combined-component count.
+  - The release-attached `v0.1.32` manifests report **`2,126` SPDX packages** and **`2,146` CycloneDX components**. These counts use different SBOM formats and are not directly interchangeable with the local generator's combined-component count.
 
 ---
 

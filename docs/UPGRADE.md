@@ -1,13 +1,13 @@
 # Upgrade Guide — Minomeet AI
 
-**Latest Stable Release (verified 2026-12-11):** `0.1.31`
+**Latest Stable Release (verified 2026-12-12):** `0.1.32`
 **Related Policies:** [Version Support Policy](VERSION_SUPPORT.md) · [Changelog](../CHANGELOG.md) · [Security Policy](../SECURITY.md)
 
 Minomeet AI is designed so you can upgrade between releases **without losing local meetings, transcripts, summaries, action items, audio recordings, downloaded AI/speech models, preferences, calendar connections, or API credentials**.
 
 ## One-time v0.1.31 updater-key migration
 
-The published v0.1.31 release changes the Tauri updater trust key to public key ID `4A2116F4E71DB7E9`. Any installation through v0.1.30 has the previous key embedded and cannot accept an in-app update signed by the new key. Download the correct official platform package, verify it against that release's `SHA256SUMS.txt`, and install it manually over the existing application once. Do not uninstall the app or delete application data. After v0.1.31 is installed, future signed in-app updates can be installed normally.
+The v0.1.31 release introduced Tauri updater public key ID `4A2116F4E71DB7E9`; v0.1.32 is the latest release using that key. Any installation through v0.1.30 has the previous key embedded and cannot accept an in-app update signed by the new key. Download the latest official platform package, verify it against that release's `SHA256SUMS.txt`, and install it manually over the existing application once. Do not uninstall the app or delete application data. After v0.1.31 or later is installed, future signed in-app updates can be installed normally.
 
 This is a signing-key transition, not a database reset. Meeting data, recordings, models, preferences, and credentials remain in their existing user data locations when the installer replaces the application. See the platform-specific steps below and the [release verification guide](RELEASE_VERIFICATION.md).
 
@@ -17,7 +17,7 @@ This is a signing-key transition, not a database reset. Meeting data, recordings
 
 | Installed Version | Target Version | Recommended Upgrade Method | Data Preservation |
 |---|---|---|---|
-| **Any version through `0.1.30`** (all platforms) | **`0.1.31`** | One-time manual install of the official package after checking `SHA256SUMS.txt`; the older in-app updater cannot verify the new signing key | Preserved when installing over the existing app; automatic pre-migration `.bak` SQLite snapshot; do not uninstall or delete app data |
+| **Any version through `0.1.30`** (all platforms) | **`0.1.32`** | One-time manual install of the latest official package after checking `SHA256SUMS.txt`; the older in-app updater cannot verify the new signing key | Preserved when installing over the existing app; automatic pre-migration `.bak` SQLite snapshot; do not uninstall or delete app data |
 | **`0.1.31+`** (macOS ARM64/Intel, Windows x64, Linux x64 `.AppImage`) | Future releases | Signed in-app update via **About → Check for Updates → Install Update** (Minisign verified) or manual installer | Preserved + automatic pre-migration `.bak` SQLite snapshot |
 | **`0.1.31+`** (Linux x64 `.deb`) | Future releases | Manual `sudo apt install ./Minomeet_<version>_amd64.deb` | Preserved + automatic pre-migration `.bak` SQLite snapshot |
 | **Legacy `meeting_minutes.db`** | **`0.1.31`** | One-time manual installer, then automatic legacy `.db` import and forward SQLite migrations | Legacy data imported; automatic pre-migration `.bak` snapshot |
@@ -40,13 +40,13 @@ This is a signing-key transition, not a database reset. Meeting data, recordings
    - In the desktop app on supported auto-updater targets, click **Install Update**. Minomeet streams download progress, **verifies the Minisign cryptographic signature** against the embedded public key in `tauri.conf.json`, installs the replacement binary, and relaunches.
    - Verification is **never bypassed**—if a signature or archive hash check fails, Minomeet rejects the package and shows manual recovery steps.
 
-The previous signing key embedded in v0.1.30 and earlier cannot verify the v0.1.31 updater signature. Use the one-time manual installation above to move to v0.1.31; do not weaken or bypass signature verification. Once v0.1.31 is installed, its embedded key verifies subsequent in-app updates.
+The previous signing key embedded in v0.1.30 and earlier cannot verify updater signatures made with the key introduced in v0.1.31. Use the one-time manual installation above to move to v0.1.32; do not weaken or bypass signature verification. The new embedded key verifies in-app updates from v0.1.31 onward.
 
 ---
 
 ## 4. Platform-Specific Manual Upgrade Procedures
 
-Download from [minomeet.in/download](https://minomeet.in/download/) or [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/latest). Check the [security page](https://minomeet.in/security/) for the verification files attached to that exact release. As of 2026-12-11, the current `v0.1.31` release includes `SHA256SUMS.txt`, a Sigstore manifest bundle, SPDX and CycloneDX SBOMs, and a GitHub build provenance bundle.
+Download from [minomeet.in/download](https://minomeet.in/download/) or [GitHub Releases](https://github.com/shareefmx/Minomeet/releases/latest). Check the [security page](https://minomeet.in/security/) for the verification files attached to that exact release. As of 2026-12-12, the current `v0.1.32` release includes `SHA256SUMS.txt`, a Sigstore manifest bundle, SPDX and CycloneDX SBOMs, and a GitHub build provenance bundle.
 
 ### macOS (Apple Silicon `aarch64` & Intel `x64`)
 1. Quit Minomeet completely (`Cmd+Q`).
@@ -111,4 +111,4 @@ Minomeet keeps user data completely separate from application executables:
 - **Unsupported Downgrades:** SQLite migrations (`20250916100000` through `20261127000000`) are **forward-only**. Launching an older binary (for example, `0.1.22` after running `0.1.30`) against a newer `_sqlx_migrations` schema is unsupported and will fail SQLite migration checksum/version validation safely without dropping user data. If reverting to an older release is ever necessary, restore the corresponding `meeting_minutes.sqlite.pre-upgrade-*.bak` snapshot.
 - **v0.1.27 Signing Change (macOS):** Removed paid Developer ID certificates in favor of free ad-hoc signing (`-`); macOS upgrades across `0.1.26` → `0.1.27+` may prompt Gatekeeper once.
 - **v0.1.30 OAuth Scope Tightening:** Google Calendar moved strictly to approved identity + `calendar.readonly` scopes; reconnect Google Calendar once in **Settings → Meetings** only if upgrading from an older broad-scope session.
-- **v0.1.31 Updater Key Migration:** The embedded Tauri updater public key changed to ID `4A2116F4E71DB7E9`; installations through v0.1.30 must install v0.1.31 manually once. Future in-app updates are verified by the new key.
+- **v0.1.31 Updater Key Migration:** The embedded Tauri updater public key changed to ID `4A2116F4E71DB7E9`; installations through v0.1.30 must install v0.1.32 manually once. Future in-app updates are verified by the new key.

@@ -7,17 +7,17 @@ SPDX-License-Identifier: MIT
 
 This is a dated, evidence-based summary. It distinguishes current measurements and release attachments from capabilities configured in CI. Open the [live security page](https://minomeet.in/security/) for metrics refreshed during website deployment and the exact latest release inventory.
 
-**Snapshot checked:** 2026-12-10 · **Main commit:** `cf9e0a61a0ebb4858dbf037982206476fdc26403` · **Latest stable release:** `v0.1.30`.
+**Snapshot checked:** 2026-12-12 · **Main commit:** `2ca30c3d938edd16b1ef2c54844e7593a67834cb` · **Latest stable release:** [`v0.1.32`](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32).
 
 ## 1. Current project signals
 
 | Program | Verified status in this snapshot | Source and scope |
 |---|---|---|
-| OpenSSF Scorecard | **7.1 / 10** | Official Scorecard API reports `main` commit `cf9e0a6` on 2026-12-10. [Scorecard viewer](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet). |
+| OpenSSF Scorecard | **7.1 / 10** | Official Scorecard API reported `main` commit `2ca30c3` on 2026-12-12. [Scorecard viewer](https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet). |
 | OpenSSF Best Practices | **Gold** | Official Project 17654 badge/API reports Gold; last update shown by the API was 2026-12-08. This is a project self-assessment against published criteria, not a penetration test. [Project assessment](https://www.bestpractices.dev/projects/17654). |
-| Codecov | **80.03% overall** | `60,126 / 75,123` lines. The `frontend` flag is `91.29%` (`18,844 / 20,640`); `backend` is `75.77%` (`41,282 / 54,483`). Production source remains in scope; no artificial exclusions were added. [Codecov dashboard](https://app.codecov.io/gh/shareefmx/Minomeet). |
-| REUSE | **Compliant** | REUSE service reported copyright and licensing information for `983 / 983` files on 2026-12-10. [REUSE report](https://api.reuse.software/info/github.com/shareefmx/Minomeet). |
-| GitHub Actions | **Latest checked main runs passed** | Build and test, CodeQL, security scanning, fuzz testing, REUSE, and Scorecard runs were successful for `main` on 2026-12-10. Check the workflow pages for run IDs, commits, and current status. |
+| Codecov | **80.17% overall** | `60,898 / 75,961` lines. The `frontend` flag is `91.09%`; `backend` is `75.93%`. Production source remains in scope; no artificial exclusions were added. [Codecov dashboard](https://app.codecov.io/gh/shareefmx/Minomeet). |
+| REUSE | **Compliant** | The REUSE workflow passed for the current main commit. [REUSE report](https://api.reuse.software/info/github.com/shareefmx/Minomeet). |
+| GitHub Actions | **Latest checked main runs passed** | Build/test `48959355280`, Build Test `48959355289`, CodeQL `48959355282`, Security Scanning `48959355255`, fuzz `48959355220`, REUSE `48959355307`, Scorecard `48959355231`, and SonarCloud `48959355297` passed for `main` commit `2ca30c3`. Release run `48961022640` also passed. |
 
 The website's metrics snapshot fetches these public services during its build and serves same-origin JSON. If a source is unavailable, it keeps the last successful value and labels it stale; the page links to each source. The website does not call Codecov or OpenSSF APIs directly from a visitor's browser.
 
@@ -36,18 +36,18 @@ Successful automation only describes the commit and checks shown by a workflow r
 
 ## 3. Current release verification evidence
 
-The latest stable release checked here is `v0.1.30`:
+The latest stable release checked here is `v0.1.32`:
 
 | Evidence | Attached? | Limitation |
 |---|---:|---|
-| `SHA256SUMS.txt` | Yes | Confirms a downloaded file matches the published digest. The manifest itself is not signed in this release. |
+| `SHA256SUMS.txt` | Yes | Confirms a downloaded file matches the published digest. |
 | Tauri updater `.sig` sidecars and `latest.json` | Yes | Used by Tauri's updater verification; not a Sigstore signature on the checksum manifest. |
-| `SHA256SUMS.txt.sigstore.json` | No | No attached Sigstore bundle for the manifest. |
-| SPDX or CycloneDX SBOM | No | Neither SBOM is attached to `v0.1.30`. |
-| GitHub Artifact Attestation / provenance bundle | No | No provenance bundle is attached to `v0.1.30`. |
+| `SHA256SUMS.txt.sigstore.json` | Yes | Sigstore bundle for the checksum manifest. |
+| SPDX and CycloneDX SBOMs | Yes | Both SBOM formats are attached to this release. |
+| GitHub build provenance bundle | Yes | Provenance evidence for the release build. |
 | GPG checksum signature | No | No offline GPG signature is attached. |
 
-The release workflow is configured to create and validate the Cosign manifest bundle, both SBOM formats, and GitHub build provenance before publishing future releases. Workflow configuration alone is not evidence that those files exist on an already published release. Check the actual [release asset list](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.30) and [release verification guide](RELEASE_VERIFICATION.md).
+The v0.1.32 release workflow validated the Cosign manifest bundle, both SBOM formats, and GitHub build provenance before publishing. Check the actual [release asset list](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32) and [release verification guide](RELEASE_VERIFICATION.md) for its exact evidence files.
 
 ## 4. Platform signing and installation limits
 
@@ -69,6 +69,6 @@ Report suspected vulnerabilities privately through [GitHub Private Vulnerability
 
 - Automated badges, CI runs, coverage, and the OpenSSF assessment are not independent penetration-test results.
 - macOS releases are not Apple notarized; Windows installers are not Authenticode signed.
-- The `v0.1.30` release is missing an attached Sigstore bundle, SBOMs, and build-provenance bundle, despite those outputs being configured for future workflow runs.
+- Release evidence varies by version; check the attachment list for the specific release you install. v0.1.32 includes its checksum manifest, Sigstore bundle, SBOMs, and build-provenance bundle.
 - Coverage is above 80% overall, but the backend flag remains below 80%. Both frontend and backend source paths remain counted.
 - Maintainer diversity and independent code review depend on external human contributors and cannot be satisfied by automation.

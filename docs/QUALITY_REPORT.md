@@ -5,18 +5,18 @@ SPDX-License-Identifier: MIT
 
 # Minomeet Quality and Security Report
 
-**Snapshot checked:** 2026-12-11 · **Main source commit:** `77aec45688790575ffe16fd291d2fc8f846833f8` · **Latest stable:** [`v0.1.31`](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.31).
+**Snapshot checked:** 2026-12-12 · **Main source commit:** `2ca30c3d938edd16b1ef2c54844e7593a67834cb` · **Latest stable:** [`v0.1.32`](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32).
 
 ## Current measurements
 
 | Measure | Result | Source |
 |---|---:|---|
-| Combined Codecov line coverage | **80.05%** (`60,575 / 75,670` lines; 242 files) | [Codecov main](https://app.codecov.io/gh/shareefmx/Minomeet) |
-| Frontend flag | **91.08%** (`19,325 / 21,217` lines; 112 files) | [Codecov frontend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/frontend) |
-| Backend flag | **75.75%** (`41,252 / 54,453` lines; 130 files) | [Codecov backend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/backend) |
-| OpenSSF Scorecard | **7.1 / 10** (current main workflow passed) | [Scorecard API](https://api.scorecard.dev/projects/github.com/shareefmx/Minomeet) |
+| Combined Codecov line coverage | **80.17%** (`60,898 / 75,961` lines) | [Codecov main](https://app.codecov.io/gh/shareefmx/Minomeet) |
+| Frontend flag | **91.09%** | [Codecov frontend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/frontend) |
+| Backend flag | **75.93%** | [Codecov backend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/backend) |
+| OpenSSF Scorecard | **7.1 / 10** for main commit `2ca30c3` (current main workflow passed) | [Scorecard API](https://api.scorecard.dev/projects/github.com/shareefmx/Minomeet) |
 | OpenSSF Best Practices | **Gold** (official project badge) | [Project 17654](https://www.bestpractices.dev/projects/17654) |
-| REUSE | **Compliant**; service reported `991 / 991` files on 2026-12-11 | [REUSE report](https://api.reuse.software/info/github.com/shareefmx/Minomeet) |
+| REUSE | **Compliant**; the main-commit REUSE workflow passed | [REUSE report](https://api.reuse.software/info/github.com/shareefmx/Minomeet) |
 
 The combined line coverage is above 80% without excluding production paths. The frontend flag is above 80%; the backend flag remains below it. The Codecov project target is 85% with an informational status while below target. The Codecov API returned no branch coverage records in this snapshot, so branch coverage is **not measured** and must not be interpreted as 100%.
 
@@ -24,17 +24,17 @@ Coverage is reported for `frontend/src/` and `frontend/src-tauri/src/` with sepa
 
 ## CI and test status
 
-The main-branch CI, three-platform Build Test, CodeQL, Security Scanning, REUSE/SPDX, Scorecard, and SonarCloud runs on source commit `77aec456` all completed successfully on 2026-12-11. The v0.1.31 release workflow completed on its release source commit `595c642`; later main changes were documentation and quality-report updates. Open the [workflow page](https://github.com/shareefmx/Minomeet/actions) to see exact runs, job summaries, and test counts. A successful workflow means that run completed successfully; it is not an independent audit.
+The main-branch CI, three-platform Build Test, CodeQL, Security Scanning, fuzz, REUSE/SPDX, Scorecard, and SonarCloud runs on source commit `2ca30c3` all completed successfully on 2026-12-12 (run IDs `48959355280`, `48959355289`, `48959355282`, `48959355255`, `48959355220`, `48959355307`, `48959355231`, and `48959355297`). The v0.1.32 release workflow `48961022640` also completed successfully. Open the [workflow page](https://github.com/shareefmx/Minomeet/actions) to see job summaries and test counts. A successful workflow means that run completed successfully; it is not an independent audit.
 
 The build workflow runs frontend type checking, linting and tests, Rust formatting/Clippy and unit/integration tests, and coverage generation/upload. The security workflow runs Semgrep, secret/dependency checks, and audit tooling. The fuzz workflow runs the configured sanitizer and fuzz-boundary suites. The REUSE workflow checks SPDX licensing. DCO enforcement applies to commits.
 
 ## Dependency audit notes
 
-The main security workflow on `77aec456` passed Cargo Audit, pnpm Audit, OSV-Scanner, Semgrep, and Gitleaks. See [`DEPENDENCY_SECURITY.md`](DEPENDENCY_SECURITY.md) and the exact current workflow logs for scanner output and unmaintained-crate notices; a successful workflow is not an independent audit.
+The main security workflow on `2ca30c3` passed Cargo Audit, pnpm Audit, OSV-Scanner, Semgrep, and Gitleaks. See [`DEPENDENCY_SECURITY.md`](DEPENDENCY_SECURITY.md) and the exact current workflow logs for scanner output and unmaintained-crate notices; a successful workflow is not an independent audit.
 
 ## Release signing and SBOM status
 
-The published `v0.1.31` release includes `SHA256SUMS.txt`, its verified Cosign Sigstore bundle, SPDX and CycloneDX SBOMs, a GitHub build-provenance bundle, and platform-specific Minisign updater signatures. Installer checksums and updater signatures were independently verified against the release assets; the provenance bundle was verified against the release workflow and source commit. Offline GPG signature files are not attached. See the [release verification guide](RELEASE_VERIFICATION.md) and [live security page](https://minomeet.in/security/) for current evidence and instructions.
+The published `v0.1.32` release includes `SHA256SUMS.txt`, its verified Cosign Sigstore bundle, SPDX and CycloneDX SBOMs, a GitHub build-provenance bundle, and platform-specific Minisign updater signatures. The release workflow verified these assets before publication, and every release asset URL returned HTTP 200 in the 2026-12-12 check. Offline GPG signature files are not attached. See the [release verification guide](RELEASE_VERIFICATION.md) and [live security page](https://minomeet.in/security/) for current evidence and instructions.
 
 macOS release apps are ad-hoc signed and not Apple notarized. Windows installers do not have an Authenticode publisher signature. The installer and platform-specific user instructions document these limits and do not recommend clearing quarantine or disabling SmartScreen.
 
