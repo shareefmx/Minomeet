@@ -7,13 +7,13 @@ This checklist tracks the work requested in `Minomeet_Improvement_Master_Prompt.
 ## Status
 
 - Started: 2026-12-11 (Asia/Kolkata)
-- Current task: post-release OAuth fix, v0.1.32 verification, and documentation sync
+- Current task: await the user's live Google Calendar sign-in confirmation in v0.1.32
 - Overall verified completion: **100%** (arithmetic mean of the 19 workstream values)
 - Completed workstreams: **19 / 19** (master plan implementation, tests, DCO-signed merges, cross-platform builds, production deployment, release recovery, and final report)
 - Remaining master-plan workstreams: **0 / 19**
-- Elapsed time: the original master-plan report recorded **108 minutes** at drafting; this follow-up completed on 2026-12-12
-- Estimated remaining time: **10–20 minutes** for the documentation PR checks and merge
-- Current blockers: no code or release blocker. A live Google Calendar sign-in still needs an authorized user consent session to verify in the installed app; the earlier grouped Dependabot PR #33's unmerged major upgrades remain a separate carryover
+- Elapsed time: the original master-plan report recorded **108 minutes** at drafting; OAuth, release, website, and documentation follow-up completed on 2026-12-12
+- Estimated remaining time: no agent work remains; live sign-in confirmation depends on the user completing Google consent in the installed app
+- Current blockers: no code, CI, release, or deployment blocker. A live Google Calendar sign-in needs an authorized user consent session; the earlier grouped Dependabot PR #33's unmerged major upgrades remain a separate carryover
 - Working copies: isolated worktrees based on current `origin/main`; the user's pre-existing dirty checkout is untouched
 
 ## Checklist
@@ -78,6 +78,6 @@ The notes below record the original 19-workstream master-plan snapshot. The date
 | Rebuild and publish the corrected application | 100% | Release workflow `48961022640` passed, including all four platform builds and release validation; v0.1.32 is published with 20 assets. |
 | Confirm current main checks and coverage | 100% | CI, Build Test, CodeQL, security scans, fuzz, REUSE, Scorecard, and SonarCloud passed on main commit `2ca30c3`. Codecov reports 80.17% combined coverage (frontend 91.09%, backend 75.93%) with no coverage exclusions changed. |
 | Refresh website release metadata and production cache | 100% | Website PR #20 merged as `754b20fc2dd6c9c1d39d050302f3a2ddf6b06160`; Vercel production deployment passed, release cache keys were advanced, and home/download/changelog/security routes return HTTP 200. |
-| Synchronize release and OAuth documentation | 90% | README and current release, upgrade, security, quality, architecture, and coverage docs are updated; local docs and license checks pass. Documentation PR checks and merge are pending. |
+| Synchronize release and OAuth documentation | 100% | DCO-signed commit `e895f432ea4ebf6fb408e4a6eff38257cfca9bfc` merged in PR #81 as `6e769ad7627a34540f7edeb440fdf042925f7ecb`; docs/license checks, all PR checks, and all main-branch workflows passed. |
 
-**Follow-up progress:** 94% across five tasks. **Remaining:** documentation PR checks and merge. **Live login limitation:** this environment cannot complete Google consent with a user account, so installed-app sign-in must still be confirmed by the user after installing v0.1.32. No OAuth credential value is stored in the repository.
+**Follow-up progress:** 100% across five engineering tasks. **Remaining user verification:** install v0.1.32 and confirm Google Calendar sign-in after completing Google consent. This environment did not use a user Google account to perform that live sign-in. No OAuth credential value is stored in the repository.
