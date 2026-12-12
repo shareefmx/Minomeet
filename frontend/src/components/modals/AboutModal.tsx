@@ -474,7 +474,7 @@ export const AboutModal: React.FC = () => {
               <Terminal className="w-3 h-3 text-blue-600" /> {'>_ Stack & Runtime:'}
             </span>
             <span className="font-semibold text-gray-800 dark:text-neutral-200 text-left sm:text-right">
-              Tauri 2.6 &bull; Next.js 14 &bull; React 18 &bull; TypeScript 5.7 &bull; Rust &bull; SQLite
+              Tauri 2.13 &bull; Next.js 15.5 &bull; React 18.3 &bull; TypeScript 5.9 &bull; Rust &bull; SQLite
             </span>
           </div>
           <div className="flex items-center justify-between text-[11px]">
