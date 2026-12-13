@@ -18,13 +18,14 @@
         "Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.",
         "Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret.",
         "Google Calendar sign-in now includes the configured Google Desktop client's generated secret in token exchange and refresh requests when present, while keeping PKCE and OAuth state validation enabled.",
-        "Release builds now preflight both Google Desktop client values so a secret-requiring client cannot ship in a secretless build."
+        "Release builds now preflight both Google Desktop client values so a secret-requiring client cannot ship in a secretless build.",
+        "Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed."
       ],
       "Improved": [
         "Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
       ]
     },
-    "rawText": "### Fixed\n- Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.\n- Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret.\n\n### Improved\n- Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment.\n\n## [Unreleased]\n\n### Fixed\n- Google Calendar sign-in now includes the configured Google Desktop client's generated secret in token exchange and refresh requests when present, while keeping PKCE and OAuth state validation enabled.\n- Release builds now preflight both Google Desktop client values so a secret-requiring client cannot ship in a secretless build."
+    "rawText": "### Fixed\n- Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.\n- Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret.\n\n### Improved\n- Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment.\n\n## [Unreleased]\n\n### Fixed\n- Google Calendar sign-in now includes the configured Google Desktop client's generated secret in token exchange and refresh requests when present, while keeping PKCE and OAuth state validation enabled.\n- Release builds now preflight both Google Desktop client values so a secret-requiring client cannot ship in a secretless build.\n- Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed."
   },
   {
     "version": "0.1.31",

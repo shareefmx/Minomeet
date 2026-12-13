@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Google Calendar sign-in now includes the configured Google Desktop client's generated secret in token exchange and refresh requests when present, while keeping PKCE and OAuth state validation enabled.
 - Release builds now preflight both Google Desktop client values so a secret-requiring client cannot ship in a secretless build.
+- Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed.
 
 ## [0.1.31] - 2026-12-11
 
