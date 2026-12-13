@@ -82,18 +82,15 @@ describe('STAGE 1: Sidebar Meetings Entry & Connect Calendar Modal Verification 
   });
 
   test('STEP 5: ConnectCalendarModal verifies browser authorization, supports cancel, and 3-minute timeout', () => {
-    for (const code of readPair('src/components/modals/ConnectCalendarModal.tsx')) {
-      expect(code).toContain('Continue in your system browser. Minomeet will verify the response before confirming sign-in.');
-      expect(code).toContain('cancelCalendarSignIn');
-      expect(code).toContain('isAuthorizing');
-      expect(code).toContain('isCompleting');
-    }
-
-    for (const code of readPair('src/context/MeetingContext.tsx')) {
-      // 3-minute (180,000 ms) timeout with clear error
-      expect(code).toContain('180000');
-      expect(code).toContain('Sign-in timed out after 3 minutes. Please try again.');
-    }
+    const desktopModal = fs.readFileSync(path.join(desktopRoot, 'src/components/modals/ConnectCalendarModal.tsx'), 'utf8');
+    const desktopContext = fs.readFileSync(path.join(desktopRoot, 'src/context/MeetingContext.tsx'), 'utf8');
+    expect(desktopModal).toContain('Continue in your system browser. Minomeet will verify the response before confirming sign-in.');
+    expect(desktopModal).toContain('cancelCalendarSignIn');
+    expect(desktopModal).toContain('isAuthorizing');
+    expect(desktopModal).toContain('isCompleting');
+    // 3-minute (180,000 ms) timeout with clear error.
+    expect(desktopContext).toContain('180000');
+    expect(desktopContext).toContain('Sign-in timed out after 3 minutes. Please try again.');
   });
 
   test('STEP 6: ConnectCalendarModal inline error handling and Retry button', () => {

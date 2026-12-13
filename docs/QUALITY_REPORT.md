@@ -5,16 +5,16 @@ SPDX-License-Identifier: MIT
 
 # Minomeet Quality and Security Report
 
-**Snapshot checked:** 2026-12-12 · **Main source commit:** `2ca30c3d938edd16b1ef2c54844e7593a67834cb` · **Latest stable:** [`v0.1.32`](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32).
+**Snapshot checked:** 2026-12-13 · **Main source commit:** `9735a25c7cfe844c0efe3caf990e035ee8dbda45` · **Latest stable:** [`v0.1.32`](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32).
 
 ## Current measurements
 
 | Measure | Result | Source |
 |---|---:|---|
-| Combined Codecov line coverage | **80.17%** (`60,898 / 75,961` lines) | [Codecov main](https://app.codecov.io/gh/shareefmx/Minomeet) |
-| Frontend flag | **91.09%** | [Codecov frontend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/frontend) |
-| Backend flag | **75.93%** | [Codecov backend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/backend) |
-| OpenSSF Scorecard | **7.1 / 10** for main commit `2ca30c3` (current main workflow passed) | [Scorecard API](https://api.scorecard.dev/projects/github.com/shareefmx/Minomeet) |
+| Combined Codecov line coverage | **80.18%** (`60,910 / 75,959` lines) | [Codecov main](https://app.codecov.io/gh/shareefmx/Minomeet) |
+| Frontend flag | **91.08%** (`19,341 / 21,233` lines) | [Codecov frontend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/frontend) |
+| Backend flag | **75.95%** (`41,569 / 54,726` lines) | [Codecov backend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/backend) |
+| OpenSSF Scorecard | **7.1 / 10** for main commit `9735a25` (current main workflow passed) | [Scorecard API](https://api.scorecard.dev/projects/github.com/shareefmx/Minomeet) |
 | OpenSSF Best Practices | **Gold** (official project badge) | [Project 17654](https://www.bestpractices.dev/projects/17654) |
 | REUSE | **Compliant**; the main-commit REUSE workflow passed | [REUSE report](https://api.reuse.software/info/github.com/shareefmx/Minomeet) |
 
@@ -24,7 +24,7 @@ Coverage is reported for `frontend/src/` and `frontend/src-tauri/src/` with sepa
 
 ## CI and test status
 
-The main-branch CI, three-platform Build Test, CodeQL, Security Scanning, fuzz, REUSE/SPDX, Scorecard, and SonarCloud runs on source commit `2ca30c3` all completed successfully on 2026-12-12 (run IDs `48959355280`, `48959355289`, `48959355282`, `48959355255`, `48959355220`, `48959355307`, `48959355231`, and `48959355297`). The v0.1.32 release workflow `48961022640` also completed successfully. Open the [workflow page](https://github.com/shareefmx/Minomeet/actions) to see job summaries and test counts. A successful workflow means that run completed successfully; it is not an independent audit.
+The current main-branch Build and Test, CodeQL, Security Scanning, fuzz, REUSE/SPDX, and Scorecard runs on source commit `9735a25` all completed successfully on 2026-12-13 (run IDs `49059170313`, `49059170191`, `49059170224`, `49059170237`, `49059170198`, and `49059170165`). The v0.1.32 release workflow `48961022640` also completed successfully. Open the [workflow page](https://github.com/shareefmx/Minomeet/actions) to see job summaries and test counts. A successful workflow means that run completed successfully; it is not an independent audit.
 
 The build workflow runs frontend type checking, linting and tests, Rust formatting/Clippy and unit/integration tests, and coverage generation/upload. The security workflow runs Semgrep, secret/dependency checks, and audit tooling. The fuzz workflow runs the configured sanitizer and fuzz-boundary suites. The REUSE workflow checks SPDX licensing. DCO enforcement applies to commits.
 

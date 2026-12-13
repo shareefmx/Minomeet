@@ -39,7 +39,7 @@ Website built-in controls already verified:
 | **`@media (prefers-reduced-motion: reduce)` CSS rules** disabling infinite pulse/ping/spin/shimmer/equalizer & toast animations | `frontend/src/app/globals.css` | SC 2.3.3 Animation from Interactions |
 | **Screen-reader live regions & icon-button labels on toast alerts** (`role="status"` / `role="alert"`, `aria-live="polite"` / `"assertive"`, `aria-label="Dismiss notification"`) | `frontend/src/components/layout/ToastHost.tsx` | SC 4.1.2 Name, Role, Value / SC 4.1.3 Status Messages |
 | **Navigation landmark & search/clear/close `aria-label` attributes** | `frontend/src/components/layout/Sidebar.tsx` | SC 1.3.1 Info & Relationships / SC 4.1.2 |
-| **Live transcript `role="region"` + `aria-live="polite"` stream** | `frontend/src/components/screens/RecordingScreen.tsx` | SC 4.1.3 Status Messages |
+| **Timestamped live draft `role="status"` + `aria-live="polite"`** | `frontend/src/components/LiveTranscriptPreview.tsx` | SC 4.1.3 Status Messages |
 | **Dynamic `<html lang>` and `dir` attribute synchronization (`ltr` / `rtl`)** | `frontend/src/lib/i18n.ts`, `frontend/src/contexts/I18nContext.tsx` | SC 3.1.1 Language of Page |
 | **Accessible UI primitives** (`@radix-ui/react-dialog`, `tabs`, `select`, `switch`, `dropdown-menu`, `visually-hidden`) | `frontend/src/components/ui/` | Focus trapping, Escape close, ARIA roles |
 

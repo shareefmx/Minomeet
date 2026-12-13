@@ -69,7 +69,7 @@ describe('Settings Tab Bar, Storage Scanner, and Mail Client Verification Suite'
     // SettingsScreen displays files in folders and eliminates hardcoded username
     const settingsPath = resolve(desktopRoot, 'src/components/screens/SettingsScreen.tsx');
     const settingsContent = readFileSync(settingsPath, 'utf8');
-    expect(settingsContent).not.toContain('/Users/muhammedshraeef/');
+    expect(settingsContent).not.toMatch(/\/Users\/(?!\.\.\.\/)[^/]+\//);
     expect(settingsContent).toContain('foldersCount');
     expect(settingsContent).toContain('audioFoldersCount');
   });

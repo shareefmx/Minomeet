@@ -776,6 +776,8 @@ mod tests {
     use std::collections::VecDeque;
     use tauri::Listener;
 
+    static WORKER_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[test]
     fn keeps_short_acknowledgements() {
         assert!(should_emit_transcript("Yes"));
@@ -887,8 +889,7 @@ mod tests {
 
     #[tokio::test]
     async fn queue_worker_emits_open_updates_merges_tails_and_reports_failures() {
-        static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let _guard = TEST_LOCK.lock().await;
+        let _guard = WORKER_TEST_LOCK.lock().await;
         let previous_speech = SPEECH_DETECTED_EMITTED.swap(false, Ordering::SeqCst);
         let previous_interpreter =
             crate::interpreter::INTERPRETER_ACTIVE.swap(false, Ordering::SeqCst);
@@ -1061,6 +1062,87 @@ mod tests {
             [1_914, 1_600, 1_600, 1_600, 1_600]
         );
         assert!(provider.answers.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn queue_worker_emits_partial_text_as_a_timestamped_live_preview() {
+        let _guard = WORKER_TEST_LOCK.lock().await;
+        let previous_speech = SPEECH_DETECTED_EMITTED.swap(false, Ordering::SeqCst);
+        let previous_interpreter =
+            crate::interpreter::INTERPRETER_ACTIVE.swap(false, Ordering::SeqCst);
+        struct RestoreGlobals(bool, bool);
+        impl Drop for RestoreGlobals {
+            fn drop(&mut self) {
+                SPEECH_DETECTED_EMITTED.store(self.0, Ordering::SeqCst);
+                crate::interpreter::INTERPRETER_ACTIVE.store(self.1, Ordering::SeqCst);
+            }
+        }
+        let _restore = RestoreGlobals(previous_speech, previous_interpreter);
+
+        let app = tauri::test::mock_app();
+        let events = Arc::new(Mutex::new(Vec::<(String, serde_json::Value)>::new()));
+        for name in ["segment-partial", "segment-final", "transcript-update"] {
+            let sink = Arc::clone(&events);
+            let event_name = name.to_string();
+            app.handle().listen(name, move |event| {
+                let payload = serde_json::from_str(event.payload())
+                    .unwrap_or_else(|_| serde_json::Value::String(event.payload().into()));
+                sink.lock().unwrap().push((event_name.clone(), payload));
+            });
+        }
+
+        let provider = Arc::new(ScriptedProvider {
+            loaded: true,
+            answers: Mutex::new(VecDeque::from([Ok(answer(
+                "We should review the draft",
+                Some(0.88),
+                true,
+            ))])),
+            input_lengths: Mutex::new(Vec::new()),
+        });
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        sender
+            .send(work_item(
+                SegmentWorkKind::Partial,
+                "segment-live",
+                12,
+                65_000,
+                66_000,
+                16_000,
+                16_000,
+                None,
+            ))
+            .unwrap();
+        drop(sender);
+
+        run_transcription_worker(
+            app.handle().clone(),
+            receiver,
+            TranscriptionEngine::Provider(provider),
+        )
+        .await;
+
+        let events = events.lock().unwrap();
+        let values = |name: &str| {
+            events
+                .iter()
+                .filter(|(event, _)| event == name)
+                .map(|(_, value)| value.clone())
+                .collect::<Vec<_>>()
+        };
+        let partials = values("segment-partial");
+        assert_eq!(partials.len(), 1);
+        assert_eq!(partials[0]["text"], "We should review the draft");
+        assert_eq!(partials[0]["timestamp"], "[01:05]");
+        assert_eq!(partials[0]["sequence_id"], 12);
+        assert!(partials[0]["is_partial"].as_bool().unwrap_or(false));
+        assert_eq!(values("segment-final").len(), 0);
+
+        let updates = values("transcript-update");
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0]["segment_id"], "segment-live");
+        assert_eq!(updates[0]["text"], partials[0]["text"]);
+        assert!(updates[0]["is_partial"].as_bool().unwrap_or(false));
     }
 
     #[tokio::test]

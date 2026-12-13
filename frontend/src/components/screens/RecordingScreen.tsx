@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { exportService } from '../../services/export';
 import { speechService } from '../../services/speech';
+import { LiveTranscriptPreview } from '../LiveTranscriptPreview';
 import {
   coerceSelectableDirection,
   INTERPRETER_BETA_NOTICES,
@@ -370,27 +371,21 @@ export const RecordingScreen: React.FC = () => {
                   );
                 })}
               </div>
-              {(interimLine || interimTranscript) && (
-                <div
-                  data-segment-partial={interimLine?.segmentId || 'live-interim'}
-                  className="flex items-start gap-3 text-[13.5px] leading-relaxed py-1 min-h-[28px] text-[#6b7280] italic"
-                >
-                  <span className="text-xs text-[#9ca3af] font-mono tabular-nums">
-                    {interimLine?.time ? `[${interimLine.time}]` : 'Live'}
-                  </span>
-                  <span>{interimLine?.text || interimTranscript}</span>
-                </div>
-              )}
+              <LiveTranscriptPreview
+                segment={interimLine}
+                fallbackText={interimTranscript}
+                className="text-[13.5px] text-[#6b7280] italic"
+              />
             </>
           )
         ) : liveTranscript.length === 0 && !interimLine && !interimTranscript ? (
           <div className="flex flex-col items-center justify-center h-full text-center py-20">
             <div className="flex items-center gap-2 text-sm text-[#9aa2af] font-medium animate-pulse">
               <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6] animate-ping" />
-              <span>Listening in real-time with sub-50ms latency…</span>
+              <span>Listening for speech…</span>
             </div>
             <p className="text-xs text-[#9aa2af] mt-2">
-              Ready to transcribe speech in real-time
+              A live draft updates as speech is recognized, then settles into a sentence after a pause.
             </p>
           </div>
         ) : (
@@ -428,25 +423,7 @@ export const RecordingScreen: React.FC = () => {
               </div>
             ))}
 
-            {(interimLine || interimTranscript) && (
-              <div
-                data-segment-partial={interimLine?.segmentId || 'live-interim'}
-                className="flex items-start gap-3 text-[14.5px] leading-relaxed py-1 min-h-[28px] transition-opacity"
-              >
-                <span className="text-xs text-[#9ca3af] font-mono tabular-nums select-none pt-0.5 min-w-[48px] flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#9ca3af] animate-pulse" />
-                  <span>{interimLine?.time ? `[${interimLine.time}]` : 'Live'}</span>
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="text-[#6b7280] italic">
-                    {(interimLine?.text || interimTranscript) &&
-                    (interimLine?.text || interimTranscript) !== '...'
-                      ? interimLine?.text || interimTranscript
-                      : '…'}
-                  </span>
-                </div>
-              </div>
-            )}
+            <LiveTranscriptPreview segment={interimLine} fallbackText={interimTranscript} />
           </>
         )}
 

@@ -36,38 +36,34 @@ fn warn_if_cpu_only_build() {
 
     match target_os.as_str() {
         "macos" => {}
-        "windows" => {
-            if !cfg!(feature = "cuda") && !cfg!(feature = "vulkan") && !cfg!(feature = "openblas") {
-                println!(
-                    "cargo:warning=⚠️  Windows: Using CPU-only mode (no GPU or BLAS acceleration)"
-                );
-                println!("cargo:warning=💡 For NVIDIA GPU: cargo build --release --features cuda");
-                println!(
-                    "cargo:warning=💡 For AMD/Intel GPU: cargo build --release --features vulkan"
-                );
-                println!(
-                    "cargo:warning=💡 For CPU optimization: cargo build --release --features openblas"
-                );
-            }
+        "windows"
+            if !cfg!(feature = "cuda")
+                && !cfg!(feature = "vulkan")
+                && !cfg!(feature = "openblas") =>
+        {
+            println!(
+                "cargo:warning=⚠️  Windows: Using CPU-only mode (no GPU or BLAS acceleration)"
+            );
+            println!("cargo:warning=💡 For NVIDIA GPU: cargo build --release --features cuda");
+            println!("cargo:warning=💡 For AMD/Intel GPU: cargo build --release --features vulkan");
+            println!(
+                "cargo:warning=💡 For CPU optimization: cargo build --release --features openblas"
+            );
         }
-        "linux" => {
+        "windows" => {}
+        "linux"
             if !cfg!(feature = "cuda")
                 && !cfg!(feature = "vulkan")
                 && !cfg!(feature = "hipblas")
-                && !cfg!(feature = "openblas")
-            {
-                println!(
-                    "cargo:warning=⚠️  Linux: Using CPU-only mode (no GPU or BLAS acceleration)"
-                );
-                println!("cargo:warning=💡 For NVIDIA GPU: cargo build --release --features cuda");
-                println!("cargo:warning=💡 For AMD GPU: cargo build --release --features hipblas");
-                println!(
-                    "cargo:warning=💡 For other GPUs: cargo build --release --features vulkan"
-                );
-                println!(
-                    "cargo:warning=💡 For CPU optimization: cargo build --release --features openblas"
-                );
-            }
+                && !cfg!(feature = "openblas") =>
+        {
+            println!("cargo:warning=⚠️  Linux: Using CPU-only mode (no GPU or BLAS acceleration)");
+            println!("cargo:warning=💡 For NVIDIA GPU: cargo build --release --features cuda");
+            println!("cargo:warning=💡 For AMD GPU: cargo build --release --features hipblas");
+            println!("cargo:warning=💡 For other GPUs: cargo build --release --features vulkan");
+            println!(
+                "cargo:warning=💡 For CPU optimization: cargo build --release --features openblas"
+            );
         }
         _ => {}
     }

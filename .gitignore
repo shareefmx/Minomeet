@@ -9,10 +9,13 @@ Cargo.lock.bak
 *.rs.bk
 
 # Next.js & Frontend build outputs
+/.next/
 /frontend/.next/
 /frontend/out/
 /frontend/dist/
 /frontend/build/
+out/
+dist/
 frontend/src-tauri/gen/
 coverage/
 frontend/coverage/
@@ -25,6 +28,8 @@ next-env.d.ts
 
 # Environment variables & secrets
 .env
+.env.*
+!.env.example
 .env*.local
 *.pem
 *.key
@@ -48,7 +53,7 @@ logs/
 meeting_minutes.db
 recordings/
 transcripts/
-models/*.bin
+/models/
 *.wav
 *.mp3
 *.mp4

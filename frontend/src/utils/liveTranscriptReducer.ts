@@ -15,6 +15,7 @@ export interface LiveTranscriptState {
   partial: LivePartialSegment | null;
   finalizedIds: Record<string, true>;
   highestPartialSeqById: Record<string, number>;
+  highestFinalSequence: number;
 }
 
 export function createInitialLiveTranscriptState(): LiveTranscriptState {
@@ -23,6 +24,7 @@ export function createInitialLiveTranscriptState(): LiveTranscriptState {
     partial: null,
     finalizedIds: {},
     highestPartialSeqById: {},
+    highestFinalSequence: 0,
   };
 }
 
@@ -39,6 +41,9 @@ export function reduceSegmentOpen(
   payload: { segmentId: string; sequenceId: number; startMs?: number; displayTime?: string }
 ): LiveTranscriptState {
   if (!payload.segmentId || state.finalizedIds[payload.segmentId]) {
+    return state;
+  }
+  if (payload.sequenceId > 0 && payload.sequenceId <= state.highestFinalSequence) {
     return state;
   }
   if (state.partial && state.partial.sequenceId > payload.sequenceId) {
@@ -63,6 +68,12 @@ export function reduceSegmentPartial(
 ): LiveTranscriptState {
   const cleanText = payload.text.trim();
   if (!payload.segmentId || state.finalizedIds[payload.segmentId]) {
+    return state;
+  }
+  if (payload.sequenceId > 0 && payload.sequenceId <= state.highestFinalSequence) {
+    return state;
+  }
+  if (state.partial && state.partial.sequenceId > payload.sequenceId) {
     return state;
   }
   const prevSeq = state.highestPartialSeqById[payload.segmentId] ?? -1;
@@ -149,5 +160,6 @@ export function reduceSegmentFinal(
       ...state.finalizedIds,
       [payload.segmentId]: true,
     },
+    highestFinalSequence: Math.max(state.highestFinalSequence, payload.sequenceId),
   };
 }
