@@ -5,16 +5,16 @@ SPDX-License-Identifier: MIT
 
 # Minomeet Quality and Security Report
 
-**Snapshot checked:** 2026-12-13 · **Main source commit:** `9735a25c7cfe844c0efe3caf990e035ee8dbda45` · **Latest stable:** [`v0.1.32`](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32).
+**Snapshot checked:** 2026-12-13 · **Main source commit:** `400525a2c8baea017e2b1e29c4488c588ad379a8` · **Latest stable:** [`v0.1.32`](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32).
 
 ## Current measurements
 
 | Measure | Result | Source |
 |---|---:|---|
-| Combined Codecov line coverage | **80.18%** (`60,910 / 75,959` lines) | [Codecov main](https://app.codecov.io/gh/shareefmx/Minomeet) |
-| Frontend flag | **91.08%** (`19,341 / 21,233` lines) | [Codecov frontend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/frontend) |
-| Backend flag | **75.95%** (`41,569 / 54,726` lines) | [Codecov backend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/backend) |
-| OpenSSF Scorecard | **7.1 / 10** for main commit `9735a25` (current main workflow passed) | [Scorecard API](https://api.scorecard.dev/projects/github.com/shareefmx/Minomeet) |
+| Combined Codecov line coverage | **80.22%** (`61,016 / 76,057` lines) | [Codecov main](https://app.codecov.io/gh/shareefmx/Minomeet) |
+| Frontend flag | **91.10%** (`19,375 / 21,267` lines) | [Codecov frontend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/frontend) |
+| Backend flag | **76.00%** (`41,641 / 54,790` lines) | [Codecov backend](https://app.codecov.io/gh/shareefmx/Minomeet/flags/backend) |
+| OpenSSF Scorecard | **7.1 / 10** for main commit `400525a` (current main workflow passed) | [Scorecard API](https://api.scorecard.dev/projects/github.com/shareefmx/Minomeet) |
 | OpenSSF Best Practices | **Gold** (official project badge) | [Project 17654](https://www.bestpractices.dev/projects/17654) |
 | REUSE | **Compliant**; the main-commit REUSE workflow passed | [REUSE report](https://api.reuse.software/info/github.com/shareefmx/Minomeet) |
 
@@ -24,13 +24,13 @@ Coverage is reported for `frontend/src/` and `frontend/src-tauri/src/` with sepa
 
 ## CI and test status
 
-The current main-branch Build and Test, CodeQL, Security Scanning, fuzz, REUSE/SPDX, and Scorecard runs on source commit `9735a25` all completed successfully on 2026-12-13 (run IDs `49059170313`, `49059170191`, `49059170224`, `49059170237`, `49059170198`, and `49059170165`). The v0.1.32 release workflow `48961022640` also completed successfully. Open the [workflow page](https://github.com/shareefmx/Minomeet/actions) to see job summaries and test counts. A successful workflow means that run completed successfully; it is not an independent audit.
+On main commit `400525a`, CI Quality & Tests `49094130018`, CodeQL `49094129955`, Security Scanning `49094130021`, fuzz `49094129959`, REUSE/SPDX `49094130003`, SonarCloud `49094129992`, and Scorecard `49094129982` completed successfully. Both frontend and backend coverage uploads succeeded and Codecov reports the totals above. Cross-platform Build Test `49094130017` was still running when this snapshot was recorded. The v0.1.32 release workflow `48961022640` also completed successfully. Open the [workflow page](https://github.com/shareefmx/Minomeet/actions) to see job summaries and test counts. A successful workflow means that run completed successfully; it is not an independent audit.
 
 The build workflow runs frontend type checking, linting and tests, Rust formatting/Clippy and unit/integration tests, and coverage generation/upload. The security workflow runs Semgrep, secret/dependency checks, and audit tooling. The fuzz workflow runs the configured sanitizer and fuzz-boundary suites. The REUSE workflow checks SPDX licensing. DCO enforcement applies to commits.
 
 ## Dependency audit notes
 
-The main security workflow on `2ca30c3` passed Cargo Audit, pnpm Audit, OSV-Scanner, Semgrep, and Gitleaks. See [`DEPENDENCY_SECURITY.md`](DEPENDENCY_SECURITY.md) and the exact current workflow logs for scanner output and unmaintained-crate notices; a successful workflow is not an independent audit.
+The security workflow `49094130021` on `400525a` passed Cargo Audit, pnpm Audit, OSV-Scanner, Semgrep, and Gitleaks. See [`DEPENDENCY_SECURITY.md`](DEPENDENCY_SECURITY.md) and the exact workflow logs for scanner output and unmaintained-crate notices; a successful workflow is not an independent audit.
 
 ## Release signing and SBOM status
 
