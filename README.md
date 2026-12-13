@@ -337,7 +337,7 @@ cargo test --locked -p minomeet --lib
 cargo test --locked -p minomeet --test build_idempotency --test security_fuzz --test upgrade_migration
 ```
 
- - **Optional Calendar OAuth Configuration:** Release builds configure OAuth at build time. Google uses a **Desktop app** client ID with PKCE and does not require or embed a client secret. See [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md), [BUILD.md](BUILD.md), [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example), and [`docs/07-build-release-ci.md`](docs/07-build-release-ci.md). Keep real `.env` values out of Git.
+ - **Optional Calendar OAuth Configuration:** Release builds configure OAuth at build time. Google uses a **Desktop app** client with PKCE and sends its matching generated client secret when configured; Desktop credentials are public and cannot be kept confidential. Never use a Web application client's secret in the native app. See [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md), [BUILD.md](BUILD.md), [`frontend/src-tauri/.env.example`](frontend/src-tauri/.env.example), and [`docs/07-build-release-ci.md`](docs/07-build-release-ci.md). Keep `.env` values out of Git.
 
 ---
 
