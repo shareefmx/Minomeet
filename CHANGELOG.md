@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.
 - Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.
 
-## [Unreleased]
+## [0.1.33] - 2026-12-13
 
 ### Fixed
 - Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.
@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Improved
 - Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment.
+
+## [Unreleased]
 
 ## [0.1.31] - 2026-12-11
 
