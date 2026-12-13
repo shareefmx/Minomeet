@@ -96,7 +96,7 @@ For Linux packaging tests, [`scripts/install-linux.sh`](../scripts/install-linux
 - `BINDIR` and `DATADIR`: executable and shared-data locations below the prefix.
 
 ```bash
-DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --appimage Minomeet_0.1.32_amd64.AppImage
+DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --appimage Minomeet_0.1.33_amd64.AppImage
 DESTDIR=/tmp/stage PREFIX=/usr ./scripts/install-linux.sh --uninstall
 ./scripts/test-install-linux.sh
 ```
