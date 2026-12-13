@@ -2,7 +2,7 @@
 
 This document summarizes controls configured in `.github/workflows/release.yml`; it does not assert every output is attached to every historical release. See [docs/RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) and the [live release inventory](https://minomeet.in/security/) for current attachment status.
 
-**Current attachment status checked 2026-12-12:** The published [`v0.1.32` release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.32) includes `SHA256SUMS.txt`, `SHA256SUMS.txt.sigstore.json`, SPDX and CycloneDX SBOMs, the GitHub build-provenance bundle, and platform-specific Minisign updater signature sidecars. The release workflow verified the checksum signature and each updater signature before publication. Offline GPG detached-signature files are not attached. Earlier releases may have a different evidence set; inspect their individual asset lists.
+**Current attachment status checked 2026-12-13:** The published [`v0.1.33` release](https://github.com/shareefmx/Minomeet/releases/tag/v0.1.33) includes `SHA256SUMS.txt`, `SHA256SUMS.txt.sigstore.json`, SPDX and CycloneDX SBOMs, the GitHub build-provenance bundle, and platform-specific Minisign updater signature sidecars. The release workflow and independent checks verified the checksum signature and updater signatures before publication. Offline GPG detached-signature files are not attached. Earlier releases may have a different evidence set; inspect their individual asset lists.
 
 ## Release Workflow Controls (`.github/workflows/release.yml`)
 
