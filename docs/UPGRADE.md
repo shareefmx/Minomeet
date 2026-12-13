@@ -64,7 +64,7 @@ Download from [minomeet.in/download](https://minomeet.in/download/) or [GitHub R
 
 ### Linux (`x64` — `.AppImage` & `.deb`)
 - **AppImage:**
-  1. Use in-app **Install Update** (available from `0.1.30+`), OR download the new `.AppImage` and verify `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+  1. Use in-app **Install Update** if your installed version is `0.1.31` or later, OR download the new `.AppImage` and verify `sha256sum -c SHA256SUMS.txt --ignore-missing`.
   2. Mark executable (`chmod +x Minomeet_<version>_amd64.AppImage`) and launch—data in `~/.local/share/ai.minomeet.desktop/` (or `$XDG_DATA_HOME/ai.minomeet.desktop/`) stays intact.
 - **Debian / Ubuntu (`.deb`):**
   1. Root-owned `/usr/bin` binaries cannot self-replace from the GUI updater; upgrade cleanly via APT:

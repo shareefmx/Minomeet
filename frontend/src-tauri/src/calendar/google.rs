@@ -181,7 +181,7 @@ pub fn get_client_id() -> Option<String> {
     resolve_config_value(
         "MINOMEET_GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_ID",
-        option_env!("MINOMEET_GOOGLE_CLIENT_ID"),
+        crate::build_config::MINOMEET_GOOGLE_CLIENT_ID,
         option_env!("GOOGLE_CLIENT_ID"),
     )
 }
@@ -190,7 +190,7 @@ pub fn get_client_secret() -> Option<String> {
     resolve_config_value(
         "MINOMEET_GOOGLE_CLIENT_SECRET",
         "GOOGLE_CLIENT_SECRET",
-        option_env!("MINOMEET_GOOGLE_CLIENT_SECRET"),
+        crate::build_config::MINOMEET_GOOGLE_CLIENT_SECRET,
         option_env!("GOOGLE_CLIENT_SECRET"),
     )
 }
@@ -1201,6 +1201,8 @@ mod tests {
     fn google_desktop_client_secret_is_loaded_from_build_config_and_release_secrets() {
         let build_script = include_str!("../../build.rs");
         assert!(build_script.contains("MINOMEET_GOOGLE_CLIENT_SECRET"));
+        assert!(build_script.contains("oauth_config.rs"));
+        assert!(!build_script.contains("cargo:rustc-env="));
 
         let build_workflows = [
             include_str!("../../../../.github/workflows/build.yml"),
