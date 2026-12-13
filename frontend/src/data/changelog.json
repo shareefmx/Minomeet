@@ -6,13 +6,14 @@
       "Fixed": [
         "Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.",
         "Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.",
-        "Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence."
+        "Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.",
+        "Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret."
       ],
       "Improved": [
         "Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
       ]
     },
-    "rawText": "### Fixed\n- Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.\n- Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.\n\n## [Unreleased]\n\n### Fixed\n- Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.\n\n### Improved\n- Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
+    "rawText": "### Fixed\n- Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.\n- Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.\n\n## [Unreleased]\n\n### Fixed\n- Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.\n- Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret.\n\n### Improved\n- Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
   },
   {
     "version": "0.1.31",

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.
+- Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret.
 
 ### Improved
 - Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment.
