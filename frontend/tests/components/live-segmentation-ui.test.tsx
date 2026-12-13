@@ -78,6 +78,38 @@ describe('STAGE 2: Live Transcription UI & Reducer', () => {
     expect(state.partial).toBeNull();
   });
 
+  it('keeps a newer sentence preview when an older parallel transcription finishes later', () => {
+    let state = createInitialLiveTranscriptState();
+    state = reduceSegmentOpen(state, { segmentId: 'seg_1', sequenceId: 1, startMs: 1000 });
+    state = reduceSegmentOpen(state, { segmentId: 'seg_2', sequenceId: 2, startMs: 4000 });
+    state = reduceSegmentPartial(state, {
+      segmentId: 'seg_2', sequenceId: 2, startMs: 4000, text: 'new sentence preview',
+    });
+
+    state = reduceSegmentPartial(state, {
+      segmentId: 'seg_1', sequenceId: 1, startMs: 1000, text: 'late old preview',
+    });
+
+    expect(state.partial).toEqual({
+      segmentId: 'seg_2', sequenceId: 2, time: '00:04', text: 'new sentence preview',
+    });
+  });
+
+  it('does not reopen an older preview after a newer sentence is finalized', () => {
+    let state = createInitialLiveTranscriptState();
+    state = reduceSegmentFinal(state, {
+      segmentId: 'seg_2', sequenceId: 2, startMs: 4000, endMs: 6000, text: 'Final sentence.',
+    });
+
+    state = reduceSegmentOpen(state, { segmentId: 'seg_1', sequenceId: 1, startMs: 1000 });
+    state = reduceSegmentPartial(state, {
+      segmentId: 'seg_1', sequenceId: 1, startMs: 1000, text: 'stale earlier sentence',
+    });
+
+    expect(state.partial).toBeNull();
+    expect(state.lines.map((line) => line.text)).toEqual(['Final sentence.']);
+  });
+
   it('deduplicates duplicate finals and handles <400ms tail merge replacements cleanly', () => {
     let state = createInitialLiveTranscriptState();
     state = reduceSegmentFinal(state, {
@@ -144,7 +176,7 @@ describe('STAGE 2: Live Transcription UI & Reducer', () => {
     expect(content).toContain('Jump to latest');
     expect(content).toContain('onScroll={handleScroll}');
     expect(content).toContain('autoScrollEnabled');
-    expect(content).toContain('data-segment-partial');
+    expect(content).toContain('LiveTranscriptPreview');
   });
 
   it('SettingsScreen > Transcription exposes Live transcript timing card and speech.ts cleans listeners after stop_recording', () => {

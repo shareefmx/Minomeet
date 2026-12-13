@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.
+
+### Improved
+- Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment.
+
 ## [0.1.31] - 2026-12-11
 
 ### Added

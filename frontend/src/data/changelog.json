@@ -5,10 +5,14 @@
     "sections": {
       "Fixed": [
         "Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.",
-        "Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in."
+        "Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.",
+        "Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence."
+      ],
+      "Improved": [
+        "Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
       ]
     },
-    "rawText": "### Fixed\n- Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.\n- Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.\n\n## [Unreleased]"
+    "rawText": "### Fixed\n- Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.\n- Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.\n\n## [Unreleased]\n\n### Fixed\n- Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.\n\n### Improved\n- Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
   },
   {
     "version": "0.1.31",

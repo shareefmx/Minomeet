@@ -11,9 +11,8 @@ describe('SettingsScreen Local Storage Cards Test Suite', () => {
     const settingsPath = path.resolve(__dirname, '../../src/components/screens/SettingsScreen.tsx');
     const content = fs.readFileSync(settingsPath, 'utf8');
 
-    // Should not contain hardcoded user home path in JSX string literals
-    expect(content.includes("'/Users/muhammedshraeef/")).toBe(false);
-    expect(content.includes('"/Users/muhammedshraeef/')).toBe(false);
+    // Should not contain any hardcoded macOS user-home path in JSX string literals.
+    expect(content).not.toMatch(/\/Users\/(?!\.\.\.\/)[^/]+\//);
 
     // Should not hardcode ai.minomeet.desktop paths in the Local Storage cards
     const storageCardRegion = content.slice(content.indexOf('Local Storage Card'));

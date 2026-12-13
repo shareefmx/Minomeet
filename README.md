@@ -115,7 +115,7 @@ Explore five core workflows captured from the Minomeet desktop app:
         <h3>1. Live Bot-Free Recording &amp; On-Device Transcription</h3>
         <p>Capture microphone and system audio directly from Zoom, Google Meet, Microsoft Teams, or browser calls with <strong>zero meeting bots</strong>.</p>
         <ul>
-          <li><strong>Real-Time Local STT:</strong> Runs <strong>Parakeet</strong> or <strong>Whisper</strong> directly on your machine with pause/resume controls and live transcript streaming.</li>
+          <li><strong>Live Transcript Draft:</strong> Parakeet or Whisper shows timestamped recognized words during recording, then settles each utterance into the final transcript after a pause.</li>
           <li><strong>Smart Title Prompt:</strong> Immediately after stopping a session, <em>Name This Meeting</em> lets you type a custom title or generate a concise AI title from the transcript before creating minutes.</li>
         </ul>
       </td>

@@ -3,8 +3,10 @@
 ## 1. Purpose and user-visible behavior
 During recording, partial transcript updates appear while segments are processed; final updates replace/settle the matching segment. The segmenter can close work at pauses, maximum duration, or audio-source/speaker changes.
 
+The recording screen shows an accessible, timestamped **Live draft** for the active segment. Its words update as speech recognition returns partial results. When recognition finishes, the final sentence replaces the draft at the same timestamp. If parallel segments finish out of order, older partial results are ignored so they cannot replace a newer draft or reopen a completed line.
+
 ## 2. Where it lives
-UI: `services/speech.ts`, `utils/liveTranscriptReducer.ts`, `context/MeetingContext.tsx`, `components/TranscriptView.tsx`; native: `audio/segment_cutter.rs`, `audio/transcription/worker.rs`, `audio/vad.rs`, Parakeet and Whisper engine command modules.
+UI: `services/speech.ts`, `utils/liveTranscriptReducer.ts`, `context/MeetingContext.tsx`, `components/TranscriptView.tsx`, `components/LiveTranscriptPreview.tsx`; native: `audio/segment_cutter.rs`, `audio/transcription/worker.rs`, `audio/vad.rs`, Parakeet and Whisper engine command modules.
 
 ## 3. High-level architecture diagram
 ```mermaid
