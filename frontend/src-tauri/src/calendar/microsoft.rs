@@ -15,7 +15,7 @@ pub fn get_client_id() -> Option<String> {
     super::google::resolve_config_value(
         "MINOMEET_MICROSOFT_CLIENT_ID",
         "MICROSOFT_CLIENT_ID",
-        option_env!("MINOMEET_MICROSOFT_CLIENT_ID"),
+        crate::build_config::MINOMEET_MICROSOFT_CLIENT_ID,
         option_env!("MICROSOFT_CLIENT_ID"),
     )
 }
@@ -24,7 +24,7 @@ pub fn get_tenant() -> String {
     super::google::resolve_config_value(
         "MINOMEET_MICROSOFT_TENANT_ID",
         "MICROSOFT_TENANT_ID",
-        option_env!("MINOMEET_MICROSOFT_TENANT_ID"),
+        crate::build_config::MINOMEET_MICROSOFT_TENANT_ID,
         option_env!("MICROSOFT_TENANT_ID"),
     )
     .unwrap_or_else(|| "common".to_string())

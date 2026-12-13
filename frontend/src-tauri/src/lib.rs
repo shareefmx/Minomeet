@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
+pub(crate) mod build_config {
+    include!(concat!(env!("OUT_DIR"), "/oauth_config.rs"));
+}
+
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
