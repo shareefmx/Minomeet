@@ -8,7 +8,7 @@ allowBuilds:
   core-js: true
 overrides:
   "@babel/core": ">=7.29.6 <8.0.0"
-  "@tiptap/core": ">=2.27.3 <3.0.0"
+  "@tiptap/core": ">=3.35.2 <4.0.0"
   "@linaria/utils>minimatch": ">=11.0.8"
   brace-expansion: ">=2.1.7 <3.0.0"
   browserslist: 4.28.7
