@@ -121,7 +121,7 @@ tokio = { version = "1.32.0", features = ["full", "tracing"] }
 tokio-util = "0.7"  # Utilities for tokio including CancellationToken
 async-trait = "0.1"  # Trait abstraction for async methods
 
-reqwest = { version = "0.13", features = ["blocking", "multipart", "json", "stream"] }
+reqwest = { version = "0.13", features = ["blocking", "multipart", "json", "stream", "form", "query"] }
 
 # crossbeam
 crossbeam = "0.8.4"
@@ -178,7 +178,7 @@ once_cell = "1.17.1"
 objc = "0.2.7"
 anyhow = "1.0"
 time = { version = "0.3", features = ["formatting"] }
-reqwest = { version = "0.13", features = ["multipart", "json"] }
+reqwest = { version = "0.13", features = ["multipart", "json", "form", "query"] }
 core-graphics = "0.23"
 cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"] }
 dasp = "0.11.0"
