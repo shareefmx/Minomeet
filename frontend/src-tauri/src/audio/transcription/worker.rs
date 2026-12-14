@@ -1502,7 +1502,8 @@ mod tests {
         assert_eq!(values("transcription-queue-complete")[0]["total_chunks"], 5);
         assert_eq!(
             *provider.input_lengths.lock().unwrap(),
-            [1_914, 1_600, 1_600, 1_600]
+            [2_000, 1_600, 1_600, 1_600],
+            "resampling must preserve the complete source duration instead of dropping the filter delay"
         );
         assert!(provider.answers.lock().unwrap().is_empty());
     }

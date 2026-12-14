@@ -7,7 +7,10 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use anyhow::Result;
 use log::{debug, error, info, warn};
-use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction};
+use rubato::{
+    audioadapter_buffers::direct::InterleavedSlice, Async, FixedAsync, Resampler,
+    SincInterpolationParameters, SincInterpolationType, WindowFunction,
+};
 
 use super::devices::AudioDevice;
 use super::recording_state::{AudioChunk, AudioError, RecordingState, DeviceType};
@@ -431,7 +434,7 @@ pub struct AudioCapture {
     recording_sender: Option<mpsc::UnboundedSender<AudioChunk>>,
     needs_resampling: bool,  // Flag if resampling is required
     // CRITICAL FIX: Persistent resampler to preserve energy across chunks
-    resampler: Arc<std::sync::Mutex<Option<SincFixedIn<f32>>>>,
+    resampler: Arc<std::sync::Mutex<Option<Async<f32>>>>,
     // Buffering for variable-size chunks → fixed-size resampler input
     resampler_input_buffer: Arc<std::sync::Mutex<Vec<f32>>>,
     resampler_chunk_size: usize,  // Fixed chunk size for resampler (512 samples)
@@ -564,18 +567,19 @@ impl AudioCapture {
 
             let params = SincInterpolationParameters {
                 sinc_len,
-                f_cutoff: 0.95,
+                f_cutoff: Some(0.95),
                 interpolation: interpolation_type,
                 oversampling_factor: oversampling,
                 window: WindowFunction::BlackmanHarris2,
             };
 
-            match SincFixedIn::<f32>::new(
+            match Async::<f32>::new_sinc(
                 ratio,
                 2.0,  // Maximum relative deviation
-                params,
+                &params,
                 RESAMPLER_CHUNK_SIZE,
                 1,    // Mono
+                FixedAsync::Input,
             ) {
                 Ok(resampler) => {
                     info!("✅ Persistent resampler initialized for '{}' ({}Hz → {}Hz, chunk_size={})",
@@ -671,17 +675,19 @@ impl AudioCapture {
                             // Extract exactly chunk_size samples
                             let chunk: Vec<f32> = buffer_lock.drain(0..self.resampler_chunk_size).collect();
 
-                            // Rubato expects input as Vec<Vec<f32>> (one Vec per channel)
-                            let waves_in = vec![chunk];
-
-                            match resampler.process(&waves_in, None) {
-                                Ok(mut waves_out) => {
-                                    if let Some(output) = waves_out.pop() {
-                                        resampled_output.extend_from_slice(&output);
+                            match InterleavedSlice::new(&chunk, 1, chunk.len()) {
+                                Ok(waves_in) => match resampler.process(&waves_in, None) {
+                                    Ok(waves_out) => {
+                                        resampled_output.extend(waves_out.take_data());
                                     }
-                                }
+                                    Err(e) => {
+                                        warn!("⚠️ Persistent resampler processing failed: {}", e);
+                                        used_persistent_resampler = false;
+                                        break;
+                                    }
+                                },
                                 Err(e) => {
-                                    warn!("⚠️ Persistent resampler processing failed: {}", e);
+                                    warn!("⚠️ Persistent resampler input adapter failed: {}", e);
                                     used_persistent_resampler = false;
                                     break;
                                 }
