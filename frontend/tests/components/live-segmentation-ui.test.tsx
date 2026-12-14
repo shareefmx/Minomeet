@@ -2,14 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, it, expect } from 'bun:test';
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import {
   createInitialLiveTranscriptState,
+  getActivePartials,
+  mergeFinalAndPartialLines,
   reduceSegmentOpen,
   reduceSegmentPartial,
   reduceSegmentFinal,
 } from '../../src/utils/liveTranscriptReducer';
+import { LiveTranscriptRow } from '../../src/components/screens/RecordingScreen';
 
 describe('STAGE 2: Live Transcription UI & Reducer', () => {
   it('renders 1 line per finalized segment without merging distinct finalized lines', () => {
@@ -91,7 +96,7 @@ describe('STAGE 2: Live Transcription UI & Reducer', () => {
     });
 
     expect(state.partial).toEqual({
-      segmentId: 'seg_2', sequenceId: 2, time: '00:04', text: 'new sentence preview',
+      segmentId: 'seg_2', sequenceId: 2, startMs: 4000, time: '00:04', text: 'new sentence preview',
     });
   });
 
@@ -170,6 +175,26 @@ describe('STAGE 2: Live Transcription UI & Reducer', () => {
     expect(state.lines.map((l) => l.id)).toEqual(['seg_1', 'seg_2']);
   });
 
+  it('interleaves active mic and remote partial rows with finalized transcript chronology', () => {
+    const rows = mergeFinalAndPartialLines(
+      [
+        { id: 'final-1', time: '00:03', speaker: '', text: 'Earlier final.', startMs: 3_000, sequenceId: 3 },
+        { id: 'final-2', time: '00:06', speaker: '', text: 'Later final.', startMs: 6_000, sequenceId: 6 },
+      ],
+      [
+        { segmentId: 'partial-remote', sequenceId: 5, startMs: 5_000, time: '00:05', text: 'Remote draft', source: 'Remote' },
+        { segmentId: 'partial-you', sequenceId: 2, startMs: 2_000, time: '00:02', text: 'Mic draft', source: 'You' },
+      ]
+    );
+
+    expect(rows.map((line) => line.id)).toEqual([
+      'partial-you',
+      'final-1',
+      'partial-remote',
+      'final-2',
+    ]);
+  });
+
   it('RecordingScreen implements pauseable auto-scroll, Jump to latest, and no internal Mic/Remote tag clutter', () => {
     const recPath = resolve(__dirname, '../../src/components/screens/RecordingScreen.tsx');
     const content = readFileSync(recPath, 'utf8');
@@ -197,5 +222,117 @@ describe('STAGE 2: Live Transcription UI & Reducer', () => {
     const unlistenIdx = speechContent.indexOf('this.unlistenSegmentFinal()', stopIdx);
     expect(stopIdx).toBeGreaterThan(-1);
     expect(unlistenIdx).toBeGreaterThan(stopIdx);
+  });
+
+  it('ignores lower revisions and unknown segment IDs while keeping at most one partial per source', () => {
+    let state = createInitialLiveTranscriptState();
+    // Unknown ID rejected
+    state = reduceSegmentPartial(state, {
+      segmentId: 'seg_unknown',
+      sequenceId: 1,
+      revision: 1,
+      text: 'Should be ignored',
+      source: 'You',
+    });
+    expect(getActivePartials(state)).toHaveLength(0);
+
+    // Open You + Remote in parallel
+    state = reduceSegmentOpen(state, { segmentId: 'seg_you', sequenceId: 1, revision: 0, startMs: 1000, source: 'You' });
+    state = reduceSegmentOpen(state, { segmentId: 'seg_rem', sequenceId: 2, revision: 0, startMs: 1500, source: 'Remote' });
+    state = reduceSegmentPartial(state, { segmentId: 'seg_you', sequenceId: 1, revision: 1, text: 'Hello team', source: 'You' });
+    state = reduceSegmentPartial(state, { segmentId: 'seg_you', sequenceId: 1, revision: 3, text: 'Hello team today', source: 'You' });
+    // Stale lower revision ignored
+    state = reduceSegmentPartial(state, { segmentId: 'seg_you', sequenceId: 1, revision: 2, text: 'Stale rewrite', source: 'You' });
+    state = reduceSegmentPartial(state, { segmentId: 'seg_rem', sequenceId: 2, revision: 1, text: 'Hi there', source: 'Remote' });
+
+    const active = getActivePartials(state);
+    expect(active).toHaveLength(2);
+    expect(active.find((p) => p.segmentId === 'seg_you')?.text).toBe('Hello team today');
+    expect(active.find((p) => p.segmentId === 'seg_rem')?.text).toBe('Hi there');
+
+    // Opening a newer segment for the same source replaces the stale partial slot for that source
+    state = reduceSegmentOpen(state, { segmentId: 'seg_you_2', sequenceId: 3, revision: 0, startMs: 4000, source: 'You' });
+    state = reduceSegmentPartial(state, { segmentId: 'seg_you_2', sequenceId: 3, revision: 1, text: 'Next thought', source: 'You' });
+    expect(getActivePartials(state).filter((p) => p.source === 'You')).toHaveLength(1);
+    expect(getActivePartials(state).find((p) => p.source === 'You')?.segmentId).toBe('seg_you_2');
+  });
+
+  it('replaces partial with final in place using the same backing host node and memoizes finalized rows', () => {
+    const renderCounts: Record<string, number> = {};
+    const trackRender = (id: string) => {
+      renderCounts[id] = (renderCounts[id] ?? 0) + 1;
+    };
+
+    function UnifiedListHarness({
+      lines,
+      partials,
+    }: {
+      lines: ReturnType<typeof createInitialLiveTranscriptState>['lines'];
+      partials: ReturnType<typeof createInitialLiveTranscriptState>['partial'][];
+    }) {
+      const validPartials = partials.filter((p): p is NonNullable<typeof p> => Boolean(p));
+      const rows = mergeFinalAndPartialLines(lines, validPartials);
+      return (
+        <div data-testid="live-transcript-list">
+          {rows.map((line) => (
+            <LiveTranscriptRow key={line.id} line={line} onRenderCount={trackRender} />
+          ))}
+        </div>
+      );
+    }
+
+    let state = createInitialLiveTranscriptState();
+    state = reduceSegmentOpen(state, { segmentId: 'seg_1', sequenceId: 1, revision: 0, startMs: 1000, source: 'You' });
+    state = reduceSegmentPartial(state, { segmentId: 'seg_1', sequenceId: 1, revision: 1, text: 'Live words', source: 'You' });
+
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(<UnifiedListHarness lines={state.lines} partials={getActivePartials(state)} />);
+    });
+
+    const partialRow = renderer.root.findByProps({ 'data-segment-id': 'seg_1' });
+    const initialHostFiber = (partialRow as unknown as { _fiber?: unknown })._fiber;
+    expect(partialRow.props['data-segment-status']).toBe('partial');
+    expect(renderer.root.findAllByProps({ 'data-testid': 'live-caret' })).toHaveLength(1);
+    expect(renderCounts['seg_1']).toBe(1);
+
+    // Partial update: same row updates, no remount
+    state = reduceSegmentPartial(state, { segmentId: 'seg_1', sequenceId: 1, revision: 2, text: 'Live words grow', source: 'You' });
+    act(() => {
+      renderer.update(<UnifiedListHarness lines={state.lines} partials={getActivePartials(state)} />);
+    });
+    const updatedPartialRow = renderer.root.findByProps({ 'data-segment-id': 'seg_1' });
+    expect((updatedPartialRow as unknown as { _fiber?: unknown })._fiber).toBe(initialHostFiber);
+    expect(renderCounts['seg_1']).toBe(2);
+
+    // Finalize seg_1: same fiber/element stays mounted, status transitions to final, caret removed
+    state = reduceSegmentFinal(state, {
+      segmentId: 'seg_1',
+      sequenceId: 1,
+      revision: 3,
+      startMs: 1000,
+      endMs: 3200,
+      source: 'You',
+      text: 'Live words finalized.',
+    });
+    act(() => {
+      renderer.update(<UnifiedListHarness lines={state.lines} partials={getActivePartials(state)} />);
+    });
+    const finalizedRow = renderer.root.findByProps({ 'data-segment-id': 'seg_1' });
+    expect((finalizedRow as unknown as { _fiber?: unknown })._fiber).toBe(initialHostFiber);
+    expect(finalizedRow.props['data-segment-status']).toBe('final');
+    expect(renderer.root.findAllByProps({ 'data-testid': 'live-caret' })).toHaveLength(0);
+    expect(renderCounts['seg_1']).toBe(3);
+
+    // Open and update seg_2: memoized seg_1 MUST NOT re-render (stays at 3!)
+    state = reduceSegmentOpen(state, { segmentId: 'seg_2', sequenceId: 2, revision: 0, startMs: 4000, source: 'You' });
+    state = reduceSegmentPartial(state, { segmentId: 'seg_2', sequenceId: 2, revision: 1, text: 'Second sentence draft', source: 'You' });
+    act(() => {
+      renderer.update(<UnifiedListHarness lines={state.lines} partials={getActivePartials(state)} />);
+    });
+    expect(renderCounts['seg_1']).toBe(3);
+    expect(renderCounts['seg_2']).toBe(1);
+
+    act(() => renderer.unmount());
   });
 });

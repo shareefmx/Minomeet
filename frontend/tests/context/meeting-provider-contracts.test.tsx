@@ -866,30 +866,59 @@ describe('models, templates, and recording controls', () => {
     expect(current.currentScreen).toBe('recording');
 
     await act(async () => {
-      finalSegment?.({
-        id: 'segment-final',
-        sequenceId: 1,
-        time: '00:01',
-        speaker: 'Ari',
-        text: 'Review the launch plan.',
-        startMs: 1000,
-        endMs: 2500,
+      partialSegment?.('Later microphone draft', {
+        segmentId: 'preview-mic', sequenceId: 9, time: '00:08', startMs: 8000,
+        source: 'Microphone', revision: 1,
       });
-      partialSegment?.('Next item', { segmentId: 'segment-partial', sequenceId: 2, time: '00:03' });
+      partialSegment?.('Earlier system draft', {
+        segmentId: 'preview-system', sequenceId: 8, time: '00:01', startMs: 1000,
+        source: 'System Audio', revision: 1,
+      });
     });
-    expect(current.liveTranscript).toHaveLength(1);
-    expect(current.interimTranscript).toBe('Next item');
+    expect(current.interimLines.map(({ segmentId }) => segmentId)).toEqual(['preview-system', 'preview-mic']);
+    expect(current.interimLine?.segmentId).toBe('preview-mic');
+    expect(current.interimTranscript).toBe('Later microphone draft');
+
+    await act(async () => {
+      finalSegment?.({
+        id: 'preview-system', sequenceId: 8, time: '00:01', speaker: 'Ari',
+        text: 'Review the launch plan.', startMs: 1000, endMs: 2500,
+      }, { source: 'System Audio', revision: 1 });
+      finalSegment?.({
+        id: 'preview-mic', sequenceId: 9, time: '00:08', speaker: 'You',
+        text: 'The first microphone sentence.', startMs: 8000, endMs: 10_000,
+      }, { source: 'Microphone', revision: 1 });
+      finalSegment?.({
+        id: 'preview-mic', sequenceId: 9, time: '00:08', speaker: 'You',
+        text: 'The corrected microphone sentence.', startMs: 8000, endMs: 10_000,
+      }, { source: 'Microphone', revision: 2, replaced: true });
+      finalSegment?.({
+        id: 'preview-mic', sequenceId: 9, time: '00:08', speaker: 'You',
+        text: 'Stale transcription must not overwrite the final.', startMs: 8000, endMs: 10_000,
+      }, { source: 'Microphone', revision: 1 });
+    });
+    expect(current.liveTranscript.map(({ id }) => id)).toEqual(['preview-system', 'preview-mic']);
+    expect(current.liveTranscript[1].text).toBe('The corrected microphone sentence.');
+    expect(current.interimTranscript).toBe('');
+    expect(current.interimLines).toEqual([]);
 
     await act(async () => current.stopRecording());
     expect(current.isRecording).toBe(false);
     expect(current.interimTranscript).toBe('');
     expect(current.activeMeeting?.title).toBe('Sprint planning');
-    expect(current.activeMeeting?.transcript[0].text).toBe('Review the launch plan.');
+    expect(current.activeMeeting?.transcript.map(({ text }) => text)).toEqual([
+      'Review the launch plan.',
+      'The corrected microphone sentence.',
+    ]);
     expect(uploadedName).toMatch(/\.wav$/);
     expect(calls.find(({ name }) => name === 'createMeeting')?.args[0]).toMatchObject({
       title: 'Sprint planning',
       audioPath: 'recordings/meeting.wav',
       autoSummarize: false,
+      transcript: [
+        { id: 'preview-system', text: 'Review the launch plan.' },
+        { id: 'preview-mic', text: 'The corrected microphone sentence.' },
+      ],
     });
     expect(calls.some(({ name, args }) => name === 'updateMeeting' && (args[1] as any)?.summaryStatus === 'not_generated')).toBe(true);
 

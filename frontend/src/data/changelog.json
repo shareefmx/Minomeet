@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.1.34",
+    "date": "2026-12-14",
+    "sections": {
+      "Added": [
+        "Live recording now shows timestamped partial-word previews in their audio-time position, then replaces each preview in place with its finalized sentence.",
+        "Transcription tests now replay paced synthesized speech through the live segmentation and worker path, checking final-segment count, timing, and word error rate against single-pass transcription."
+      ],
+      "Improved": [
+        "Whisper and Parakeet inference runs on Tokio's blocking pool so CPU-heavy decoding does not stall asynchronous audio and UI-related tasks.",
+        "Live audio segmentation keeps partial previews bounded while preserving the complete audio window for final transcription; bounded queues drop stale partial work under pressure while retaining final work."
+      ],
+      "Fixed": [
+        "Stopping a recording no longer loses final transcript segments while the recording manager is shutting down. Final segments persist through a shared session handle and merge by segment ID or nonzero sequence ID.",
+        "Out-of-order partial results cannot replace newer previews or reopen finalized sentences, and transcript rows remain ordered by audio time.",
+        "Google Calendar token exchange and refresh requests include the configured Google Desktop client's generated secret when present, while retaining PKCE and OAuth state validation.",
+        "Release preflight verifies the Google Desktop client ID and secret are configured before building, preventing a secret-requiring OAuth client from shipping without its matching value.",
+        "Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed."
+      ]
+    },
+    "rawText": "### Added\n- Live recording now shows timestamped partial-word previews in their audio-time position, then replaces each preview in place with its finalized sentence.\n- Transcription tests now replay paced synthesized speech through the live segmentation and worker path, checking final-segment count, timing, and word error rate against single-pass transcription.\n\n### Improved\n- Whisper and Parakeet inference runs on Tokio's blocking pool so CPU-heavy decoding does not stall asynchronous audio and UI-related tasks.\n- Live audio segmentation keeps partial previews bounded while preserving the complete audio window for final transcription; bounded queues drop stale partial work under pressure while retaining final work.\n\n### Fixed\n- Stopping a recording no longer loses final transcript segments while the recording manager is shutting down. Final segments persist through a shared session handle and merge by segment ID or nonzero sequence ID.\n- Out-of-order partial results cannot replace newer previews or reopen finalized sentences, and transcript rows remain ordered by audio time.\n- Google Calendar token exchange and refresh requests include the configured Google Desktop client's generated secret when present, while retaining PKCE and OAuth state validation.\n- Release preflight verifies the Google Desktop client ID and secret are configured before building, preventing a secret-requiring OAuth client from shipping without its matching value.\n- Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed."
+  },
+  {
+    "version": "0.1.33",
+    "date": "2026-12-13",
+    "sections": {
+      "Fixed": [
+        "Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.",
+        "Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret."
+      ],
+      "Improved": [
+        "Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
+      ]
+    },
+    "rawText": "### Fixed\n- Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.\n- Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret.\n\n### Improved\n- Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
+  },
+  {
     "version": "0.1.32",
     "date": "2026-12-12",
     "sections": {
@@ -9,23 +45,6 @@
       ]
     },
     "rawText": "### Fixed\n- Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.\n- Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in."
-  },
-  {
-    "version": "0.1.33",
-    "date": "2026-12-13",
-    "sections": {
-      "Fixed": [
-        "Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.",
-        "Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret.",
-        "Google Calendar sign-in now includes the configured Google Desktop client's generated secret in token exchange and refresh requests when present, while keeping PKCE and OAuth state validation enabled.",
-        "Release builds now preflight both Google Desktop client values so a secret-requiring client cannot ship in a secretless build.",
-        "Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed."
-      ],
-      "Improved": [
-        "Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment."
-      ]
-    },
-    "rawText": "### Fixed\n- Live transcript previews now remain on the newest in-progress segment when parallel transcription responses finish out of order. Late partial updates cannot overwrite newer words or reopen a finalized sentence.\n- Google Calendar sign-in now follows the public Desktop OAuth client flow: the native app uses its client ID with PKCE and no longer requires or embeds a client secret.\n\n### Improved\n- Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment.\n\n## [Unreleased]\n\n### Fixed\n- Google Calendar sign-in now includes the configured Google Desktop client's generated secret in token exchange and refresh requests when present, while keeping PKCE and OAuth state validation enabled.\n- Release builds now preflight both Google Desktop client values so a secret-requiring client cannot ship in a secretless build.\n- Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed."
   },
   {
     "version": "0.1.31",

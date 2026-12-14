@@ -8,7 +8,7 @@ use log::{info, warn, error};
 use tauri::{AppHandle, Runtime, Emitter};
 use tokio::sync::mpsc;
 use serde::{Serialize, Deserialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::recording_state::AudioChunk;
 use super::audio_processing::create_meeting_folder;
@@ -59,6 +59,98 @@ pub struct RecordingSaver {
     is_saving: Arc<Mutex<bool>>,
 }
 
+/// Cloneable handle used by the transcription worker while the recording
+/// manager is temporarily removed from global state during shutdown.
+#[derive(Clone)]
+pub struct TranscriptPersistenceHandle {
+    transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
+    meeting_folder: Option<PathBuf>,
+}
+
+impl TranscriptPersistenceHandle {
+    pub fn add_transcript_segment(&self, segment: TranscriptSegment) {
+        let mut changed = false;
+        if let Ok(mut segments) = self.transcript_segments.lock() {
+            if let Some(existing) = segments.iter_mut().find(|s| {
+                s.id == segment.id || (segment.sequence_id > 0 && s.sequence_id == segment.sequence_id)
+            }) {
+                if existing.id == segment.id
+                    && existing.sequence_id == segment.sequence_id
+                    && existing.text == segment.text
+                {
+                    return;
+                }
+                *existing = segment.clone();
+                info!(
+                    "Updated transcript segment {} (seq: {}) - total segments: {}",
+                    segment.id,
+                    segment.sequence_id,
+                    segments.len()
+                );
+            } else {
+                segments.push(segment.clone());
+                info!(
+                    "Added new transcript segment {} (seq: {}) - total segments: {}",
+                    segment.id,
+                    segment.sequence_id,
+                    segments.len()
+                );
+            }
+            if segment.sequence_id > 0 {
+                segments.sort_by(|a, b| {
+                    if a.sequence_id == 0 || b.sequence_id == 0 {
+                        std::cmp::Ordering::Equal
+                    } else {
+                        a.audio_start_time
+                            .total_cmp(&b.audio_start_time)
+                            .then_with(|| a.sequence_id.cmp(&b.sequence_id))
+                    }
+                });
+            }
+            changed = true;
+        } else {
+            error!("Failed to lock transcript segments for adding segment {}", segment.id);
+        }
+
+        if changed {
+            if let Some(folder) = &self.meeting_folder {
+                if let Err(error) = write_transcript_segments_json(folder, &self.transcript_segments) {
+                    warn!("Failed to write incremental transcript update: {}", error);
+                }
+            }
+        }
+    }
+}
+
+fn write_transcript_segments_json(
+    folder: &Path,
+    transcript_segments: &Arc<Mutex<Vec<TranscriptSegment>>>,
+) -> Result<()> {
+    let segments = transcript_segments
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Failed to lock transcript segments for writing"))?
+        .clone();
+
+    info!("Writing {} transcript segments to JSON", segments.len());
+    let transcript_path = folder.join("transcripts.json");
+    let temp_path = folder.join(".transcripts.json.tmp");
+    let json = serde_json::json!({
+        "version": "1.0",
+        "segments": segments,
+        "last_updated": chrono::Utc::now().to_rfc3339(),
+        "total_segments": segments.len()
+    });
+    let json_string = serde_json::to_string_pretty(&json)
+        .map_err(|error| anyhow::anyhow!("Transcript JSON serialization failed: {error}"))?;
+    std::fs::write(&temp_path, &json_string)?;
+    if !temp_path.exists() {
+        return Err(anyhow::anyhow!("Transcript temp file verification failed"));
+    }
+    std::fs::rename(&temp_path, &transcript_path)?;
+    info!("✅ Successfully wrote transcripts.json with {} segments", segments.len());
+    Ok(())
+}
+
 impl RecordingSaver {
     pub fn new() -> Self {
         Self {
@@ -68,6 +160,15 @@ impl RecordingSaver {
             metadata: None,
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
             is_saving: Arc::new(Mutex::new(false)),
+        }
+    }
+
+    /// Capture the session's shared transcript storage for work that may finish
+    /// after the recording manager has been taken out of global state.
+    pub fn transcript_persistence_handle(&self) -> TranscriptPersistenceHandle {
+        TranscriptPersistenceHandle {
+            transcript_segments: Arc::clone(&self.transcript_segments),
+            meeting_folder: self.meeting_folder.clone(),
         }
     }
 
@@ -85,38 +186,17 @@ impl RecordingSaver {
             // Write updated metadata to disk if folder exists
             if let Some(folder) = &self.meeting_folder {
                 let metadata_clone = metadata.clone();
-                if let Err(_) = self.write_metadata(folder, &metadata_clone) {
+                if self.write_metadata(folder, &metadata_clone).is_err() {
                     warn!("Failed to update metadata with device info");
                 }
             }
         }
     }
 
-    /// Add or update a structured transcript segment (upserts based on sequence_id)
+    /// Add or update a structured transcript segment (upserts based on id or non-zero sequence_id, ordered chronologically).
     /// Also saves incrementally to disk
     pub fn add_transcript_segment(&self, segment: TranscriptSegment) {
-        if let Ok(mut segments) = self.transcript_segments.lock() {
-            // Check if segment with same sequence_id exists (update it)
-            if let Some(existing) = segments.iter_mut().find(|s| s.sequence_id == segment.sequence_id) {
-                *existing = segment.clone();
-                info!("Updated transcript segment {} (seq: {}) - total segments: {}",
-                      segment.id, segment.sequence_id, segments.len());
-            } else {
-                // New segment, add it
-                segments.push(segment.clone());
-                info!("Added new transcript segment {} (seq: {}) - total segments: {}",
-                      segment.id, segment.sequence_id, segments.len());
-            }
-        } else {
-            error!("Failed to lock transcript segments for adding segment {}", segment.id);
-        }
-
-        // NEW: Save incrementally to disk
-        if let Some(folder) = &self.meeting_folder {
-            if let Err(_) = self.write_transcripts_json(folder) {
-                warn!("Failed to write incremental transcript update");
-            }
-        }
+        self.transcript_persistence_handle().add_transcript_segment(segment);
     }
 
     /// Legacy method for backward compatibility - converts text to basic segment
@@ -275,7 +355,7 @@ impl RecordingSaver {
     }
 
     /// Write metadata.json to disk (atomic write with temp file)
-    fn write_metadata(&self, folder: &PathBuf, metadata: &MeetingMetadata) -> Result<()> {
+    fn write_metadata(&self, folder: &Path, metadata: &MeetingMetadata) -> Result<()> {
         let metadata_path = folder.join("metadata.json");
         let temp_path = folder.join(".metadata.json.tmp");
 
@@ -287,57 +367,8 @@ impl RecordingSaver {
     }
 
     /// Write transcripts.json to disk (atomic write with temp file and validation)
-    fn write_transcripts_json(&self, folder: &PathBuf) -> Result<()> {
-        // Clone segments to avoid holding lock during I/O
-        let segments_clone = if let Ok(segments) = self.transcript_segments.lock() {
-            segments.clone()
-        } else {
-            error!("Failed to lock transcript segments for writing");
-            return Err(anyhow::anyhow!("Failed to lock transcript segments"));
-        };
-
-        info!("Writing {} transcript segments to JSON", segments_clone.len());
-
-        let transcript_path = folder.join("transcripts.json");
-        let temp_path = folder.join(".transcripts.json.tmp");
-
-        // Create JSON structure
-        let json = serde_json::json!({
-            "version": "1.0",
-            "segments": segments_clone,
-            "last_updated": chrono::Utc::now().to_rfc3339(),
-            "total_segments": segments_clone.len()
-        });
-
-        // Serialize to pretty JSON string
-        let json_string = serde_json::to_string_pretty(&json)
-            .map_err(|e| {
-                error!("Failed to serialize transcripts to JSON: {}", e);
-                anyhow::anyhow!("JSON serialization failed: {}", e)
-            })?;
-
-        // Write to temp file with error handling
-        std::fs::write(&temp_path, &json_string)
-            .map_err(|e| {
-                error!("Failed to write transcript temp file");
-                anyhow::anyhow!("Failed to write temp file: {}", e)
-            })?;
-
-        // Verify temp file was written correctly
-        if !temp_path.exists() {
-            error!("Temp transcript file does not exist after write");
-            return Err(anyhow::anyhow!("Temp file verification failed"));
-        }
-
-        // Atomic rename
-        std::fs::rename(&temp_path, &transcript_path)
-            .map_err(|e| {
-                error!("Failed to replace transcript file");
-                anyhow::anyhow!("Failed to rename transcript file: {}", e)
-            })?;
-
-        info!("✅ Successfully wrote transcripts.json with {} segments", segments_clone.len());
-        Ok(())
+    fn write_transcripts_json(&self, folder: &Path) -> Result<()> {
+        write_transcript_segments_json(folder, &self.transcript_segments)
     }
 
     // in frontend/src-tauri/src/audio/recording_saver.rs
@@ -534,6 +565,30 @@ mod tests {
             confidence: 0.95,
             sequence_id,
         }
+    }
+
+    #[test]
+    fn transcript_persistence_handle_survives_manager_teardown() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut saver = RecordingSaver::new();
+        saver.meeting_folder = Some(dir.path().to_path_buf());
+        let persistence = saver.transcript_persistence_handle();
+        drop(saver);
+
+        persistence.add_transcript_segment(segment("seg-final", "A complete sentence.", 4));
+        persistence.add_transcript_segment(segment("seg-final", "A corrected sentence.", 4));
+
+        let segments = persistence.transcript_segments.lock().unwrap();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].text, "A corrected sentence.");
+        drop(segments);
+
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("transcripts.json")).unwrap())
+                .unwrap();
+        assert_eq!(json["total_segments"], 1);
+        assert_eq!(json["segments"][0]["text"], "A corrected sentence.");
+        assert!(!dir.path().join(".transcripts.json.tmp").exists());
     }
 
     #[tokio::test]

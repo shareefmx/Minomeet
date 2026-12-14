@@ -104,15 +104,18 @@ describe('SpeechCaptureService native pipeline', () => {
       args: { micDeviceName: 'mic-2', systemDeviceName: null, meetingName: null, captureMode: 'system' },
     });
 
-    emit('segment-open', { segment_id: 'seg-8', sequence_id: 8, start_ms: 65_000 });
-    emit('segment-partial', { text: ' partial words ', sequence_id: 9, audio_start_time: 32.5 });
+    emit('segment-open', { segment_id: 'seg-8', sequence_id: 8, start_ms: 65_000, speaker_tag: null });
+    emit('segment-partial', {
+      text: ' partial words ', sequence_id: 9, revision: 1, audio_start_time: 32.5,
+      close_reason: null, replaced: null, merged_from_segment_id: null,
+    });
     emit('segment-partial', { text: '   ', sequence_id: 10 });
     emit('segment-final', {
       text: '  final words ', segment_id: 'seg-final', sequence_id: 11, start_ms: 79_000,
-      end_ms: 83_000, replaced: true,
+      end_ms: 83_000, replaced: true, merged_from_segment_id: null,
     });
-    emit('transcript-update', { text: 'compat preview', sequence_id: 12, is_partial: true, start_ms: 90_000 });
-    emit('transcript-update', { text: 'compat final', sequence_id: 13, audio_start_time: 91.25 });
+    emit('transcript-update', { text: 'compat preview', sequence_id: 12, is_partial: true, start_ms: 90_000, close_reason: null });
+    emit('transcript-update', { text: 'compat final', sequence_id: 13, audio_start_time: 91.25, close_reason: 'silence', replaced: null });
     emit('audio-levels', { mic_level: 0.23, system_level: 0.61 });
     emit('audio-levels', { mic_level: 1.4, system_level: 0 });
 

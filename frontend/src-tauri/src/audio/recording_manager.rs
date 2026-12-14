@@ -236,11 +236,11 @@ impl RecordingManager {
         auto_save: bool,
         capture_mode: super::recording_preferences::AudioCaptureMode,
         segmentation_config: SegmentCutterConfig,
-    ) -> std::result::Result<mpsc::UnboundedReceiver<SegmentWorkItem>, RecordingStartError> {
+    ) -> std::result::Result<mpsc::Receiver<SegmentWorkItem>, RecordingStartError> {
         info!("Starting recording manager (auto_save: {}, mode: {:?})", auto_save, capture_mode);
 
-        // Set up transcription channel
-        let (transcription_sender, transcription_receiver) = mpsc::unbounded_channel::<SegmentWorkItem>();
+        // Set up bounded transcription channel (partials drop under backpressure; finals never drop)
+        let (transcription_sender, transcription_receiver) = mpsc::channel::<SegmentWorkItem>(128);
         let (recording_sender, recording_receiver) = mpsc::unbounded_channel::<AudioChunk>();
 
         // Set the active capture mode
@@ -556,6 +556,10 @@ impl RecordingManager {
     /// Add a structured transcript segment to be saved later
     pub fn add_transcript_segment(&self, segment: super::recording_saver::TranscriptSegment) {
         self.recording_saver.add_transcript_segment(segment);
+    }
+
+    pub fn transcript_persistence_handle(&self) -> super::recording_saver::TranscriptPersistenceHandle {
+        self.recording_saver.transcript_persistence_handle()
     }
 
     /// Add a transcript chunk to be saved later (legacy method)
