@@ -338,7 +338,7 @@ impl WhisperEngine {
                     // let _suppressor = crate::whisper_engine::StderrSuppressor::new();
 
                     // Load whisper context with hardware-optimized parameters
-                    WhisperContext::new_with_params(&model_info.path.to_string_lossy(), context_param)
+                    WhisperContext::new_with_params(&model_info.path, context_param)
                         .map_err(|e| anyhow!("Failed to load model {}: {}", model_name, e))?
                     // Suppressor dropped here, stderr restored
                 };
@@ -592,7 +592,7 @@ impl WhisperEngine {
             params.set_print_realtime(false);
             params.set_print_timestamps(false);
             params.set_suppress_blank(true);
-            params.set_suppress_non_speech_tokens(true);
+            params.set_suppress_nst(true);
             params.set_temperature(adaptive_config.temperature);
             params.set_max_initial_ts(1.0);
             params.set_entropy_thold(2.4);
@@ -606,16 +606,16 @@ impl WhisperEngine {
 
             let mut state = ctx.create_state()?;
             state.full(params, &audio_data)?;
-            let num_segments = state.full_n_segments()?;
+            let num_segments = state.full_n_segments();
 
             let mut result = String::new();
             let mut total_confidence = 0.0;
             let mut segment_count = 0;
 
             for i in 0..num_segments {
-                let segment_text = match state.full_get_segment_text_lossy(i) {
-                    Ok(text) => text,
-                    Err(_) => continue,
+                let segment_text = match state.get_segment(i).and_then(|segment| segment.to_str_lossy().ok()) {
+                    Some(text) => text,
+                    None => continue,
                 };
 
                 let segment_length = segment_text.len() as f32;
@@ -645,10 +645,7 @@ impl WhisperEngine {
                 0.0
             };
 
-            let detected_language = state
-                .full_lang_id_from_state()
-                .ok()
-                .and_then(|id| whisper_rs::get_lang_str(id))
+            let detected_language = whisper_rs::get_lang_str(state.full_lang_id_from_state())
                 .map(|s| s.to_string());
 
             Ok((cleaned_result, avg_confidence, is_partial, detected_language))
@@ -689,7 +686,7 @@ impl WhisperEngine {
             params.set_print_realtime(false);
             params.set_print_timestamps(false);
             params.set_suppress_blank(true);
-            params.set_suppress_non_speech_tokens(true);
+            params.set_suppress_nst(true);
             params.set_temperature(0.3);
             params.set_max_initial_ts(1.0);
             params.set_entropy_thold(2.4);
@@ -700,13 +697,13 @@ impl WhisperEngine {
 
             let mut state = ctx.create_state()?;
             state.full(params, &audio_data)?;
-            let num_segments = state.full_n_segments()?;
+            let num_segments = state.full_n_segments();
             let mut result = String::new();
 
             for i in 0..num_segments {
-                let segment_text = match state.full_get_segment_text_lossy(i) {
-                    Ok(text) => text,
-                    Err(_) => continue,
+                let segment_text = match state.get_segment(i).and_then(|segment| segment.to_str_lossy().ok()) {
+                    Some(text) => text,
+                    None => continue,
                 };
                 let cleaned_text = segment_text.trim();
                 if !cleaned_text.is_empty() {
