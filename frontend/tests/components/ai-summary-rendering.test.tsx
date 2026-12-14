@@ -1,11 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AISummary } from '../../src/components/AISummary';
 import type { Summary } from '../../src/types';
+
+interface MotionDivProps extends React.HTMLAttributes<HTMLDivElement> {
+  initial?: unknown;
+  animate?: unknown;
+  transition?: unknown;
+}
+
+mock.module('framer-motion', () => ({
+  motion: {
+    div: ({ children, initial: _initial, animate: _animate, transition: _transition, ...props }: MotionDivProps) => (
+      <div {...props}>{children}</div>
+    ),
+  },
+}));
+
+const { AISummary } = await import('../../src/components/AISummary');
 
 const callbacks = {
   onSummaryChange: () => {},

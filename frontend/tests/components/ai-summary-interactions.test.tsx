@@ -2,12 +2,27 @@
 // SPDX-License-Identifier: MIT
 
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import React from 'react';
-import { AISummary } from '../../src/components/AISummary';
-import { BlockComponent } from '../../src/components/AISummary/Block';
-import { Section } from '../../src/components/AISummary/Section';
 import type { Summary } from '../../src/types';
+
+interface MotionDivProps extends React.HTMLAttributes<HTMLDivElement> {
+  initial?: unknown;
+  animate?: unknown;
+  transition?: unknown;
+}
+
+mock.module('framer-motion', () => ({
+  motion: {
+    div: ({ children, initial: _initial, animate: _animate, transition: _transition, ...props }: MotionDivProps) => (
+      <div {...props}>{children}</div>
+    ),
+  },
+}));
+
+const { AISummary } = await import('../../src/components/AISummary');
+const { BlockComponent } = await import('../../src/components/AISummary/Block');
+const { Section } = await import('../../src/components/AISummary/Section');
 
 const fixture: Summary = {
   Agenda: {
