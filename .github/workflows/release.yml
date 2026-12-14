@@ -31,18 +31,22 @@ jobs:
         shell: bash
         env:
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
-          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_GOOGLE_CLIENT_SECRET MINOMEET_MICROSOFT_CLIENT_ID TAURI_SIGNING_PRIVATE_KEY; do
+          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_MICROSOFT_CLIENT_ID TAURI_SIGNING_PRIVATE_KEY; do
             value="${!var:-}"
             if [ -z "${value//[[:space:]]/}" ]; then
               echo "::error::Missing or empty release secret: $var"
               exit 1
             fi
           done
+
+      - name: Verify Google Desktop OAuth client accepts public PKCE flow
+        env:
+          MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+        run: python3 scripts/check-google-desktop-client.py
 
       - name: Verify updater signing key matches embedded public key
         shell: bash

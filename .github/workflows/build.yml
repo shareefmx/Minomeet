@@ -639,10 +639,9 @@ jobs:
         shell: bash
         env:
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
-          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
         run: |
-          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_GOOGLE_CLIENT_SECRET MINOMEET_MICROSOFT_CLIENT_ID; do
+          for var in MINOMEET_GOOGLE_CLIENT_ID MINOMEET_MICROSOFT_CLIENT_ID; do
             val="${!var:-}"
             if [ -z "${val//[[:space:]]/}" ]; then
               echo "::error::Missing or empty release secret: $var"
@@ -679,9 +678,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           MINOMEET_DOODLE_URL: ${{ vars.MINOMEET_DOODLE_URL }}
-          # Google Desktop client ID and generated public-client secret are compiled by build.rs.
+          # Google Desktop client ID is public and compiled by build.rs; no client secret is embedded.
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
-          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
           MINOMEET_MICROSOFT_CLIENT_ID: ${{ secrets.MINOMEET_MICROSOFT_CLIENT_ID }}
           MINOMEET_MICROSOFT_TENANT_ID: ${{ secrets.MINOMEET_MICROSOFT_TENANT_ID }}
         with:

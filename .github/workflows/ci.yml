@@ -18,6 +18,20 @@ permissions:
   contents: read
 
 jobs:
+  google-desktop-oauth-preflight:
+    name: Google Desktop OAuth Client
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify Google Desktop OAuth client accepts public PKCE flow
+        env:
+          MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+        run: python3 scripts/check-google-desktop-client.py
+
   frontend-checks:
     name: Frontend Typecheck, Lint & Tests
     runs-on: ubuntu-latest
@@ -138,6 +152,9 @@ jobs:
 
       - name: Test updater signing-key preflight helpers
         run: python3 -m unittest discover --start-directory scripts/tests --pattern 'test_*.py'
+
+      - name: Test public Google Desktop OAuth preflight
+        run: python3 scripts/check-google-desktop-client.py --self-test
 
       - name: Run macOS dylib check regression tests
         run: |

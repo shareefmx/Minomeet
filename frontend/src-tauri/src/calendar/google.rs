@@ -186,18 +186,6 @@ pub fn get_client_id() -> Option<String> {
     )
 }
 
-/// Google Desktop OAuth clients may require their generated client secret at
-/// token exchange. Google classifies installed apps as public clients, so this
-/// value cannot be treated as confidential; PKCE remains mandatory.
-pub fn get_client_secret() -> Option<String> {
-    resolve_config_value(
-        "MINOMEET_GOOGLE_CLIENT_SECRET",
-        "MINOMEET_GOOGLE_CLIENT_SECRET",
-        crate::build_config::MINOMEET_GOOGLE_CLIENT_SECRET,
-        crate::build_config::MINOMEET_GOOGLE_CLIENT_SECRET,
-    )
-}
-
 pub fn is_configured() -> bool {
     get_client_id().is_some()
 }
@@ -205,7 +193,6 @@ pub fn is_configured() -> bool {
 #[derive(Clone, Copy)]
 struct GoogleOAuthCredentials<'a> {
     client_id: &'a str,
-    client_secret: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -221,38 +208,28 @@ const GOOGLE_OAUTH_ENDPOINTS: GoogleOAuthEndpoints<'static> = GoogleOAuthEndpoin
 
 fn authorization_code_token_params<'a>(
     client_id: &'a str,
-    client_secret: Option<&'a str>,
     code: &'a str,
     code_verifier: &'a str,
     redirect_uri: &'a str,
 ) -> HashMap<&'static str, &'a str> {
-    let mut params = HashMap::from([
+    HashMap::from([
         ("client_id", client_id),
         ("code", code),
         ("code_verifier", code_verifier),
         ("grant_type", "authorization_code"),
         ("redirect_uri", redirect_uri),
-    ]);
-    if let Some(secret) = client_secret.filter(|secret| !secret.trim().is_empty()) {
-        params.insert("client_secret", secret);
-    }
-    params
+    ])
 }
 
 fn refresh_token_params<'a>(
     client_id: &'a str,
-    client_secret: Option<&'a str>,
     refresh_token: &'a str,
 ) -> HashMap<&'static str, &'a str> {
-    let mut params = HashMap::from([
+    HashMap::from([
         ("client_id", client_id),
         ("refresh_token", refresh_token),
         ("grant_type", "refresh_token"),
-    ]);
-    if let Some(secret) = client_secret.filter(|secret| !secret.trim().is_empty()) {
-        params.insert("client_secret", secret);
-    }
-    params
+    ])
 }
 
 pub fn build_redirect_uri(port: u16) -> String {
@@ -320,7 +297,7 @@ fn google_token_exchange_error(status: u16, body: &str) -> String {
         .to_ascii_lowercase()
         .contains("client_secret is missing")
     {
-        return "Google rejected this token exchange because the OAuth client requires its client secret. Set MINOMEET_GOOGLE_CLIENT_SECRET to the matching Google Desktop app client's generated secret, then rebuild. Desktop client credentials are public; never use a Web application client's secret in the desktop app. PKCE remains enabled.".to_string();
+        return "Google rejected this token exchange because this OAuth client requires a confidential client secret. Minomeet uses the native Desktop app flow and cannot embed a Web application secret. Configure a Google Cloud Desktop app OAuth client ID, then rebuild. PKCE remains enabled.".to_string();
     }
 
     let error_code = response
@@ -370,12 +347,10 @@ pub async fn exchange_code_for_tokens(
             "Please set MINOMEET_GOOGLE_CLIENT_ID to a Google Cloud Desktop app OAuth client.",
         )
     })?;
-    let client_secret = get_client_secret();
     exchange_code_for_tokens_with_config(
         client,
         GoogleOAuthCredentials {
             client_id: &client_id,
-            client_secret: client_secret.as_deref(),
         },
         code,
         code_verifier,
@@ -393,13 +368,8 @@ async fn exchange_code_for_tokens_with_config(
     redirect_uri: &str,
     endpoints: GoogleOAuthEndpoints<'_>,
 ) -> Result<(StoredTokens, CalendarAccount), String> {
-    let params = authorization_code_token_params(
-        credentials.client_id,
-        credentials.client_secret,
-        code,
-        code_verifier,
-        redirect_uri,
-    );
+    let params =
+        authorization_code_token_params(credentials.client_id, code, code_verifier, redirect_uri);
 
     let res = client
         .post(endpoints.token)
@@ -487,12 +457,10 @@ pub async fn refresh_access_token(
             )))
         }
     };
-    let client_secret = get_client_secret();
     refresh_access_token_with_config(
         client,
         GoogleOAuthCredentials {
             client_id: &client_id,
-            client_secret: client_secret.as_deref(),
         },
         refresh_token,
         GOOGLE_TOKEN_ENDPOINT,
@@ -506,11 +474,7 @@ async fn refresh_access_token_with_config(
     refresh_token: &str,
     token_endpoint: &str,
 ) -> Result<StoredTokens, RefreshError> {
-    let params = refresh_token_params(
-        credentials.client_id,
-        credentials.client_secret,
-        refresh_token,
-    );
+    let params = refresh_token_params(credentials.client_id, refresh_token);
 
     log::debug!("Attempting Google token refresh");
 
@@ -855,24 +819,19 @@ mod tests {
 
     impl GoogleOAuthEnvGuard {
         fn new() -> Self {
-            let keys = [
-                "MINOMEET_GOOGLE_CLIENT_ID",
-                "MINOMEET_GOOGLE_CLIENT_SECRET",
-                "GOOGLE_CLIENT_ID",
-            ];
+            let keys = ["MINOMEET_GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID"];
             let previous = keys
                 .into_iter()
                 .map(|key| (key, std::env::var_os(key)))
                 .collect();
             let guard = Self { previous };
-            guard.configure(None, None);
+            guard.configure(None);
             guard
         }
 
-        fn configure(&self, client_id: Option<&str>, client_secret: Option<&str>) {
+        fn configure(&self, client_id: Option<&str>) {
             for (key, value) in [
                 ("MINOMEET_GOOGLE_CLIENT_ID", client_id),
-                ("MINOMEET_GOOGLE_CLIENT_SECRET", client_secret),
                 ("GOOGLE_CLIENT_ID", None),
             ] {
                 if let Some(value) = value {
@@ -930,46 +889,24 @@ mod tests {
     }
 
     #[test]
-    fn google_desktop_token_requests_include_optional_secret_and_keep_pkce() {
+    fn google_desktop_token_requests_use_only_public_client_id_and_keep_pkce() {
         let redirect_uri = build_redirect_uri(43210);
         assert_eq!(redirect_uri, "http://127.0.0.1:43210");
         let code_params = authorization_code_token_params(
             "public-client-id",
-            Some("desktop-client-secret"),
             "authorization-code",
             "pkce-verifier",
             &redirect_uri,
         );
         assert_eq!(code_params.get("client_id"), Some(&"public-client-id"));
-        assert_eq!(
-            code_params.get("client_secret"),
-            Some(&"desktop-client-secret")
-        );
+        assert!(!code_params.contains_key("client_secret"));
         assert_eq!(code_params.get("code_verifier"), Some(&"pkce-verifier"));
         assert_eq!(code_params.get("grant_type"), Some(&"authorization_code"));
-        let refresh_params = refresh_token_params(
-            "public-client-id",
-            Some("desktop-client-secret"),
-            "refresh-token",
-        );
+        let refresh_params = refresh_token_params("public-client-id", "refresh-token");
         assert_eq!(refresh_params.get("client_id"), Some(&"public-client-id"));
-        assert_eq!(
-            refresh_params.get("client_secret"),
-            Some(&"desktop-client-secret")
-        );
+        assert!(!refresh_params.contains_key("client_secret"));
         assert_eq!(refresh_params.get("refresh_token"), Some(&"refresh-token"));
         assert_eq!(refresh_params.get("grant_type"), Some(&"refresh_token"));
-
-        let secretless_code = authorization_code_token_params(
-            "public-client-id",
-            None,
-            "authorization-code",
-            "pkce-verifier",
-            &redirect_uri,
-        );
-        assert!(!secretless_code.contains_key("client_secret"));
-        let secretless_refresh = refresh_token_params("public-client-id", None, "refresh-token");
-        assert!(!secretless_refresh.contains_key("client_secret"));
     }
 
     #[tokio::test]
@@ -999,15 +936,8 @@ mod tests {
             ));
         }
 
-        env.configure(
-            Some("test-google-client-id"),
-            Some("test-google-desktop-secret"),
-        );
+        env.configure(Some("test-google-client-id"));
         assert!(is_configured());
-        assert_eq!(
-            get_client_secret().as_deref(),
-            Some("test-google-desktop-secret")
-        );
         let auth_url =
             Url::parse(&build_auth_url("http://127.0.0.1:43210", "state", &pkce).unwrap()).unwrap();
         assert_eq!(
@@ -1017,7 +947,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn google_code_exchange_posts_optional_secret_and_pkce_then_verifies_profile() {
+    async fn google_code_exchange_omits_secret_and_uses_pkce_then_verifies_profile() {
         let (endpoint, requests, server) = event_response_server(vec![
             (
                 200,
@@ -1038,7 +968,6 @@ mod tests {
             &Client::new(),
             GoogleOAuthCredentials {
                 client_id: "public-client-id",
-                client_secret: Some("desktop-client-secret"),
             },
             "authorization-code",
             "pkce-verifier",
@@ -1061,7 +990,7 @@ mod tests {
         assert_eq!(requests.len(), 2);
         let token_request = requests[0].to_ascii_lowercase();
         assert!(token_request.contains("client_id=public-client-id"));
-        assert!(token_request.contains("client_secret=desktop-client-secret"));
+        assert!(!token_request.contains("client_secret"));
         assert!(token_request.contains("code=authorization-code"));
         assert!(token_request.contains("code_verifier=pkce-verifier"));
         assert!(token_request.contains("grant_type=authorization_code"));
@@ -1085,7 +1014,6 @@ mod tests {
             &Client::new(),
             GoogleOAuthCredentials {
                 client_id: "public-client-id",
-                client_secret: Some("desktop-client-secret"),
             },
             "existing-refresh-token",
             &endpoint,
@@ -1103,19 +1031,20 @@ mod tests {
         assert_eq!(requests.len(), 1);
         let token_request = requests[0].to_ascii_lowercase();
         assert!(token_request.contains("client_id=public-client-id"));
-        assert!(token_request.contains("client_secret=desktop-client-secret"));
+        assert!(!token_request.contains("client_secret"));
         assert!(token_request.contains("refresh_token=existing-refresh-token"));
         assert!(token_request.contains("grant_type=refresh_token"));
     }
 
     #[test]
-    fn google_client_secret_error_points_to_desktop_secret_config_without_echoing_body() {
+    fn confidential_client_error_points_to_desktop_app_configuration_without_echoing_body() {
         let error = google_token_exchange_error(
             400,
             r#"{"error":"invalid_request","error_description":"client_secret is missing","debug":"do-not-echo-this"}"#,
         );
-        assert!(error.contains("MINOMEET_GOOGLE_CLIENT_SECRET"));
-        assert!(error.contains("Desktop app client"));
+        assert!(error.contains("confidential client secret"));
+        assert!(error.contains("Desktop app OAuth client ID"));
+        assert!(!error.contains("MINOMEET_GOOGLE_CLIENT_SECRET"));
         assert!(!error.contains("do-not-echo-this"));
     }
 
@@ -1159,10 +1088,10 @@ mod tests {
     }
 
     #[test]
-    fn google_desktop_build_uses_id_and_optional_secret_without_logging_credentials() {
+    fn google_desktop_build_uses_only_public_client_id_without_logging_credentials() {
         let build_script = include_str!("../../build.rs");
         assert!(build_script.contains("MINOMEET_GOOGLE_CLIENT_ID"));
-        assert!(build_script.contains("MINOMEET_GOOGLE_CLIENT_SECRET"));
+        assert!(!build_script.contains("MINOMEET_GOOGLE_CLIENT_SECRET"));
         assert!(build_script.contains("oauth_config.rs"));
         assert!(!build_script.contains("cargo:rustc-env="));
 
@@ -1176,7 +1105,7 @@ mod tests {
             .all(|workflow| workflow.contains("secrets.MINOMEET_GOOGLE_CLIENT_ID")));
         assert!(build_workflows
             .iter()
-            .all(|workflow| workflow.contains("secrets.MINOMEET_GOOGLE_CLIENT_SECRET")));
+            .all(|workflow| !workflow.contains("MINOMEET_GOOGLE_CLIENT_SECRET")));
     }
 
     #[test]
@@ -1564,7 +1493,6 @@ mod tests {
             true,
         );
         assert!(dev_google.contains("MINOMEET_GOOGLE_CLIENT_ID"));
-        assert!(!dev_google.contains("MINOMEET_GOOGLE_CLIENT_SECRET"));
     }
 
     #[test]

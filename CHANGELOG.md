@@ -18,8 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Stopping a recording no longer loses final transcript segments while the recording manager is shutting down. Final segments persist through a shared session handle and merge by segment ID or nonzero sequence ID.
 - Out-of-order partial results cannot replace newer previews or reopen finalized sentences, and transcript rows remain ordered by audio time.
-- Google Calendar token exchange and refresh requests include the configured Google Desktop client's generated secret when present, while retaining PKCE and OAuth state validation.
-- Release preflight verifies the Google Desktop client ID and secret are configured before building, preventing a secret-requiring OAuth client from shipping without its matching value.
+- Google Calendar sign-in now uses only a public Google Desktop client ID with PKCE; release preflight rejects client IDs that require a confidential secret, which must never be embedded in a desktop app.
 - Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed.
 
 ## [0.1.33] - 2026-12-13
