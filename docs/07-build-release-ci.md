@@ -21,12 +21,12 @@ Tauri declares `binaries/llama-helper` and `binaries/ffmpeg` as `externalBin`. `
 
 Names observed in examples, source, scripts, and workflows (values intentionally omitted):
 
-- App and OAuth: `MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_MICROSOFT_CLIENT_ID`, `MINOMEET_MICROSOFT_TENANT_ID`, `MINOMEET_MICROSOFT_REDIRECT_NO_PORT`.
+- App and OAuth: `MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_GOOGLE_CLIENT_SECRET`, `MINOMEET_MICROSOFT_CLIENT_ID`, `MINOMEET_MICROSOFT_TENANT_ID`, `MINOMEET_MICROSOFT_REDIRECT_NO_PORT`.
 - Local behavior/build: `MINOMEET_DEBUG_LOG`, `MINOMEET_DOODLE_URL`, `MINOMEET_LLAMA_HELPER`, `LLAMA_IDLE_TIMEOUT`, `SKIP_FFMPEG_DOWNLOAD`, `NODE_ENV`, `PORT`, `NEXT_PUBLIC_GIT_COMMIT`.
 - Acceleration: `TAURI_GPU_FEATURE`, `CUDA_HOME`, `CUDA_PATH`, `ROCM_PATH`, `VULKAN_SDK`, `BLAS_INCLUDE_DIRS`.
-- OAuth build config: `MINOMEET_GOOGLE_CLIENT_ID` and `MINOMEET_MICROSOFT_CLIENT_ID`. Google desktop sign-in uses a public-client PKCE flow and does not compile or send a client secret; PKCE and state remain required.
+- OAuth build config: `MINOMEET_GOOGLE_CLIENT_ID`, `MINOMEET_GOOGLE_CLIENT_SECRET`, and `MINOMEET_MICROSOFT_CLIENT_ID`. Google Desktop credentials are compiled from the environment without being printed in build logs. The generated Desktop client secret is extractable from the app and is not confidential; PKCE and state remain required.
 
-Google Calendar production sign-in requires a Google Cloud **Desktop app** client ID. Set `MINOMEET_GOOGLE_CLIENT_ID` in GitHub Actions; the release preflight fails if it is empty. Configure local and release builds using [Google OAuth setup](GOOGLE_OAUTH_SETUP.md). Never use a Web application client for the native loopback flow.
+Google Calendar production sign-in requires a matching Google Cloud **Desktop app** client ID and generated client secret. Set both values in GitHub Actions; release preflight fails if the credentials are missing or Google rejects the pair. Configure local and release builds using [Google OAuth setup](GOOGLE_OAUTH_SETUP.md). Never use a Web application client for the native loopback flow.
 - Signing/release secret names: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `GITHUB_TOKEN`, plus optional GPG checksum signing secrets (`GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`). Optional Windows DigiCert secrets (`SM_API_KEY`, `SM_HOST`, `SM_CLIENT_CERT_FILE_B64`, `SM_CLIENT_CERT_PASSWORD`, `SM_CODE_SIGNING_CERT_SHA1_HASH`) are unused in public ad-hoc/unsigned releases (`sign-binaries: false`).
 
 The repository has `.env` files, but their values were not read or printed. Example files supply names only.

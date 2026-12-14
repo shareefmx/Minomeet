@@ -29,9 +29,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify Google Desktop OAuth client accepts public PKCE flow
+      - name: Verify matching Google Desktop OAuth credentials support PKCE
         env:
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
         run: python3 scripts/check-google-desktop-client.py
 
   frontend-checks:

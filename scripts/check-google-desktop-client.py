@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 # SPDX-License-Identifier: MIT
 
-"""Verify that a configured Google client supports the public Desktop PKCE flow."""
+"""Verify that matching Google Desktop credentials reach the token endpoint."""
 
 from __future__ import annotations
 
@@ -17,11 +17,12 @@ PREFLIGHT_VERIFIER = "minomeet-preflight-verifier-012345678901234567890123456789
 PREFLIGHT_REDIRECT_URI = "http://127.0.0.1:49173"
 
 
-def make_request(client_id: str) -> Request:
-    """Build a token request that intentionally contains no client secret."""
+def make_request(client_id: str, client_secret: str) -> Request:
+    """Build a masked token probe using a fake code and the PKCE verifier."""
     body = urlencode(
         {
             "client_id": client_id,
+            "client_secret": client_secret,
             "code": PREFLIGHT_CODE,
             "code_verifier": PREFLIGHT_VERIFIER,
             "grant_type": "authorization_code",
@@ -44,12 +45,14 @@ def parse_response(raw: bytes) -> dict[str, object]:
     return payload if isinstance(payload, dict) else {}
 
 
-def verify_desktop_client(client_id: str, transport=urlopen) -> None:
-    """Accept only the expected invalid-code response from a public client."""
+def verify_desktop_client(client_id: str, client_secret: str, transport=urlopen) -> None:
+    """Accept only the expected invalid-code response from a Desktop client."""
     if not client_id.strip():
         raise ValueError("MINOMEET_GOOGLE_CLIENT_ID is missing.")
+    if not client_secret.strip():
+        raise ValueError("MINOMEET_GOOGLE_CLIENT_SECRET is missing.")
 
-    request = make_request(client_id.strip())
+    request = make_request(client_id.strip(), client_secret.strip())
     try:
         response = transport(request, timeout=15)
         with response:
@@ -66,15 +69,15 @@ def verify_desktop_client(client_id: str, transport=urlopen) -> None:
         payload.get("error_description", "")
     ).lower():
         raise ValueError(
-            "Google requires a client secret for MINOMEET_GOOGLE_CLIENT_ID. "
-            "Minomeet requires a public Google Desktop app client; do not use "
-            "a Web application client or embed its secret."
+            "Google rejected the configured Desktop OAuth credentials. Verify "
+            "MINOMEET_GOOGLE_CLIENT_ID and MINOMEET_GOOGLE_CLIENT_SECRET are "
+            "the matching generated credentials for the same Desktop app."
         )
 
     if error_code:
         raise ValueError(
             "Google Desktop OAuth preflight returned unexpected error code "
-            f"{error_code!r}; verify the configured Desktop app client ID."
+            f"{error_code!r}; verify the matching Desktop app credentials."
         )
     raise ValueError("Google Desktop OAuth preflight returned an unreadable response.")
 
@@ -97,12 +100,39 @@ def _self_test() -> None:
 
     def success_transport(request: Request, timeout: int):
         assert timeout == 15
-        assert b"client_secret" not in (request.data or b"")
+        assert b"client_id=public-client-id" in (request.data or b"")
+        assert b"client_secret=desktop-client-secret" in (request.data or b"")
+        assert b"code_verifier=" in (request.data or b"")
         return Response(b'{"error":"invalid_grant","error_description":"Malformed auth code."}')
 
-    verify_desktop_client("public-client-id", transport=success_transport)
+    verify_desktop_client(
+        "public-client-id", "desktop-client-secret", transport=success_transport
+    )
 
-    def confidential_transport(request: Request, timeout: int):
+    def rejected_transport(request: Request, timeout: int):
+        assert b"client_secret=desktop-client-secret" in (request.data or b"")
+        raise HTTPError(
+            request.full_url,
+            400,
+            "Bad Request",
+            hdrs=None,
+            fp=BytesIO(
+                b'{"error":"invalid_client","error_description":"Client authentication failed."}'
+            ),
+        )
+
+    try:
+        verify_desktop_client(
+            "desktop-client-id", "desktop-client-secret", transport=rejected_transport
+        )
+    except ValueError as error:
+        assert "invalid_client" in str(error)
+        assert "desktop-client-secret" not in str(error)
+    else:
+        raise AssertionError("rejected Desktop credentials unexpectedly passed the check")
+
+    def missing_secret_transport(request: Request, timeout: int):
+        assert b"client_secret=desktop-client-secret" in (request.data or b"")
         raise HTTPError(
             request.full_url,
             400,
@@ -114,20 +144,41 @@ def _self_test() -> None:
         )
 
     try:
-        verify_desktop_client("confidential-client-id", transport=confidential_transport)
+        verify_desktop_client(
+            "desktop-client-id", "desktop-client-secret", transport=missing_secret_transport
+        )
     except ValueError as error:
-        assert "public Google Desktop app client" in str(error)
+        assert "matching generated credentials" in str(error)
     else:
-        raise AssertionError("confidential client unexpectedly passed the public client check")
+        raise AssertionError("missing-secret response unexpectedly passed the check")
 
     try:
-        verify_desktop_client(" ", transport=lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("network called")))
+        verify_desktop_client(
+            " ",
+            "desktop-client-secret",
+            transport=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("network called")
+            ),
+        )
     except ValueError as error:
         assert "MINOMEET_GOOGLE_CLIENT_ID is missing" in str(error)
     else:
         raise AssertionError("missing client ID unexpectedly passed the check")
 
-    print("Google Desktop OAuth preflight self-tests passed (3 cases).")
+    try:
+        verify_desktop_client(
+            "desktop-client-id",
+            " ",
+            transport=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("network called")
+            ),
+        )
+    except ValueError as error:
+        assert "MINOMEET_GOOGLE_CLIENT_SECRET is missing" in str(error)
+    else:
+        raise AssertionError("missing client secret unexpectedly passed the check")
+
+    print("Google Desktop OAuth preflight self-tests passed (5 cases).")
 
 
 def main() -> int:
@@ -138,11 +189,14 @@ def main() -> int:
     import os
 
     try:
-        verify_desktop_client(os.environ.get("MINOMEET_GOOGLE_CLIENT_ID", ""))
+        verify_desktop_client(
+            os.environ.get("MINOMEET_GOOGLE_CLIENT_ID", ""),
+            os.environ.get("MINOMEET_GOOGLE_CLIENT_SECRET", ""),
+        )
     except (OSError, ValueError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
-    print("Google Desktop OAuth client accepts the public PKCE flow.")
+    print("Matching Google Desktop OAuth credentials accept the PKCE token request.")
     return 0
 
 
