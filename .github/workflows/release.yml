@@ -5,6 +5,12 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      preflight_only:
+        description: "Verify release credentials and configuration without creating a release or building installers"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -60,6 +66,7 @@ jobs:
           python3 scripts/check-updater-signing-key.py
 
   verify-upgrade-migrations:
+    if: ${{ !inputs.preflight_only }}
     needs: verify-release-config
     runs-on: ubuntu-22.04
     permissions:
@@ -114,6 +121,7 @@ jobs:
           cargo test -p minomeet --test upgrade_migration --test security_fuzz
 
   create-release:
+    if: ${{ !inputs.preflight_only }}
     needs: [verify-release-config, verify-upgrade-migrations]
     permissions:
       contents: write
@@ -225,6 +233,7 @@ jobs:
             return data.id;
 
   build-installers:
+    if: ${{ !inputs.preflight_only }}
     needs: create-release
     permissions:
       contents: write
@@ -257,6 +266,7 @@ jobs:
     secrets: inherit
 
   validate-and-publish:
+    if: ${{ !inputs.preflight_only }}
     needs: [create-release, build-installers]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
