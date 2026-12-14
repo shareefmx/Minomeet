@@ -633,9 +633,7 @@ mod tests {
         assert_eq!(completed.lock().unwrap().len(), 1);
         assert!(!DOWNLOADING_MODELS.read().await.contains("coverage-pull-success"));
 
-        let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed_address = closed_listener.local_addr().unwrap();
-        drop(closed_listener);
+        let closed_address = "127.0.0.1:0";
         let connection_failure = pull_ollama_model(
             app.handle().clone(),
             "coverage-pull-connection-failure".into(),

@@ -134,9 +134,7 @@ mod tests {
         let endpoint = serve_once("200 OK", "not json");
         assert!(get_openrouter_models_from(&endpoint).unwrap_err().contains("Failed to parse JSON response"));
 
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
+        let address = "127.0.0.1:0";
         assert!(get_openrouter_models_from(&format!("http://{address}"))
             .unwrap_err()
             .contains("Failed to make HTTP request"));

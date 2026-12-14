@@ -2425,9 +2425,7 @@ mod external_url_tests {
         assert!(invalid_json.contains("Failed to parse JSON"));
         let _ = server.await.unwrap();
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
+        let address = "127.0.0.1:0";
         let connection_error = make_api_request_to_server::<serde_json::Value>(
             &format!("http://{address}"),
             "/resource",
@@ -2473,9 +2471,7 @@ mod external_url_tests {
 
     #[tokio::test]
     async fn reqwest_error_class_distinguishes_connection_timeout_status_decode_and_request_errors() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
+        let address = "127.0.0.1:0";
         let connect_error = reqwest::Client::new()
             .get(format!("http://{address}/"))
             .send()
@@ -2930,9 +2926,7 @@ mod external_url_tests {
         assert!(rejected.contains("status 401"));
         let _ = server.await.unwrap();
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
+        let address = "127.0.0.1:0";
         let unreachable = api_test_custom_openai_connection(
             app.handle().clone(),
             format!("http://{address}/v1"),
