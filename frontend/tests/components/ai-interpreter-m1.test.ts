@@ -27,7 +27,10 @@ describe('M1: AI Interpreter — Parakeet-Only Registry, Non-Regression & Cloud 
   test('RecordingScreen isolates interpreter view from standard liveTranscript view', () => {
     const rec = fs.readFileSync(path.join(ROOT, 'src/components/screens/RecordingScreen.tsx'), 'utf-8');
     expect(rec.indexOf('{isInterpreterActive ? (')).toBeGreaterThan(-1);
-    expect(rec.indexOf(': liveTranscript.length === 0')).toBeGreaterThan(-1);
+    expect(
+      rec.indexOf(': displayLines.length === 0') > -1 ||
+        rec.indexOf(': liveTranscript.length === 0') > -1
+    ).toBe(true);
   });
 
   test('Language registry equals exact Parakeet v3 25 languages and rejects unsupported codes', async () => {

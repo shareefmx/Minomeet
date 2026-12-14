@@ -84,40 +84,6 @@ async fn load_live_segmentation_config<R: Runtime>(
     .sanitized()
 }
 
-fn register_transcript_update_listener<R: Runtime>(app: &AppHandle<R>) {
-    use tauri::Listener;
-    let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
-        if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
-            // Only persist finalized segments to RecordingSaver history (partial previews replace in UI).
-            if update.is_partial {
-                return;
-            }
-            let segment = crate::audio::recording_saver::TranscriptSegment {
-                id: update
-                    .segment_id
-                    .clone()
-                    .unwrap_or_else(|| format!("seg_{}", update.sequence_id)),
-                text: update.text.clone(),
-                audio_start_time: update.audio_start_time,
-                audio_end_time: update.audio_end_time,
-                duration: update.duration,
-                display_time: update.timestamp.clone(),
-                confidence: update.confidence,
-                sequence_id: update.sequence_id,
-            };
-
-            if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
-                if let Some(manager) = manager_guard.as_ref() {
-                    manager.add_transcript_segment(segment);
-                }
-            }
-        }
-    });
-    let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
-    *global_listener = Some(listener_id);
-    info!("✅ Transcript-update event listener registered for history persistence");
-}
-
 // ============================================================================
 // GLOBAL STATE
 // ============================================================================
@@ -217,7 +183,6 @@ static RECORDING_MANAGER: Mutex<Option<RecordingManager>> = Mutex::new(None);
 static TRANSCRIPTION_TASK: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
 // Listener ID for proper cleanup - prevents microphone from staying active after recording stops
-static TRANSCRIPT_LISTENER_ID: Mutex<Option<tauri::EventId>> = Mutex::new(None);
 
 #[cfg(test)]
 static RECORDING_COMMANDS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -719,6 +684,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     // A background task will process device events (hot-swap) without frontend polling.
     let device_event_receiver = manager.take_device_event_receiver();
     let session = manager.get_state().clone();
+    let transcript_persistence = manager.transcript_persistence_handle();
 
     // Store the manager globally to keep it alive
     {
@@ -737,14 +703,15 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     drop(engine_lifecycle_guard);
 
     // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    let task_handle = transcription::start_transcription_task(
+        app.clone(),
+        transcription_receiver,
+        transcript_persistence.clone(),
+    );
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
     }
-
-    // Listen for finalized transcript-update events and save to recording manager
-    register_transcript_update_listener(&app);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -974,6 +941,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     // A background task will process device events (hot-swap) without frontend polling.
     let device_event_receiver = manager.take_device_event_receiver();
     let session = manager.get_state().clone();
+    let transcript_persistence = manager.transcript_persistence_handle();
 
     // Store the manager globally to keep it alive
     {
@@ -992,14 +960,15 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     drop(engine_lifecycle_guard);
 
     // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    let task_handle = transcription::start_transcription_task(
+        app.clone(),
+        transcription_receiver,
+        transcript_persistence.clone(),
+    );
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
     }
-
-    // Listen for finalized transcript-update events and save to recording manager
-    register_transcript_update_listener(&app);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -1188,16 +1157,6 @@ async fn stop_recording_for_session<R: Runtime>(
         progress_task.abort();
     } else {
         info!("ℹ️ No transcription task found to wait for");
-    }
-
-    // Step 2.5: Unlisten transcript-update ONLY after all queued & flushed chunks finished emitting
-    {
-        use tauri::Listener;
-        tokio::task::yield_now().await;
-        if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap().take() {
-            app.unlisten(listener_id);
-            info!("✅ Transcript-update listener removed after worker drain");
-        }
     }
 
     // Step 3: Now safely unload Whisper model after ALL chunks are processed
@@ -3088,55 +3047,6 @@ mod idle_command_tests {
     }
 
     #[tokio::test]
-    async fn transcript_update_listener_filters_bad_and_partial_events() {
-        let _guard = RECORDING_COMMANDS_TEST_LOCK.lock().await;
-        let app = tauri::test::mock_app();
-        register_transcript_update_listener(&app.handle().clone());
-        let listener_id = TRANSCRIPT_LISTENER_ID.lock().unwrap().unwrap();
-
-        app.emit(
-            "transcript-update",
-            serde_json::json!({"text": "missing required fields"}),
-        )
-        .unwrap();
-        app.emit(
-            "transcript-update",
-            serde_json::json!({
-                "text": "partial preview",
-                "timestamp": "[00:03]",
-                "source": "microphone",
-                "sequence_id": 1,
-                "chunk_start_time": 3.0,
-                "is_partial": true,
-                "confidence": 0.8,
-                "audio_start_time": 3.0,
-                "audio_end_time": 3.8,
-                "duration": 0.8
-            }),
-        )
-        .unwrap();
-        app.emit(
-            "transcript-update",
-            serde_json::json!({
-                "text": "final segment without an active manager",
-                "timestamp": "[00:04]",
-                "source": "microphone",
-                "sequence_id": 2,
-                "chunk_start_time": 4.0,
-                "is_partial": false,
-                "confidence": 0.9,
-                "audio_start_time": 4.0,
-                "audio_end_time": 4.7,
-                "duration": 0.7
-            }),
-        )
-        .unwrap();
-
-        app.unlisten(listener_id);
-        *TRANSCRIPT_LISTENER_ID.lock().unwrap() = None;
-    }
-
-    #[tokio::test]
     async fn startup_errors_map_to_stable_frontend_responses() {
         let app = tauri::test::mock_app();
         let ordinary = map_recording_start_error(
@@ -3343,7 +3253,6 @@ mod idle_command_tests {
         *RECORDING_MANAGER.lock().unwrap() = Some(manager);
         IS_RECORDING.store(true, Ordering::SeqCst);
         *TRANSCRIPTION_TASK.lock().unwrap() = Some(tokio::spawn(async {}));
-        register_transcript_update_listener(&app.handle().clone());
 
         let progress = Arc::new(Mutex::new(Vec::<String>::new()));
         let progress_sink = Arc::clone(&progress);
@@ -3374,7 +3283,6 @@ mod idle_command_tests {
         assert_eq!(outcome, StopOutcome::Stopped);
         assert!(!IS_RECORDING.load(Ordering::SeqCst));
         assert!(!IS_RECORDING_STOPPING.load(Ordering::SeqCst));
-        assert!(TRANSCRIPT_LISTENER_ID.lock().unwrap().is_none());
         assert_eq!(
             *progress.lock().unwrap(),
             [

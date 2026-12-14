@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
-import { getErrorMessage, isAbortError } from '@/utils/errors';
-import { TranscriptLine, AudioSourceType, AUDIO_CAPTURE_MODES } from '../types/meeting';
+import { getErrorMessage } from '@/utils/errors';
+import { TranscriptLine, AudioSourceType } from '../types/meeting';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 
@@ -23,7 +23,9 @@ export interface CaptureOptions {
 export interface TauriSegmentOpen {
   segment_id: string;
   sequence_id: number;
+  revision?: number;
   start_ms: number;
+  source?: string;
   speaker_tag?: string;
   display_time?: string;
 }
@@ -33,6 +35,7 @@ export interface TauriTranscriptUpdate {
   timestamp: string;
   source?: string;
   sequence_id?: number;
+  revision?: number;
   chunk_start_time?: number;
   is_partial?: boolean;
   confidence?: number;
@@ -46,6 +49,7 @@ export interface TauriTranscriptUpdate {
   close_reason?: string;
   latency_ms?: number;
   replaced?: boolean;
+  merged_from_segment_id?: string;
 }
 
 interface SpeechRecognitionAlternativeLike {
@@ -100,15 +104,16 @@ function isOptionalFieldOfType(
   key: string,
   type: 'string' | 'number' | 'boolean'
 ): boolean {
-  return value[key] === undefined || typeof value[key] === type;
+  const field = value[key];
+  return field === undefined || field === null || typeof field === type;
 }
 
 function isTauriTranscriptEvent(value: unknown): value is TauriTranscriptEvent {
   if (!isRecord(value) || typeof value.text !== 'string') return false;
 
-  const stringFields = ['timestamp', 'source', 'segment_id', 'speaker_tag', 'close_reason'];
+  const stringFields = ['timestamp', 'source', 'segment_id', 'speaker_tag', 'close_reason', 'merged_from_segment_id'];
   const numberFields = [
-    'sequence_id', 'chunk_start_time', 'confidence', 'audio_start_time', 'audio_end_time',
+    'sequence_id', 'revision', 'chunk_start_time', 'confidence', 'audio_start_time', 'audio_end_time',
     'duration', 'start_ms', 'end_ms', 'latency_ms',
   ];
   const booleanFields = ['is_partial', 'replaced'];
@@ -123,7 +128,9 @@ function isTauriSegmentOpenEvent(value: unknown): value is TauriSegmentOpenEvent
     typeof value.segment_id === 'string' &&
     value.segment_id.length > 0 &&
     isOptionalFieldOfType(value, 'sequence_id', 'number') &&
+    isOptionalFieldOfType(value, 'revision', 'number') &&
     isOptionalFieldOfType(value, 'start_ms', 'number') &&
+    isOptionalFieldOfType(value, 'source', 'string') &&
     isOptionalFieldOfType(value, 'speaker_tag', 'string') &&
     isOptionalFieldOfType(value, 'display_time', 'string');
 }
@@ -309,10 +316,23 @@ export class SpeechCaptureService {
    * Starts live audio capture (Native Tauri engine with Parakeet/Whisper STT or WebAudio fallback)
    */
   public async startCapture(
-    onTranscriptLine: (line: TranscriptLine, meta?: { replaced?: boolean }) => void,
+    onTranscriptLine: (
+      line: TranscriptLine,
+      meta?: { replaced?: boolean; revision?: number; source?: string; mergedFromSegmentId?: string }
+    ) => void,
     sourceType: AudioSourceType = 'mixed',
     onVolumeChange?: (volume: number) => void,
-    onInterimText?: (interim: string, meta?: { segmentId?: string; sequenceId?: number; time?: string; opened?: boolean }) => void,
+    onInterimText?: (
+      interim: string,
+      meta?: {
+        segmentId?: string;
+        sequenceId?: number;
+        revision?: number;
+        source?: string;
+        time?: string;
+        opened?: boolean;
+      }
+    ) => void,
     options?: CaptureOptions
   ): Promise<{ success: boolean; hasSystemAudio: boolean }> {
     const sessionId = ++this.captureSessionId;
@@ -329,10 +349,21 @@ export class SpeechCaptureService {
 
         this.cleanupListeners();
 
+        const seenEvents = new Set<string>();
+        const rememberEvent = (kind: string, segId: string, rev: number | undefined, seq: number, text: string): boolean => {
+          const key = `${kind}:${segId}:${rev ?? ''}:${seq}:${text}`;
+          if (seenEvents.has(key)) return false;
+          if (seenEvents.size > 512) seenEvents.clear();
+          seenEvents.add(key);
+          return true;
+        };
+
         const dispatchFinal = (update: TauriTranscriptEvent) => {
           if (!update.text || !update.text.trim()) return;
           const seq = update.sequence_id ?? 0;
           const segId = update.segment_id || `seg_${seq || Date.now()}`;
+          const cleanText = update.text.trim();
+          if (!rememberEvent('final', segId, update.revision, seq, cleanText)) return;
           const startMs =
             typeof update.start_ms === 'number'
               ? update.start_ms
@@ -342,67 +373,83 @@ export class SpeechCaptureService {
               ? update.end_ms
               : Math.round((update.audio_end_time ?? update.audio_start_time ?? 0) * 1000);
           const timeStr = formatAudioTime(startMs / 1000);
+          const source = update.source || update.speaker_tag;
 
           onTranscriptLine(
             {
               id: segId,
               time: timeStr,
               speaker: '',
-              text: update.text.trim(),
+              text: cleanText,
               sequenceId: seq,
               startMs,
               endMs,
+              ...(update.revision !== undefined ? { revision: update.revision } : {}),
+              ...(source ? { source } : {}),
             },
-            { replaced: Boolean(update.replaced) }
+            {
+              replaced: Boolean(update.replaced),
+              ...(update.revision !== undefined ? { revision: update.revision } : {}),
+              ...(source ? { source } : {}),
+              ...(update.merged_from_segment_id
+                ? { mergedFromSegmentId: update.merged_from_segment_id }
+                : {}),
+            }
           );
           onInterimText?.('');
+        };
+
+        const dispatchPartial = (update: TauriTranscriptEvent) => {
+          if (!update.text || !update.text.trim()) return;
+          const seq = update.sequence_id ?? 0;
+          const segId = update.segment_id || `seg_${seq}`;
+          const cleanText = update.text.trim();
+          if (!rememberEvent('partial', segId, update.revision, seq, cleanText)) return;
+          const startMs =
+            typeof update.start_ms === 'number'
+              ? update.start_ms
+              : Math.round((update.audio_start_time ?? 0) * 1000);
+          const source = update.source || update.speaker_tag;
+          onInterimText?.(cleanText, {
+            segmentId: segId,
+            sequenceId: seq,
+            time: formatAudioTime(startMs / 1000),
+            opened: false,
+            ...(update.revision !== undefined ? { revision: update.revision } : {}),
+            ...(source ? { source } : {}),
+          });
         };
 
         this.unlistenSegmentOpen = await listen<unknown>('segment-open', (event) => {
           const payload = event.payload;
           if (!isTauriSegmentOpenEvent(payload)) return;
+          const source = payload.source || payload.speaker_tag;
           onInterimText?.('...', {
             segmentId: payload.segment_id,
             sequenceId: payload.sequence_id,
             time: formatAudioTime((payload.start_ms ?? 0) / 1000),
             opened: true,
+            ...(payload.revision !== undefined ? { revision: payload.revision } : {}),
+            ...(source ? { source } : {}),
           });
         });
 
         this.unlistenSegmentPartial = await listen<unknown>('segment-partial', (event) => {
           const update = event.payload;
           if (!isTauriTranscriptEvent(update) || !update.text.trim()) return;
-          const startMs =
-            typeof update.start_ms === 'number'
-              ? update.start_ms
-              : Math.round((update.audio_start_time ?? 0) * 1000);
-          onInterimText?.(update.text.trim(), {
-            segmentId: update.segment_id || `seg_${update.sequence_id ?? 0}`,
-            sequenceId: update.sequence_id ?? 0,
-            time: formatAudioTime(startMs / 1000),
-            opened: false,
-          });
+          dispatchPartial(update);
         });
 
         this.unlistenSegmentFinal = await listen<unknown>('segment-final', (event) => {
           if (isTauriTranscriptEvent(event.payload)) dispatchFinal(event.payload);
         });
 
-        // Compatibility fallback listener for transcript-update events (reducer dedupes by segmentId/sequenceId)
+        // Compatibility fallback listener for transcript-update events (dedupes segment-* pairs cleanly)
         this.unlistenTranscript = await listen<unknown>('transcript-update', (event) => {
           const update = event.payload;
           if (!isTauriTranscriptEvent(update) || !update.text.trim()) return;
           if (update.is_partial) {
-            const startMs =
-              typeof update.start_ms === 'number'
-                ? update.start_ms
-                : Math.round((update.audio_start_time ?? 0) * 1000);
-            onInterimText?.(update.text.trim(), {
-              segmentId: update.segment_id || `seg_${update.sequence_id ?? 0}`,
-              sequenceId: update.sequence_id ?? 0,
-              time: formatAudioTime(startMs / 1000),
-              opened: false,
-            });
+            dispatchPartial(update);
           } else {
             dispatchFinal(update);
           }
@@ -661,7 +708,7 @@ export class SpeechCaptureService {
           args: { save_path: '' }
         });
         // Yield briefly so trailing segment-final and recording-saved events deliver before unlisten
-        await new Promise(r => setTimeout(r, 90));
+        await new Promise(r => setTimeout(r, 150));
       } catch (e) {
         console.warn('[SpeechService] stop_recording error:', e);
       } finally {

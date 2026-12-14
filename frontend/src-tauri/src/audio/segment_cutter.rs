@@ -29,7 +29,10 @@ pub const MAX_LEN_OVERLAP_CARRY_SAMPLES: usize = 4_800; // 300ms @ 16kHz
 pub const MIN_TAIL_MERGE_MS: u32 = 400;
 pub const SPEAKER_CHANGE_MIN_OTHER_SPEECH_MS: u32 = 300;
 pub const SPEAKER_CHANGE_MIN_PREV_QUIET_MS: u32 = 300;
-pub const DEFAULT_PARTIAL_INTERVAL_MS: u32 = 1_000;
+pub const DEFAULT_PARTIAL_INTERVAL_MS: u32 = 800;
+pub const MIN_PARTIAL_INTERVAL_MS: u32 = 700;
+pub const MAX_PARTIAL_INTERVAL_MS: u32 = 1_000;
+pub const PARTIAL_MAX_WINDOW_MS: u32 = 15_000;
 const CANDIDATE_SILENCE_DISCARD_MS: u32 = 90;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -80,6 +83,8 @@ pub struct SegmentWorkItem {
     pub kind: SegmentWorkKind,
     pub segment_id: String,
     pub sequence_id: u64,
+    /// Strictly monotonically increasing per-segment revision (0 on Open, 1.. on Partial/Final).
+    pub revision: u64,
     pub start_ms: u64,
     pub end_ms: u64,
     pub source: SpeakerSource,
@@ -89,6 +94,8 @@ pub struct SegmentWorkItem {
     /// If set, this finalized short (< 400 ms) tail should be appended into `merge_with_segment_id`.
     pub merge_with_segment_id: Option<String>,
     pub core_speech_ms: u32,
+    /// True when this segment starts with carry-over overlap from a MaxLength split.
+    pub overlap_carried: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +123,10 @@ impl SegmentCutterConfig {
         self.max_seg_ms = self.max_seg_ms.clamp(8_000, 30_000);
         if self.partial_interval_ms == 0 {
             self.partial_interval_ms = DEFAULT_PARTIAL_INTERVAL_MS;
+        } else {
+            self.partial_interval_ms = self
+                .partial_interval_ms
+                .clamp(MIN_PARTIAL_INTERVAL_MS, MAX_PARTIAL_INTERVAL_MS);
         }
         self
     }
@@ -238,8 +249,10 @@ struct CandidateSpeech {
 struct OpenSegment {
     segment_id: String,
     sequence_id: u64,
+    revision: u64,
     start_ms: u64,
     prefix_samples: Vec<f32>,
+    overlap_carried: bool,
     frames: Vec<BufferedFrame>,
     silence_ms: u32,
     speech_frames_count: u32,
@@ -269,6 +282,22 @@ impl OpenSegment {
         } else {
             self.frames[clamped_end - 1].start_ms + VAD_FRAME_MS as u64
         };
+        (out, end_ms)
+    }
+
+    /// Build a bounded trailing audio window (10–15 s) for cheap incremental partial decoding.
+    fn build_partial_samples(&self, max_window_ms: u32) -> (Vec<f32>, u64) {
+        let total_frames = self.frames.len();
+        let max_frames = ((max_window_ms / VAD_FRAME_MS) as usize).max(1);
+        if total_frames <= max_frames {
+            return self.build_samples(total_frames);
+        }
+        let start_frame = total_frames - max_frames;
+        let mut out = Vec::with_capacity(max_frames * VAD_FRAME_SAMPLES);
+        for frame in &self.frames[start_frame..] {
+            out.extend_from_slice(&frame.samples);
+        }
+        let end_ms = self.frames[total_frames - 1].start_ms + VAD_FRAME_MS as u64;
         (out, end_ms)
     }
 
@@ -620,11 +649,13 @@ impl SegmentCutter {
                     OpenAction::SplitMaxLen
                 } else if now_ms.saturating_sub(open.last_partial_at_ms) >= partial_interval_ms {
                     open.last_partial_at_ms = now_ms;
-                    let (samples, end_ms) = open.build_samples(open.frames.len());
+                    open.revision = open.revision.saturating_add(1);
+                    let (samples, end_ms) = open.build_partial_samples(PARTIAL_MAX_WINDOW_MS);
                     OpenAction::Partial(SegmentWorkItem {
                         kind: SegmentWorkKind::Partial,
                         segment_id: open.segment_id.clone(),
                         sequence_id: open.sequence_id,
+                        revision: open.revision,
                         start_ms: open.start_ms,
                         end_ms,
                         source,
@@ -633,6 +664,7 @@ impl SegmentCutter {
                         close_reason: None,
                         merge_with_segment_id: None,
                         core_speech_ms: open.speech_frames_count * VAD_FRAME_MS,
+                        overlap_carried: open.overlap_carried,
                     })
                 } else {
                     OpenAction::None
@@ -720,8 +752,10 @@ impl SegmentCutter {
             let open = OpenSegment {
                 segment_id: segment_id.clone(),
                 sequence_id,
+                revision: 0,
                 start_ms,
                 prefix_samples: cand.pre_roll_samples,
+                overlap_carried: false,
                 frames: cand.frames,
                 silence_ms: cand.silence_ms,
                 speech_frames_count,
@@ -736,6 +770,7 @@ impl SegmentCutter {
                 kind: SegmentWorkKind::Open,
                 segment_id,
                 sequence_id,
+                revision: 0,
                 start_ms,
                 end_ms: frame_start_ms + VAD_FRAME_MS as u64,
                 source,
@@ -744,6 +779,7 @@ impl SegmentCutter {
                 close_reason: None,
                 merge_with_segment_id: None,
                 core_speech_ms: speech_frames_count * VAD_FRAME_MS,
+                overlap_carried: false,
             });
         }
     }
@@ -753,7 +789,7 @@ impl SegmentCutter {
         source: SpeakerSource,
         out: &mut Vec<SegmentWorkItem>,
     ) {
-        let (split_idx, prefix, frames, old_segment_id, old_seq, old_start_ms) = {
+        let (split_idx, prefix, frames, old_segment_id, old_seq, old_revision, old_overlap, old_start_ms) = {
             let state = self.sources.get_mut(&source).unwrap();
             let open = match state.open.take() {
                 Some(o) => o,
@@ -766,6 +802,8 @@ impl SegmentCutter {
                 open.frames,
                 open.segment_id,
                 open.sequence_id,
+                open.revision,
+                open.overlap_carried,
                 open.start_ms,
             )
         };
@@ -796,6 +834,7 @@ impl SegmentCutter {
             kind: SegmentWorkKind::Final,
             segment_id: old_segment_id.clone(),
             sequence_id: old_seq,
+            revision: old_revision.saturating_add(1),
             start_ms: old_start_ms,
             end_ms: left_end_ms,
             source,
@@ -804,6 +843,7 @@ impl SegmentCutter {
             close_reason: Some(CloseReason::MaxLength),
             merge_with_segment_id: None,
             core_speech_ms: left_speech_frames * VAD_FRAME_MS,
+            overlap_carried: old_overlap,
         });
         self.last_finalized = Some(LastFinalizedInfo {
             segment_id: old_segment_id,
@@ -832,8 +872,10 @@ impl SegmentCutter {
         self.sources.get_mut(&source).unwrap().open = Some(OpenSegment {
             segment_id: new_segment_id.clone(),
             sequence_id: new_seq,
+            revision: 0,
             start_ms: new_start_ms,
             prefix_samples: carry_over,
+            overlap_carried: true,
             frames: right_frames,
             silence_ms: right_silence_ms,
             speech_frames_count: right_speech_frames,
@@ -844,6 +886,7 @@ impl SegmentCutter {
             kind: SegmentWorkKind::Open,
             segment_id: new_segment_id,
             sequence_id: new_seq,
+            revision: 0,
             start_ms: new_start_ms,
             end_ms: now_ms,
             source,
@@ -852,6 +895,7 @@ impl SegmentCutter {
             close_reason: None,
             merge_with_segment_id: None,
             core_speech_ms: right_speech_frames * VAD_FRAME_MS,
+            overlap_carried: true,
         });
     }
 
@@ -920,10 +964,11 @@ impl SegmentCutter {
             });
         }
 
-        Some(SegmentWorkItem {
+        let mut final_item = Some(SegmentWorkItem {
             kind: SegmentWorkKind::Final,
             segment_id: open.segment_id,
             sequence_id: open.sequence_id,
+            revision: open.revision.saturating_add(1),
             start_ms: open.start_ms,
             end_ms,
             source,
@@ -932,7 +977,9 @@ impl SegmentCutter {
             close_reason: Some(reason),
             merge_with_segment_id,
             core_speech_ms: speech_span_ms,
-        })
+            overlap_carried: open.overlap_carried,
+        });
+        final_item.take()
     }
 }
 
@@ -1164,6 +1211,48 @@ mod tests {
             .find(|i| i.kind == SegmentWorkKind::Open && i.source == SpeakerSource::Remote)
             .expect("System segment should open on speaker switch");
         assert!(remote_open.start_ms >= 800);
+    }
+
+    #[test]
+    fn monotonic_revisions_and_partial_window_bounded() {
+        let mut cutter = SegmentCutter::new(SegmentCutterConfig {
+            pause_ms: 2_000,
+            max_seg_ms: 25_000,
+            speaker_change_cut: true,
+            partial_interval_ms: 800,
+        });
+
+        let _ = push_mic(&mut cutter, 10, 0.0, false); // 300ms silence pre-roll
+        let items = push_mic(&mut cutter, 700, 0.25, true); // 21s continuous speech (< 25s cap)
+
+        let opens: Vec<_> = items.iter().filter(|i| i.kind == SegmentWorkKind::Open).collect();
+        let partials: Vec<_> = items.iter().filter(|i| i.kind == SegmentWorkKind::Partial).collect();
+        assert_eq!(opens.len(), 1);
+        assert_eq!(opens[0].revision, 0);
+        assert!(!partials.is_empty());
+
+        let mut prev_rev = opens[0].revision;
+        for p in &partials {
+            assert!(p.revision > prev_rev, "partial revisions must strictly increase");
+            prev_rev = p.revision;
+            let partial_ms = p.samples.len() as u32 / (VAD_SAMPLE_RATE_HZ / 1000);
+            assert!(
+                partial_ms <= PARTIAL_MAX_WINDOW_MS + PRE_ROLL_MS,
+                "partial decode window must remain bounded (got {}ms)",
+                partial_ms
+            );
+        }
+
+        let flushed = cutter.flush();
+        let final_item = flushed
+            .iter()
+            .find(|i| i.kind == SegmentWorkKind::Final)
+            .expect("flush should finalize segment");
+        assert!(final_item.revision > prev_rev, "final revision must exceed all partials");
+        assert!(
+            final_item.samples.len() >= 19 * VAD_SAMPLE_RATE_HZ as usize,
+            "final must still decode full segment audio"
+        );
     }
 
     #[test]

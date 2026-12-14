@@ -9,6 +9,9 @@ export interface TranscriptLine {
   sequenceId?: number;
   startMs?: number;
   endMs?: number;
+  isPartial?: boolean;
+  source?: string;
+  revision?: number;
   originalText?: string;
   enhanced?: boolean;
   enhancedAt?: string;

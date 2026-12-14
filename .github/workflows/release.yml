@@ -44,6 +44,12 @@ jobs:
             fi
           done
 
+      - name: Verify matching Google Desktop OAuth credentials support PKCE
+        env:
+          MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
+          MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
+        run: python3 scripts/check-google-desktop-client.py
+
       - name: Verify updater signing key matches embedded public key
         shell: bash
         env:

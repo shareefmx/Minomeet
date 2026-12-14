@@ -34,6 +34,7 @@ import { upsertInterpreterSegment } from '../utils/interpreterTranscript';
 import { saveMeetingSummaryLanguage } from '../lib/summary-language-preferences';
 import {
   createInitialLiveTranscriptState,
+  getActivePartials,
   LivePartialSegment,
   LiveTranscriptState,
   reduceSegmentFinal,
@@ -62,6 +63,7 @@ interface MeetingContextType {
   liveTranscript: TranscriptLine[];
   interimTranscript: string;
   interimLine: LivePartialSegment | null;
+  interimLines: LivePartialSegment[];
   audioSource: AudioCaptureMode;
   isGeneratingSummary: boolean;
   settings: AppSettings | null;
@@ -232,6 +234,7 @@ export const MeetingProvider: React.FC<{
   const [liveTranscript, setLiveTranscript] = useState<TranscriptLine[]>([]);
   const [interimTranscript, setInterimTranscript] = useState<string>('');
   const [interimLine, setInterimLine] = useState<LivePartialSegment | null>(null);
+  const [interimLines, setInterimLines] = useState<LivePartialSegment[]>([]);
   const liveReducerRef = useRef<LiveTranscriptState>(createInitialLiveTranscriptState());
   const [audioSource, setAudioSource] = useState<AudioCaptureMode>('mixed');
   const [isGeneratingSummary, setIsGeneratingSummary] = useState<boolean>(false);
@@ -1204,6 +1207,7 @@ export const MeetingProvider: React.FC<{
     setLiveTranscript([]);
     setInterimTranscript('');
     setInterimLine(null);
+    setInterimLines([]);
     setRecordingTimer(0);
     setIsRecording(true);
     setCurrentScreen('recording');
@@ -1226,21 +1230,24 @@ export const MeetingProvider: React.FC<{
           const next = reduceSegmentFinal(liveReducerRef.current, {
             segmentId: line.id,
             sequenceId: line.sequenceId ?? 0,
+            revision: meta?.revision ?? line.revision,
             text: line.text,
             time: line.time,
             startMs: line.startMs,
             endMs: line.endMs,
+            source: meta?.source ?? line.source,
             replaced: meta?.replaced,
+            mergedFromSegmentId: meta?.mergedFromSegmentId,
           });
           liveReducerRef.current = next;
           setLiveTranscript(next.lines);
+          setInterimLines(getActivePartials(next));
           setInterimLine(next.partial);
           setInterimTranscript(next.partial ? next.partial.text : '');
         },
         chosenSource,
         undefined,
         (interim, meta) => {
-          if (settings?.liveCaptions === false) return;
           if (!interim && !meta) {
             return;
           }
@@ -1250,15 +1257,21 @@ export const MeetingProvider: React.FC<{
             ? reduceSegmentOpen(liveReducerRef.current, {
                 segmentId: segId,
                 sequenceId: seq,
+                revision: meta.revision,
                 displayTime: meta.time,
+                source: meta.source,
               })
             : reduceSegmentPartial(liveReducerRef.current, {
                 segmentId: segId,
                 sequenceId: seq,
+                revision: meta?.revision,
                 text: interim,
                 time: meta?.time,
+                source: meta?.source,
+                allowImplicitOpen: true,
               });
           liveReducerRef.current = next;
+          setInterimLines(getActivePartials(next));
           setInterimLine(next.partial);
           setInterimTranscript(next.partial ? next.partial.text : interim);
         },
@@ -1330,13 +1343,16 @@ export const MeetingProvider: React.FC<{
     setIsRecording(false);
     setInterimTranscript('');
     setInterimLine(null);
+    setInterimLines([]);
 
     const m = String(Math.floor(recordingTimer / 60)).padStart(2, '0');
     const s = String(recordingTimer % 60).padStart(2, '0');
     const duration = `${m}:${s}`;
 
-    const drainedLines = liveReducerRef.current.lines;
-    const lines = drainedLines.length > 0 ? drainedLines : (liveTranscript.length > 0 ? liveTranscript : [
+    // Store finals only; partials are never persisted to database.
+    const drainedLines = liveReducerRef.current.lines.filter((l) => !l.isPartial);
+    const finalVisible = liveTranscript.filter((l) => !l.isPartial);
+    const lines = drainedLines.length > 0 ? drainedLines : (finalVisible.length > 0 ? finalVisible : [
       { id: 't-default-1', time: '00:04', speaker: 'Speaker', text: 'Meeting discussion session concluded.' }
     ]);
 
@@ -1463,6 +1479,7 @@ export const MeetingProvider: React.FC<{
     setLiveTranscript([]);
     setInterimTranscript('');
     setInterimLine(null);
+    setInterimLines([]);
     setRecordingTimer(0);
     setCurrentScreen('home');
     try {
@@ -2025,6 +2042,7 @@ export const MeetingProvider: React.FC<{
         liveTranscript,
         interimTranscript,
         interimLine,
+        interimLines,
         audioSource,
         isGeneratingSummary,
         settings,

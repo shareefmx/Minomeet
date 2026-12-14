@@ -965,6 +965,7 @@ enum VadOperation {
 struct PipelineLogStats {
     emitted: u64,
     short: u64,
+    dropped_partials: u64,
     vad_process_invalid_data_failures: u64,
     vad_process_inference_failures: u64,
     vad_flush_invalid_data_failures: u64,
@@ -1007,7 +1008,7 @@ impl PipelineLogStats {
 /// Uses Voice Activity Detection to segment speech in real-time and send only speech to Whisper
 pub struct AudioPipeline {
     receiver: mpsc::UnboundedReceiver<AudioChunk>,
-    transcription_sender: mpsc::UnboundedSender<SegmentWorkItem>,
+    transcription_sender: mpsc::Sender<SegmentWorkItem>,
     #[allow(dead_code)]
     state: Arc<RecordingState>,
     mic_vad: SileroFrameDetector,
@@ -1027,7 +1028,7 @@ pub struct AudioPipeline {
 impl AudioPipeline {
     pub fn new(
         receiver: mpsc::UnboundedReceiver<AudioChunk>,
-        transcription_sender: mpsc::UnboundedSender<SegmentWorkItem>,
+        transcription_sender: mpsc::Sender<SegmentWorkItem>,
         state: Arc<RecordingState>,
         target_chunk_duration_ms: u32,
         sample_rate: u32,
@@ -1081,8 +1082,12 @@ impl AudioPipeline {
         })
     }
 
-    fn dispatch_segment_items(&mut self, items: Vec<SegmentWorkItem>) {
+    async fn dispatch_segment_items(&mut self, items: Vec<SegmentWorkItem>) {
         use super::segment_cutter::SegmentWorkKind;
+        use tokio::sync::mpsc::error::TrySendError;
+
+        const PARTIAL_RESERVE_CAPACITY: usize = 32;
+
         for item in items {
             if item.kind == SegmentWorkKind::Final {
                 let duration_ms = item.end_ms.saturating_sub(item.start_ms) as f64;
@@ -1093,10 +1098,49 @@ impl AudioPipeline {
                     continue;
                 }
             }
-            if self.transcription_sender.send(item).is_err() {
-                self.log_stats.send_failures += 1;
-            } else {
-                self.chunk_id_counter += 1;
+
+            if item.kind == SegmentWorkKind::Partial {
+                if self.transcription_sender.capacity() < PARTIAL_RESERVE_CAPACITY {
+                    self.log_stats.dropped_partials += 1;
+                    debug!(
+                        "Dropped partial segment={} reason=queue_headroom_low dropped_partials={}",
+                        item.segment_id, self.log_stats.dropped_partials
+                    );
+                    continue;
+                }
+                match self.transcription_sender.try_send(item) {
+                    Ok(()) => {
+                        self.chunk_id_counter += 1;
+                    }
+                    Err(TrySendError::Full(dropped)) => {
+                        self.log_stats.dropped_partials += 1;
+                        debug!(
+                            "Dropped partial segment={} reason=channel_full dropped_partials={}",
+                            dropped.segment_id, self.log_stats.dropped_partials
+                        );
+                    }
+                    Err(TrySendError::Closed(_)) => {
+                        self.log_stats.send_failures += 1;
+                    }
+                }
+                continue;
+            }
+
+            // Open and Final items are never dropped when backpressure occurs.
+            match self.transcription_sender.try_send(item) {
+                Ok(()) => {
+                    self.chunk_id_counter += 1;
+                }
+                Err(TrySendError::Full(item)) => {
+                    if self.transcription_sender.send(item).await.is_err() {
+                        self.log_stats.send_failures += 1;
+                    } else {
+                        self.chunk_id_counter += 1;
+                    }
+                }
+                Err(TrySendError::Closed(_)) => {
+                    self.log_stats.send_failures += 1;
+                }
             }
         }
     }
@@ -1121,7 +1165,7 @@ impl AudioPipeline {
                     // Multiple flush signals may be sent to ensure processing
                     if chunk.chunk_id >= u64::MAX - 10 {
                         info!("📥 Received FLUSH signal #{} - flushing VAD processor", u64::MAX - chunk.chunk_id);
-                        self.flush_remaining_audio()?;
+                        self.flush_remaining_audio().await?;
                         // Continue processing to handle any remaining chunks
                         continue;
                     }
@@ -1135,21 +1179,29 @@ impl AudioPipeline {
                         (chunk.timestamp * self.sample_rate as f64).round().max(0.0) as u64);
                     #[cfg(not(target_os = "linux"))]
                     self.ring_buffer.add_samples(chunk.device_type, chunk.data);
-                    self.mix_ready(false, chunk.timestamp);
+                    self.mix_ready(false, chunk.timestamp).await;
 
                 }
                 Ok(None) => break,
-                Err(_) => continue,
+                Err(_) => {
+                    if self.state.is_paused() {
+                        let pause_flushed = self.segment_cutter.set_paused(true);
+                        if !pause_flushed.is_empty() {
+                            self.dispatch_segment_items(pause_flushed).await;
+                        }
+                    }
+                    continue;
+                }
             }
         }
 
-        self.flush_remaining_audio()?;
+        self.flush_remaining_audio().await?;
         self.emit_log_summary(true);
         info!("VAD-driven audio pipeline ended");
         Ok(())
     }
 
-    fn mix_ready(&mut self, flush: bool, timestamp: f64) {
+    async fn mix_ready(&mut self, flush: bool, timestamp: f64) {
         loop {
             #[cfg(target_os = "linux")]
             let window = self.ring_buffer.extract_aligned(flush);
@@ -1158,11 +1210,11 @@ impl AudioPipeline {
             let Some((mic, system)) = window else { break; };
             #[cfg(target_os = "linux")]
             let timestamp = { let _ = timestamp; (self.ring_buffer.position.unwrap() - mic.len() as u64) as f64 / self.sample_rate as f64 };
-            self.emit_mixed_window(&mic, &system, timestamp);
+            self.emit_mixed_window(&mic, &system, timestamp).await;
         }
     }
 
-    fn emit_mixed_window(&mut self, mic_window: &[f32], sys_window: &[f32], timestamp: f64) {
+    async fn emit_mixed_window(&mut self, mic_window: &[f32], sys_window: &[f32], timestamp: f64) {
         use super::recording_preferences::AudioCaptureMode;
         let mode = self.state.get_capture_mode();
         let mixed_clean = match mode {
@@ -1181,7 +1233,7 @@ impl AudioPipeline {
         let paused = self.state.is_paused();
         let pause_flushed = self.segment_cutter.set_paused(paused);
         if !pause_flushed.is_empty() {
-            self.dispatch_segment_items(pause_flushed);
+            self.dispatch_segment_items(pause_flushed).await;
         }
 
         if !paused {
@@ -1220,7 +1272,7 @@ impl AudioPipeline {
                 let mic_slice = mic_frames.as_deref().unwrap_or(&silent_frames);
                 let sys_slice = sys_frames.as_deref().unwrap_or(&silent_frames);
                 let items = self.segment_cutter.push_frames(mic_slice, sys_slice);
-                self.dispatch_segment_items(items);
+                self.dispatch_segment_items(items).await;
             }
         }
 
@@ -1239,9 +1291,9 @@ impl AudioPipeline {
         }
     }
 
-    fn flush_remaining_audio(&mut self) -> Result<()> {
+    async fn flush_remaining_audio(&mut self) -> Result<()> {
         #[cfg(target_os = "linux")]
-        self.mix_ready(true, 0.0);
+        self.mix_ready(true, 0.0).await;
 
         use super::recording_preferences::AudioCaptureMode;
         let mode = self.state.get_capture_mode();
@@ -1270,12 +1322,12 @@ impl AudioPipeline {
             };
             if !mic_rem.is_empty() || !sys_rem.is_empty() {
                 let items = self.segment_cutter.push_frames(&mic_rem, &sys_rem);
-                self.dispatch_segment_items(items);
+                self.dispatch_segment_items(items).await;
             }
         }
 
         let final_items = self.segment_cutter.flush();
-        self.dispatch_segment_items(final_items);
+        self.dispatch_segment_items(final_items).await;
         Ok(())
     }
 
@@ -1288,9 +1340,9 @@ impl AudioPipeline {
             stats.duration_sum_ms / stats.emitted as f64
         };
         if final_summary {
-            info!("Audio pipeline summary; emitted={}, short={}, vad_process_invalid_data_failures={}, vad_process_inference_failures={}, vad_flush_invalid_data_failures={}, vad_flush_inference_failures={}, send_failures={}, mic_dropped_samples={}, system_dropped_samples={}, segment_min_ms={:.1}, segment_mean_ms={:.1}, segment_max_ms={:.1}", stats.emitted, stats.short, stats.vad_process_invalid_data_failures, stats.vad_process_inference_failures, stats.vad_flush_invalid_data_failures, stats.vad_flush_inference_failures, stats.send_failures, mic_dropped, system_dropped, stats.duration_min_ms.unwrap_or(0.0), mean_duration_ms, stats.duration_max_ms);
-        } else if stats.vad_process_invalid_data_failures > 0 || stats.vad_process_inference_failures > 0 || stats.vad_flush_invalid_data_failures > 0 || stats.vad_flush_inference_failures > 0 || stats.send_failures > 0 || mic_dropped > 0 || system_dropped > 0 {
-            warn!("Audio pipeline summary; emitted={}, short={}, vad_process_invalid_data_failures={}, vad_process_inference_failures={}, vad_flush_invalid_data_failures={}, vad_flush_inference_failures={}, send_failures={}, mic_dropped_samples={}, system_dropped_samples={}", stats.emitted, stats.short, stats.vad_process_invalid_data_failures, stats.vad_process_inference_failures, stats.vad_flush_invalid_data_failures, stats.vad_flush_inference_failures, stats.send_failures, mic_dropped, system_dropped);
+            info!("Audio pipeline summary; emitted={}, short={}, dropped_partials={}, vad_process_invalid_data_failures={}, vad_process_inference_failures={}, vad_flush_invalid_data_failures={}, vad_flush_inference_failures={}, send_failures={}, mic_dropped_samples={}, system_dropped_samples={}, segment_min_ms={:.1}, segment_mean_ms={:.1}, segment_max_ms={:.1}", stats.emitted, stats.short, stats.dropped_partials, stats.vad_process_invalid_data_failures, stats.vad_process_inference_failures, stats.vad_flush_invalid_data_failures, stats.vad_flush_inference_failures, stats.send_failures, mic_dropped, system_dropped, stats.duration_min_ms.unwrap_or(0.0), mean_duration_ms, stats.duration_max_ms);
+        } else if stats.dropped_partials > 0 || stats.vad_process_invalid_data_failures > 0 || stats.vad_process_inference_failures > 0 || stats.vad_flush_invalid_data_failures > 0 || stats.vad_flush_inference_failures > 0 || stats.send_failures > 0 || mic_dropped > 0 || system_dropped > 0 {
+            warn!("Audio pipeline summary; emitted={}, short={}, dropped_partials={}, vad_process_invalid_data_failures={}, vad_process_inference_failures={}, vad_flush_invalid_data_failures={}, vad_flush_inference_failures={}, send_failures={}, mic_dropped_samples={}, system_dropped_samples={}", stats.emitted, stats.short, stats.dropped_partials, stats.vad_process_invalid_data_failures, stats.vad_process_inference_failures, stats.vad_flush_invalid_data_failures, stats.vad_flush_inference_failures, stats.send_failures, mic_dropped, system_dropped);
         } else {
             debug!("Audio pipeline summary; emitted={}, short={}, segment_min_ms={:.1}, segment_mean_ms={:.1}, segment_max_ms={:.1}", stats.emitted, stats.short, stats.duration_min_ms.unwrap_or(0.0), mean_duration_ms, stats.duration_max_ms);
         }
@@ -1317,7 +1369,7 @@ impl AudioPipelineManager {
     pub fn start(
         &mut self,
         state: Arc<RecordingState>,
-        transcription_sender: mpsc::UnboundedSender<SegmentWorkItem>,
+        transcription_sender: mpsc::Sender<SegmentWorkItem>,
         target_chunk_duration_ms: u32,
         sample_rate: u32,
         recording_sender: Option<mpsc::UnboundedSender<AudioChunk>>,
@@ -1535,7 +1587,7 @@ mod tests {
     async fn pipeline_manager_flushes_queued_audio_and_stops_idempotently() {
         let state = RecordingState::new();
         state.set_capture_mode(AudioCaptureMode::Mic);
-        let (transcript_tx, mut transcript_rx) = mpsc::unbounded_channel();
+        let (transcript_tx, mut transcript_rx) = mpsc::channel(128);
         let (recording_tx, mut recording_rx) = mpsc::unbounded_channel();
         let mut manager = AudioPipelineManager::new();
 
@@ -1593,7 +1645,7 @@ mod tests {
 
         let state = RecordingState::new();
         state.set_capture_mode(AudioCaptureMode::Mic);
-        let (transcript_tx, mut transcript_rx) = mpsc::unbounded_channel();
+        let (transcript_tx, mut transcript_rx) = mpsc::channel(128);
         let mut manager = AudioPipelineManager::new();
         manager
             .start(

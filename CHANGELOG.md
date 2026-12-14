@@ -5,11 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.32] - 2026-12-12
+## [0.1.34] - 2026-12-14
+
+### Added
+- Live recording now shows timestamped partial-word previews in their audio-time position, then replaces each preview in place with its finalized sentence.
+- Transcription tests now replay paced synthesized speech through the live segmentation and worker path, checking final-segment count, timing, and word error rate against single-pass transcription.
+
+### Improved
+- Whisper and Parakeet inference runs on Tokio's blocking pool so CPU-heavy decoding does not stall asynchronous audio and UI-related tasks.
+- Live audio segmentation keeps partial previews bounded while preserving the complete audio window for final transcription; bounded queues drop stale partial work under pressure while retaining final work.
 
 ### Fixed
-- Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.
-- Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.
+- Stopping a recording no longer loses final transcript segments while the recording manager is shutting down. Final segments persist through a shared session handle and merge by segment ID or nonzero sequence ID.
+- Out-of-order partial results cannot replace newer previews or reopen finalized sentences, and transcript rows remain ordered by audio time.
+- Fixed Google Calendar sign-in by passing the matching generated Google Desktop client secret in code-exchange and refresh requests while retaining PKCE and state validation. Desktop clients are public; their generated value is extractable and is not confidential.
+- Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed.
 
 ## [0.1.33] - 2026-12-13
 
@@ -20,12 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Improved
 - Recording shows a timestamped live draft as partial words arrive, then replaces that draft with the finalized sentence for the same segment.
 
-## [Unreleased]
+## [0.1.32] - 2026-12-12
 
 ### Fixed
-- Google Calendar sign-in now includes the configured Google Desktop client's generated secret in token exchange and refresh requests when present, while keeping PKCE and OAuth state validation enabled.
-- Release builds now preflight both Google Desktop client values so a secret-requiring client cannot ship in a secretless build.
-- Updated the pinned LGPL FFmpeg 8.1.4 archives for Windows and Linux after the previous upstream assets were removed.
+- Restored Google Desktop OAuth client-secret configuration from local `.env` and GitHub Actions; Google code exchange and refresh requests now send the matching client secret while retaining PKCE and OAuth state validation.
+- Release preflight now requires the Google Desktop client ID and matching client secret, preventing a release build that cannot complete Google Calendar sign-in.
 
 ## [0.1.31] - 2026-12-11
 

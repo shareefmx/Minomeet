@@ -41,13 +41,15 @@
 <p align="center">
   <a href="https://api.reuse.software/info/github.com/shareefmx/Minomeet"><img src="https://api.reuse.software/badge/github.com/shareefmx/Minomeet" height="20" alt="REUSE status" /></a>
   &nbsp;
-  <a href="https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet"><img src="https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard" height="20" alt="OpenSSF Scorecard" /></a>
-  &nbsp;
-  <a href="https://www.bestpractices.dev/en/projects/17654/gold"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices Gold" /></a>
+  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://img.shields.io/badge/Rust-Cargo%20Audit-DEA584?logo=rust&logoColor=white" height="20" alt="Rust dependency audit configured in CI" /></a>
   &nbsp;
   <a href="https://www.bestpractices.dev/en/projects/17654/passing"><img src="https://badgen.net/badge/OpenSSF%20Passing/100%25%20Passed/green" height="20" alt="OpenSSF Passing self-assessment" /></a>
   &nbsp;
   <a href="https://www.bestpractices.dev/en/projects/17654/silver"><img src="https://badgen.net/badge/OpenSSF%20Silver/Historical%20snapshot/64748b" height="20" alt="OpenSSF Silver historical self-assessment snapshot" /></a>
+  &nbsp;
+  <a href="https://www.bestpractices.dev/en/projects/17654/gold"><img src="https://www.bestpractices.dev/projects/17654/badge" height="20" alt="OpenSSF Best Practices Gold" /></a>
+  &nbsp;
+  <a href="https://scorecard.dev/viewer/?uri=github.com/shareefmx/Minomeet"><img src="https://img.shields.io/ossf-scorecard/github.com/shareefmx/Minomeet?label=openssf%20scorecard" height="20" alt="OpenSSF Scorecard" /></a>
   &nbsp;
   <a href="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml"><img src="https://github.com/shareefmx/Minomeet/actions/workflows/ci.yml/badge.svg?branch=main" height="20" alt="CI build and tests" /></a>
   &nbsp;
@@ -62,8 +64,6 @@
   <a href="docs/SECURITY_AND_TRUST.md"><img src="https://badgen.net/badge/Release%20workflow/SPDX%20%2B%20CycloneDX/312E81" height="20" alt="Release workflow SPDX and CycloneDX SBOMs; verify current release assets" /></a>
   &nbsp;
   <a href="https://app.codecov.io/gh/shareefmx/Minomeet"><img src="https://codecov.io/gh/shareefmx/Minomeet/graph/badge.svg" height="20" alt="Codecov" /></a>
-  &nbsp;
-  <a href="https://github.com/shareefmx/Minomeet/actions/workflows/security.yml"><img src="https://img.shields.io/badge/Rust-Cargo%20Audit-DEA584?logo=rust&logoColor=white" height="20" alt="Cargo Audit configured in CI" /></a>
 </p>
 
 <p align="center">

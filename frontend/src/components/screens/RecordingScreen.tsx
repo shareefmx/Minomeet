@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 // SPDX-License-Identifier: MIT
 
-import { getErrorMessage, isAbortError } from '@/utils/errors';
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { getErrorMessage } from '@/utils/errors';
+import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { useMeeting } from '../../context/MeetingContext';
 import {
   Copy,
@@ -18,6 +19,8 @@ import {
 } from 'lucide-react';
 import { exportService } from '../../services/export';
 import { speechService } from '../../services/speech';
+import { TranscriptLine } from '../../types/meeting';
+import { mergeFinalAndPartialLines } from '../../utils/liveTranscriptReducer';
 import { LiveTranscriptPreview } from '../LiveTranscriptPreview';
 import {
   coerceSelectableDirection,
@@ -26,12 +29,54 @@ import {
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 48;
 
+export interface LiveTranscriptRowProps {
+  line: TranscriptLine;
+  onRenderCount?: (segmentId: string) => void;
+}
+
+export const LiveTranscriptRow = React.memo<LiveTranscriptRowProps>(
+  ({ line, onRenderCount }) => {
+    onRenderCount?.(line.id);
+    const isPartial = Boolean(line.isPartial);
+    return (
+      <div
+        data-segment-id={line.id}
+        data-segment-status={isPartial ? 'partial' : 'final'}
+        className="flex items-start gap-3 text-[14.5px] leading-relaxed py-1 min-h-[28px]"
+      >
+        <span className="text-xs text-[#9aa2af] font-mono tabular-nums select-none pt-0.5 min-w-[48px]">
+          [{line.time}]
+        </span>
+        <div className="flex-1 min-w-0">
+          <span className={isPartial ? 'text-[#6b7280]' : 'text-[#1f2937]'}>
+            {line.text}
+            {isPartial && (
+              <span
+                aria-hidden="true"
+                data-testid="live-caret"
+                className="inline-block w-[2px] h-[1em] align-text-bottom ml-0.5 bg-[#9ca3af] animate-pulse"
+              />
+            )}
+          </span>
+        </div>
+      </div>
+    );
+  },
+  (prev, next) =>
+    prev.line.id === next.line.id &&
+    prev.line.time === next.line.time &&
+    prev.line.text === next.line.text &&
+    Boolean(prev.line.isPartial) === Boolean(next.line.isPartial)
+);
+LiveTranscriptRow.displayName = 'LiveTranscriptRow';
+
 export const RecordingScreen: React.FC = () => {
   const {
     recordingTimer,
     liveTranscript,
     interimTranscript,
     interimLine,
+    interimLines,
     stopRecording,
     cancelRecording,
     showToast,
@@ -46,11 +91,48 @@ export const RecordingScreen: React.FC = () => {
     switchInterpreterDirection,
   } = useMeeting();
 
-  const [isPaused, setIsPaused] = useState(false);
+  const [isPaused, setIsPaused] = useState(() => speechService.getIsPaused());
   const [interpreterViewMode, setInterpreterViewMode] = useState<'both' | 'original' | 'translated'>('both');
   const [showBetaInfoPopover, setShowBetaInfoPopover] = useState(false);
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setIsPaused(speechService.getIsPaused());
+    if (
+      typeof window === 'undefined' ||
+      (!('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window))
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let unlistenPaused: (() => void) | null = null;
+    let unlistenResumed: (() => void) | null = null;
+    Promise.all([
+      listen('recording-paused', () => setIsPaused(true)),
+      listen('recording-resumed', () => setIsPaused(false)),
+    ])
+      .then(([u1, u2]) => {
+        if (cancelled) {
+          u1();
+          u2();
+        } else {
+          unlistenPaused = u1;
+          unlistenResumed = u2;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      unlistenPaused?.();
+      unlistenResumed?.();
+    };
+  }, []);
+
+  const displayLines = useMemo(
+    () => mergeFinalAndPartialLines(liveTranscript, interimLines),
+    [liveTranscript, interimLines]
+  );
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -70,7 +152,7 @@ export const RecordingScreen: React.FC = () => {
     if (autoScrollEnabled && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [liveTranscript, interimTranscript, interimLine, autoScrollEnabled]);
+  }, [displayLines, interimTranscript, interimLine, autoScrollEnabled]);
 
   const formatTimer = (seconds: number) => {
     const m = String(Math.floor(seconds / 60)).padStart(2, '0');
@@ -378,7 +460,7 @@ export const RecordingScreen: React.FC = () => {
               />
             </>
           )
-        ) : liveTranscript.length === 0 && !interimLine && !interimTranscript ? (
+        ) : displayLines.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center py-20">
             <div className="flex items-center gap-2 text-sm text-[#9aa2af] font-medium animate-pulse">
               <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6] animate-ping" />
@@ -389,47 +471,16 @@ export const RecordingScreen: React.FC = () => {
             </p>
           </div>
         ) : (
-          <>
-            {liveTranscript.map((line, idx) => (
-              <div
-                key={line.id || idx}
-                data-segment-id={line.id}
-                className="flex items-start gap-3 text-[14.5px] leading-relaxed group py-1"
-              >
-                <span className="text-xs text-[#9aa2af] font-mono tabular-nums select-none pt-0.5 min-w-[48px]">
-                  [{line.time}]
-                </span>
-                <div className="flex-1 min-w-0">
-                  {line.speaker &&
-                    !['you', 'remote', 'audio', 'speaker', 'unknown'].includes(
-                      line.speaker.trim().toLowerCase()
-                    ) && (
-                      <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded mr-1.5 ${getSpeakerBadgeStyle(
-                          line.speaker
-                        )}`}
-                      >
-                        {line.speaker}
-                      </span>
-                    )}
-                  <span
-                    contentEditable
-                    suppressContentEditableWarning
-                    className="text-[#1f2937] hover:bg-yellow-50/70 p-0.5 rounded transition"
-                  >
-                    {line.text}
-                  </span>
-                </div>
-              </div>
+          <div data-testid="live-transcript-list">
+            {displayLines.map((line) => (
+              <LiveTranscriptRow key={line.id} line={line} />
             ))}
-
-            <LiveTranscriptPreview segment={interimLine} fallbackText={interimTranscript} />
-          </>
+          </div>
         )}
 
         {!isInterpreterActive &&
           !isPaused &&
-          (liveTranscript.length > 0 || Boolean(interimLine) || Boolean(interimTranscript)) && (
+          displayLines.length > 0 && (
             <div className="flex items-center gap-2 text-xs text-[#9aa2af] pt-2 font-medium">
               <span className="w-2 h-2 rounded-full bg-[#10b981] animate-pulse-dot" />
               <span>Live transcription active…</span>
@@ -439,7 +490,7 @@ export const RecordingScreen: React.FC = () => {
 
       {!isInterpreterActive &&
         !autoScrollEnabled &&
-        (liveTranscript.length > 0 || Boolean(interimLine) || Boolean(interimTranscript)) && (
+        displayLines.length > 0 && (
           <button
             type="button"
             onClick={jumpToLatest}

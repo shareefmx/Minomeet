@@ -159,7 +159,13 @@ pub async fn start_oauth_listener(
     expected_state: String,
     cancel_rx: oneshot::Receiver<()>,
     provider: &str,
-) -> Result<(u16, tokio::task::JoinHandle<Result<PendingOAuthCallback, String>>), String> {
+) -> Result<
+    (
+        u16,
+        tokio::task::JoinHandle<Result<PendingOAuthCallback, String>>,
+    ),
+    String,
+> {
     let ipv4_listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("Failed to bind loopback TCP listener on 127.0.0.1: {}", e))?;
@@ -305,4 +311,80 @@ pub async fn start_oauth_listener(
     });
 
     Ok((port, handle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+
+    async fn pending_callback_pair() -> (TcpStream, PendingOAuthCallback) {
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let (port, callback_task) =
+            start_oauth_listener("expected-state".to_string(), cancel_rx, "google")
+                .await
+                .unwrap();
+        let mut browser = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        browser
+            .write_all(
+                b"GET /?code=authorization-code&state=expected-state HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let callback = callback_task.await.unwrap().unwrap();
+        (browser, callback)
+    }
+
+    async fn read_until(browser: &mut TcpStream, response: &mut Vec<u8>, marker: &str) {
+        let mut chunk = [0_u8; 2048];
+        tokio::time::timeout(tokio::time::Duration::from_secs(5), async {
+            loop {
+                let read = browser.read(&mut chunk).await?;
+                if read == 0 {
+                    break;
+                }
+                response.extend_from_slice(&chunk[..read]);
+                if String::from_utf8_lossy(response).contains(marker) {
+                    break;
+                }
+            }
+            Ok::<(), std::io::Error>(())
+        })
+        .await
+        .expect("browser callback response timed out")
+        .expect("failed to read browser callback response");
+    }
+
+    #[tokio::test]
+    async fn browser_callback_stays_pending_until_failed_exchange_is_reported() {
+        let (mut browser, mut callback) = pending_callback_pair().await;
+        let mut response = Vec::new();
+        read_until(&mut browser, &mut response, "Completing sign-in").await;
+
+        let pending_page = String::from_utf8_lossy(&response);
+        assert!(pending_page.contains("data-auth-status=\"pending\""));
+        assert!(!pending_page.contains("Signed in to Minomeet"));
+
+        callback.finish_failure().await.unwrap();
+        read_until(&mut browser, &mut response, "Sign-in was not completed").await;
+        let failed_page = String::from_utf8_lossy(&response);
+        assert!(failed_page.contains("authStatus='failure'"));
+        assert!(failed_page.contains("Sign-in was not completed"));
+        assert!(!failed_page.contains("Signed in to Minomeet"));
+    }
+
+    #[tokio::test]
+    async fn browser_callback_reports_success_only_when_app_finishes_verification() {
+        let (mut browser, mut callback) = pending_callback_pair().await;
+        let mut response = Vec::new();
+        read_until(&mut browser, &mut response, "Completing sign-in").await;
+        assert!(!String::from_utf8_lossy(&response).contains("Signed in to Minomeet"));
+
+        callback.finish_success().await.unwrap();
+        read_until(&mut browser, &mut response, "Signed in to Minomeet").await;
+        let finished_page = String::from_utf8_lossy(&response);
+        assert!(finished_page.contains("authStatus='success'"));
+        assert!(finished_page.contains("verified and saved"));
+    }
 }
