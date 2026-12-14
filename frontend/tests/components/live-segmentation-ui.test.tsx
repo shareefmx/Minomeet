@@ -195,6 +195,44 @@ describe('STAGE 2: Live Transcription UI & Reducer', () => {
     ]);
   });
 
+  it('orders equal-time live rows deterministically and removes a tail that was merged into the next final', () => {
+    const tiedRows = mergeFinalAndPartialLines(
+      [{ id: 'final-z', time: '00:05', speaker: '', text: 'Final row', startMs: 5_000, sequenceId: 5 }],
+      [
+        { segmentId: 'draft-b', sequenceId: 5, startMs: 5_000, time: '00:05', text: 'Second draft' },
+        { segmentId: 'draft-a', sequenceId: 5, startMs: 5_000, time: '00:05', text: 'First draft' },
+      ]
+    );
+    expect(tiedRows.map((line) => line.id)).toEqual(['draft-a', 'draft-b', 'final-z']);
+
+    let state = createInitialLiveTranscriptState();
+    state = reduceSegmentFinal(state, {
+      segmentId: 'tail', sequenceId: 5, startMs: 5_000, endMs: 6_000, text: 'A short tail',
+    });
+    state = reduceSegmentFinal(state, {
+      segmentId: 'joined', sequenceId: 6, startMs: 5_000, endMs: 7_000,
+      mergedFromSegmentId: 'tail', text: 'A short tail joined to the next sentence.',
+    });
+
+    expect(state.lines.map((line) => line.id)).toEqual(['joined']);
+    expect(state.lines[0].text).toBe('A short tail joined to the next sentence.');
+  });
+
+  it('keeps parallel previews stable when independent sources share a sequence number', () => {
+    let state = createInitialLiveTranscriptState();
+    state = reduceSegmentOpen(state, { segmentId: 'mic-5', sequenceId: 5, source: 'You' });
+    state = reduceSegmentOpen(state, { segmentId: 'remote-5', sequenceId: 5, source: 'Remote' });
+    state = reduceSegmentPartial(state, {
+      segmentId: 'mic-5', sequenceId: 5, source: 'You', startMs: 5_000, text: 'Mic preview',
+    });
+    state = reduceSegmentPartial(state, {
+      segmentId: 'remote-5', sequenceId: 5, source: 'Remote', startMs: 5_000, text: 'Remote preview',
+    });
+
+    expect(state.partial?.segmentId).toBe('remote-5');
+    expect(getActivePartials(state).map((partial) => partial.source)).toEqual(['You', 'Remote']);
+  });
+
   it('RecordingScreen implements pauseable auto-scroll, Jump to latest, and no internal Mic/Remote tag clutter', () => {
     const recPath = resolve(__dirname, '../../src/components/screens/RecordingScreen.tsx');
     const content = readFileSync(recPath, 'utf8');
