@@ -7,7 +7,8 @@ use log::{debug, info, warn};
 use realfft::num_complex::{Complex32, ComplexFloat};
 use realfft::RealFftPlanner;
 use rubato::{
-    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+    audioadapter_buffers::direct::InterleavedSlice, Async, FixedAsync, Resampler,
+    SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -633,27 +634,30 @@ pub fn resample(input: &[f32], from_sample_rate: u32, to_sample_rate: u32) -> Re
 
     let params = SincInterpolationParameters {
         sinc_len,
-        f_cutoff: 0.95,                      // Preserve most of the frequency content
+        f_cutoff: Some(0.95),                // Preserve most of the frequency content
         interpolation: interpolation_type,
         oversampling_factor: oversampling,
         window: WindowFunction::BlackmanHarris2,  // Best window for audio
     };
 
-    let mut resampler = SincFixedIn::<f32>::new(
+    let mut resampler = Async::<f32>::new_sinc(
         ratio,
         2.0,  // Maximum relative deviation
-        params,
+        &params,
         input.len(),
         1,    // Mono
+        FixedAsync::Input,
     )?;
 
-    let waves_in = vec![input.to_vec()];
-    let waves_out = resampler.process(&waves_in, None)?;
+    let waves_in = InterleavedSlice::new(input, 1, input.len())?;
+    let waves_out = resampler
+        .process_all(&waves_in, input.len(), None)?
+        .take_data();
 
     debug!("Resampling complete: {} samples → {} samples",
-           input.len(), waves_out[0].len());
+           input.len(), waves_out.len());
 
-    Ok(waves_out.into_iter().next().unwrap())
+    Ok(waves_out)
 }
 
 // Alias for compatibility with existing code
@@ -994,6 +998,9 @@ mod tests {
         ] {
             let result = resample(&input, from_rate, to_rate).unwrap();
             assert!(!result.is_empty());
+            let expected_len =
+                (input.len() as f64 * to_rate as f64 / from_rate as f64).ceil() as usize;
+            assert!(result.len().abs_diff(expected_len) <= 1);
             assert!(result.iter().all(|sample| sample.is_finite()));
         }
         assert_eq!(resample_audio(&input, 48_000, 0), input);
