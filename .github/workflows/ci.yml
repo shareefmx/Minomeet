@@ -29,7 +29,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Test public Google Desktop OAuth preflight
+        run: python3 scripts/check-google-desktop-client.py --self-test
+
       - name: Verify matching Google Desktop OAuth credentials support PKCE
+        # GitHub withholds Actions secrets from Dependabot pull request workflows.
+        # Keep the offline validation above mandatory; probe Google's endpoint
+        # whenever this run has access to the repository's configured secrets.
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           MINOMEET_GOOGLE_CLIENT_ID: ${{ secrets.MINOMEET_GOOGLE_CLIENT_ID }}
           MINOMEET_GOOGLE_CLIENT_SECRET: ${{ secrets.MINOMEET_GOOGLE_CLIENT_SECRET }}
