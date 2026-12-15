@@ -19,6 +19,7 @@ This documentation describes the desktop repository from its source, migrations,
 
 - [Installation and update guide](INSTALLATION.md), [troubleshooting](TROUBLESHOOTING.md), and [release verification](RELEASE_VERIFICATION.md)
 - [Security and trust snapshot](SECURITY_AND_TRUST.md), [quality report](QUALITY_REPORT.md), and [test coverage](TEST_COVERAGE.md)
+- [Centralized lifecycle & CI/CD activity tracker](../tracking/README.md) ([`tracking-data` branch](https://github.com/shareefmx/Minomeet/tree/tracking-data/tracking))
 - [Coverage check](COVERAGE_CHECK.md)
 - [Standalone Mermaid diagrams](diagrams/)
 - [Architecture decision records](adr/)

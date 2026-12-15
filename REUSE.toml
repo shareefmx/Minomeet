@@ -47,6 +47,7 @@ path = [
   "**/*.backup",
   ".github/workflows/*.txt",
   ".gitignore",
+  ".gitleaksignore",
   ".editorconfig",
   ".gitattributes",
   ".env.example",
@@ -80,6 +81,10 @@ path = [
   "frontend/src-tauri/icons/**",
   "tests/fixtures/**",
   "frontend/src-tauri/tests/fixtures/**",
+  "tracking/csv/**",
+  "tracking/Minomeet_Master_Activity_Tracker.xlsx",
+  "tracking/requirements.txt",
+  "tracking/tests/fixtures/**",
 ]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Muhammed Shareef (shareefmx) and Minomeet contributors"
