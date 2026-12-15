@@ -1,0 +1,2 @@
+# False positive on public branch metadata (`shareefmx/fix/google-client-secret-20261212`) adjacent to CSV version text in historical tracking-data seed commit
+631cce210b35cd4c6742aaf30159a687a014bc6d:tracking/csv/master_activity_log.csv:generic-api-key:3609

@@ -47,6 +47,7 @@ path = [
   "**/*.backup",
   ".github/workflows/*.txt",
   ".gitignore",
+  ".gitleaksignore",
   ".editorconfig",
   ".gitattributes",
   ".env.example",

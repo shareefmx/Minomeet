@@ -254,7 +254,7 @@ def _synthesize_master_activity_log(datasets: dict[str, list[dict[str, Any]]], s
                 category="VERSION",
                 ev_type=v["release_type"],
                 title=f"Version {v['version']}: {v['highlights']}",
-                desc=f"previous={v['previous_version']}; consistent={v['version_consistent']}",
+                desc=f"Baseline prior={v['previous_version']}; consistent={v['version_consistent']}",
                 status=v["status"],
                 version=v["version"],
                 commit_sha=v["commit_sha"],
