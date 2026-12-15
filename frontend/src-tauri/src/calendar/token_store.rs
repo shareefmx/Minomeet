@@ -202,7 +202,8 @@ impl EncryptedFileTokenStore {
                     version, alg
                 )));
             }
-            let nonce = Nonce::from_slice(&blob[V2_HEADER_LEN..V2_HEADER_LEN + 12]);
+            let nonce = &Nonce::try_from(&blob[V2_HEADER_LEN..V2_HEADER_LEN + 12])
+                .map_err(|e| TokenStoreError::Encryption(format!("Invalid nonce length: {}", e)))?;
             let ciphertext = &blob[V2_HEADER_LEN + 12..];
             let pt = cipher
                 .decrypt(nonce, ciphertext)
@@ -216,7 +217,8 @@ impl EncryptedFileTokenStore {
                 "Encrypted tokens file is corrupted (less than 12 bytes)".to_string(),
             ));
         }
-        let nonce = Nonce::from_slice(&blob[..12]);
+        let nonce = &Nonce::try_from(&blob[..12])
+            .map_err(|e| TokenStoreError::Encryption(format!("Invalid nonce length: {}", e)))?;
         let ciphertext = &blob[12..];
         let pt = cipher
             .decrypt(nonce, ciphertext)
@@ -304,7 +306,8 @@ impl EncryptedFileTokenStore {
 
         let mut nonce_bytes = [0u8; 12];
         OsRng.fill_bytes(&mut nonce_bytes);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = &Nonce::try_from(&nonce_bytes[..])
+            .map_err(|e| TokenStoreError::Encryption(format!("Invalid nonce length: {}", e)))?;
 
         let ciphertext = cipher
             .encrypt(nonce, serialized.as_ref())
@@ -1216,7 +1219,8 @@ pub mod tests {
         );
         let serialized = serde_json::to_vec(&map).unwrap();
         let nonce_bytes = [7u8; 12];
-        let ct = cipher.encrypt(Nonce::from_slice(&nonce_bytes), serialized.as_ref()).unwrap();
+        let nonce = &Nonce::try_from(&nonce_bytes[..]).expect("nonce is exactly 12 bytes");
+        let ct = cipher.encrypt(nonce, serialized.as_ref()).unwrap();
         let mut v1_blob = nonce_bytes.to_vec();
         v1_blob.extend_from_slice(&ct);
         fs::write(store.tokens_file_path(), &v1_blob).unwrap();
