@@ -184,8 +184,11 @@ jobs:
       - name: Check shell script syntax and ShellCheck
         run: |
           bash -n scripts/*.sh frontend/build-gpu.sh
-          sudo apt-get update
-          sudo apt-get install -y shellcheck
+          # GitHub's hosted Ubuntu image includes ShellCheck; install it only when absent.
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
           shellcheck -S warning scripts/*.sh frontend/build-gpu.sh
 
       - name: Verify SBOM generator output
@@ -262,7 +265,7 @@ jobs:
           node-version: "20"
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: cargo-llvm-cov
 
