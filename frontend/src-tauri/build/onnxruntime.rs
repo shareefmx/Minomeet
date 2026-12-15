@@ -326,7 +326,7 @@ fn verify_file(
         hasher.update(&buffer[..read]);
     }
 
-    let actual_sha256 = format!("{:x}", hasher.finalize());
+    let actual_sha256 = encode_hex(&hasher.finalize());
     if actual_sha256 != expected_sha256 {
         return Err(format!(
             "{name} has SHA-256 {actual_sha256}, expected {expected_sha256}"
@@ -334,4 +334,20 @@ fn verify_file(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    encode_hex(&digest)
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        encoded.push(char::from(HEX[(byte >> 4) as usize]));
+        encoded.push(char::from(HEX[(byte & 0x0f) as usize]));
+    }
+    encoded
 }
