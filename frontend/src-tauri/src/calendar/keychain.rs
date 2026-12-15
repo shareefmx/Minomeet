@@ -169,7 +169,8 @@ fn save_to_encrypted_file_fallback(account: &str, payload: &str) -> Result<(), S
     if enc_path.exists() {
         if let Ok(encrypted_blob) = fs::read(&enc_path) {
             if encrypted_blob.len() > 12 {
-                let nonce = Nonce::from_slice(&encrypted_blob[..12]);
+                let nonce = &Nonce::try_from(&encrypted_blob[..12])
+                    .expect("nonce slice is exactly 12 bytes");
                 if let Ok(mut plaintext) = cipher.decrypt(nonce, &encrypted_blob[12..]) {
                     if let Ok(existing_map) = serde_json::from_slice::<HashMap<String, String>>(&plaintext) {
                         map = existing_map;
@@ -185,7 +186,7 @@ fn save_to_encrypted_file_fallback(account: &str, payload: &str) -> Result<(), S
 
     let mut nonce_bytes = [0u8; 12];
     OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = &Nonce::try_from(&nonce_bytes[..]).map_err(|e| e.to_string())?;
 
     let ciphertext = cipher.encrypt(nonce, serialized.as_ref()).map_err(|e| e.to_string())?;
     serialized.zeroize();
@@ -227,7 +228,7 @@ fn get_from_encrypted_file_fallback(account: &str) -> Option<String> {
         return None;
     }
 
-    let nonce = Nonce::from_slice(&encrypted_blob[..12]);
+    let nonce = &Nonce::try_from(&encrypted_blob[..12]).ok()?;
     let mut plaintext = cipher.decrypt(nonce, &encrypted_blob[12..]).ok()?;
     let map: HashMap<String, String> = serde_json::from_slice(&plaintext).ok()?;
     plaintext.zeroize();
@@ -254,7 +255,8 @@ fn delete_from_encrypted_file_fallback(account: &str) -> Result<(), String> {
         return Ok(());
     }
 
-    let nonce = Nonce::from_slice(&encrypted_blob[..12]);
+    let nonce = &Nonce::try_from(&encrypted_blob[..12])
+        .map_err(|e| e.to_string())?;
     let mut plaintext = match cipher.decrypt(nonce, &encrypted_blob[12..]) {
         Ok(p) => p,
         Err(_) => return Ok(()),
@@ -266,7 +268,7 @@ fn delete_from_encrypted_file_fallback(account: &str) -> Result<(), String> {
     let mut serialized = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
     let mut nonce_bytes = [0u8; 12];
     OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = &Nonce::try_from(&nonce_bytes[..]).map_err(|e| e.to_string())?;
     let ciphertext = cipher.encrypt(nonce, serialized.as_ref()).map_err(|e| e.to_string())?;
     serialized.zeroize();
 

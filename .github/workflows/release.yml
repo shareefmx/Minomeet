@@ -412,7 +412,7 @@ jobs:
           fi
 
       - name: Install Sigstore Cosign
-        uses: sigstore/cosign-installer@c56c2d3e59e4281cc41dea2217323ba5694b171e # v3.8.0
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign & verify SHA256SUMS.txt with keyless Sigstore Cosign (OIDC)
         run: |

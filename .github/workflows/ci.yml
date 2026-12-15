@@ -184,8 +184,11 @@ jobs:
       - name: Check shell script syntax and ShellCheck
         run: |
           bash -n scripts/*.sh frontend/build-gpu.sh
-          sudo apt-get update
-          sudo apt-get install -y shellcheck
+          # GitHub's hosted Ubuntu image includes ShellCheck; install it only when absent.
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
           shellcheck -S warning scripts/*.sh frontend/build-gpu.sh
 
       - name: Verify SBOM generator output
