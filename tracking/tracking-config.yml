@@ -1,0 +1,233 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
+project:
+  name: "Minomeet AI"
+  repository: "shareefmx/Minomeet"
+  website_repository: "shareefmx/minomeet-website"
+  website_url: "https://minomeet.in"
+  default_branch: "main"
+  data_branch: "tracking-data"
+  conceptual_baseline_version: "v0.0.0"
+  openssf_best_practices_id: 17654
+  sonar_project_key: "shareefmx_Minomeet"
+  timezone_primary: "UTC"
+  timezone_display: "Asia/Kolkata"
+
+brand_palette:
+  primary_background: "0B0F19"
+  primary_indigo: "312E81"
+  accent_indigo: "4F46E5"
+  accent_violet: "7C3AED"
+  highlight_yellow: "FACC15"
+  worksheet_background: "FFFFFF"
+  secondary_background: "F8FAFC"
+  border_muted: "E2E8F0"
+  text_dark: "0F172A"
+  text_muted: "475569"
+
+status_styles:
+  SUCCESS:
+    bg: "DCFCE7"
+    fg: "166534"
+    meaning: "Operation, test suite, build, or check completed with passing verification."
+  COMPLETED:
+    bg: "D1FAE5"
+    fg: "065F46"
+    meaning: "Activity or workflow reached a finished state without open failure."
+  RESOLVED:
+    bg: "CCFBF1"
+    fg: "115E59"
+    meaning: "Reported bug, finding, or issue has a verified fix or closure."
+  FAILED:
+    bg: "FEE2E2"
+    fg: "991B1B"
+    meaning: "Execution, build, test, or check finished in failure (preserved even across later retries)."
+  ERROR:
+    bg: "FECACA"
+    fg: "7F1D1D"
+    meaning: "Runtime, build, workflow, or synchronization error was captured."
+  CRITICAL:
+    bg: "991B1B"
+    fg: "FFFFFF"
+    meaning: "Critical severity finding or urgent blocker requiring immediate remediation."
+  BUG:
+    bg: "FFEDD5"
+    fg: "9A3412"
+    meaning: "Defect / regression category marker."
+  ISSUE:
+    bg: "FEF3C7"
+    fg: "92400E"
+    meaning: "Tracked repository issue category marker."
+  WARNING:
+    bg: "FEF9C3"
+    fg: "854D0E"
+    meaning: "Partial pass, deprecation notice, version parity mismatch, or degraded metric."
+  IN PROGRESS:
+    bg: "DBEAFE"
+    fg: "1E40AF"
+    meaning: "Actively running CI/CD, release, or open lifecycle item."
+  RETRYING:
+    bg: "E0E7FF"
+    fg: "3730A3"
+    meaning: "Subsequent run attempt (>1) after an earlier failed or interrupted execution."
+  PENDING:
+    bg: "F3E8FF"
+    fg: "6B21A8"
+    meaning: "Draft release, queued run, or item awaiting external verification/prerequisites."
+  BLOCKED:
+    bg: "FCE7F3"
+    fg: "9D174D"
+    meaning: "Progress blocked pending credentials, dependency fix, or external approval."
+  CANCELLED:
+    bg: "E5E7EB"
+    fg: "374151"
+    meaning: "Workflow run or deployment aborted before completion."
+  SKIPPED:
+    bg: "F1F5F9"
+    fg: "64748B"
+    meaning: "Conditional job, step, or check intentionally bypassed."
+  UNKNOWN:
+    bg: "F3F4F6"
+    fg: "4B5563"
+    meaning: "Attribute cannot be determined reliably from accessible evidence."
+  UNAVAILABLE:
+    bg: "F3F4F6"
+    fg: "4B5563"
+    meaning: "Authoritative source data is expired, unconfigured, or inaccessible."
+
+platforms:
+  - id: "macos-arm64"
+    label: "macOS Apple Silicon"
+    os: "macOS"
+    arch: "aarch64"
+    target_triple: "aarch64-apple-darwin"
+    supported: true
+    installer_formats: ["dmg", "app.tar.gz"]
+  - id: "macos-x64"
+    label: "macOS Intel"
+    os: "macOS"
+    arch: "x86_64"
+    target_triple: "x86_64-apple-darwin"
+    supported: true
+    installer_formats: ["dmg", "app.tar.gz"]
+  - id: "windows-x64"
+    label: "Windows x64"
+    os: "Windows"
+    arch: "x86_64"
+    target_triple: "x86_64-pc-windows-msvc"
+    supported: true
+    installer_formats: ["exe", "msi"]
+  - id: "windows-arm64"
+    label: "Windows ARM64"
+    os: "Windows"
+    arch: "aarch64"
+    target_triple: "aarch64-pc-windows-msvc"
+    supported: false
+    installer_formats: []
+  - id: "linux-x64"
+    label: "Linux x64"
+    os: "Linux"
+    arch: "x86_64"
+    target_triple: "x86_64-unknown-linux-gnu"
+    supported: true
+    installer_formats: ["deb", "AppImage"]
+  - id: "linux-arm64"
+    label: "Linux ARM64"
+    os: "Linux"
+    arch: "aarch64"
+    target_triple: "aarch64-unknown-linux-gnu"
+    supported: false
+    installer_formats: []
+  - id: "web"
+    label: "Web / Website"
+    os: "Web"
+    arch: "multi"
+    target_triple: "nextjs-static-site"
+    supported: true
+    installer_formats: ["web-bundle", "install.sh", "install.ps1", "install-linux.sh"]
+
+product_areas:
+  react-frontend: ["frontend/src/app/", "frontend/src/components/", "frontend/src/hooks/", "frontend/src/contexts/"]
+  typescript: [".ts", ".tsx", "tsconfig.json"]
+  tauri-desktop: ["frontend/src-tauri/tauri.conf.json", "frontend/src-tauri/capabilities/", "frontend/src-tauri/src/lib.rs"]
+  rust-backend: ["frontend/src-tauri/src/", "frontend/src-tauri/Cargo.toml"]
+  nodejs-services: ["scripts/", "package.json", "frontend/package.json"]
+  nextjs-website: ["site/", "vercel.json", "minomeet-website"]
+  mic-recording: ["audio/capture/microphone", "audio/devices", "useAudioDevices", "mic"]
+  system-audio: ["audio/capture/system", "audio/capture/core_audio", "screen_capture", "loopback", "system_audio"]
+  live-transcription: ["live_transcript", "audio/pipeline", "segment_cutter", "transcription_worker", "RecordingScreen"]
+  imported-transcription: ["import_audio", "ffmpeg", "audio_import"]
+  whisper: ["whisper_engine", "whisper-rs", "whisper"]
+  parakeet: ["parakeet_engine", "onnxruntime", "parakeet"]
+  ai-summaries: ["summary/", "summary_engine", "Summary", "MOM"]
+  action-items: ["action_items", "action-item", "webhook"]
+  follow-up-emails: ["email", "follow_up", "followup"]
+  ai-translation: ["translate", "translation", "interpreter"]
+  meeting-chat-rag: ["rag", "meeting_chat", "ask_meetings", "embedding", "retrieval"]
+  local-cloud-llm: ["llama-helper", "llama_cpp", "llm", "qwen", "openai", "anthropic", "gemini", "groq", "openrouter"]
+  ollama: ["ollama"]
+  google-calendar: ["calendar", "google_calendar", "outlook"]
+  google-oauth: ["oauth", "pkce", "check-google-desktop-client"]
+  desktop-updater: ["updater", "minisign", "AboutModal", "updateService"]
+  cross-platform-installers: ["install-linux.sh", "install.sh", "install.ps1", "wix", "nsis", "dmg", "appimage", "deb"]
+  website-deployments: ["vercel.json", "validate-site.yml", "site/download", "site/security"]
+  cli-scripts: ["scripts/install", "scripts/verify", "scripts/check"]
+
+workbook:
+  filename: "tracking/Minomeet_Master_Activity_Tracker.xlsx"
+  csv_dir: "tracking/csv"
+  row_limit_per_sheet: 100000
+  sheets_order:
+    - "MASTER DASHBOARD"
+    - "MASTER ACTIVITY LOG"
+    - "VERSION HISTORY"
+    - "GIT COMMITS"
+    - "CODE CHANGES"
+    - "BRANCH HISTORY"
+    - "PULL REQUESTS"
+    - "CI CD WORKFLOWS"
+    - "WORKFLOW JOBS"
+    - "BUILD HISTORY"
+    - "RELEASE HISTORY"
+    - "RELEASE ASSETS"
+    - "TAG HISTORY"
+    - "DEPLOYMENT HISTORY"
+    - "WEBSITE UPDATES"
+    - "BUG TRACKER"
+    - "ISSUE TRACKER"
+    - "ERROR LOG"
+    - "FEATURE HISTORY"
+    - "TEST RESULTS"
+    - "CODE COVERAGE"
+    - "SECURITY AUDIT"
+    - "DEPENDENCY HISTORY"
+    - "COMPLIANCE"
+    - "SIGNING AND UPDATER"
+    - "DOCUMENTATION"
+    - "PERFORMANCE"
+    - "DOWNLOAD STATISTICS"
+    - "AUTOMATION LOG"
+    - "DATA QUALITY"
+    - "CONFIG AND LEGEND"
+
+sync:
+  schedule_profiles:
+    event_driven: "Capture triggering GitHub event immediately"
+    hourly: "Reconcile workflow runs, jobs, PRs, issues, and deployments"
+    daily: "Refresh Codecov, download snapshots, Scorecard, Best Practices, and alerts"
+    weekly: "Full integrity validation and health summary"
+    monthly: "Software lifecycle & reliability audit snapshot"
+  rate_limit_floor: 200
+  max_retries: 4
+  backoff_base_seconds: 2.0
+  max_backoff_seconds: 60.0
+  max_job_fetches_per_incremental_run: 150
+  lock_file: "tracking/.lock"
+  state_file: "tracking/.state/sync_state.json"
+
+security:
+  formula_injection_prefixes: ["=", "+", "-", "@", "\t", "\r"]
+  max_error_message_length: 400
+  redact_email_domains_for_non_public: true
+  allowed_public_noreply_suffix: "@users.noreply.github.com"

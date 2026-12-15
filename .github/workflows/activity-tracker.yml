@@ -1,0 +1,221 @@
+# SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
+# SPDX-License-Identifier: MIT
+
+name: Minomeet Master Activity Tracker
+
+on:
+  workflow_run:
+    workflows:
+      - "Build"
+      - "Build and Test - Linux"
+      - "Build and Test - macOS (Ad-hoc)"
+      - "Build and Test - Windows"
+      - "Build Test"
+      - "CI Quality & Tests"
+      - "CodeQL Static Analysis"
+      - "DCO Check"
+      - "Dynamic Security & Fuzz Testing"
+      - "Release"
+      - "REUSE & SPDX Licensing Compliance"
+      - "Scorecard supply-chain security"
+      - "Security Scanning (Semgrep, Secrets & Dependencies)"
+      - "SonarQube Cloud Analysis"
+    types:
+      - completed
+  push:
+    branches-ignore:
+      - tracking-data
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
+      - ready_for_review
+  issues:
+    types:
+      - opened
+      - edited
+      - closed
+      - reopened
+      - labeled
+  release:
+    types:
+      - created
+      - published
+      - edited
+      - prereleased
+      - released
+  deployment_status: {}
+  schedule:
+    - cron: "15 * * * *"
+    - cron: "0 3 * * *"
+    - cron: "0 4 * * 0"
+    - cron: "0 5 1 * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Synchronization mode"
+        required: true
+        type: choice
+        default: incremental
+        options:
+          - incremental
+          - full
+          - backfill
+      max_job_fetches:
+        description: "Maximum workflow job API fetches in this run"
+        required: true
+        type: string
+        default: "200"
+
+concurrency:
+  group: minomeet-activity-tracker
+  cancel-in-progress: false
+
+permissions: read-all
+
+jobs:
+  validate-tracker:
+    name: Validate Tracker Scripts & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned tracker dependencies
+        run: python3 -m pip install --no-cache-dir -r tracking/requirements.txt
+
+      - name: Run automated tracker test suite
+        run: pytest -v tracking/tests
+
+  sync-and-publish:
+    name: Sync Lifecycle Data & Regenerate Workbook
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Never run write/secrets jobs from untrusted pull_request code; PR metadata is synced via workflow_run and hourly schedule.
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout trusted main code and full git history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          path: repo-main
+
+      - name: Fetch existing tracking-data branch (or prepare orphan worktree)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -C repo-main fetch origin --tags --prune
+          if git -C repo-main ls-remote --exit-code --heads origin tracking-data >/dev/null 2>&1; then
+            git -C repo-main fetch origin tracking-data:refs/remotes/origin/tracking-data
+            git -C repo-main worktree add --track -B tracking-data ../data-branch origin/tracking-data
+          else
+            git -C repo-main worktree add --orphan -b tracking-data ../data-branch
+          fi
+          mkdir -p data-branch/tracking/csv
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned tracker dependencies
+        run: python3 -m pip install --no-cache-dir -r repo-main/tracking/requirements.txt
+
+      - name: Run tracker unit tests on main
+        run: pytest -q repo-main/tracking/tests
+
+      - name: Synchronize canonical CSVs and regenerate master Excel workbook
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          RUN_ID: ${{ github.run_id }}
+          ACTOR: ${{ github.actor }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_MAX_JOBS: ${{ inputs.max_job_fetches }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, sys
+
+          event = os.environ.get("EVENT_NAME", "manual")
+          sched = os.environ.get("SCHEDULE_CRON", "")
+          mode = os.environ.get("INPUT_MODE", "").strip()
+          if not mode:
+              if event == "schedule":
+                  mode = {
+                      "15 * * * *": "hourly",
+                      "0 3 * * *": "daily",
+                      "0 4 * * 0": "weekly",
+                      "0 5 1 * *": "monthly",
+                  }.get(sched, "hourly")
+              else:
+                  mode = "event"
+
+          max_jobs = os.environ.get("INPUT_MAX_JOBS", "").strip() or ("600" if mode in {"full", "backfill", "daily", "weekly", "monthly"} else "150")
+
+          cmd = [
+              sys.executable,
+              "repo-main/tracking/scripts/sync_tracker.py",
+              "--repo", "repo-main",
+              "--data-dir", "data-branch/tracking",
+              "--mode", mode,
+              "--trigger-event", f"{event}:{sched}" if sched else event,
+              "--run-id", os.environ.get("RUN_ID", ""),
+              "--actor", os.environ.get("ACTOR", "github-actions[bot]"),
+              "--max-job-fetches", max_jobs,
+          ]
+          subprocess.check_call(cmd)
+          PY
+
+      - name: Upload Master Activity Tracker workbook artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: minomeet-master-activity-tracker
+          path: |
+            data-branch/tracking/Minomeet_Master_Activity_Tracker.xlsx
+            data-branch/tracking/csv/*.csv
+          retention-days: 90
+
+      - name: Publish updated CSVs and workbook to tracking-data branch (DCO-signed)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          cd data-branch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Stage canonical CSVs first; only commit binary workbook when CSV content or workbook missing changed.
+          git add tracking/csv/
+          csv_changed=0
+          if ! git diff --cached --quiet; then
+            csv_changed=1
+          fi
+          if [ "$csv_changed" -eq 1 ] || ! git ls-files --error-unmatch tracking/Minomeet_Master_Activity_Tracker.xlsx >/dev/null 2>&1; then
+            git add tracking/Minomeet_Master_Activity_Tracker.xlsx
+            git commit -s -m "chore(tracking): sync lifecycle CSVs and workbook (${EVENT_NAME} #${RUN_ID})"
+            git push origin tracking-data
+          else
+            echo "No canonical CSV changes detected; skipping redundant binary workbook commit."
+          fi

@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://minomeet.in/schemas/master_activity_log.schema.json",
+  "title": "Minomeet Master Activity Log Record",
+  "description": "Canonical 51-column schema for tracking/csv/master_activity_log.csv",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "timestamp_utc",
+    "timestamp_ist",
+    "category",
+    "type",
+    "title",
+    "status",
+    "source_system",
+    "data_confidence",
+    "recorded_at",
+    "updated_at"
+  ],
+  "properties": {
+    "event_id": { "type": "string", "minLength": 3, "pattern": "^[a-z0-9][a-z0-9._:-]+$" },
+    "parent_event_id": { "type": "string" },
+    "timestamp_utc": { "type": "string" },
+    "timestamp_ist": { "type": "string" },
+    "version": { "type": "string" },
+    "category": {
+      "type": "string",
+      "enum": [
+        "VERSION", "GIT", "CODE_CHANGE", "BRANCH", "PULL_REQUEST",
+        "CI_CD", "WORKFLOW_JOB", "BUILD", "RELEASE", "RELEASE_ASSET",
+        "TAG", "DEPLOYMENT", "WEBSITE", "BUG", "ISSUE", "ERROR",
+        "FEATURE", "TEST", "COVERAGE", "SECURITY", "DEPENDENCY",
+        "COMPLIANCE", "SIGNING_UPDATER", "DOCUMENTATION", "PERFORMANCE",
+        "DOWNLOAD", "AUTOMATION", "DATA_QUALITY"
+      ]
+    },
+    "type": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": [
+        "SUCCESS", "COMPLETED", "RESOLVED", "FAILED", "ERROR",
+        "WARNING", "IN PROGRESS", "RETRYING", "PENDING", "BLOCKED",
+        "CANCELLED", "SKIPPED", "UNKNOWN", "UNAVAILABLE"
+      ]
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "NONE", "UNKNOWN"]
+    },
+    "priority": {
+      "type": "string",
+      "enum": ["P0", "P1", "P2", "P3", "LOW", "NORMAL", "HIGH", "URGENT", "NONE", "UNKNOWN"]
+    },
+    "environment": { "type": "string" },
+    "platform": { "type": "string" },
+    "architecture": { "type": "string" },
+    "branch": { "type": "string" },
+    "commit_sha": { "type": "string" },
+    "previous_commit_sha": { "type": "string" },
+    "actor": { "type": "string" },
+    "pr_number": { "type": "string" },
+    "issue_number": { "type": "string" },
+    "workflow_name": { "type": "string" },
+    "run_id": { "type": "string" },
+    "run_attempt": { "type": "string" },
+    "job_id": { "type": "string" },
+    "build_id": { "type": "string" },
+    "release_id": { "type": "string" },
+    "git_tag": { "type": "string" },
+    "deployment_id": { "type": "string" },
+    "start_time": { "type": "string" },
+    "end_time": { "type": "string" },
+    "duration_seconds": { "type": "string" },
+    "files_changed": { "type": "string" },
+    "lines_added": { "type": "string" },
+    "lines_removed": { "type": "string" },
+    "tests_passed": { "type": "string" },
+    "tests_failed": { "type": "string" },
+    "tests_skipped": { "type": "string" },
+    "coverage_percent": { "type": "string" },
+    "error_category": { "type": "string" },
+    "sanitized_error": { "type": "string" },
+    "root_cause": { "type": "string" },
+    "resolution": { "type": "string" },
+    "verification_status": { "type": "string" },
+    "source_system": { "type": "string", "minLength": 1 },
+    "source_url": { "type": "string" },
+    "related_event_ids": { "type": "string" },
+    "data_confidence": {
+      "type": "string",
+      "enum": ["OBSERVED", "INFERRED", "SNAPSHOT", "UNAVAILABLE", "PARTIAL"]
+    },
+    "recorded_at": { "type": "string", "minLength": 1 },
+    "updated_at": { "type": "string", "minLength": 1 },
+    "notes": { "type": "string" }
+  }
+}

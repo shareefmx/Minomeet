@@ -73,3 +73,12 @@ frontend/src-tauri/fuzz/corpus/
 .cursor/
 *.swp
 *.swo
+
+# Python environments & lifecycle tracker runtime state
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tracking/.cache/
+tracking/.state/
+tracking/.lock
