@@ -1,0 +1,45 @@
+entry_id,section,key,value,bg_hex,fg_hex,formula_or_rule,status_tag,description
+brand:accent_indigo,BRAND_PALETTE,accent_indigo,#4F46E5,#4F46E5,#FFFFFF,,INFO,Minomeet official brand theme color.
+brand:accent_violet,BRAND_PALETTE,accent_violet,#7C3AED,#7C3AED,#FFFFFF,,INFO,Minomeet official brand theme color.
+brand:border_muted,BRAND_PALETTE,border_muted,#E2E8F0,#E2E8F0,#0F172A,,INFO,Minomeet official brand theme color.
+brand:highlight_yellow,BRAND_PALETTE,highlight_yellow,#FACC15,#FACC15,#0F172A,,INFO,Minomeet official brand theme color.
+brand:primary_background,BRAND_PALETTE,primary_background,#0B0F19,#0B0F19,#FFFFFF,,INFO,Minomeet official brand theme color.
+brand:primary_indigo,BRAND_PALETTE,primary_indigo,#312E81,#312E81,#FFFFFF,,INFO,Minomeet official brand theme color.
+brand:secondary_background,BRAND_PALETTE,secondary_background,#F8FAFC,#F8FAFC,#0F172A,,INFO,Minomeet official brand theme color.
+brand:text_dark,BRAND_PALETTE,text_dark,#0F172A,#0F172A,#0F172A,,INFO,Minomeet official brand theme color.
+brand:text_muted,BRAND_PALETTE,text_muted,#475569,#475569,#0F172A,,INFO,Minomeet official brand theme color.
+brand:worksheet_background,BRAND_PALETTE,worksheet_background,#FFFFFF,#FFFFFF,#0F172A,,INFO,Minomeet official brand theme color.
+conf:inferred,DATA_CONFIDENCE,INFERRED,INFERRED,#F8FAFC,#312E81,,WARNING,"Classified deterministically from commit prefixes, file paths, or cross-referenced metadata (including v0.0.0 baseline)."
+conf:observed,DATA_CONFIDENCE,OBSERVED,OBSERVED,#F8FAFC,#312E81,,COMPLETED,"Directly observed from Git objects, GitHub API, Codecov API, Scorecard API, or Best Practices API."
+conf:partial,DATA_CONFIDENCE,PARTIAL,PARTIAL,#F8FAFC,#312E81,,WARNING,Record observed with incomplete sub-details (for example expired >90d step stdout or deferred job fetch).
+conf:snapshot,DATA_CONFIDENCE,SNAPSHOT,SNAPSHOT,#F8FAFC,#312E81,,WARNING,Point-in-time cumulative counter (such as GitHub release asset download totals) captured on sync date.
+conf:unavailable,DATA_CONFIDENCE,UNAVAILABLE,UNAVAILABLE,#F8FAFC,#312E81,,UNAVAILABLE,"Authoritative external source is unconfigured, disabled, or uninitialized (for example Vercel API without token, Wiki, branch coverage)."
+kpi:build_success_rate,KPI_FORMULA,build_success_rate,percentage,#F8FAFC,#0F172A,Successful builds / (Successful builds + Failed builds + Error builds),COMPLETED,Excludes SKIPPED/CANCELLED/UNAVAILABLE unsupported platforms from success numerator and denominator.
+kpi:cicd_success_rate,KPI_FORMULA,cicd_success_rate,percentage,#F8FAFC,#0F172A,"COUNTIF('CI CD WORKFLOWS', status=SUCCESS) / COUNT of completed non-skipped runs",COMPLETED,Measures overall workflow execution reliability across all recorded attempts.
+kpi:historical_data_completeness,KPI_FORMULA,historical_data_completeness,percentage,#F8FAFC,#0F172A,"Weighted availability across Git, PRs, Issues, Runs, Jobs, Releases, Assets, Codecov, Compliance, Vercel, Wiki",COMPLETED,"Counts authoritative observed coverage; unavailable external sources (Vercel without token, Wiki uninitialized, expired logs) lower score transparently."
+kpi:implementation_completion,KPI_FORMULA,implementation_completion,percentage,#F8FAFC,#0F172A,Implemented & verified requirements / Total prompt requirements,COMPLETED,Reported separately from historical data completeness.
+kpi:test_pass_rate,KPI_FORMULA,test_pass_rate,percentage,#F8FAFC,#0F172A,Passing test workflow jobs / (Passing + Failed test workflow jobs),COMPLETED,Computed from CI/Fuzz/Integration/Lint job observations.
+platform:linux-arm64,PLATFORM_SUPPORT,Linux ARM64,aarch64-unknown-linux-gnu,#F3F4F6,#4B5563,UNSUPPORTED,UNAVAILABLE,Explicitly unsupported platform target (never marked passing).
+platform:linux-x64,PLATFORM_SUPPORT,Linux x64,x86_64-unknown-linux-gnu,#DCFCE7,#166534,"deb, AppImage",SUCCESS,Supported release target.
+platform:macos-arm64,PLATFORM_SUPPORT,macOS Apple Silicon,aarch64-apple-darwin,#DCFCE7,#166534,"dmg, app.tar.gz",SUCCESS,Supported release target.
+platform:macos-x64,PLATFORM_SUPPORT,macOS Intel,x86_64-apple-darwin,#DCFCE7,#166534,"dmg, app.tar.gz",SUCCESS,Supported release target.
+platform:web,PLATFORM_SUPPORT,Web / Website,nextjs-static-site,#DCFCE7,#166534,"web-bundle, install.sh, install.ps1, install-linux.sh",SUCCESS,Supported release target.
+platform:windows-arm64,PLATFORM_SUPPORT,Windows ARM64,aarch64-pc-windows-msvc,#F3F4F6,#4B5563,UNSUPPORTED,UNAVAILABLE,Explicitly unsupported platform target (never marked passing).
+platform:windows-x64,PLATFORM_SUPPORT,Windows x64,x86_64-pc-windows-msvc,#DCFCE7,#166534,"exe, msi",SUCCESS,Supported release target.
+status:blocked,STATUS_COLOR,BLOCKED,#FCE7F3 / #9D174D,#FCE7F3,#9D174D,"status == ""BLOCKED""",BLOCKED,"Progress blocked pending credentials, dependency fix, or external approval."
+status:bug,STATUS_COLOR,BUG,#FFEDD5 / #9A3412,#FFEDD5,#9A3412,"status == ""BUG""",BUG,Defect / regression category marker.
+status:cancelled,STATUS_COLOR,CANCELLED,#E5E7EB / #374151,#E5E7EB,#374151,"status == ""CANCELLED""",CANCELLED,Workflow run or deployment aborted before completion.
+status:completed,STATUS_COLOR,COMPLETED,#D1FAE5 / #065F46,#D1FAE5,#065F46,"status == ""COMPLETED""",COMPLETED,Activity or workflow reached a finished state without open failure.
+status:critical,STATUS_COLOR,CRITICAL,#991B1B / #FFFFFF,#991B1B,#FFFFFF,"status == ""CRITICAL""",CRITICAL,Critical severity finding or urgent blocker requiring immediate remediation.
+status:error,STATUS_COLOR,ERROR,#FECACA / #7F1D1D,#FECACA,#7F1D1D,"status == ""ERROR""",ERROR,"Runtime, build, workflow, or synchronization error was captured."
+status:failed,STATUS_COLOR,FAILED,#FEE2E2 / #991B1B,#FEE2E2,#991B1B,"status == ""FAILED""",FAILED,"Execution, build, test, or check finished in failure (preserved even across later retries)."
+status:in-progress,STATUS_COLOR,IN PROGRESS,#DBEAFE / #1E40AF,#DBEAFE,#1E40AF,"status == ""IN PROGRESS""",IN PROGRESS,"Actively running CI/CD, release, or open lifecycle item."
+status:issue,STATUS_COLOR,ISSUE,#FEF3C7 / #92400E,#FEF3C7,#92400E,"status == ""ISSUE""",ISSUE,Tracked repository issue category marker.
+status:pending,STATUS_COLOR,PENDING,#F3E8FF / #6B21A8,#F3E8FF,#6B21A8,"status == ""PENDING""",PENDING,"Draft release, queued run, or item awaiting external verification/prerequisites."
+status:resolved,STATUS_COLOR,RESOLVED,#CCFBF1 / #115E59,#CCFBF1,#115E59,"status == ""RESOLVED""",RESOLVED,"Reported bug, finding, or issue has a verified fix or closure."
+status:retrying,STATUS_COLOR,RETRYING,#E0E7FF / #3730A3,#E0E7FF,#3730A3,"status == ""RETRYING""",RETRYING,Subsequent run attempt (>1) after an earlier failed or interrupted execution.
+status:skipped,STATUS_COLOR,SKIPPED,#F1F5F9 / #64748B,#F1F5F9,#64748B,"status == ""SKIPPED""",SKIPPED,"Conditional job, step, or check intentionally bypassed."
+status:success,STATUS_COLOR,SUCCESS,#DCFCE7 / #166534,#DCFCE7,#166534,"status == ""SUCCESS""",SUCCESS,"Operation, test suite, build, or check completed with passing verification."
+status:unavailable,STATUS_COLOR,UNAVAILABLE,#F3F4F6 / #4B5563,#F3F4F6,#4B5563,"status == ""UNAVAILABLE""",UNAVAILABLE,"Authoritative source data is expired, unconfigured, or inaccessible."
+status:unknown,STATUS_COLOR,UNKNOWN,#F3F4F6 / #4B5563,#F3F4F6,#4B5563,"status == ""UNKNOWN""",UNKNOWN,Attribute cannot be determined reliably from accessible evidence.
+status:warning,STATUS_COLOR,WARNING,#FEF9C3 / #854D0E,#FEF9C3,#854D0E,"status == ""WARNING""",WARNING,"Partial pass, deprecation notice, version parity mismatch, or degraded metric."
