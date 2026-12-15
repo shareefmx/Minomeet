@@ -439,7 +439,8 @@ def test_activity_tracker_workflow_security_and_no_recursion() -> None:
     on_block = wf.get("on", wf.get(True, {}))
     assert wf["permissions"] == "read-all"
     assert wf["name"] not in on_block["workflow_run"]["workflows"]
-    assert "tracking-data" in on_block["push"]["branches-ignore"]
+    assert on_block["push"]["branches"] == ["main"]
+    assert "tracking-data" not in on_block["push"]["branches"]
     assert wf["concurrency"]["cancel-in-progress"] is False
     assert "pull_request" in wf["jobs"]["sync-and-publish"]["if"]
     text = wf_path.read_text(encoding="utf-8")

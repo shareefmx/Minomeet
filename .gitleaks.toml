@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Muhammed Shareef (shareefmx) and Minomeet contributors
 # SPDX-License-Identifier: MIT
 
-title = "Minomeet Gitleaks configuration"
-
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "Historical deleted prototype file containing public PostHog client project token (never a backend secret); file was removed in subsequent cleanup."
-commits = ["7ab8108ab9a766d33be819ec8285b83b59946776"]
-paths = ['''^frontend/src-tauri/src/lib_old_complex\.rs$''']
+description = "Allow public Minomeet branch/PR/title metadata referencing historical Google OAuth branch names (not credentials)"
+paths = ['''tracking/csv/.*''']
+regexes = [
+  '''shareefmx/(?:fix|security)/(?:remove-)?google-(?:desktop-)?client-secret-[0-9]+[^\n]*''',
+  '''[REDACTED(?:_[A-Z0-9]+)?]''',
+]
