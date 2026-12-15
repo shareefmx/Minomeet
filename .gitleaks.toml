@@ -9,5 +9,5 @@ description = "Allow public Minomeet branch/PR/title metadata referencing histor
 paths = ['''tracking/csv/.*''']
 regexes = [
   '''shareefmx/(?:fix|security)/(?:remove-)?google-(?:desktop-)?client-secret-[0-9]+[^\n]*''',
-  '''[REDACTED(?:_[A-Z0-9]+)?]''',
+  '''\[REDACTED(?:_[A-Z0-9]+)?\]''',
 ]
