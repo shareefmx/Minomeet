@@ -5,10 +5,22 @@
 #[path = "../build/ffmpeg.rs"]
 mod build_ffmpeg;
 
+#[allow(dead_code)]
+#[path = "../build/onnxruntime.rs"]
+mod build_onnxruntime;
+
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
+
+#[test]
+fn onnxruntime_sha256_encoding_matches_known_vector() {
+    assert_eq!(
+        build_onnxruntime::sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
 
 #[cfg(unix)]
 fn file_timestamps(path: &Path) -> (SystemTime, i64, i64) {

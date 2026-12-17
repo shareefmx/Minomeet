@@ -276,11 +276,18 @@ pub fn chunk_segments_for_enhance(
 }
 
 fn cache_key(fast_model: &str, cleaned_text: &str) -> String {
+    use std::fmt::Write as _;
+
     let mut hasher = Sha256::new();
     hasher.update(fast_model.as_bytes());
     hasher.update(b"|");
     hasher.update(cleaned_text.as_bytes());
-    format!("{:x}", hasher.finalize())
+    let digest = hasher.finalize();
+    let mut key = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(&mut key, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    key
 }
 
 /// Strict safety check between original and enhanced line
@@ -1357,6 +1364,14 @@ mod tests {
     use tauri::Manager;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn transcript_enhancement_cache_key_keeps_the_stable_sha256_encoding() {
+        assert_eq!(
+            cache_key("model", "transcript"),
+            "dce90a86dd2c105a4c84289e25891badaea8df5696a56d56c181ec64f3faf712"
+        );
+    }
 
     async fn test_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
         let dir = tempfile::tempdir().unwrap();
