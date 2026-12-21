@@ -37,7 +37,7 @@
         "lint": "next lint"
     },
     "dependencies": {
-        "@blocknote/core": "0.57.1",
+        "@blocknote/core": "0.58.0",
         "@blocknote/react": "0.57.1",
         "@blocknote/shadcn": "0.57.1",
         "@heroicons/react": "^2.2.0",
