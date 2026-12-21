@@ -53,7 +53,7 @@
         "@radix-ui/react-separator": "^1.2.3",
         "@radix-ui/react-slot": "^1.5.3",
         "@radix-ui/react-switch": "^1.4.4",
-        "@radix-ui/react-tabs": "^1.2.4",
+        "@radix-ui/react-tabs": "^1.2.6",
         "@radix-ui/react-tooltip": "^1.4.4",
         "@remirror/core": "^3.0.2",
         "@remirror/extension-bold": "^3.0.2",
