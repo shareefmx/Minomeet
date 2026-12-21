@@ -2561,11 +2561,6 @@ packages:
     peerDependencies:
       acorn: ^6.0.0 || ^7.0.0 || ^8.0.0
 
-  acorn@8.19.1:
-    resolution: {integrity: sha512-mInUbZ0iZgx5X8kwOZ+LK7J5K/B4Ykb9KSZ63JVNFtbyFH2k7yj+dsjntynqwms6O3q9ck37mK22aDRoqi7+KA==}
-    engines: {node: '>=0.4.0'}
-    hasBin: true
-
   acorn@8.19.2:
     resolution: {integrity: sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA==}
     engines: {node: '>=0.4.0'}
@@ -7659,8 +7654,6 @@ snapshots:
     dependencies:
       acorn: 8.19.2
 
-  acorn@8.19.1: {}
-
   acorn@8.19.2: {}
 
   agent-base@6.0.2(supports-color@8.1.1):
@@ -10350,7 +10343,7 @@ snapshots:
   terser@5.51.4:
     dependencies:
       '@jridgewell/source-map': 0.3.11
-      acorn: 8.19.1
+      acorn: 8.19.2
       commander: 2.20.3
       source-map-support: 0.5.21
 
